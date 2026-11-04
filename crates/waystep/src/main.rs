@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Waystep — compositeur Wayland dans l'esprit de Window Maker.
+//!
+//! Jalon M0 : compositeur imbriqué (backend winit), dérivé de l'exemple
+//! `smallvil` de Smithay (licence MIT, voir NOTICE).
+
+#![allow(irrefutable_let_patterns)]
+
+mod binds;
+mod grabs;
+mod handlers;
+mod input;
+mod state;
+mod winit;
+
+use smithay::reexports::{
+    calloop::EventLoop,
+    wayland_server::{Display, DisplayHandle},
+};
+pub use state::Waystep;
+use waystep_config::Config;
+
+pub struct CalloopData {
+    state: Waystep,
+    display_handle: DisplayHandle,
+}
+
+const USAGE: &str = "\
+Usage : waystep [OPTIONS]
+
+Options :
+  -c, --command <PROG>   Lance PROG au démarrage à la place du terminal et de l'autostart
+      --config <FICHIER> Utilise ce fichier de configuration KDL
+      --check-config     Vérifie la configuration et quitte
+  -h, --help             Affiche cette aide
+  -V, --version          Affiche la version";
+
+struct Cli {
+    command: Option<String>,
+    config: Option<std::path::PathBuf>,
+    check_config: bool,
+}
+
+fn parse_cli() -> Result<Cli, String> {
+    let mut cli = Cli {
+        command: None,
+        config: None,
+        check_config: false,
+    };
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-c" | "--command" => {
+                cli.command = Some(args.next().ok_or("--command attend un programme")?);
+            }
+            "--config" => {
+                cli.config = Some(args.next().ok_or("--config attend un chemin")?.into());
+            }
+            "--check-config" => cli.check_config = true,
+            "-h" | "--help" => {
+                println!("{USAGE}");
+                std::process::exit(0);
+            }
+            "-V" | "--version" => {
+                println!("waystep {}", env!("CARGO_PKG_VERSION"));
+                std::process::exit(0);
+            }
+            other => return Err(format!("option inconnue : {other}\n\n{USAGE}")),
+        }
+    }
+    Ok(cli)
+}
+
+/// Lance une commande (programme puis arguments) sans attendre sa fin.
+pub fn spawn(cmd: &[String]) {
+    let Some((prog, args)) = cmd.split_first() else {
+        return;
+    };
+    match std::process::Command::new(prog).args(args).spawn() {
+        // Récolte le processus à sa fin pour ne pas laisser de zombie.
+        Ok(mut child) => {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
+        Err(err) => tracing::warn!(%prog, %err, "lancement impossible"),
+    }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let cli = match parse_cli() {
+        Ok(cli) => cli,
+        Err(msg) => {
+            eprintln!("{msg}");
+            std::process::exit(2);
+        }
+    };
+
+    if let Ok(env_filter) = tracing_subscriber::EnvFilter::try_from_default_env() {
+        tracing_subscriber::fmt().with_env_filter(env_filter).init();
+    } else {
+        tracing_subscriber::fmt().init();
+    }
+
+    let loaded = match &cli.config {
+        Some(path) => Config::load_from(path),
+        None => Config::load(),
+    };
+
+    if cli.check_config {
+        return match loaded {
+            Ok(_) => {
+                println!("configuration valide");
+                Ok(())
+            }
+            Err(err) => {
+                eprintln!("configuration invalide : {err}");
+                std::process::exit(1);
+            }
+        };
+    }
+
+    let config = loaded.unwrap_or_else(|err| {
+        tracing::error!(%err, "configuration invalide, valeurs par défaut utilisées");
+        Config::default()
+    });
+
+    let mut event_loop: EventLoop<CalloopData> = EventLoop::try_new()?;
+
+    let display: Display<Waystep> = Display::new()?;
+    let display_handle = display.handle();
+    let state = Waystep::new(&mut event_loop, display, config);
+
+    let mut data = CalloopData {
+        state,
+        display_handle,
+    };
+
+    crate::winit::init_winit(&mut event_loop, &mut data)?;
+
+    match cli.command {
+        Some(command) => spawn(&[command]),
+        None => {
+            spawn(&data.state.config.terminal);
+            for cmd in &data.state.config.autostart {
+                spawn(cmd);
+            }
+        }
+    }
+
+    event_loop.run(None, &mut data, move |_| {})?;
+
+    Ok(())
+}

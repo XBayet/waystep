@@ -1,0 +1,17 @@
+[package]
+name = "waystep"
+description = "Compositeur Wayland dans l'esprit de Window Maker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+waystep-config = { path = "../waystep-config" }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+bitflags = "2"
+
+[dependencies.smithay]
+workspace = true
+features = ["backend_winit", "wayland_frontend", "desktop"]

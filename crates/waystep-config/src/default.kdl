@@ -1,0 +1,16 @@
+// Configuration par défaut de Waystep.
+// Copiez ce fichier dans ~/.config/waystep/waystep.kdl pour le personnaliser.
+
+// Terminal lancé au démarrage et par l'action `terminal`.
+terminal "foot"
+
+// Programmes lancés au démarrage (un nœud par commande).
+// autostart "waybar"
+
+// Raccourcis : modificateurs Super, Ctrl, Alt, Shift, puis le nom de la touche (keysym XKB).
+binds {
+    "Super+Return" { terminal; }
+    "Super+Q" { close; }
+    "Super+Shift+E" { quit; }
+    "Super+D" { spawn "fuzzel"; }
+}

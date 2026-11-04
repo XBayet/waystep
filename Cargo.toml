@@ -1,0 +1,16 @@
+[workspace]
+resolver = "2"
+members = ["crates/waystep", "crates/waystep-config"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+rust-version = "1.85"
+
+[workspace.dependencies]
+smithay = { version = "0.7.0", default-features = false }
+kdl = "6.7"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
