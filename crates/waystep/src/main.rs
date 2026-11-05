@@ -7,6 +7,7 @@
 #![allow(irrefutable_let_patterns)]
 
 mod binds;
+mod cursor;
 mod dockapp;
 mod grabs;
 mod handlers;
@@ -14,6 +15,7 @@ mod input;
 mod render;
 mod shell;
 mod state;
+mod udev;
 mod winit;
 
 use smithay::reexports::{
@@ -32,13 +34,23 @@ const USAGE: &str = "\
 Usage : waystep [OPTIONS]
 
 Options :
+      --backend <winit|tty>  Mode imbriqué (fenêtre) ou plein écran sur une console.
+                             Par défaut : winit si une session graphique existe
+                             (WAYLAND_DISPLAY ou DISPLAY), tty sinon.
   -c, --command <PROG>   Lance PROG au démarrage à la place du terminal et de l'autostart
       --config <FICHIER> Utilise ce fichier de configuration KDL
       --check-config     Vérifie la configuration et quitte
   -h, --help             Affiche cette aide
   -V, --version          Affiche la version";
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Backend {
+    Winit,
+    Tty,
+}
+
 struct Cli {
+    backend: Option<Backend>,
     command: Option<String>,
     config: Option<std::path::PathBuf>,
     check_config: bool,
@@ -46,6 +58,7 @@ struct Cli {
 
 fn parse_cli() -> Result<Cli, String> {
     let mut cli = Cli {
+        backend: None,
         command: None,
         config: None,
         check_config: false,
@@ -60,6 +73,13 @@ fn parse_cli() -> Result<Cli, String> {
                 cli.config = Some(args.next().ok_or("--config attend un chemin")?.into());
             }
             "--check-config" => cli.check_config = true,
+            "--backend" => {
+                cli.backend = Some(match args.next().as_deref() {
+                    Some("winit") => Backend::Winit,
+                    Some("tty") => Backend::Tty,
+                    _ => return Err("--backend attend winit ou tty".into()),
+                });
+            }
             "-h" | "--help" => {
                 println!("{USAGE}");
                 std::process::exit(0);
@@ -144,6 +164,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Config::default()
     });
 
+    if std::env::var_os("XDG_RUNTIME_DIR").is_none() {
+        eprintln!(
+            "waystep : XDG_RUNTIME_DIR n'est pas défini (ouvrez une session via logind ou seatd)"
+        );
+        std::process::exit(1);
+    }
+
     let mut event_loop: EventLoop<CalloopData> = EventLoop::try_new()?;
 
     let display: Display<Waystep> = Display::new()?;
@@ -155,7 +182,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         display_handle,
     };
 
-    crate::winit::init_winit(&mut event_loop, &mut data)?;
+    let backend = cli.backend.unwrap_or_else(|| {
+        let nested =
+            std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("DISPLAY").is_some();
+        if nested {
+            Backend::Winit
+        } else {
+            Backend::Tty
+        }
+    });
+    tracing::info!(?backend, "démarrage");
+    match backend {
+        Backend::Winit => crate::winit::init_winit(&mut event_loop, &mut data)?,
+        Backend::Tty => {
+            if let Err(err) = crate::udev::init_udev(&mut event_loop, &mut data) {
+                eprintln!("waystep : {err}");
+                std::process::exit(1);
+            }
+        }
+    }
 
     match cli.command {
         Some(command) => spawn(&[command]),
@@ -170,7 +215,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    event_loop.run(None, &mut data, move |_| {})?;
+    event_loop.run(None, &mut data, move |data| {
+        crate::udev::after_dispatch(&mut data.state);
+        if backend == Backend::Tty {
+            data.state.space.refresh();
+            data.state.popups.cleanup();
+            let _ = data.display_handle.flush_clients();
+        }
+    })?;
 
     Ok(())
 }

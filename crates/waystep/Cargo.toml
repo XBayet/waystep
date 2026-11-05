@@ -13,7 +13,21 @@ waystep-protocols = { path = "../waystep-protocols", features = ["server"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 bitflags = "2"
+thiserror.workspace = true
+smithay-drm-extras = { version = "0.1", default-features = false }
+xcursor = "0.3"
 
 [dependencies.smithay]
 workspace = true
-features = ["backend_winit", "wayland_frontend", "desktop"]
+features = [
+    "backend_winit",
+    "backend_udev",
+    "backend_drm",
+    "backend_gbm",
+    "backend_egl",
+    "backend_libinput",
+    "backend_session_libseat",
+    "renderer_gl",
+    "wayland_frontend",
+    "desktop",
+]

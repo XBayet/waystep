@@ -16,7 +16,7 @@ use smithay::{
     },
     output::Output,
     render_elements,
-    utils::{Logical, Physical, Point, Rectangle, Scale, Transform},
+    utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform},
 };
 use waystep_render::{icon, Pixmap, TileContent, TitlebarState};
 
@@ -24,6 +24,9 @@ use crate::{
     shell::{has_ssd, title_and_app_id, toplevel_surface, window_data, Cached, DecoKey},
     Waystep,
 };
+
+/// Couleur du fond d'écran (en attendant les fonds configurables).
+pub const CLEAR_COLOR: [f32; 4] = [0.33, 0.35, 0.43, 1.0];
 
 render_elements! {
     pub WaystepElement<R> where R: ImportAll + ImportMem;
@@ -342,4 +345,122 @@ pub fn send_window_preferred_scale(
         with_fractional_scale(states, |fs| fs.set_preferred_scale(fractional));
         send_surface_state(surface, states, integer, transform);
     });
+}
+
+/// Éléments du curseur (à placer devant tout le reste) pour le backend TTY.
+pub fn cursor_elements<R>(
+    state: &mut Waystep,
+    renderer: &mut R,
+    output: &Output,
+) -> Vec<WaystepElement<R>>
+where
+    R: Renderer + ImportAll + ImportMem,
+    R::TextureId: Send + Clone + 'static,
+{
+    use smithay::input::pointer::{CursorImageAttributes, CursorImageStatus};
+    use smithay::utils::IsAlive;
+
+    let Some(out_geo) = state.space.output_geometry(output) else {
+        return Vec::new();
+    };
+    let Some(pointer) = state.seat.get_pointer() else {
+        return Vec::new();
+    };
+    let pos = pointer.current_location();
+    if !out_geo.to_f64().contains(pos) {
+        return Vec::new();
+    }
+    let scale = output.current_scale().fractional_scale();
+    let local = pos - out_geo.loc.to_f64();
+
+    if let CursorImageStatus::Surface(surface) = &state.cursor_status {
+        if !surface.alive() {
+            state.cursor_status = CursorImageStatus::default_named();
+        }
+    }
+    match state.cursor_status.clone() {
+        CursorImageStatus::Hidden => Vec::new(),
+        CursorImageStatus::Surface(surface) => {
+            let hotspot = smithay::wayland::compositor::with_states(&surface, |states| {
+                states
+                    .data_map
+                    .get::<std::sync::Mutex<CursorImageAttributes>>()
+                    .map(|a| a.lock().unwrap().hotspot)
+                    .unwrap_or_default()
+            });
+            let loc: Point<i32, Physical> =
+                (local - hotspot.to_f64()).to_physical(scale).to_i32_round();
+            render_elements_from_surface_tree(
+                renderer,
+                &surface,
+                loc,
+                Scale::from(scale),
+                1.0,
+                Kind::Cursor,
+            )
+            .into_iter()
+            .map(WaystepElement::Surface)
+            .collect()
+        }
+        CursorImageStatus::Named(icon) => {
+            let size_px = (crate::cursor::logical_size() as f64 * scale).round() as u32;
+            let img = state.cursors.get(icon.name(), size_px);
+            let loc: Point<f64, Physical> = local.to_physical(scale)
+                - Point::<f64, Physical>::from((img.hotspot.0 as f64, img.hotspot.1 as f64));
+            let logical = Size::<i32, Logical>::from((
+                (img.size.0 as f64 / scale).round() as i32,
+                (img.size.1 as f64 / scale).round() as i32,
+            ));
+            MemoryRenderBufferRenderElement::from_buffer(
+                renderer,
+                loc.to_i32_round::<i32>().to_f64(),
+                &img.buffer,
+                None,
+                Some(Rectangle::from_size(
+                    (img.size.0 as f64, img.size.1 as f64).into(),
+                )),
+                Some(logical),
+                Kind::Cursor,
+            )
+            .ok()
+            .map(WaystepElement::Memory)
+            .into_iter()
+            .collect()
+        }
+    }
+}
+
+/// Après le rendu d'une sortie : frame callbacks et scale préféré pour les
+/// fenêtres et les dock-apps qu'elle affiche.
+pub fn post_render(state: &mut Waystep, output: &Output) {
+    let scale = output.current_scale();
+    let transform = output.current_transform();
+    let now = state.start_time.elapsed();
+    let primary = state.space.outputs().next() == Some(output);
+    if primary {
+        for dockapp in &state.dockapps {
+            send_preferred_scale(&dockapp.surface, scale, transform);
+            smithay::desktop::utils::send_frames_surface_tree(
+                &dockapp.surface,
+                output,
+                now,
+                Some(std::time::Duration::ZERO),
+                |_, _| Some(output.clone()),
+            );
+        }
+    }
+    let out_geo = state.space.output_geometry(output);
+    for window in state.space.elements() {
+        let on_output = match (state.space.element_geometry(window), out_geo) {
+            (Some(w), Some(o)) => w.overlaps(o),
+            _ => false,
+        };
+        if !on_output {
+            continue;
+        }
+        send_window_preferred_scale(window, scale, transform);
+        window.send_frame(output, now, Some(std::time::Duration::ZERO), |_, _| {
+            Some(output.clone())
+        });
+    }
 }

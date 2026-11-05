@@ -5,7 +5,8 @@ Distribué sous GPL-3.0-or-later (voir LICENSE).
 Code tiers
 ----------
 
-crates/waystep/src/ dérive de l'exemple « smallvil » de Smithay v0.7.0
+crates/waystep/src/ dérive de l'exemple « smallvil » et du backend « udev » d'anvil,
+de Smithay v0.7.0
 (https://github.com/Smithay/smithay), distribué sous la licence MIT :
 
   MIT License

@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Backend imbriqué : Waystep s'affiche dans une fenêtre d'une session existante.
 
-use std::time::Duration;
-
 use smithay::{
     backend::{
         renderer::{damage::OutputDamageTracker, gles::GlesRenderer},
@@ -98,34 +96,14 @@ pub fn init_winit(
                             &mut framebuffer,
                             0,
                             &elements,
-                            [0.33, 0.35, 0.43, 1.0],
+                            render::CLEAR_COLOR,
                         ) {
                             tracing::warn!(?err, "rendu impossible");
                         }
                     }
                     backend.submit(Some(&[damage])).unwrap();
 
-                    let scale = output.current_scale();
-                    let transform = output.current_transform();
-                    for dockapp in &state.dockapps {
-                        crate::render::send_preferred_scale(&dockapp.surface, scale, transform);
-                        smithay::desktop::utils::send_frames_surface_tree(
-                            &dockapp.surface,
-                            &output,
-                            state.start_time.elapsed(),
-                            Some(Duration::ZERO),
-                            |_, _| Some(output.clone()),
-                        );
-                    }
-                    state.space.elements().for_each(|window| {
-                        crate::render::send_window_preferred_scale(window, scale, transform);
-                        window.send_frame(
-                            &output,
-                            state.start_time.elapsed(),
-                            Some(Duration::ZERO),
-                            |_, _| Some(output.clone()),
-                        )
-                    });
+                    render::post_render(state, &output);
 
                     state.space.refresh();
                     state.popups.cleanup();

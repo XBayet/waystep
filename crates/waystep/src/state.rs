@@ -66,6 +66,14 @@ pub struct Waystep {
     pub miniaturized: Vec<Miniaturized>,
     pub last_click: Option<(std::time::Instant, ClickTarget)>,
     pub dockapps: Vec<crate::dockapp::DockApp>,
+    /// Image de curseur demandée par le client sous le pointeur.
+    pub cursor_status: smithay::input::pointer::CursorImageStatus,
+    pub cursors: crate::cursor::CursorCache,
+    /// Changement de console virtuelle demandé au clavier (backend TTY).
+    pub pending_vt: Option<i32>,
+    /// Données du backend TTY (absent en mode imbriqué).
+    pub udev: Option<crate::udev::UdevData>,
+    pub dmabuf_state: smithay::wayland::dmabuf::DmabufState,
     /// Cache de la tuile vide servant de fond aux dock-apps.
     pub empty_tile: Option<crate::shell::Cached<f64>>,
 
@@ -98,7 +106,7 @@ impl Waystep {
 
         // A seat is a group of keyboards, pointer and touch devices.
         // A seat typically has a pointer and maintains a keyboard focus and a pointer focus.
-        let mut seat: Seat<Self> = seat_state.new_wl_seat(&dh, "winit");
+        let mut seat: Seat<Self> = seat_state.new_wl_seat(&dh, "seat0");
 
         // Notify clients that we have a keyboard, for the sake of the example we assume that keyboard is always present.
         // You may want to track keyboard hot-plug in real compositor.
@@ -149,6 +157,11 @@ impl Waystep {
             miniaturized: Vec::new(),
             last_click: None,
             dockapps: Vec::new(),
+            cursor_status: smithay::input::pointer::CursorImageStatus::default_named(),
+            cursors: crate::cursor::CursorCache::default(),
+            pending_vt: None,
+            udev: None,
+            dmabuf_state: smithay::wayland::dmabuf::DmabufState::new(),
             empty_tile: None,
 
             xdg_decoration_state,

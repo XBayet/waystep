@@ -1,13 +1,13 @@
 use smithay::{
     backend::input::{
         AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event, InputBackend, InputEvent,
-        KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent,
+        KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
     },
     input::{
-        keyboard::FilterResult,
-        pointer::{AxisFrame, ButtonEvent, MotionEvent},
+        keyboard::{keysyms, FilterResult},
+        pointer::{AxisFrame, ButtonEvent, MotionEvent, RelativeMotionEvent},
     },
-    utils::SERIAL_COUNTER,
+    utils::{Logical, Point, SERIAL_COUNTER},
 };
 use waystep_config::Action;
 
@@ -17,6 +17,33 @@ use crate::{binds, shell::Target, state::Waystep};
 const BTN_LEFT: u32 = 0x110;
 
 impl Waystep {
+    /// Ramène une position dans l'union des sorties (le pointeur ne sort pas de l'écran).
+    pub fn clamp_to_outputs(&self, pos: Point<f64, Logical>) -> Point<f64, Logical> {
+        let rects: Vec<_> = self
+            .space
+            .outputs()
+            .filter_map(|o| self.space.output_geometry(o))
+            .collect();
+        if rects.iter().any(|r| r.to_f64().contains(pos)) || rects.is_empty() {
+            return pos;
+        }
+        // Point le plus proche dans la sortie la plus proche.
+        rects
+            .iter()
+            .map(|r| {
+                let r = r.to_f64();
+                let x = pos.x.clamp(r.loc.x, r.loc.x + r.size.w - 1.0);
+                let y = pos.y.clamp(r.loc.y, r.loc.y + r.size.h - 1.0);
+                Point::from((x, y))
+            })
+            .min_by(|a, b| {
+                let da = (a.x - pos.x).powi(2) + (a.y - pos.y).powi(2);
+                let db = (b.x - pos.x).powi(2) + (b.y - pos.y).powi(2);
+                da.total_cmp(&db)
+            })
+            .unwrap_or(pos)
+    }
+
     /// Exécute une action de raccourci.
     pub fn run_action(&mut self, action: Action) {
         match action {
@@ -73,6 +100,16 @@ impl Waystep {
                                 }
                                 return FilterResult::Forward;
                             }
+                            // Ctrl+Alt+F1…F12 : changement de console virtuelle (backend TTY).
+                            let sym = handle.modified_sym().raw();
+                            if (keysyms::KEY_XF86Switch_VT_1..=keysyms::KEY_XF86Switch_VT_12)
+                                .contains(&sym)
+                            {
+                                state.pending_vt =
+                                    Some((sym - keysyms::KEY_XF86Switch_VT_1 + 1) as i32);
+                                state.suppressed_keys.insert(keycode);
+                                return FilterResult::Intercept(None);
+                            }
                             match binds::find(
                                 &state.binds,
                                 mods,
@@ -90,7 +127,34 @@ impl Waystep {
                     self.run_action(action);
                 }
             }
-            InputEvent::PointerMotion { .. } => {}
+            InputEvent::PointerMotion { event, .. } => {
+                let Some(pointer) = self.seat.get_pointer() else {
+                    return;
+                };
+                let serial = SERIAL_COUNTER.next_serial();
+                let delta = event.delta();
+                let pos = self.clamp_to_outputs(pointer.current_location() + delta);
+                let under = self.surface_under(pos);
+                pointer.motion(
+                    self,
+                    under.clone(),
+                    &MotionEvent {
+                        location: pos,
+                        serial,
+                        time: event.time_msec(),
+                    },
+                );
+                pointer.relative_motion(
+                    self,
+                    under,
+                    &RelativeMotionEvent {
+                        delta,
+                        delta_unaccel: event.delta_unaccel(),
+                        utime: event.time(),
+                    },
+                );
+                pointer.frame(self);
+            }
             InputEvent::PointerMotionAbsolute { event, .. } => {
                 let output = self.space.outputs().next().unwrap();
 

@@ -1,18 +1,26 @@
 # Waystep
 
-Compositeur Wayland en Rust dans l'esprit de Window Maker : dock, clip, appicons,
-thèmes NeXTSTEP, net de 1× à 3× (4K), avec XWayland et les dock-apps wm*.
+Compositeur Wayland en Rust dans l'esprit de Window Maker : dock, appicons,
+barres de titre NeXTSTEP, net de 1× à 3× (4K), dock-apps natives HiDPI.
 
-**État : jalon M0 (squelette).** Waystep tourne imbriqué dans une session
-existante (backend winit). Rien de ce qui fait Window Maker (décorations, dock)
-n'est encore là : c'est le jalon M1.
+**État : jalon M1.** Utilisable en mode imbriqué ; le mode TTY (plein écran,
+sans autre session) est écrit mais **pas encore testé sur du vrai matériel**.
+Pas encore d'XWayland ni de dock-apps wm* historiques (jalon M2).
 
-## Ce que fait M0
+## Fonctionnalités
 
-- Compositeur Wayland imbriqué (Smithay 0.7, rendu GLES), `xdg-shell`, popups.
-- Placement des nouvelles fenêtres en cascade, focus à l'ouverture.
-- Déplacement par **Alt + glisser**, déplacement et redimensionnement demandés par le client.
-- Configuration KDL avec raccourcis : `terminal`, `spawn`, `close`, `quit`.
+| Domaine | Ce qui marche |
+| --- | --- |
+| Fenêtres | Barre de titre Window Maker (miniaturiser, titre, fermer), barre de redimensionnement à poignées, placement en cascade, focus à l'ouverture |
+| Souris | Glisser la barre de titre, **double-clic = enrouler (shade)**, Alt + glisser n'importe où, redimensionner par les poignées |
+| Dock | Colonne au bord droit, tuile d'en-tête, lanceurs (double-clic), icônes du thème freedesktop |
+| Appicons | Fenêtres miniaturisées en bas à gauche, double-clic pour restaurer |
+| Dock-apps | Protocole `waystep-dockapp-v1`, SDK `waystep-dockapp`, horloge `waystep-clock` |
+| HiDPI | Scale par sortie (entier ou fractionnaire), scale automatique selon la densité en TTY |
+| Backends | `winit` (imbriqué, testé), `tty` (DRM/KMS + libinput + libseat, non testé sur matériel) |
+
+Les applications qui gèrent `xdg-decoration` (foot, Qt, Firefox…) reçoivent
+les décorations Waystep ; les autres (GTK) gardent les leurs.
 
 ## Compiler
 
@@ -25,22 +33,35 @@ cargo build --release
 
 Debian / Ubuntu : `libwayland-dev libxkbcommon-dev libudev-dev libinput-dev libgbm-dev libseat-dev libegl-dev libgles-dev`.
 
+Les binaires produits : `target/release/waystep` (compositeur) et
+`target/release/waystep-clock` (dock-app). Waystep cherche ses dock-apps
+d'abord à côté de son exécutable, puis dans le `PATH`.
+
 ## Lancer
 
-Depuis une session X11 ou Wayland existante :
+**Imbriqué**, dans une session X11 ou Wayland existante (le plus sûr pour essayer) :
 
 ```sh
-./target/release/waystep               # ouvre le terminal configuré (foot par défaut)
-./target/release/waystep -c weston-terminal
-./target/release/waystep --check-config
+./target/release/waystep
 ```
 
-Les clients lancés depuis Waystep s'y affichent (`WAYLAND_DISPLAY` est positionné).
+**Plein écran**, depuis une console texte (Ctrl+Alt+F3, connecté) :
+
+```sh
+./target/release/waystep --backend tty
+```
+
+Requis : `XDG_RUNTIME_DIR` (session logind) et l'accès au siège (logind ou
+`seatd`, utilisateur dans le groupe `seat` avec seatd). Ctrl+Alt+F1…F12 change
+de console ; `Super+Shift+E` quitte. Variables utiles : `WAYSTEP_DRM_DEVICE`
+(GPU à utiliser), `XCURSOR_THEME`, `XCURSOR_SIZE`, `RUST_LOG=waystep=debug`.
+
+Autres options : `--check-config`, `-c <programme>`, `--config <fichier>`.
 
 ## Configuration
 
-`~/.config/waystep/waystep.kdl` (ou `$XDG_CONFIG_HOME/waystep/waystep.kdl`).
-Sans fichier, la configuration par défaut [`default.kdl`](crates/waystep-config/src/default.kdl) s'applique.
+`~/.config/waystep/waystep.kdl`. Sans fichier, la configuration par défaut
+[`default.kdl`](crates/waystep-config/src/default.kdl) s'applique.
 
 ```kdl
 terminal "foot"
@@ -52,27 +73,63 @@ binds {
     "Super+Shift+E" { quit; }
     "Super+D" { spawn "fuzzel"; }
 }
+
+dock {
+    launcher "foot" icon="utilities-terminal"
+    launcher "firefox"
+    dockapp "waystep-clock"
+}
+
+// Scale par sortie ; "winit" = la fenêtre en mode imbriqué.
+output "DP-1" { scale 1.5; }
+output "winit" { scale 2.0; }
 ```
 
-Modificateurs : `Super`, `Ctrl`, `Alt`, `Shift`. Touches : noms de keysyms XKB.
+En mode imbriqué, la session hôte peut capter certains raccourcis `Super` :
+utilisez alors des combinaisons `Ctrl+Alt`.
 
-> En mode imbriqué, la session hôte peut intercepter certains raccourcis `Super`.
-> Si un raccourci ne réagit pas, essayez une combinaison `Ctrl+Alt`.
+## Écrire une dock-app
+
+```rust
+use std::time::Duration;
+use waystep_dockapp::{tiny_skia::{Color, Pixmap}, DockApp};
+
+struct Gris;
+impl DockApp for Gris {
+    fn app_id(&self) -> String { "gris".into() }
+    fn draw(&mut self, canvas: &mut Pixmap, _scale: f64) {
+        canvas.fill(Color::from_rgba8(90, 90, 90, 255));
+    }
+    fn interval(&self) -> Option<Duration> { Some(Duration::from_secs(5)) }
+}
+fn main() { waystep_dockapp::run(Gris).unwrap(); }
+```
+
+Le pixmap est fourni à la résolution physique (128×128 à 2×) : dessinez en
+vectoriel avec `scale`, rien n'est agrandi après coup. Le protocole est sous
+licence MIT ([`protocols/waystep-dockapp-v1.xml`](protocols/waystep-dockapp-v1.xml)).
 
 ## Tests
 
 ```sh
-cargo test
-scripts/smoke.sh    # test de bout en bout sous Xvfb (Xvfb, xdotool, foot, ImageMagick)
+cargo test --workspace
+scripts/smoke.sh    # 30 vérifications de bout en bout sous Xvfb, scale 1 et 2
 ```
+
+Dépendances du test fumée : Xvfb, xdotool, foot, ImageMagick.
 
 ## Structure
 
-| Crate | Rôle |
-| --- | --- |
-| `waystep` | Le compositeur |
-| `waystep-config` | Lecture et validation de la configuration KDL |
+| Crate | Rôle | Licence |
+| --- | --- | --- |
+| `waystep` | Le compositeur | GPL-3.0-or-later |
+| `waystep-config` | Configuration KDL | GPL-3.0-or-later |
+| `waystep-render` | Dessin des cadres, tuiles, icônes (tiny-skia, cosmic-text, resvg) | GPL-3.0-or-later |
+| `waystep-protocols` | Liaisons du protocole `waystep-dockapp-v1` | MIT |
+| `waystep-dockapp` | SDK des dock-apps | GPL-3.0-or-later |
+| `dockapps/clock` | Dock-app horloge | GPL-3.0-or-later |
 
 ## Licence
 
-GPL-3.0-or-later. Le compositeur dérive de l'exemple `smallvil` de Smithay (MIT) : voir [NOTICE](NOTICE).
+GPL-3.0-or-later, sauf `waystep-protocols` (MIT). Le compositeur dérive de
+l'exemple `smallvil` et du backend `udev` d'anvil (Smithay, MIT) : voir [NOTICE](NOTICE).
