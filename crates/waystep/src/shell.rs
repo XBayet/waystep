@@ -104,6 +104,8 @@ pub enum Part {
 #[derive(Debug, Clone)]
 pub enum Target {
     DockTile(usize),
+    /// Dock-app `j` (tuile `dock.len() + j`).
+    DockApp(usize),
     AppIcon(usize),
     Window(Window, Part),
     Background,
@@ -202,6 +204,14 @@ impl Waystep {
                 return Target::DockTile(i);
             }
         }
+        for j in 0..self.dockapps.len() {
+            if self
+                .dock_tile_rect(self.dock.len() + j)
+                .is_some_and(contains)
+            {
+                return Target::DockApp(j);
+            }
+        }
         for i in 0..self.miniaturized.len() {
             if self.appicon_rect(i).is_some_and(contains) {
                 return Target::AppIcon(i);
@@ -261,8 +271,13 @@ impl Waystep {
         &self,
         pos: Point<f64, Logical>,
     ) -> Option<(WlSurface, Point<f64, Logical>)> {
-        let Target::Window(window, Part::Content) = self.target_at(pos) else {
-            return None;
+        let window = match self.target_at(pos) {
+            Target::Window(window, Part::Content) => window,
+            Target::DockApp(j) => {
+                let rect = self.dock_tile_rect(self.dock.len() + j)?;
+                return Some((self.dockapps[j].surface.clone(), rect.loc.to_f64()));
+            }
+            _ => return None,
         };
         let render_loc = self.space.element_location(&window)? - window.geometry().loc;
         window
@@ -363,6 +378,7 @@ impl Waystep {
                 }
                 true
             }
+            Target::DockApp(_) => false,
             Target::AppIcon(i) => {
                 if self.is_double_click(ClickTarget::AppIcon(i)) {
                     self.restore(i, serial);

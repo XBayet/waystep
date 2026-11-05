@@ -23,6 +23,8 @@ pub struct Config {
     pub binds: Vec<Bind>,
     /// Lanceurs du dock, de haut en bas (après la tuile d'en-tête).
     pub dock: Vec<Launcher>,
+    /// Dock-apps lancées au démarrage ; chacune prend une tuile sous les lanceurs.
+    pub dockapps: Vec<Vec<String>>,
     /// Réglages par sortie (écran).
     pub outputs: Vec<OutputConfig>,
 }
@@ -147,6 +149,7 @@ impl Config {
             autostart: Vec::new(),
             binds: Vec::new(),
             dock: Vec::new(),
+            dockapps: Vec::new(),
             outputs: Vec::new(),
         };
 
@@ -164,8 +167,12 @@ impl Config {
                 }
                 "dock" => {
                     if let Some(children) = node.children() {
-                        for launcher in children.nodes() {
-                            config.dock.push(parse_launcher(launcher)?);
+                        for item in children.nodes() {
+                            if item.name().value() == "dockapp" {
+                                config.dockapps.push(command_args(item)?);
+                            } else {
+                                config.dock.push(parse_launcher(item)?);
+                            }
                         }
                     }
                 }
@@ -202,7 +209,10 @@ fn command_args(node: &KdlNode) -> Result<Vec<String>, ConfigError> {
 fn parse_launcher(node: &KdlNode) -> Result<Launcher, ConfigError> {
     let name = node.name().value();
     if name != "launcher" {
-        return Err(invalid(name, "seul `launcher` est permis dans `dock`"));
+        return Err(invalid(
+            name,
+            "seuls `launcher` et `dockapp` sont permis dans `dock`",
+        ));
     }
     let mut command = Vec::new();
     let mut icon = None;
@@ -341,6 +351,7 @@ mod tests {
             dock {
                 launcher "foot"
                 launcher "firefox" "--new-window" icon="firefox"
+                dockapp "waystep-clock"
             }
             output "winit" { scale 1.5; }
             output "DP-1" { scale 2; }
@@ -350,6 +361,7 @@ mod tests {
         assert_eq!(c.dock.len(), 2);
         assert_eq!(c.dock[1].command, vec!["firefox", "--new-window"]);
         assert_eq!(c.dock[1].icon.as_deref(), Some("firefox"));
+        assert_eq!(c.dockapps, vec![vec!["waystep-clock".to_owned()]]);
         assert_eq!(c.output_scale("winit"), Some(1.5));
         assert_eq!(c.output_scale("DP-1"), Some(2.0));
         assert_eq!(c.output_scale("HDMI-A-1"), None);

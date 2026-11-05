@@ -65,6 +65,9 @@ pub struct Waystep {
     pub dock: Vec<DockTile>,
     pub miniaturized: Vec<Miniaturized>,
     pub last_click: Option<(std::time::Instant, ClickTarget)>,
+    pub dockapps: Vec<crate::dockapp::DockApp>,
+    /// Cache de la tuile vide servant de fond aux dock-apps.
+    pub empty_tile: Option<crate::shell::Cached<f64>>,
 
     pub xdg_decoration_state: XdgDecorationState,
     pub fractional_scale_state: FractionalScaleManagerState,
@@ -91,6 +94,7 @@ impl Waystep {
         let xdg_decoration_state = XdgDecorationState::new::<Self>(&dh);
         let fractional_scale_state = FractionalScaleManagerState::new::<Self>(&dh);
         let viewporter_state = ViewporterState::new::<Self>(&dh);
+        crate::dockapp::create_global(&dh);
 
         // A seat is a group of keyboards, pointer and touch devices.
         // A seat typically has a pointer and maintains a keyboard focus and a pointer focus.
@@ -144,6 +148,8 @@ impl Waystep {
             dock,
             miniaturized: Vec::new(),
             last_click: None,
+            dockapps: Vec::new(),
+            empty_tile: None,
 
             xdg_decoration_state,
             fractional_scale_state,

@@ -7,6 +7,7 @@
 #![allow(irrefutable_let_patterns)]
 
 mod binds;
+mod dockapp;
 mod grabs;
 mod handlers;
 mod input;
@@ -71,6 +72,22 @@ fn parse_cli() -> Result<Cli, String> {
         }
     }
     Ok(cli)
+}
+
+/// Lance une dock-app : un programme livré avec Waystep est cherché d'abord à
+/// côté de l'exécutable `waystep` (utile en développement), puis dans le PATH.
+pub fn spawn_dockapp(cmd: &[String]) {
+    let Some((prog, args)) = cmd.split_first() else {
+        return;
+    };
+    let local = (!prog.contains('/'))
+        .then(|| std::env::current_exe().ok())
+        .flatten()
+        .and_then(|exe| exe.parent().map(|d| d.join(prog)))
+        .filter(|p| p.is_file());
+    let mut full = vec![local.map_or_else(|| prog.clone(), |p| p.to_string_lossy().into_owned())];
+    full.extend(args.iter().cloned());
+    spawn(&full);
 }
 
 /// Lance une commande (programme puis arguments) sans attendre sa fin.
@@ -146,6 +163,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             spawn(&data.state.config.terminal);
             for cmd in &data.state.config.autostart {
                 spawn(cmd);
+            }
+            for cmd in &data.state.config.dockapps {
+                spawn_dockapp(cmd);
             }
         }
     }

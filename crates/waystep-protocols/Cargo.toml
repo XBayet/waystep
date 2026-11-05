@@ -1,0 +1,17 @@
+[package]
+name = "waystep-protocols"
+description = "Protocoles Wayland propres à Waystep (dock-apps)"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+rust-version.workspace = true
+
+[features]
+server = ["dep:wayland-server"]
+client = ["dep:wayland-client"]
+
+[dependencies]
+wayland-backend = "0.3"
+wayland-scanner = "0.31"
+wayland-server = { version = "0.31", optional = true }
+wayland-client = { version = "0.31", optional = true }

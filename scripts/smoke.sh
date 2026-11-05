@@ -71,6 +71,7 @@ binds {
 }
 dock {
     launcher "foot"
+    dockapp "waystep-clock"
 }
 EOF
 sed 's/^terminal "foot"$/terminal "foot"\noutput "winit" { scale 2.0; }/' "$OUT/scale1.kdl" > "$OUT/scale2.kdl"
@@ -83,6 +84,8 @@ BG=$(pixel 01-demarrage 1000 700)
 expect_fg "dock : tuile d'en-tête" 01-demarrage 1248 32
 expect_fg "dock : tuile du lanceur" 01-demarrage 1248 96
 expect_fg "barre de titre décorée par Waystep" 01-demarrage 400 59
+check "dock-app horloge : écran affiché dans la 3e tuile" "srgb(24,28,34)" "$(pixel 01-demarrage 1226 140)"
+check "dock-app horloge : connectée au protocole" 1 "$(grep -c 'dock-app connectée' "$OUT/waystep-scale1.log")"
 
 xdotool key --clearmodifiers ctrl+alt+t; sleep 4
 check "Ctrl+Alt+T ouvre un terminal" 2 "$(count_foot)"
@@ -145,6 +148,7 @@ shot 20-scale2
 check "scale 2 : barre de titre focalisée (noire)" "srgb(0,0,0)" "$(pixel 20-scale2 400 118)"
 expect_fg "scale 2 : contenu de la fenêtre à 2×" 20-scale2 1300 600
 expect_fg "scale 2 : tuile du dock à 128 px" 20-scale2 1180 60
+check "scale 2 : horloge rendue à 2× (écran en 1172,280)" "srgb(24,28,34)" "$(pixel 20-scale2 1172 280)"
 stop
 
 exit $fail

@@ -8,7 +8,7 @@ use smithay::{
         renderer::{
             element::{
                 memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement},
-                surface::WaylandSurfaceRenderElement,
+                surface::{render_elements_from_surface_tree, WaylandSurfaceRenderElement},
                 AsRenderElements, Kind,
             },
             ImportAll, ImportMem, Renderer,
@@ -163,6 +163,41 @@ where
             }
         }
 
+        // Dock-apps : la surface du client par-dessus une tuile vide.
+        if !state.dockapps.is_empty() && state.empty_tile.as_ref().is_none_or(|c| c.key != scale) {
+            let p = waystep_render::tile(&state.theme, &mut state.text, scale, TileContent::Empty);
+            state.empty_tile = Some(cached(scale, &p));
+        }
+        for j in 0..state.dockapps.len() {
+            let Some(rect) = state.dock_tile_rect(state.dock.len() + j) else {
+                continue;
+            };
+            let loc: Point<i32, Physical> =
+                (rect.loc - output_loc).to_physical_precise_round(scale);
+            elements.extend(
+                render_elements_from_surface_tree(
+                    renderer,
+                    &state.dockapps[j].surface,
+                    loc,
+                    Scale::from(scale),
+                    1.0,
+                    Kind::Unspecified,
+                )
+                .into_iter()
+                .map(WaystepElement::Surface),
+            );
+            if let Some(c) = state.empty_tile.as_ref() {
+                elements.extend(element(
+                    renderer,
+                    c,
+                    rect.loc,
+                    output_loc,
+                    (tile, tile),
+                    scale,
+                ));
+            }
+        }
+
         // Appicons des fenêtres miniaturisées.
         for i in 0..state.miniaturized.len() {
             let stale = state.miniaturized[i]
@@ -267,9 +302,33 @@ where
     elements
 }
 
-/// Indique à toutes les surfaces d'une fenêtre le scale préféré de la sortie
+/// Indique à une arborescence de surfaces le scale préféré de la sortie
 /// (`wp-fractional-scale-v1` et `wl_surface.preferred_buffer_scale`).
 pub fn send_preferred_scale(
+    surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
+    scale: smithay::output::Scale,
+    transform: Transform,
+) {
+    use smithay::wayland::{
+        compositor::{send_surface_state, with_surface_tree_downward, TraversalAction},
+        fractional_scale::with_fractional_scale,
+    };
+    let fractional = scale.fractional_scale();
+    let integer = scale.integer_scale();
+    with_surface_tree_downward(
+        surface,
+        (),
+        |_, _, _| TraversalAction::DoChildren(()),
+        |surface, states, _| {
+            with_fractional_scale(states, |fs| fs.set_preferred_scale(fractional));
+            send_surface_state(surface, states, integer, transform);
+        },
+        |_, _, _| true,
+    );
+}
+
+/// Comme [`send_preferred_scale`], pour une fenêtre et toutes ses popups.
+pub fn send_window_preferred_scale(
     window: &smithay::desktop::Window,
     scale: smithay::output::Scale,
     transform: Transform,

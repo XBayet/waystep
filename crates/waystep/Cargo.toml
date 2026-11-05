@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 waystep-config = { path = "../waystep-config" }
 waystep-render = { path = "../waystep-render" }
+waystep-protocols = { path = "../waystep-protocols", features = ["server"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 bitflags = "2"

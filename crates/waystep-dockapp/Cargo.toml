@@ -1,0 +1,16 @@
+[package]
+name = "waystep-dockapp"
+description = "SDK pour écrire des dock-apps natives HiDPI pour Waystep"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+waystep-protocols = { path = "../waystep-protocols", features = ["client"] }
+smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+tiny-skia = "0.12"
+thiserror.workspace = true
+tracing.workspace = true

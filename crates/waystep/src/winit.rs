@@ -107,8 +107,18 @@ pub fn init_winit(
 
                     let scale = output.current_scale();
                     let transform = output.current_transform();
+                    for dockapp in &state.dockapps {
+                        crate::render::send_preferred_scale(&dockapp.surface, scale, transform);
+                        smithay::desktop::utils::send_frames_surface_tree(
+                            &dockapp.surface,
+                            &output,
+                            state.start_time.elapsed(),
+                            Some(Duration::ZERO),
+                            |_, _| Some(output.clone()),
+                        );
+                    }
                     state.space.elements().for_each(|window| {
-                        crate::render::send_preferred_scale(window, scale, transform);
+                        crate::render::send_window_preferred_scale(window, scale, transform);
                         window.send_frame(
                             &output,
                             state.start_time.elapsed(),
