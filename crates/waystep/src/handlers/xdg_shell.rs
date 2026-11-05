@@ -39,8 +39,9 @@ impl XdgShellHandler for Waystep {
         let window = Window::new_wayland_window(surface);
         // Placement en cascade, en attendant le placement intelligent de Window Maker.
         let n = self.space.elements().count() as i32 % 10;
+        let title = self.theme.title_height.round() as i32;
         self.space
-            .map_element(window, (48 + 32 * n, 48 + 32 * n), false);
+            .map_element(window, (48 + 32 * n, 48 + 32 * n + title), false);
 
         // Comme Window Maker, la nouvelle fenêtre recevra le focus à son premier affichage.
         self.pending_focus.push(wl_surface);

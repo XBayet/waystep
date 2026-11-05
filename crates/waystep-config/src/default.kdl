@@ -14,3 +14,13 @@ binds {
     "Super+Shift+E" { quit; }
     "Super+D" { spawn "fuzzel"; }
 }
+
+// Dock : un lanceur par ligne. icon= accepte un nom d'icône freedesktop ou un chemin.
+// Double-clic sur une tuile pour lancer l'application.
+dock {
+    launcher "foot" icon="utilities-terminal"
+}
+
+// Facteur d'échelle par sortie (1.0 à 4.0, fractionnaire accepté).
+// Le nom "winit" désigne la fenêtre en mode imbriqué.
+// output "eDP-1" { scale 2.0; }

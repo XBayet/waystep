@@ -1,0 +1,13 @@
+[package]
+name = "waystep-render"
+description = "Dessin des éléments de Waystep (décorations, tuiles) au scale de la sortie"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+resvg = "0.49"
+cosmic-text = "0.19"
+freedesktop-icons = "0.4"
+tracing.workspace = true

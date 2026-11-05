@@ -1,7 +1,7 @@
 use std::{collections::HashSet, ffi::OsString, sync::Arc};
 
 use smithay::{
-    desktop::{PopupManager, Space, Window, WindowSurfaceType},
+    desktop::{PopupManager, Space, Window},
     input::{Seat, SeatState},
     reexports::{
         calloop::{generic::Generic, EventLoop, Interest, LoopSignal, Mode, PostAction},
@@ -11,21 +11,28 @@ use smithay::{
             Display, DisplayHandle,
         },
     },
-    utils::{Logical, Point},
     wayland::{
         compositor::{CompositorClientState, CompositorState},
+        fractional_scale::FractionalScaleManagerState,
         output::OutputManagerState,
         selection::data_device::DataDeviceState,
-        shell::xdg::XdgShellState,
+        shell::xdg::{decoration::XdgDecorationState, XdgShellState},
         shm::ShmState,
         socket::ListeningSocketSource,
+        viewporter::ViewporterState,
     },
 };
 
 use smithay::input::keyboard::Keycode;
 use waystep_config::Config;
 
-use crate::{binds::CompiledBind, CalloopData};
+use waystep_render::{TextRenderer, Theme};
+
+use crate::{
+    binds::CompiledBind,
+    shell::{ClickTarget, DockTile, Miniaturized},
+    CalloopData,
+};
 
 pub struct Waystep {
     pub start_time: std::time::Instant,
@@ -52,6 +59,16 @@ pub struct Waystep {
     pub suppressed_keys: HashSet<Keycode>,
     /// Fenêtres créées qui recevront le focus à leur premier affichage.
     pub pending_focus: Vec<WlSurface>,
+
+    pub theme: Theme,
+    pub text: TextRenderer,
+    pub dock: Vec<DockTile>,
+    pub miniaturized: Vec<Miniaturized>,
+    pub last_click: Option<(std::time::Instant, ClickTarget)>,
+
+    pub xdg_decoration_state: XdgDecorationState,
+    pub fractional_scale_state: FractionalScaleManagerState,
+    pub viewporter_state: ViewporterState,
 }
 
 impl Waystep {
@@ -71,6 +88,9 @@ impl Waystep {
         let mut seat_state = SeatState::new();
         let data_device_state = DataDeviceState::new::<Self>(&dh);
         let popups = PopupManager::default();
+        let xdg_decoration_state = XdgDecorationState::new::<Self>(&dh);
+        let fractional_scale_state = FractionalScaleManagerState::new::<Self>(&dh);
+        let viewporter_state = ViewporterState::new::<Self>(&dh);
 
         // A seat is a group of keyboards, pointer and touch devices.
         // A seat typically has a pointer and maintains a keyboard focus and a pointer focus.
@@ -95,6 +115,8 @@ impl Waystep {
         // Get the loop signal, used to stop the event loop
         let loop_signal = event_loop.get_signal();
 
+        let dock = Waystep::build_dock(&config.dock);
+
         Self {
             start_time,
             display_handle: dh,
@@ -116,6 +138,16 @@ impl Waystep {
             config,
             suppressed_keys: HashSet::new(),
             pending_focus: Vec::new(),
+
+            theme: Theme::default(),
+            text: TextRenderer::new(),
+            dock,
+            miniaturized: Vec::new(),
+            last_click: None,
+
+            xdg_decoration_state,
+            fractional_scale_state,
+            viewporter_state,
         }
     }
 
@@ -162,19 +194,6 @@ impl Waystep {
             .unwrap();
 
         socket_name
-    }
-
-    pub fn surface_under(
-        &self,
-        pos: Point<f64, Logical>,
-    ) -> Option<(WlSurface, Point<f64, Logical>)> {
-        self.space
-            .element_under(pos)
-            .and_then(|(window, location)| {
-                window
-                    .surface_under(pos - location.to_f64(), WindowSurfaceType::ALL)
-                    .map(|(s, p)| (s, (p + location).to_f64()))
-            })
     }
 }
 

@@ -10,6 +10,8 @@ mod binds;
 mod grabs;
 mod handlers;
 mod input;
+mod render;
+mod shell;
 mod state;
 mod winit;
 

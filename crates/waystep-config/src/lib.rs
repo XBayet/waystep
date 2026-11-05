@@ -21,6 +21,37 @@ pub struct Config {
     pub autostart: Vec<Vec<String>>,
     /// Raccourcis clavier.
     pub binds: Vec<Bind>,
+    /// Lanceurs du dock, de haut en bas (après la tuile d'en-tête).
+    pub dock: Vec<Launcher>,
+    /// Réglages par sortie (écran).
+    pub outputs: Vec<OutputConfig>,
+}
+
+/// Lanceur du dock.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Launcher {
+    /// Commande (programme puis arguments).
+    pub command: Vec<String>,
+    /// Nom d'icône freedesktop ou chemin de fichier ; à défaut, le nom du programme.
+    pub icon: Option<String>,
+}
+
+/// Réglages d'une sortie, identifiée par son nom (`eDP-1`, `DP-2`, `winit`…).
+#[derive(Debug, Clone, PartialEq)]
+pub struct OutputConfig {
+    pub name: String,
+    /// Facteur d'échelle, entier ou fractionnaire (1.0 à 4.0).
+    pub scale: Option<f64>,
+}
+
+impl Config {
+    /// Scale configuré pour une sortie, s'il y en a un.
+    pub fn output_scale(&self, name: &str) -> Option<f64> {
+        self.outputs
+            .iter()
+            .find(|o| o.name == name)
+            .and_then(|o| o.scale)
+    }
 }
 
 /// Modificateurs d'un raccourci.
@@ -115,6 +146,8 @@ impl Config {
             terminal: vec!["foot".to_owned()],
             autostart: Vec::new(),
             binds: Vec::new(),
+            dock: Vec::new(),
+            outputs: Vec::new(),
         };
 
         for node in doc.nodes() {
@@ -129,6 +162,14 @@ impl Config {
                         }
                     }
                 }
+                "dock" => {
+                    if let Some(children) = node.children() {
+                        for launcher in children.nodes() {
+                            config.dock.push(parse_launcher(launcher)?);
+                        }
+                    }
+                }
+                "output" => config.outputs.push(parse_output(node)?),
                 other => return Err(invalid(other, "nœud inconnu")),
             }
         }
@@ -156,6 +197,60 @@ fn command_args(node: &KdlNode) -> Result<Vec<String>, ConfigError> {
         return Err(invalid(name, "une commande est attendue"));
     }
     Ok(args)
+}
+
+fn parse_launcher(node: &KdlNode) -> Result<Launcher, ConfigError> {
+    let name = node.name().value();
+    if name != "launcher" {
+        return Err(invalid(name, "seul `launcher` est permis dans `dock`"));
+    }
+    let mut command = Vec::new();
+    let mut icon = None;
+    for entry in node.entries() {
+        match (entry.name().map(|n| n.value()), entry.value()) {
+            (None, KdlValue::String(s)) => command.push(s.clone()),
+            (Some("icon"), KdlValue::String(s)) => icon = Some(s.clone()),
+            (Some(other), _) => return Err(invalid(name, format!("propriété inconnue `{other}`"))),
+            _ => return Err(invalid(name, "chaque argument doit être une chaîne")),
+        }
+    }
+    if command.is_empty() {
+        return Err(invalid(name, "une commande est attendue"));
+    }
+    Ok(Launcher { command, icon })
+}
+
+fn parse_output(node: &KdlNode) -> Result<OutputConfig, ConfigError> {
+    let [entry] = node.entries() else {
+        return Err(invalid(
+            "output",
+            "un nom de sortie est attendu : output \"eDP-1\" { … }",
+        ));
+    };
+    let KdlValue::String(name) = entry.value() else {
+        return Err(invalid("output", "le nom de sortie doit être une chaîne"));
+    };
+    let mut out = OutputConfig {
+        name: name.clone(),
+        scale: None,
+    };
+    for child in node.children().map(|c| c.nodes()).unwrap_or_default() {
+        match child.name().value() {
+            "scale" => {
+                let scale = match child.entries().first().map(|e| e.value()) {
+                    Some(KdlValue::Float(f)) => *f,
+                    Some(KdlValue::Integer(i)) => *i as f64,
+                    _ => return Err(invalid("scale", "un nombre est attendu")),
+                };
+                if !(1.0..=4.0).contains(&scale) {
+                    return Err(invalid("scale", "valeur attendue entre 1.0 et 4.0"));
+                }
+                out.scale = Some(scale);
+            }
+            other => return Err(invalid(other, "réglage de sortie inconnu")),
+        }
+    }
+    Ok(out)
 }
 
 fn parse_bind(node: &KdlNode) -> Result<Bind, ConfigError> {
@@ -237,6 +332,29 @@ mod tests {
         assert_eq!(c.binds.len(), 2);
         assert_eq!(c.binds[0].action, Action::Spawn(vec!["kitty".into()]));
         assert!(c.binds[0].mods.ctrl && c.binds[0].mods.alt);
+    }
+
+    #[test]
+    fn dock_and_outputs() {
+        let c = Config::parse(
+            r#"
+            dock {
+                launcher "foot"
+                launcher "firefox" "--new-window" icon="firefox"
+            }
+            output "winit" { scale 1.5; }
+            output "DP-1" { scale 2; }
+            "#,
+        )
+        .unwrap();
+        assert_eq!(c.dock.len(), 2);
+        assert_eq!(c.dock[1].command, vec!["firefox", "--new-window"]);
+        assert_eq!(c.dock[1].icon.as_deref(), Some("firefox"));
+        assert_eq!(c.output_scale("winit"), Some(1.5));
+        assert_eq!(c.output_scale("DP-1"), Some(2.0));
+        assert_eq!(c.output_scale("HDMI-A-1"), None);
+        assert!(Config::parse(r#"output "x" { scale 9.0; }"#).is_err());
+        assert!(Config::parse(r#"dock { launcher icon="x"; }"#).is_err());
     }
 
     #[test]

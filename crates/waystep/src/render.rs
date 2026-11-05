@@ -1,0 +1,286 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Construction de la liste des éléments à rendre pour une sortie, de l'avant
+//! vers l'arrière : dock, appicons, puis chaque fenêtre avec son cadre.
+
+use smithay::{
+    backend::{
+        allocator::Fourcc,
+        renderer::{
+            element::{
+                memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement},
+                surface::WaylandSurfaceRenderElement,
+                AsRenderElements, Kind,
+            },
+            ImportAll, ImportMem, Renderer,
+        },
+    },
+    output::Output,
+    render_elements,
+    utils::{Logical, Physical, Point, Rectangle, Scale, Transform},
+};
+use waystep_render::{icon, Pixmap, TileContent, TitlebarState};
+
+use crate::{
+    shell::{has_ssd, title_and_app_id, toplevel_surface, window_data, Cached, DecoKey},
+    Waystep,
+};
+
+render_elements! {
+    pub WaystepElement<R> where R: ImportAll + ImportMem;
+    Surface = WaylandSurfaceRenderElement<R>,
+    Memory = MemoryRenderBufferRenderElement<R>,
+}
+
+/// Téléverse un pixmap tiny-skia (RGBA prémultiplié) dans un tampon mémoire.
+fn to_buffer(p: &Pixmap) -> Cached<()> {
+    Cached {
+        key: (),
+        // ABGR8888 (DRM, petit-boutiste) = octets R, G, B, A : l'ordre de tiny-skia.
+        buffer: MemoryRenderBuffer::from_slice(
+            p.data(),
+            Fourcc::Abgr8888,
+            (p.width() as i32, p.height() as i32),
+            1,
+            Transform::Normal,
+            None,
+        ),
+        size: (p.width(), p.height()),
+    }
+}
+
+fn cached<K>(key: K, p: &Pixmap) -> Cached<K> {
+    let c = to_buffer(p);
+    Cached {
+        key,
+        buffer: c.buffer,
+        size: c.size,
+    }
+}
+
+/// Élément pour un tampon dont la taille logique est `logical` et dont les
+/// pixels sont déjà à la résolution physique de la sortie.
+fn element<R, K>(
+    renderer: &mut R,
+    cache: &Cached<K>,
+    at: Point<i32, Logical>,
+    output_loc: Point<i32, Logical>,
+    logical: (i32, i32),
+    scale: f64,
+) -> Option<WaystepElement<R>>
+where
+    R: Renderer + ImportAll + ImportMem,
+    R::TextureId: Send + Clone + 'static,
+{
+    let loc: Point<i32, Physical> = (at - output_loc).to_physical_precise_round(scale);
+    MemoryRenderBufferRenderElement::from_buffer(
+        renderer,
+        loc.to_f64(),
+        &cache.buffer,
+        None,
+        Some(Rectangle::from_size(
+            (cache.size.0 as f64, cache.size.1 as f64).into(),
+        )),
+        Some(logical.into()),
+        Kind::Unspecified,
+    )
+    .ok()
+    .map(WaystepElement::Memory)
+}
+
+/// Rendu d'une tuile (avec cache par scale).
+fn tile_pixmap(state: &mut Waystep, content: TileSource, scale: f64) -> Pixmap {
+    let icon_px = (state.theme.tile_size * 0.75 * scale).round() as u32;
+    let theme = &state.theme;
+    let text = &mut state.text;
+    match content {
+        TileSource::Logo => waystep_render::tile(theme, text, scale, TileContent::Logo),
+        TileSource::App {
+            icon: name,
+            fallback,
+        } => {
+            let loaded = name.as_deref().and_then(|n| icon::load(n, icon_px));
+            match loaded {
+                Some(i) => waystep_render::tile(theme, text, scale, TileContent::Icon(&i)),
+                None => {
+                    let label = icon::initials(&fallback);
+                    waystep_render::tile(theme, text, scale, TileContent::Label(&label))
+                }
+            }
+        }
+    }
+}
+
+enum TileSource {
+    Logo,
+    App {
+        icon: Option<String>,
+        fallback: String,
+    },
+}
+
+pub fn output_elements<R>(
+    state: &mut Waystep,
+    renderer: &mut R,
+    output: &Output,
+) -> Vec<WaystepElement<R>>
+where
+    R: Renderer + ImportAll + ImportMem,
+    R::TextureId: Send + Clone + 'static,
+{
+    let scale = output.current_scale().fractional_scale();
+    let Some(out_geo) = state.space.output_geometry(output) else {
+        return Vec::new();
+    };
+    let output_loc = out_geo.loc;
+    let primary = state.space.outputs().next() == Some(output);
+    let tile = state.theme.tile_size.round() as i32;
+    let mut elements = Vec::new();
+
+    if primary {
+        // Dock.
+        for i in 0..state.dock.len() {
+            let stale = state.dock[i].cache.as_ref().is_none_or(|c| c.key != scale);
+            if stale {
+                let source = match &state.dock[i].launcher {
+                    None => TileSource::Logo,
+                    Some(l) => TileSource::App {
+                        icon: l.icon.clone().or_else(|| l.command.first().cloned()),
+                        fallback: l.command.first().cloned().unwrap_or_default(),
+                    },
+                };
+                let p = tile_pixmap(state, source, scale);
+                state.dock[i].cache = Some(cached(scale, &p));
+            }
+            if let (Some(rect), Some(c)) = (state.dock_tile_rect(i), state.dock[i].cache.as_ref()) {
+                elements.extend(element(
+                    renderer,
+                    c,
+                    rect.loc,
+                    output_loc,
+                    (tile, tile),
+                    scale,
+                ));
+            }
+        }
+
+        // Appicons des fenêtres miniaturisées.
+        for i in 0..state.miniaturized.len() {
+            let stale = state.miniaturized[i]
+                .cache
+                .as_ref()
+                .is_none_or(|c| c.key != scale);
+            if stale {
+                let (title, app_id) = title_and_app_id(&state.miniaturized[i].window);
+                let source = TileSource::App {
+                    icon: (!app_id.is_empty()).then(|| app_id.clone()),
+                    fallback: if app_id.is_empty() { title } else { app_id },
+                };
+                let p = tile_pixmap(state, source, scale);
+                state.miniaturized[i].cache = Some(cached(scale, &p));
+            }
+            if let (Some(rect), Some(c)) =
+                (state.appicon_rect(i), state.miniaturized[i].cache.as_ref())
+            {
+                elements.extend(element(
+                    renderer,
+                    c,
+                    rect.loc,
+                    output_loc,
+                    (tile, tile),
+                    scale,
+                ));
+            }
+        }
+    }
+
+    // Fenêtres, de la plus haute à la plus basse.
+    let focused = state.focused_window().and_then(|w| toplevel_surface(&w));
+    let windows: Vec<_> = state.space.elements().rev().cloned().collect();
+    for window in windows {
+        let Some(loc) = state.space.element_location(&window) else {
+            continue;
+        };
+        let shaded = window_data(&window).borrow().shaded;
+
+        if has_ssd(&window) {
+            if let Some(frame) = state.frame(&window) {
+                let (title, _) = title_and_app_id(&window);
+                let key = DecoKey {
+                    width: frame.title.size.w,
+                    title,
+                    focused: toplevel_surface(&window) == focused && focused.is_some(),
+                    scale,
+                };
+                let mut data = window_data(&window).borrow_mut();
+                if data.title_cache.as_ref().is_none_or(|c| c.key != key) {
+                    let p = waystep_render::titlebar(
+                        &state.theme,
+                        &mut state.text,
+                        key.width as f64,
+                        scale,
+                        &key.title,
+                        TitlebarState {
+                            focused: key.focused,
+                        },
+                    );
+                    data.title_cache = Some(cached(key, &p));
+                }
+                let rkey = (frame.resize.size.w, scale);
+                if data.resize_cache.as_ref().is_none_or(|c| c.key != rkey) {
+                    let p = waystep_render::resizebar(&state.theme, rkey.0 as f64, scale);
+                    data.resize_cache = Some(cached(rkey, &p));
+                }
+                let t = data.title_cache.as_ref().unwrap();
+                elements.extend(element(
+                    renderer,
+                    t,
+                    frame.title.loc,
+                    output_loc,
+                    (frame.title.size.w, frame.title.size.h),
+                    scale,
+                ));
+                if !shaded {
+                    let r = data.resize_cache.as_ref().unwrap();
+                    elements.extend(element(
+                        renderer,
+                        r,
+                        frame.resize.loc,
+                        output_loc,
+                        (frame.resize.size.w, frame.resize.size.h),
+                        scale,
+                    ));
+                }
+            }
+        }
+
+        if !shaded {
+            let render_loc: Point<i32, Physical> =
+                (loc - window.geometry().loc - output_loc).to_physical_precise_round(scale);
+            elements.extend(window.render_elements::<WaystepElement<R>>(
+                renderer,
+                render_loc,
+                Scale::from(scale),
+                1.0,
+            ));
+        }
+    }
+    elements
+}
+
+/// Indique à toutes les surfaces d'une fenêtre le scale préféré de la sortie
+/// (`wp-fractional-scale-v1` et `wl_surface.preferred_buffer_scale`).
+pub fn send_preferred_scale(
+    window: &smithay::desktop::Window,
+    scale: smithay::output::Scale,
+    transform: Transform,
+) {
+    use smithay::wayland::{
+        compositor::send_surface_state, fractional_scale::with_fractional_scale,
+    };
+    let fractional = scale.fractional_scale();
+    let integer = scale.integer_scale();
+    window.with_surfaces(|surface, states| {
+        with_fractional_scale(states, |fs| fs.set_preferred_scale(fractional));
+        send_surface_state(surface, states, integer, transform);
+    });
+}

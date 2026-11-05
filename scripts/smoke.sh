@@ -3,6 +3,9 @@
 # Test fumée de bout en bout : Waystep imbriqué dans un Xvfb, rendu llvmpipe.
 # Dépendances : Xvfb, xdotool, foot, xwd, ImageMagick (convert).
 # Usage : scripts/smoke.sh [chemin/vers/waystep]   (captures dans $OUT, défaut ./smoke-out)
+#
+# Les coordonnées supposent la fenêtre hôte en (0,0), 1280×800, et la taille
+# par défaut de foot (700×500 pt).
 set -u
 
 BIN=${1:-target/debug/waystep}
@@ -14,72 +17,134 @@ export XDG_RUNTIME_DIR="$OUT/run"
 mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
 rm -f "$XDG_RUNTIME_DIR"/wayland-*
 
-# Écran X libre.
 for n in $(seq 90 120); do
     [ -e "/tmp/.X$n-lock" ] || { DISPLAY_NUM=$n; break; }
 done
 export DISPLAY=":$DISPLAY_NUM"
 
-cat > "$OUT/test.kdl" <<'EOF'
+Xvfb "$DISPLAY" -screen 0 1600x1000x24 >"$OUT/xvfb.log" 2>&1 &
+XVFB=$!
+WS=""
+cleanup() {
+    [ -n "$WS" ] && kill "$WS" 2>/dev/null
+    kill "$XVFB" 2>/dev/null
+}
+trap cleanup EXIT
+sleep 2
+
+fail=0
+count_foot() { ps -o stat=,comm= --ppid "$WS" | awk '$2=="foot" && $1 !~ /^Z/' | wc -l; }
+count_zombies() { ps -o stat= --ppid "$WS" | grep -c '^Z' || true; }
+shot() { xwd -root -silent | convert xwd:- "$OUT/$1.png"; }
+pixel() { convert "$OUT/$1.png" -format "%[pixel:p{$2,$3}]" info:; }
+ok() { echo "ok   $1"; }
+ko() { echo "FAIL $1"; fail=1; }
+check() { # libellé, attendu, obtenu
+    if [ "$2" = "$3" ]; then ok "$1"; else ko "$1 (attendu $2, obtenu $3)"; fi
+}
+is_bg() { [ "$(pixel "$1" "$2" "$3")" = "$BG" ]; }
+expect_bg() { if is_bg "$2" "$3" "$4"; then ok "$1"; else ko "$1 (pixel $3,$4 = $(pixel "$2" "$3" "$4"))"; fi; }
+expect_fg() { if is_bg "$2" "$3" "$4"; then ko "$1 (pixel $3,$4 = fond)"; else ok "$1"; fi; }
+drag() { xdotool mousemove "$1" "$2" mousedown 1 mousemove $(( ($1+$3)/2 )) $(( ($2+$4)/2 )) mousemove "$3" "$4" mouseup 1; sleep 1.5; }
+dclick() { xdotool mousemove "$1" "$2" click --repeat 2 --delay 120 1; sleep 1.5; }
+click() { xdotool mousemove "$1" "$2" click 1; sleep 1.5; }
+
+start() { # fichier de configuration
+    "$BIN" --config "$1" --check-config >/dev/null || { ko "configuration $1"; exit 1; }
+    RUST_LOG=${RUST_LOG:-waystep=debug} "$BIN" --config "$1" >"$OUT/waystep-$(basename "$1" .kdl).log" 2>&1 &
+    WS=$!
+    sleep 6
+    xdotool windowfocus "$(xdotool search --name Waystep | head -1)"
+}
+stop() {
+    xdotool key --clearmodifiers ctrl+alt+q; sleep 2
+    if kill -0 "$WS" 2>/dev/null; then ko "Ctrl+Alt+Q quitte"; kill "$WS"; else ok "Ctrl+Alt+Q quitte"; fi
+    WS=""
+}
+
+cat > "$OUT/scale1.kdl" <<'EOF'
 terminal "foot"
 binds {
     "Ctrl+Alt+T" { terminal; }
     "Ctrl+Alt+W" { close; }
     "Ctrl+Alt+Q" { quit; }
 }
+dock {
+    launcher "foot"
+}
 EOF
+sed 's/^terminal "foot"$/terminal "foot"\noutput "winit" { scale 2.0; }/' "$OUT/scale1.kdl" > "$OUT/scale2.kdl"
 
-Xvfb "$DISPLAY" -screen 0 1600x1000x24 >"$OUT/xvfb.log" 2>&1 &
-XVFB=$!
-cleanup() {
-    kill "${WS:-}" 2>/dev/null
-    pkill -P $$ foot 2>/dev/null
-    kill "$XVFB" 2>/dev/null
-}
-trap cleanup EXIT
-sleep 2
-
-"$BIN" --config "$OUT/test.kdl" --check-config || exit 1
-
-RUST_LOG=${RUST_LOG:-waystep=debug} "$BIN" --config "$OUT/test.kdl" >"$OUT/waystep.log" 2>&1 &
-WS=$!
-sleep 6
-
-fail=0
-# Terminaux vivants lancés par Waystep (les zombies comptent comme un échec : ils
-# révèleraient un enfant non récolté).
-count_foot() { ps -o stat=,comm= --ppid "$WS" | awk '$2=="foot" && $1 !~ /^Z/' | wc -l; }
-count_zombies() { ps -o stat= --ppid "$WS" | grep -c '^Z' || true; }
-shot() { xwd -root -silent | convert xwd:- "$OUT/$1.png"; }
-check() { # libellé, attendu, obtenu
-    if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1 (attendu $2, obtenu $3)"; fail=1; fi
-}
-
-WIN=$(xdotool search --name Smithay | head -1)
-xdotool windowfocus "$WIN"
-
+echo "== Scale 1"
+start "$OUT/scale1.kdl"
 check "terminal au démarrage" 1 "$(count_foot)"
-shot 1-demarrage
+shot 01-demarrage
+BG=$(pixel 01-demarrage 1000 700)
+expect_fg "dock : tuile d'en-tête" 01-demarrage 1248 32
+expect_fg "dock : tuile du lanceur" 01-demarrage 1248 96
+expect_fg "barre de titre décorée par Waystep" 01-demarrage 400 59
 
 xdotool key --clearmodifiers ctrl+alt+t; sleep 4
 check "Ctrl+Alt+T ouvre un terminal" 2 "$(count_foot)"
-shot 2-deux-terminaux
-
+shot 02-deux-terminaux
 xdotool key --clearmodifiers ctrl+alt+w; sleep 2
 check "Ctrl+Alt+W ferme la fenêtre focalisée" 1 "$(count_foot)"
 check "aucun processus zombie" 0 "$(count_zombies)"
-shot 3-apres-fermeture
 
-# Alt + glisser : la barre de titre du terminal restant (cascade, en 48,48) doit suivre.
-pixel() { convert "$OUT/$1.png" -format "%[pixel:p{$2,$3}]" info:; }
-BG=$(pixel 3-apres-fermeture 1000 700)
-xdotool mousemove 300 300 keydown alt mousedown 1 mousemove 450 400 mousemove 600 500 mouseup 1 keyup alt
-sleep 2
-shot 4-deplacement
-check "Alt+glisser : ancienne position libérée" "$BG" "$(pixel 4-deplacement 60 60)"
-if [ "$(pixel 4-deplacement 360 260)" != "$BG" ]; then echo "ok   Alt+glisser : fenêtre à la nouvelle position"; else echo "FAIL Alt+glisser : fenêtre absente de la nouvelle position"; fail=1; fi
+# Fenêtre restante : contenu (48,70) 700×500, titre y 48–70.
+xdotool keydown alt; drag 300 300 600 500; xdotool keyup alt
+shot 03-alt-glisser
+expect_bg "Alt+glisser : ancienne position libérée" 03-alt-glisser 60 60
+expect_fg "Alt+glisser : nouvelle position" 03-alt-glisser 360 260
 
-xdotool key --clearmodifiers ctrl+alt+q; sleep 2
-if kill -0 "$WS" 2>/dev/null; then echo "FAIL Ctrl+Alt+Q quitte"; fail=1; else echo "ok   Ctrl+Alt+Q quitte"; fi
+# Contenu (348,270). Glisser la barre de titre de −200,−100 → contenu (148,170).
+drag 698 259 498 159
+shot 04-glisser-titre
+expect_fg "glisser la barre de titre : nouvelle position" 04-glisser-titre 160 159
+expect_bg "glisser la barre de titre : ancienne position libérée" 04-glisser-titre 1000 259
+
+dclick 500 159
+shot 05-shade
+expect_bg "double-clic sur le titre : fenêtre enroulée" 05-shade 500 400
+expect_fg "double-clic sur le titre : barre de titre conservée" 05-shade 500 159
+dclick 500 159
+shot 06-unshade
+expect_fg "second double-clic : fenêtre déroulée" 06-unshade 500 400
+
+click 159 159
+shot 07-miniaturise
+expect_bg "miniaturiser : fenêtre masquée" 07-miniaturise 500 400
+expect_fg "miniaturiser : appicon en bas à gauche" 07-miniaturise 32 768
+dclick 32 768
+shot 08-restaure
+expect_fg "double-clic sur l'appicon : fenêtre restaurée" 08-restaure 500 400
+expect_bg "double-clic sur l'appicon : appicon retirée" 08-restaure 32 768
+
+# Poignée droite de la barre de redimensionnement (y 670–678, x 820–848) : +100,+100.
+expect_bg "avant redimensionnement : zone libre" 08-restaure 900 720
+drag 835 674 935 774
+sleep 1
+shot 09-redimensionne
+expect_fg "redimensionner par la poignée d'angle" 09-redimensionne 900 720
+
+dclick 1248 96
+sleep 3
+check "double-clic sur un lanceur du dock" 2 "$(count_foot)"
+shot 10-lanceur
+# Nouvelle fenêtre en cascade : titre (80,80)–(780,102), bouton fermer x 758–780.
+click 769 91
+sleep 1
+check "bouton fermer de la barre de titre" 1 "$(count_foot)"
+shot 11-fermer
+stop
+
+echo "== Scale 2"
+start "$OUT/scale2.kdl"
+shot 20-scale2
+# Fenêtre en (48,70) pt → (96,140) px ; titre y 96–140 px.
+check "scale 2 : barre de titre focalisée (noire)" "srgb(0,0,0)" "$(pixel 20-scale2 400 118)"
+expect_fg "scale 2 : contenu de la fenêtre à 2×" 20-scale2 1300 600
+expect_fg "scale 2 : tuile du dock à 128 px" 20-scale2 1180 60
+stop
 
 exit $fail

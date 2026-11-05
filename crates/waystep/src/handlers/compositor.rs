@@ -44,20 +44,15 @@ impl CompositorHandler for Waystep {
 
             // Premier commit avec contenu d'une nouvelle fenêtre : lui donner le focus.
             if let Some(idx) = self.pending_focus.iter().position(|s| *s == root) {
-                let mapped = self
+                let window = self
                     .space
                     .elements()
                     .find(|w| w.toplevel().is_some_and(|t| t.wl_surface() == &root))
-                    .is_some_and(|w| w.geometry().size.w > 0);
-                if mapped {
-                    let surface = self.pending_focus.swap_remove(idx);
-                    if let Some(keyboard) = self.seat.get_keyboard() {
-                        keyboard.set_focus(
-                            self,
-                            Some(surface),
-                            smithay::utils::SERIAL_COUNTER.next_serial(),
-                        );
-                    }
+                    .filter(|w| w.geometry().size.w > 0)
+                    .cloned();
+                if let Some(window) = window {
+                    self.pending_focus.swap_remove(idx);
+                    self.focus_window(Some(&window), smithay::utils::SERIAL_COUNTER.next_serial());
                 }
             }
         };

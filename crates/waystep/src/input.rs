@@ -5,16 +5,13 @@ use smithay::{
     },
     input::{
         keyboard::FilterResult,
-        pointer::{
-            AxisFrame, ButtonEvent, Focus, GrabStartData as PointerGrabStartData, MotionEvent,
-        },
+        pointer::{AxisFrame, ButtonEvent, MotionEvent},
     },
-    reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::SERIAL_COUNTER,
 };
 use waystep_config::Action;
 
-use crate::{binds, grabs::MoveSurfaceGrab, state::Waystep};
+use crate::{binds, shell::Target, state::Waystep};
 
 /// Code evdev du bouton gauche.
 const BTN_LEFT: u32 = 0x110;
@@ -129,44 +126,19 @@ impl Waystep {
                 let button_state = event.state();
 
                 if ButtonState::Pressed == button_state && !pointer.is_grabbed() {
-                    if let Some((window, _loc)) = self
-                        .space
-                        .element_under(pointer.current_location())
-                        .map(|(w, l)| (w.clone(), l))
-                    {
-                        self.space.raise_element(&window, true);
-
-                        // Alt + clic gauche : déplacer la fenêtre, comme dans Window Maker.
-                        if button == BTN_LEFT && keyboard.modifier_state().alt {
-                            if let Some(initial_window_location) =
-                                self.space.element_location(&window)
-                            {
-                                let grab = MoveSurfaceGrab {
-                                    start_data: PointerGrabStartData {
-                                        focus: None,
-                                        button,
-                                        location: pointer.current_location(),
-                                    },
-                                    window: window.clone(),
-                                    initial_window_location,
-                                };
-                                pointer.set_grab(self, grab, serial, Focus::Clear);
-                            }
+                    let pos = pointer.current_location();
+                    let alt = keyboard.modifier_state().alt;
+                    match self.target_at(pos) {
+                        // Alt + clic gauche n'importe où sur une fenêtre : la déplacer.
+                        Target::Window(window, _) if button == BTN_LEFT && alt => {
+                            self.focus_window(Some(&window), serial);
+                            self.start_move(window, pos, button, serial);
                         }
-                        keyboard.set_focus(
-                            self,
-                            Some(window.toplevel().unwrap().wl_surface().clone()),
-                            serial,
-                        );
-                        self.space.elements().for_each(|window| {
-                            window.toplevel().unwrap().send_pending_configure();
-                        });
-                    } else {
-                        self.space.elements().for_each(|window| {
-                            window.set_activated(false);
-                            window.toplevel().unwrap().send_pending_configure();
-                        });
-                        keyboard.set_focus(self, Option::<WlSurface>::None, serial);
+                        _ if button == BTN_LEFT => {
+                            self.handle_left_press(pos, button, serial);
+                        }
+                        Target::Window(window, _) => self.focus_window(Some(&window), serial),
+                        _ => {}
                     }
                 };
 

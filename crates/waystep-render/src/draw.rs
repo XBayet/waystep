@@ -1,0 +1,325 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Dessin des barres de titre, barres de redimensionnement et tuiles.
+
+use resvg::tiny_skia::{
+    Color, GradientStop, LinearGradient, Paint, PathBuilder, Pixmap, PixmapPaint, Point,
+    Rect as SkRect, Shader, SpreadMode, Stroke, Transform,
+};
+
+use crate::{
+    theme::{Rgba, Theme},
+    to_physical, Rect, TextRenderer,
+};
+
+/// État visuel d'une barre de titre.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct TitlebarState {
+    pub focused: bool,
+}
+
+/// Contenu d'une tuile (dock, appicon).
+#[derive(Debug, Clone)]
+pub enum TileContent<'a> {
+    Empty,
+    /// Icône déjà rendue à la bonne taille physique.
+    Icon(&'a Pixmap),
+    /// Texte de repli (initiales d'une application sans icône).
+    Label(&'a str),
+    /// Logo de Waystep (tuile d'en-tête du dock).
+    Logo,
+}
+
+fn new_pixmap(w: u32, h: u32) -> Pixmap {
+    Pixmap::new(w.max(1), h.max(1)).expect("taille de pixmap valide")
+}
+
+/// Épaisseur d'un trait de 1 pt en pixels physiques.
+fn line(scale: f64) -> f32 {
+    (scale.round().max(1.0)) as f32
+}
+
+fn fill(p: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, c: Rgba) {
+    if let Some(r) = SkRect::from_xywh(x, y, w, h) {
+        let mut paint = Paint::default();
+        paint.set_color(c.skia());
+        p.fill_rect(r, &paint, Transform::identity(), None);
+    }
+}
+
+/// Relief « à la NeXT » : clair en haut et à gauche, sombre puis noir en bas et à droite.
+fn bevel(p: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, t: f32, theme: &Theme) {
+    fill(p, x, y, w, t, theme.widget_light);
+    fill(p, x, y, t, h, theme.widget_light);
+    fill(p, x, y + h - t, w, t, theme.widget_black);
+    fill(p, x + w - t, y, t, h, theme.widget_black);
+    fill(p, x + t, y + h - 2.0 * t, w - 2.0 * t, t, theme.widget_dark);
+    fill(p, x + w - 2.0 * t, y + t, t, h - 2.0 * t, theme.widget_dark);
+}
+
+/// Bouton carré en relief, coordonnées physiques.
+fn button(p: &mut Pixmap, x: f32, y: f32, s: f32, t: f32, theme: &Theme) {
+    fill(p, x, y, s, s, theme.widget);
+    bevel(p, x, y, s, s, t, theme);
+}
+
+fn px_rect(r: Rect, scale: f64) -> (f32, f32, f32, f32) {
+    (
+        (r.x * scale).round() as f32,
+        (r.y * scale).round() as f32,
+        (r.w * scale).round() as f32,
+        (r.h * scale).round() as f32,
+    )
+}
+
+/// Barre de titre d'une fenêtre de largeur logique `width`.
+pub fn titlebar(
+    theme: &Theme,
+    text: &mut TextRenderer,
+    width: f64,
+    scale: f64,
+    title: &str,
+    state: TitlebarState,
+) -> Pixmap {
+    let w = to_physical(width, scale);
+    let h = to_physical(theme.title_height, scale);
+    let mut p = new_pixmap(w, h);
+    let t = line(scale);
+    let layout = theme.titlebar_layout(width);
+
+    let (bg, fg) = if state.focused {
+        (theme.title_focused, theme.title_focused_text)
+    } else {
+        (theme.title_unfocused, theme.title_unfocused_text)
+    };
+    fill(&mut p, 0.0, 0.0, w as f32, h as f32, bg);
+    // Liseré noir autour de la barre.
+    fill(&mut p, 0.0, 0.0, w as f32, t, theme.widget_black);
+    fill(&mut p, 0.0, h as f32 - t, w as f32, t, theme.widget_black);
+
+    // Bouton miniaturiser : un petit rectangle évidé.
+    let (mx, my, ms, _) = px_rect(layout.miniaturize, scale);
+    button(&mut p, mx, my, ms, t, theme);
+    let g = ms * 0.3;
+    let gw = ms - 2.0 * g;
+    fill(&mut p, mx + g, my + g, gw, t, theme.glyph);
+    fill(&mut p, mx + g, my + ms - g - t, gw, t, theme.glyph);
+    fill(&mut p, mx + g, my + g, t, gw, theme.glyph);
+    fill(&mut p, mx + ms - g - t, my + g, t, gw, theme.glyph);
+
+    // Bouton fermer : une croix.
+    let (cx, cy, cs, _) = px_rect(layout.close, scale);
+    button(&mut p, cx, cy, cs, t, theme);
+    let m = cs * 0.3;
+    let mut pb = PathBuilder::new();
+    pb.move_to(cx + m, cy + m);
+    pb.line_to(cx + cs - m, cy + cs - m);
+    pb.move_to(cx + cs - m, cy + m);
+    pb.line_to(cx + m, cy + cs - m);
+    if let Some(path) = pb.finish() {
+        let mut paint = Paint::default();
+        paint.set_color(theme.glyph.skia());
+        paint.anti_alias = true;
+        let stroke = Stroke {
+            width: (1.6 * scale) as f32,
+            ..Stroke::default()
+        };
+        p.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+    }
+
+    // Titre centré entre les boutons.
+    let (tx, _, tw, _) = px_rect(layout.title, scale);
+    let pad = (6.0 * scale) as f32;
+    text.draw_centered(
+        &mut p,
+        title,
+        (theme.title_font_size * scale) as f32,
+        true,
+        fg,
+        tx + pad,
+        (tw - 2.0 * pad).max(0.0),
+        h as f32 / 2.0,
+    );
+    p
+}
+
+/// Barre de redimensionnement sous une fenêtre de largeur logique `width`.
+pub fn resizebar(theme: &Theme, width: f64, scale: f64) -> Pixmap {
+    let w = to_physical(width, scale);
+    let h = to_physical(theme.resizebar_height, scale);
+    let mut p = new_pixmap(w, h);
+    let t = line(scale);
+    fill(&mut p, 0.0, 0.0, w as f32, h as f32, theme.widget);
+    bevel(&mut p, 0.0, 0.0, w as f32, h as f32, t, theme);
+
+    // Rainures séparant les poignées d'angle.
+    let layout = theme.resizebar_layout(width);
+    for x in [layout.middle.x, layout.right.x] {
+        let xp = (x * scale).round() as f32;
+        fill(&mut p, xp - t, t, t, h as f32 - 2.0 * t, theme.widget_dark);
+        fill(&mut p, xp, t, t, h as f32 - 2.0 * t, theme.widget_light);
+    }
+    p
+}
+
+/// Tuile carrée du dock (taille logique `theme.tile_size`).
+pub fn tile(theme: &Theme, text: &mut TextRenderer, scale: f64, content: TileContent) -> Pixmap {
+    let s = to_physical(theme.tile_size, scale);
+    let mut p = new_pixmap(s, s);
+    let t = line(scale);
+    let sf = s as f32;
+
+    let shader = LinearGradient::new(
+        Point::from_xy(0.0, 0.0),
+        Point::from_xy(0.0, sf),
+        vec![
+            GradientStop::new(0.0, theme.tile_top.skia()),
+            GradientStop::new(1.0, theme.tile_bottom.skia()),
+        ],
+        SpreadMode::Pad,
+        Transform::identity(),
+    )
+    .unwrap_or(Shader::SolidColor(Color::from_rgba8(150, 150, 150, 255)));
+    if let Some(r) = SkRect::from_xywh(0.0, 0.0, sf, sf) {
+        let paint = Paint {
+            shader,
+            ..Paint::default()
+        };
+        p.fill_rect(r, &paint, Transform::identity(), None);
+    }
+    bevel(&mut p, 0.0, 0.0, sf, sf, t, theme);
+
+    match content {
+        TileContent::Empty => {}
+        TileContent::Icon(icon) => {
+            let x = ((s as i32 - icon.width() as i32) / 2).max(0);
+            let y = ((s as i32 - icon.height() as i32) / 2).max(0);
+            p.draw_pixmap(
+                x,
+                y,
+                icon.as_ref(),
+                &PixmapPaint::default(),
+                Transform::identity(),
+                None,
+            );
+        }
+        TileContent::Logo => logo(&mut p, sf, theme),
+        TileContent::Label(label) => {
+            text.draw_centered(
+                &mut p,
+                label,
+                (22.0 * scale) as f32,
+                true,
+                theme.glyph,
+                t * 2.0,
+                sf - t * 4.0,
+                sf / 2.0,
+            );
+        }
+    }
+    p
+}
+
+/// Logo original : trois marches montantes en relief, dans un carré de côté `s`.
+fn logo(p: &mut Pixmap, s: f32, theme: &Theme) {
+    let unit = s / 8.0;
+    let t = (s / 64.0).round().max(1.0);
+    let base = s - 2.0 * unit;
+    for i in 0..3 {
+        let x = unit * (1.5 + 1.75 * i as f32);
+        let h = unit * (1.5 + 1.5 * i as f32);
+        let w = unit * 1.5;
+        let y = base - h;
+        fill(p, x, y, w, h, Rgba::rgb(30, 30, 34));
+        fill(p, x, y, w, t, theme.widget_light);
+        fill(p, x, y, t, h, Rgba::rgb(120, 120, 130));
+    }
+    // Sol.
+    fill(
+        p,
+        unit * 1.0,
+        base,
+        unit * 6.0,
+        t * 2.0,
+        Rgba::rgb(30, 30, 34),
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pixel(p: &Pixmap, x: u32, y: u32) -> (u8, u8, u8) {
+        let c = p.pixel(x, y).unwrap();
+        (c.red(), c.green(), c.blue())
+    }
+
+    #[test]
+    fn titlebar_sizes_follow_scale() {
+        let theme = Theme::default();
+        let mut text = TextRenderer::new();
+        for scale in [1.0, 1.5, 2.0, 3.0] {
+            let p = titlebar(
+                &theme,
+                &mut text,
+                400.0,
+                scale,
+                "foot",
+                TitlebarState::default(),
+            );
+            assert_eq!(p.width(), to_physical(400.0, scale));
+            assert_eq!(p.height(), to_physical(theme.title_height, scale));
+        }
+    }
+
+    #[test]
+    fn focused_titlebar_is_dark() {
+        let theme = Theme::default();
+        let mut text = TextRenderer::new();
+        let p = titlebar(
+            &theme,
+            &mut text,
+            400.0,
+            2.0,
+            "",
+            TitlebarState { focused: true },
+        );
+        // Milieu de la zone de titre, sans texte : fond noir.
+        assert_eq!(pixel(&p, 400, 22), (0, 0, 0));
+        let p = titlebar(
+            &theme,
+            &mut text,
+            400.0,
+            2.0,
+            "",
+            TitlebarState { focused: false },
+        );
+        assert_eq!(pixel(&p, 400, 22), (170, 170, 170));
+    }
+
+    #[test]
+    fn title_text_is_drawn() {
+        let theme = Theme::default();
+        let mut text = TextRenderer::new();
+        let p = titlebar(
+            &theme,
+            &mut text,
+            400.0,
+            1.0,
+            "Terminal",
+            TitlebarState { focused: true },
+        );
+        let row = 11;
+        let lit = (100..300).filter(|&x| pixel(&p, x, row).0 > 128).count();
+        assert!(lit > 0, "aucun pixel de texte au milieu de la barre");
+    }
+
+    #[test]
+    fn tile_sizes_follow_scale() {
+        let theme = Theme::default();
+        let mut text = TextRenderer::new();
+        let p = tile(&theme, &mut text, 2.0, TileContent::Label("Ff"));
+        assert_eq!((p.width(), p.height()), (128, 128));
+        let p = resizebar(&theme, 300.0, 1.5);
+        assert_eq!((p.width(), p.height()), (450, 12));
+    }
+}

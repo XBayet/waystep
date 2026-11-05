@@ -1,0 +1,462 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Gestion des fenêtres façon Window Maker : cadres (barre de titre, barre de
+//! redimensionnement), shade, miniaturisation en appicons, dock et focus.
+
+use std::{cell::RefCell, time::Instant};
+
+use smithay::{
+    backend::renderer::element::memory::MemoryRenderBuffer,
+    desktop::{Window, WindowSurfaceType},
+    input::pointer::{Focus, GrabStartData as PointerGrabStartData},
+    reexports::{
+        wayland_protocols::xdg::{
+            decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as DecorationMode,
+            shell::server::xdg_toplevel,
+        },
+        wayland_server::protocol::wl_surface::WlSurface,
+    },
+    utils::{IsAlive, Logical, Point, Rectangle, Serial},
+    wayland::{compositor::with_states, shell::xdg::XdgToplevelSurfaceData},
+};
+use waystep_config::Launcher;
+
+use crate::{
+    grabs::{resize_grab::ResizeEdge, MoveSurfaceGrab, ResizeSurfaceGrab},
+    Waystep,
+};
+
+/// Délai maximal entre deux clics d'un double-clic.
+const DOUBLE_CLICK_MS: u128 = 400;
+
+/// Texture mise en cache, avec la clé qui l'a produite.
+pub struct Cached<K> {
+    pub key: K,
+    pub buffer: MemoryRenderBuffer,
+    pub size: (u32, u32),
+}
+
+/// Clé du cache de décorations : ce qui change l'aspect.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DecoKey {
+    pub width: i32,
+    pub title: String,
+    pub focused: bool,
+    pub scale: f64,
+}
+
+/// Données que Waystep attache à chaque fenêtre.
+#[derive(Default)]
+pub struct WindowData {
+    pub shaded: bool,
+    pub title_cache: Option<Cached<DecoKey>>,
+    pub resize_cache: Option<Cached<(i32, f64)>>,
+}
+
+pub fn window_data(window: &Window) -> &RefCell<WindowData> {
+    window
+        .user_data()
+        .insert_if_missing(|| RefCell::new(WindowData::default()));
+    window.user_data().get::<RefCell<WindowData>>().unwrap()
+}
+
+pub fn toplevel_surface(window: &Window) -> Option<WlSurface> {
+    window.toplevel().map(|t| t.wl_surface().clone())
+}
+
+/// Titre et app_id d'une fenêtre.
+pub fn title_and_app_id(window: &Window) -> (String, String) {
+    let Some(surface) = toplevel_surface(window) else {
+        return (String::new(), String::new());
+    };
+    with_states(&surface, |states| {
+        states
+            .data_map
+            .get::<XdgToplevelSurfaceData>()
+            .map(|d| {
+                let d = d.lock().unwrap();
+                (
+                    d.title.clone().unwrap_or_default(),
+                    d.app_id.clone().unwrap_or_default(),
+                )
+            })
+            .unwrap_or_default()
+    })
+}
+
+/// La fenêtre utilise-t-elle les décorations dessinées par Waystep ?
+pub fn has_ssd(window: &Window) -> bool {
+    window
+        .toplevel()
+        .is_some_and(|t| t.current_state().decoration_mode == Some(DecorationMode::ServerSide))
+}
+
+/// Partie d'une fenêtre sous le pointeur.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    Content,
+    Title,
+    Miniaturize,
+    Close,
+    Resize(ResizeEdge),
+}
+
+/// Ce qui se trouve sous le pointeur, de l'avant vers l'arrière.
+#[derive(Debug, Clone)]
+pub enum Target {
+    DockTile(usize),
+    AppIcon(usize),
+    Window(Window, Part),
+    Background,
+}
+
+/// Cible d'un double-clic en cours.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ClickTarget {
+    Title(WlSurface),
+    DockTile(usize),
+    AppIcon(usize),
+}
+
+/// Tuile du dock : la première est l'en-tête (logo), les suivantes des lanceurs.
+pub struct DockTile {
+    pub launcher: Option<Launcher>,
+    pub cache: Option<Cached<f64>>,
+}
+
+/// Fenêtre miniaturisée, représentée par une appicon en bas de l'écran.
+pub struct Miniaturized {
+    pub window: Window,
+    pub location: Point<i32, Logical>,
+    pub cache: Option<Cached<f64>>,
+}
+
+/// Rectangles du cadre d'une fenêtre, en coordonnées globales logiques.
+pub struct Frame {
+    pub content: Rectangle<i32, Logical>,
+    pub title: Rectangle<i32, Logical>,
+    pub resize: Rectangle<i32, Logical>,
+}
+
+impl Waystep {
+    pub fn build_dock(launchers: &[Launcher]) -> Vec<DockTile> {
+        std::iter::once(DockTile {
+            launcher: None,
+            cache: None,
+        })
+        .chain(launchers.iter().map(|l| DockTile {
+            launcher: Some(l.clone()),
+            cache: None,
+        }))
+        .collect()
+    }
+
+    /// Géométrie de la sortie principale (dock et appicons y vivent).
+    pub fn primary_output_geometry(&self) -> Option<Rectangle<i32, Logical>> {
+        let output = self.space.outputs().next()?;
+        self.space.output_geometry(output)
+    }
+
+    fn tile_size(&self) -> i32 {
+        self.theme.tile_size.round() as i32
+    }
+
+    /// Rectangle de la tuile `i` du dock (colonne au bord droit, depuis le haut).
+    pub fn dock_tile_rect(&self, i: usize) -> Option<Rectangle<i32, Logical>> {
+        let out = self.primary_output_geometry()?;
+        let s = self.tile_size();
+        Some(Rectangle::new(
+            (out.loc.x + out.size.w - s, out.loc.y + s * i as i32).into(),
+            (s, s).into(),
+        ))
+    }
+
+    /// Rectangle de l'appicon `i` (rangée en bas à gauche).
+    pub fn appicon_rect(&self, i: usize) -> Option<Rectangle<i32, Logical>> {
+        let out = self.primary_output_geometry()?;
+        let s = self.tile_size();
+        Some(Rectangle::new(
+            (out.loc.x + s * i as i32, out.loc.y + out.size.h - s).into(),
+            (s, s).into(),
+        ))
+    }
+
+    /// Cadre d'une fenêtre décorée par Waystep.
+    pub fn frame(&self, window: &Window) -> Option<Frame> {
+        let loc = self.space.element_location(window)?;
+        let size = window.geometry().size;
+        let th = self.theme.title_height.round() as i32;
+        let rh = self.theme.resizebar_height.round() as i32;
+        Some(Frame {
+            content: Rectangle::new(loc, size),
+            title: Rectangle::new((loc.x, loc.y - th).into(), (size.w, th).into()),
+            resize: Rectangle::new((loc.x, loc.y + size.h).into(), (size.w, rh).into()),
+        })
+    }
+
+    /// Ce qui se trouve à la position `pos` (logique, globale).
+    pub fn target_at(&self, pos: Point<f64, Logical>) -> Target {
+        let contains = |r: Rectangle<i32, Logical>| r.to_f64().contains(pos);
+
+        for i in 0..self.dock.len() {
+            if self.dock_tile_rect(i).is_some_and(contains) {
+                return Target::DockTile(i);
+            }
+        }
+        for i in 0..self.miniaturized.len() {
+            if self.appicon_rect(i).is_some_and(contains) {
+                return Target::AppIcon(i);
+            }
+        }
+
+        for window in self.space.elements().rev() {
+            let shaded = window_data(window).borrow().shaded;
+            let Some(loc) = self.space.element_location(window) else {
+                continue;
+            };
+            let render_loc = loc - window.geometry().loc;
+            if !shaded
+                && window
+                    .surface_under(pos - render_loc.to_f64(), WindowSurfaceType::ALL)
+                    .is_some()
+            {
+                return Target::Window(window.clone(), Part::Content);
+            }
+            if !has_ssd(window) {
+                continue;
+            }
+            let Some(frame) = self.frame(window) else {
+                continue;
+            };
+            if contains(frame.title) {
+                let local = pos - frame.title.loc.to_f64();
+                let layout = self.theme.titlebar_layout(frame.title.size.w as f64);
+                let part = if layout.miniaturize.contains(local.x, local.y) {
+                    Part::Miniaturize
+                } else if layout.close.contains(local.x, local.y) {
+                    Part::Close
+                } else {
+                    Part::Title
+                };
+                return Target::Window(window.clone(), part);
+            }
+            if !shaded && contains(frame.resize) {
+                let local = pos - frame.resize.loc.to_f64();
+                let layout = self.theme.resizebar_layout(frame.resize.size.w as f64);
+                let edge = if layout.left.contains(local.x, local.y) {
+                    ResizeEdge::BOTTOM_LEFT
+                } else if layout.right.contains(local.x, local.y) {
+                    ResizeEdge::BOTTOM_RIGHT
+                } else {
+                    ResizeEdge::BOTTOM
+                };
+                return Target::Window(window.clone(), Part::Resize(edge));
+            }
+        }
+        Target::Background
+    }
+
+    /// Surface client sous le pointeur (aucune si le pointeur est sur un
+    /// élément de Waystep : cadre, dock, appicon).
+    pub fn surface_under(
+        &self,
+        pos: Point<f64, Logical>,
+    ) -> Option<(WlSurface, Point<f64, Logical>)> {
+        let Target::Window(window, Part::Content) = self.target_at(pos) else {
+            return None;
+        };
+        let render_loc = self.space.element_location(&window)? - window.geometry().loc;
+        window
+            .surface_under(pos - render_loc.to_f64(), WindowSurfaceType::ALL)
+            .map(|(s, p)| (s, (p + render_loc).to_f64()))
+    }
+
+    /// Donne le focus à une fenêtre (ou à personne), la passe au premier plan
+    /// et met à jour l'état « activée » de toutes les fenêtres.
+    pub fn focus_window(&mut self, window: Option<&Window>, serial: Serial) {
+        if let Some(w) = window {
+            self.space.raise_element(w, true);
+        }
+        let focused = window.and_then(toplevel_surface);
+        for w in self.space.elements() {
+            let active = toplevel_surface(w) == focused && focused.is_some();
+            w.set_activated(active);
+            if let Some(t) = w.toplevel() {
+                t.send_pending_configure();
+            }
+        }
+        if let Some(keyboard) = self.seat.get_keyboard() {
+            keyboard.set_focus(self, focused, serial);
+        }
+    }
+
+    /// Fenêtre ayant actuellement le focus clavier.
+    pub fn focused_window(&self) -> Option<Window> {
+        let focus = self.seat.get_keyboard()?.current_focus()?;
+        self.space
+            .elements()
+            .find(|w| toplevel_surface(w).as_ref() == Some(&focus))
+            .cloned()
+    }
+
+    pub fn toggle_shade(&mut self, window: &Window) {
+        if !has_ssd(window) {
+            return;
+        }
+        let mut data = window_data(window).borrow_mut();
+        data.shaded = !data.shaded;
+    }
+
+    pub fn miniaturize(&mut self, window: &Window, serial: Serial) {
+        let Some(location) = self.space.element_location(window) else {
+            return;
+        };
+        let was_focused = self.focused_window().as_ref() == Some(window);
+        self.space.unmap_elem(window);
+        self.miniaturized.push(Miniaturized {
+            window: window.clone(),
+            location,
+            cache: None,
+        });
+        if was_focused {
+            let next = self.space.elements().next_back().cloned();
+            self.focus_window(next.as_ref(), serial);
+        }
+    }
+
+    pub fn restore(&mut self, index: usize, serial: Serial) {
+        if index >= self.miniaturized.len() {
+            return;
+        }
+        let m = self.miniaturized.remove(index);
+        self.space.map_element(m.window.clone(), m.location, true);
+        self.focus_window(Some(&m.window), serial);
+    }
+
+    /// Retire les appicons des fenêtres fermées entre-temps.
+    pub fn prune_miniaturized(&mut self) {
+        self.miniaturized.retain(|m| m.window.alive());
+    }
+
+    /// Vrai si ce clic complète un double-clic sur la même cible.
+    fn is_double_click(&mut self, target: ClickTarget) -> bool {
+        let now = Instant::now();
+        let double = matches!(&self.last_click,
+            Some((t, prev)) if *prev == target && now.duration_since(*t).as_millis() <= DOUBLE_CLICK_MS);
+        self.last_click = if double { None } else { Some((now, target)) };
+        double
+    }
+
+    /// Traite un clic gauche sur un élément de Waystep. Renvoie `true` si le
+    /// clic a été consommé (il ne doit pas atteindre un client).
+    pub fn handle_left_press(
+        &mut self,
+        pos: Point<f64, Logical>,
+        button: u32,
+        serial: Serial,
+    ) -> bool {
+        match self.target_at(pos) {
+            Target::DockTile(i) => {
+                if self.is_double_click(ClickTarget::DockTile(i)) {
+                    if let Some(l) = self.dock.get(i).and_then(|t| t.launcher.clone()) {
+                        crate::spawn(&l.command);
+                    }
+                }
+                true
+            }
+            Target::AppIcon(i) => {
+                if self.is_double_click(ClickTarget::AppIcon(i)) {
+                    self.restore(i, serial);
+                }
+                true
+            }
+            Target::Window(window, Part::Content) => {
+                self.focus_window(Some(&window), serial);
+                false
+            }
+            Target::Window(window, part) => {
+                self.focus_window(Some(&window), serial);
+                match part {
+                    Part::Close => {
+                        if let Some(t) = window.toplevel() {
+                            t.send_close();
+                        }
+                    }
+                    Part::Miniaturize => self.miniaturize(&window, serial),
+                    Part::Title => {
+                        let surface = toplevel_surface(&window);
+                        if surface.is_some_and(|s| self.is_double_click(ClickTarget::Title(s))) {
+                            self.toggle_shade(&window);
+                        } else {
+                            self.start_move(window, pos, button, serial);
+                        }
+                    }
+                    Part::Resize(edges) => self.start_resize(window, edges, pos, button, serial),
+                    Part::Content => unreachable!(),
+                }
+                true
+            }
+            Target::Background => {
+                self.focus_window(None, serial);
+                false
+            }
+        }
+    }
+
+    pub fn start_move(
+        &mut self,
+        window: Window,
+        pos: Point<f64, Logical>,
+        button: u32,
+        serial: Serial,
+    ) {
+        let Some(pointer) = self.seat.get_pointer() else {
+            return;
+        };
+        let Some(initial_window_location) = self.space.element_location(&window) else {
+            return;
+        };
+        let grab = MoveSurfaceGrab {
+            start_data: PointerGrabStartData {
+                focus: None,
+                button,
+                location: pos,
+            },
+            window,
+            initial_window_location,
+        };
+        pointer.set_grab(self, grab, serial, Focus::Clear);
+    }
+
+    fn start_resize(
+        &mut self,
+        window: Window,
+        edges: ResizeEdge,
+        pos: Point<f64, Logical>,
+        button: u32,
+        serial: Serial,
+    ) {
+        let (Some(pointer), Some(toplevel)) = (self.seat.get_pointer(), window.toplevel().cloned())
+        else {
+            return;
+        };
+        let Some(loc) = self.space.element_location(&window) else {
+            return;
+        };
+        let size = window.geometry().size;
+        toplevel.with_pending_state(|s| {
+            s.states.set(xdg_toplevel::State::Resizing);
+        });
+        toplevel.send_pending_configure();
+        let grab = ResizeSurfaceGrab::start(
+            PointerGrabStartData {
+                focus: None,
+                button,
+                location: pos,
+            },
+            window,
+            edges,
+            Rectangle::new(loc, size),
+        );
+        pointer.set_grab(self, grab, serial, Focus::Clear);
+    }
+}

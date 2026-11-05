@@ -1,4 +1,5 @@
 mod compositor;
+mod protocols;
 mod xdg_shell;
 
 use crate::Waystep;
