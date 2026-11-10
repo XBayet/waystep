@@ -66,7 +66,6 @@ Autres options : `--check-config`, `-c <programme>`, `--config <fichier>`.
 
 ```kdl
 terminal "foot"
-autostart "waybar"
 
 keyboard {
     layout "fr"
@@ -80,7 +79,7 @@ binds {
     "Super+Return" { terminal; }
     "Super+Q" { close; }
     "Super+Shift+E" { quit; }
-    "Super+D" { spawn "fuzzel"; }
+    "Super+B" { spawn "firefox"; }
 }
 
 dock {
@@ -174,6 +173,8 @@ Dépendances du test fumée : Xvfb, xdotool, foot, ImageMagick.
 
 - Les menus déroulants des applications ne se ferment pas d'un clic à
   l'extérieur (pas encore de « popup grab »).
+- Pas de `wlr-layer-shell` : les barres (waybar), fonds d'écran (swaybg),
+  notifications (mako) et lanceurs (fuzzel, wofi) ne fonctionnent pas encore.
 - Pas de maximisation, de plein écran ni de bureaux virtuels.
 - Les nouvelles fenêtres peuvent s'ouvrir sous le dock.
 - Pas d'XWayland : les applications X11 et les dock-apps wm* d'origine ne

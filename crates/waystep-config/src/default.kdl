@@ -24,7 +24,9 @@ binds {
     "Super+Return" { terminal; }
     "Super+Q" { close; }
     "Super+Shift+E" { quit; }
-    "Super+D" { spawn "fuzzel"; }
+    // Les lanceurs comme fuzzel ou wofi ont besoin de wlr-layer-shell,
+    // que Waystep ne gère pas encore : préférez pour l'instant un lanceur en fenêtre.
+    // "Super+D" { spawn "fuzzel"; }
 }
 
 // Dock : un lanceur par ligne. icon= accepte un nom d'icône freedesktop ou un chemin.
