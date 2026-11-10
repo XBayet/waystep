@@ -2763,15 +2763,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "waystep-clock"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "waystep-dockapp",
- "waystep-render",
-]
-
-[[package]]
 name = "waystep-config"
 version = "0.1.0"
 dependencies = [
@@ -2790,6 +2781,17 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "waystep-protocols",
+ "waystep-render",
+]
+
+[[package]]
+name = "waystep-dockapps"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "rustix 1.1.6",
+ "waystep-dockapp",
+ "waystep-render",
 ]
 
 [[package]]

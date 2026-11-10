@@ -72,6 +72,8 @@ pub struct Waystep {
     /// Image de curseur demandée par le client sous le pointeur.
     pub cursor_status: smithay::input::pointer::CursorImageStatus,
     pub cursors: crate::cursor::CursorCache,
+    /// Trames à redessiner en entier (backend imbriqué).
+    pub full_redraw: u8,
     /// Changement de console virtuelle demandé au clavier (backend TTY).
     pub pending_vt: Option<i32>,
     /// Données du backend TTY (absent en mode imbriqué).
@@ -177,6 +179,7 @@ impl Waystep {
             dockapp_slots: std::collections::HashMap::new(),
             cursor_status: smithay::input::pointer::CursorImageStatus::default_named(),
             cursors: crate::cursor::CursorCache::default(),
+            full_redraw: 0,
             pending_vt: None,
             udev: None,
             dmabuf_state: smithay::wayland::dmabuf::DmabufState::new(),

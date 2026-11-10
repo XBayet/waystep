@@ -1,0 +1,15 @@
+[package]
+name = "waystep-dockapps"
+description = "Dock-apps natives de Waystep : horloge, date, CPU, mémoire, charge, disques, réseau, batterie, température"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+waystep-dockapp = { path = "../crates/waystep-dockapp" }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+rustix = { version = "1", features = ["fs"] }
+
+[dev-dependencies]
+waystep-render = { path = "../crates/waystep-render" }

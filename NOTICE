@@ -30,3 +30,12 @@ de Smithay v0.7.0
   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
   SOFTWARE.
+
+Dock-apps
+---------
+
+Les dock-apps de dockapps/ sont des réécritures originales en Rust. Elles
+reprennent les fonctions, pas le code, de dock-apps de Window Maker archivées
+sur https://www.dockapps.net/ : wmclock, wmtime, hvclock, wmcalendar,
+wmcpuload, wmcore, wmmemload, wmmon, wmfsm, wmnet, wmnd, wmbattery, wmgtemp.
+Merci à leurs auteurs.

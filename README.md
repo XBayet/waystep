@@ -13,9 +13,10 @@ Pas encore d'XWayland ni de dock-apps wm* historiques (jalon M2).
 | --- | --- |
 | Fenêtres | Barre de titre Window Maker (miniaturiser, titre, fermer), barre de redimensionnement à poignées, placement en cascade, focus à l'ouverture |
 | Souris | Glisser la barre de titre, **double-clic = enrouler (shade)**, Alt + glisser n'importe où, redimensionner par les poignées |
-| Dock | Colonne au bord droit, tuile d'en-tête, lanceurs (double-clic), icônes du thème freedesktop |
-| Appicons | Fenêtres miniaturisées en bas à gauche, double-clic pour restaurer |
-| Dock-apps | Protocole `waystep-dockapp-v1`, SDK `waystep-dockapp`, horloge `waystep-clock` |
+| Dock | Colonne au bord droit (nouvelle colonne quand l'écran est plein), tuile d'en-tête, lanceurs (double-clic), icônes du thème freedesktop et des fichiers `.desktop` |
+| Appicons | Fenêtres miniaturisées en bas à gauche, double-clic pour restaurer ; le bouton « réduire » des applications GTK y mène aussi |
+| Dock-apps | Protocole `waystep-dockapp-v1`, SDK `waystep-dockapp`, neuf dock-apps livrées (voir plus bas) |
+| Clavier | Disposition XKB et répétition configurables |
 | HiDPI | Scale par sortie (entier ou fractionnaire), scale automatique selon la densité en TTY |
 | Backends | `winit` (imbriqué, testé), `tty` (DRM/KMS + libinput + libseat, non testé sur matériel) |
 
@@ -33,9 +34,9 @@ cargo build --release
 
 Debian / Ubuntu : `libwayland-dev libxkbcommon-dev libudev-dev libinput-dev libgbm-dev libseat-dev libegl-dev libgles-dev`.
 
-Les binaires produits : `target/release/waystep` (compositeur) et
-`target/release/waystep-clock` (dock-app). Waystep cherche ses dock-apps
-d'abord à côté de son exécutable, puis dans le `PATH`.
+Les binaires produits : `target/release/waystep` (compositeur) et les
+dock-apps `target/release/waystep-*`. Waystep cherche ses dock-apps d'abord à
+côté de son exécutable, puis dans le `PATH`.
 
 ## Lancer
 
@@ -67,6 +68,14 @@ Autres options : `--check-config`, `-c <programme>`, `--config <fichier>`.
 terminal "foot"
 autostart "waybar"
 
+keyboard {
+    layout "fr"
+    variant "oss"
+    repeat-delay 600
+    repeat-rate 25
+}
+icon-theme "Papirus"
+
 binds {
     "Super+Return" { terminal; }
     "Super+Q" { close; }
@@ -78,6 +87,8 @@ dock {
     launcher "foot" icon="utilities-terminal"
     launcher "firefox"
     dockapp "waystep-clock"
+    dockapp "waystep-cpu"
+    dockapp "waystep-disk" "/" "/home"
 }
 
 // Scale par sortie ; "winit" = la fenêtre en mode imbriqué.
@@ -85,8 +96,35 @@ output "DP-1" { scale 1.5; }
 output "winit" { scale 2.0; }
 ```
 
-En mode imbriqué, la session hôte peut capter certains raccourcis `Super` :
-utilisez alors des combinaisons `Ctrl+Alt`.
+Sans bloc `keyboard`, la disposition vient de `XKB_DEFAULT_LAYOUT` et
+`XKB_DEFAULT_VARIANT`, sinon c'est « us ». En mode imbriqué, la session hôte
+peut capter certains raccourcis `Super` : utilisez alors des combinaisons `Ctrl+Alt`.
+
+## Dock-apps livrées
+
+Réécritures en Rust, dessinées en vectoriel, des dock-apps les plus utiles de
+[dockapps.net](https://www.dockapps.net/). Chacune occupe une tuile, dans
+l'ordre des lignes `dockapp` de la configuration. Libellés en français ou en
+anglais selon la locale.
+
+| Dock-app | Affiche | Clic | Inspirée de |
+| --- | --- | --- | --- |
+| `waystep-clock [--analog]` | Heure et date | Chiffres ↔ aiguilles | wmclock, wmtime |
+| `waystep-date [--month]` | Éphéméride | Jour ↔ grille du mois | wmcalendar, hvclock |
+| `waystep-cpu` | Occupation du processeur, historique | Historique ↔ une jauge par cœur | wmcpuload, wmcore |
+| `waystep-mem` | Mémoire et swap | | wmmemload |
+| `waystep-load` | Charge moyenne 1, 5, 15 min | | wmmon |
+| `waystep-disk [montages…]` | Occupation et espace libre | Point de montage suivant | wmfsm |
+| `waystep-net [interface]` | Débits descendant et montant | Interface suivante | wmnet, wmnd |
+| `waystep-battery` | Niveau et état de la batterie | | wmbattery |
+| `waystep-temp` | Température du processeur | | wmgtemp |
+
+La grille du mois de `waystep-date` est conçue pour le HiDPI : à 1× elle
+reste lisible mais petite. `waystep-battery` et `waystep-temp` n'ont été
+vérifiées que sur des données de test (pas de batterie ni de sonde sur la
+machine de développement).
+
+Aperçu de toutes les dock-apps : `cargo run -p waystep-dockapps --example gallery -- .`
 
 ## Écrire une dock-app
 
@@ -106,14 +144,17 @@ fn main() { waystep_dockapp::run(Gris).unwrap(); }
 ```
 
 Le pixmap est fourni à la résolution physique (128×128 à 2×) : dessinez en
-vectoriel avec `scale`, rien n'est agrandi après coup. Le protocole est sous
+vectoriel avec `scale`, rien n'est agrandi après coup. Le module
+`waystep_dockapp::widgets` fournit l'écran LCD, le texte, les jauges et les
+graphes d'historique en points, alignés sur les pixels ; `tick()` est appelé à
+chaque intervalle pour relever les mesures et dire s'il faut redessiner. Le protocole est sous
 licence MIT ([`protocols/waystep-dockapp-v1.xml`](protocols/waystep-dockapp-v1.xml)).
 
 ## Tests
 
 ```sh
 cargo test --workspace
-scripts/smoke.sh    # 30 vérifications de bout en bout sous Xvfb, scale 1 et 2
+scripts/smoke.sh    # 42 vérifications de bout en bout sous Xvfb, scale 1 et 2
 ```
 
 Dépendances du test fumée : Xvfb, xdotool, foot, ImageMagick.
@@ -126,8 +167,18 @@ Dépendances du test fumée : Xvfb, xdotool, foot, ImageMagick.
 | `waystep-config` | Configuration KDL | GPL-3.0-or-later |
 | `waystep-render` | Dessin des cadres, tuiles, icônes (tiny-skia, cosmic-text, resvg) | GPL-3.0-or-later |
 | `waystep-protocols` | Liaisons du protocole `waystep-dockapp-v1` | MIT |
-| `waystep-dockapp` | SDK des dock-apps | GPL-3.0-or-later |
-| `dockapps/clock` | Dock-app horloge | GPL-3.0-or-later |
+| `waystep-dockapp` | SDK des dock-apps et widgets communs | GPL-3.0-or-later |
+| `waystep-dockapps` (`dockapps/`) | Les neuf dock-apps livrées | GPL-3.0-or-later |
+
+## Limites connues
+
+- Les menus déroulants des applications ne se ferment pas d'un clic à
+  l'extérieur (pas encore de « popup grab »).
+- Pas de maximisation, de plein écran ni de bureaux virtuels.
+- Les nouvelles fenêtres peuvent s'ouvrir sous le dock.
+- Pas d'XWayland : les applications X11 et les dock-apps wm* d'origine ne
+  tournent pas encore.
+- Le backend `tty` n'a jamais tourné sur du vrai matériel.
 
 ## Licence
 

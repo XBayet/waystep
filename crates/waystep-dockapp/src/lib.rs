@@ -61,8 +61,11 @@ use waystep_protocols::client::dockapp::{
     waystep_dockapp_v1::{self, WaystepDockappV1},
 };
 
+pub mod widgets;
+
 pub use tiny_skia;
 use tiny_skia::Pixmap;
+pub use waystep_render::{theme::Rgba, Align, TextRenderer};
 
 /// Comportement d'une dock-app.
 pub trait DockApp {
@@ -74,9 +77,17 @@ pub trait DockApp {
     /// avant chaque appel.
     fn draw(&mut self, canvas: &mut Pixmap, scale: f64);
 
-    /// Intervalle de redessin périodique ; `None` = seulement sur événement.
+    /// Intervalle de l'appel périodique à [`DockApp::tick`] ; `None` = la
+    /// tuile n'est redessinée que sur événement (clic, changement de scale).
     fn interval(&self) -> Option<Duration> {
         None
+    }
+
+    /// Appelé à chaque intervalle : c'est ici qu'une dock-app relève ses
+    /// mesures. Renvoyer `false` quand l'affichage n'a pas changé évite un
+    /// redessin inutile.
+    fn tick(&mut self) -> bool {
+        true
     }
 
     /// Clic sur la tuile, en coordonnées logiques. Renvoyer `true` pour redessiner.
@@ -214,7 +225,9 @@ pub fn run<A: DockApp + 'static>(app: A) -> Result<(), Error> {
         event_loop
             .handle()
             .insert_source(Timer::from_duration(every), move |_, _, state| {
-                state.dirty = true;
+                if state.app.tick() {
+                    state.dirty = true;
+                }
                 TimeoutAction::ToDuration(every)
             })
             .map_err(|e| Error::EventLoop(e.to_string()))?;

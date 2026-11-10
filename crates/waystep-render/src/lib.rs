@@ -17,7 +17,7 @@ mod text;
 pub mod theme;
 
 pub use draw::{resizebar, tile, titlebar, TileContent, TitlebarState};
-pub use text::TextRenderer;
+pub use text::{Align, TextRenderer};
 pub use theme::Theme;
 pub use tiny_skia::Pixmap;
 

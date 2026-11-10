@@ -6,6 +6,14 @@ use resvg::tiny_skia::{Pixmap, PremultipliedColorU8};
 
 use crate::theme::Rgba;
 
+/// Alignement horizontal d'un texte dans sa zone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Align {
+    Left,
+    Center,
+    Right,
+}
+
 /// Polices système + cache de glyphes. Coûteux à créer (lecture des polices) :
 /// une instance pour tout le compositeur.
 pub struct TextRenderer {
@@ -67,13 +75,46 @@ impl TextRenderer {
         w: f32,
         center_y: f32,
     ) {
+        self.draw_aligned(
+            pixmap,
+            text,
+            size_px,
+            bold,
+            color,
+            x,
+            w,
+            center_y,
+            Align::Center,
+        );
+    }
+
+    /// Dessine `text` dans `[x, x+w]` avec l'alignement voulu, centré
+    /// verticalement autour de `center_y`. Le texte trop long est tronqué.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_aligned(
+        &mut self,
+        pixmap: &mut Pixmap,
+        text: &str,
+        size_px: f32,
+        bold: bool,
+        color: Rgba,
+        x: f32,
+        w: f32,
+        center_y: f32,
+        align: Align,
+    ) {
         let text = self.fit(text, size_px, bold, w);
         if text.is_empty() {
             return;
         }
         let line_h = size_px * 1.3;
         let text_w = self.measure(&text, size_px, bold);
-        let ox = x + ((w - text_w) / 2.0).max(0.0);
+        let free = (w - text_w).max(0.0);
+        let ox = x + match align {
+            Align::Left => 0.0,
+            Align::Center => free / 2.0,
+            Align::Right => free,
+        };
         let oy = center_y - line_h / 2.0;
 
         let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(size_px, line_h));

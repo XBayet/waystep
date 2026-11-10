@@ -226,8 +226,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if backend == Backend::Tty {
             data.state.space.refresh();
             data.state.popups.cleanup();
-            let _ = data.display_handle.flush_clients();
         }
+        // Les événements destinés aux clients partent sans attendre la trame suivante.
+        let _ = data.display_handle.flush_clients();
     })?;
 
     Ok(())

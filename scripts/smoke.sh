@@ -53,7 +53,7 @@ start() { # fichier de configuration
     "$BIN" --config "$1" --check-config >/dev/null || { ko "configuration $1"; exit 1; }
     RUST_LOG=${RUST_LOG:-waystep=debug} "$BIN" --config "$1" >"$OUT/waystep-$(basename "$1" .kdl).log" 2>&1 &
     WS=$!
-    sleep 6
+    sleep 8
     xdotool windowfocus "$(xdotool search --name Waystep | head -1)"
 }
 stop() {
@@ -72,6 +72,14 @@ binds {
 dock {
     launcher "foot"
     dockapp "waystep-clock"
+    dockapp "waystep-date"
+    dockapp "waystep-cpu"
+    dockapp "waystep-mem"
+    dockapp "waystep-load"
+    dockapp "waystep-disk" "/"
+    dockapp "waystep-net"
+    dockapp "waystep-battery"
+    dockapp "waystep-temp"
 }
 EOF
 sed 's/^terminal "foot"$/terminal "foot"\noutput "winit" { scale 2.0; }/' "$OUT/scale1.kdl" > "$OUT/scale2.kdl"
@@ -85,7 +93,17 @@ expect_fg "dock : tuile d'en-tête" 01-demarrage 1248 32
 expect_fg "dock : tuile du lanceur" 01-demarrage 1248 96
 expect_fg "barre de titre décorée par Waystep" 01-demarrage 400 59
 check "dock-app horloge : écran affiché dans la 3e tuile" "srgb(24,28,34)" "$(pixel 01-demarrage 1226 140)"
-check "dock-app horloge : connectée au protocole" 1 "$(grep -c 'dock-app connectée' "$OUT/waystep-scale1.log")"
+check "les 9 dock-apps sont connectées" 9 "$(grep -c 'dock-app connectée' "$OUT/waystep-scale1.log")"
+# Tuiles 2 à 10 (après le logo et le lanceur), dans l'ordre de la configuration
+# quel que soit l'ordre de connexion : seule l'éphéméride (tuile 3) a un bandeau rouge.
+LCD="srgb(24,28,34)"
+for i in 2 4 5 6 7 8 9 10; do
+    check "dock-app en tuile $i : écran affiché" "$LCD" "$(pixel 01-demarrage 1224 $((64 * i + 8)))"
+done
+check "ordre du dock : l'éphéméride est en tuile 3" "srgb(196,58,48)" "$(pixel 01-demarrage 1224 200)"
+click 1248 224
+shot 01b-clic-dockapp
+check "clic transmis à la dock-app (grille du mois)" "$LCD" "$(pixel 01b-clic-dockapp 1224 200)"
 
 xdotool key --clearmodifiers ctrl+alt+t; sleep 4
 check "Ctrl+Alt+T ouvre un terminal" 2 "$(count_foot)"
@@ -151,6 +169,8 @@ check "scale 2 : barre de titre focalisée (noire)" "srgb(0,0,0)" "$(pixel 20-sc
 expect_fg "scale 2 : contenu de la fenêtre à 2×" 20-scale2 1300 600
 expect_fg "scale 2 : tuile du dock à 128 px" 20-scale2 1180 60
 check "scale 2 : horloge rendue à 2× (écran en 1172,280)" "srgb(24,28,34)" "$(pixel 20-scale2 1172 280)"
+# 400 pt de haut = 6 tuiles par colonne : la 7e tuile ouvre une colonne à gauche.
+check "scale 2 : le dock passe sur une deuxième colonne" "srgb(24,28,34)" "$(pixel 20-scale2 1044 20)"
 stop
 
 exit $fail

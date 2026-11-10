@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 waystep-protocols = { path = "../waystep-protocols", features = ["client"] }
+waystep-render = { path = "../waystep-render" }
 smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop"] }
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }

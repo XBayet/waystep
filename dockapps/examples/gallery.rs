@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Planche de toutes les dock-apps sur des données factices :
+//! `cargo run -p waystep-dockapps --example gallery -- <dossier>` écrit
+//! `dockapps-1x.png` et `dockapps-2x.png`.
+
+use std::path::{Path, PathBuf};
+
+use chrono::NaiveDate;
+use waystep_dockapp::{
+    tiny_skia::{Color, Pixmap, PixmapPaint, Transform},
+    DockApp, TextRenderer,
+};
+use waystep_dockapps::{
+    monitors::{BatteryApp, Cpu, Disk, Load, Memory, Net, Temperature},
+    sources::Sys,
+    time::{Clock, Date},
+    Lang,
+};
+use waystep_render::{tile, Theme, TileContent};
+
+fn write(root: &Path, rel: &str, content: &str) {
+    let p = root.join(rel);
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(p, content).unwrap();
+}
+
+/// `/proc/stat` pour 8 cœurs après `step` relevés d'une charge qui ondule.
+fn stat(step: u64) -> String {
+    let mut busy = [0u64; 8];
+    for s in 0..=step {
+        for (core, b) in busy.iter_mut().enumerate() {
+            let wave =
+                ((s as f64 / 6.0 + core as f64).sin() * 0.5 + 0.5) * (0.25 + core as f64 * 0.09);
+            *b += (wave * 100.0) as u64;
+        }
+    }
+    let total = (step + 1) * 100;
+    let line = |name: &str, busy: u64, total: u64| {
+        format!("{name} {busy} 0 0 {} 0 0 0 0 0 0\n", total - busy)
+    };
+    let mut out = line("cpu ", busy.iter().sum(), total * 8);
+    for (i, b) in busy.iter().enumerate() {
+        out += &line(&format!("cpu{i}"), *b, total);
+    }
+    out
+}
+
+fn main() {
+    let out = PathBuf::from(std::env::args().nth(1).unwrap_or_else(|| ".".into()));
+    let root = std::env::temp_dir().join(format!("waystep-gallery-{}", std::process::id()));
+    let sys = Sys::at(&root);
+    let lang = Lang::Fr;
+
+    write(&root, "proc/stat", &stat(0));
+    write(&root, "proc/loadavg", "0.40 0.90 0.70 2/345 1\n");
+    write(&root, "proc/meminfo", "MemTotal: 32000000 kB\nMemAvailable: 11800000 kB\nSwapTotal: 8000000 kB\nSwapFree: 7040000 kB\n");
+    write(
+        &root,
+        "proc/net/dev",
+        "h\nh\n  lo: 1 1 0 0 0 0 0 0 1 1 0 0 0 0 0 0\nenp5s0: 0 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0\n",
+    );
+    write(&root, "sys/class/power_supply/BAT0/type", "Battery\n");
+    write(&root, "sys/class/power_supply/BAT0/capacity", "64\n");
+    write(&root, "sys/class/power_supply/BAT0/status", "Charging\n");
+    write(&root, "sys/class/hwmon/hwmon0/name", "k10temp\n");
+    write(&root, "sys/class/hwmon/hwmon0/temp1_label", "Tctl\n");
+    write(&root, "sys/class/hwmon/hwmon0/temp1_input", "45000\n");
+
+    let mut cpu = Cpu::new(sys.clone());
+    let mut load = Load::new(sys.clone());
+    let mut net = Net::new(sys.clone(), None, lang);
+    let mut temp = Temperature::new(sys.clone(), lang);
+    let (mut rx, mut tx) = (0u64, 0u64);
+    for step in 1..=60u64 {
+        let wave = (step as f64 / 7.0).sin() * 0.5 + 0.5;
+        write(&root, "proc/stat", &stat(step));
+        cpu.tick();
+        write(
+            &root,
+            "proc/loadavg",
+            &format!("{:.2} 0.90 0.70 2/345 1\n", 0.4 + wave * 2.6),
+        );
+        load.tick();
+        rx += (wave * 2_400_000.0) as u64 + 30_000;
+        tx += ((1.0 - wave) * 300_000.0) as u64 + 8_000;
+        write(&root, "proc/net/dev", &format!("h\nh\n  lo: 1 1 0 0 0 0 0 0 1 1 0 0 0 0 0 0\nenp5s0: {rx} 1 0 0 0 0 0 0 {tx} 1 0 0 0 0 0 0\n"));
+        net.update(1.0);
+        write(
+            &root,
+            "sys/class/hwmon/hwmon0/temp1_input",
+            &format!("{}\n", 45_000 + (wave * 33_000.0) as u64),
+        );
+        temp.tick();
+    }
+    let mut cores = Cpu::new(sys.clone());
+    write(&root, "proc/stat", &stat(61));
+    cores.tick();
+    cores.on_click(0.0, 0.0, 0x110);
+
+    let mut mem = Memory::new(sys.clone());
+    let mut disk = Disk::new(vec![PathBuf::from("/")], lang);
+    let mut battery = BatteryApp::new(sys.clone(), lang);
+    let mut no_battery = BatteryApp::new(Sys::at(root.join("vide")), lang);
+    let mut no_temp = Temperature::new(Sys::at(root.join("vide")), lang);
+
+    let moment = NaiveDate::from_ymd_opt(2026, 11, 5)
+        .unwrap()
+        .and_hms_opt(10, 8, 37)
+        .unwrap();
+    let mut digital = Clock::new(false, lang);
+    let mut analog = Clock::new(true, lang);
+    let mut date = Date::new(lang);
+    let mut month = Date::new(lang);
+    month.month_view = true;
+
+    let theme = Theme::default();
+    let mut text = TextRenderer::new();
+    for scale in [1.0, 2.0] {
+        let size = (64.0 * scale) as u32;
+        let mut tiles: Vec<Pixmap> = Vec::new();
+        let mut shot = |draw: &mut dyn FnMut(&mut Pixmap)| {
+            let mut content = Pixmap::new(size, size).unwrap();
+            draw(&mut content);
+            let mut t = tile(&theme, &mut text, scale, TileContent::Empty);
+            t.draw_pixmap(
+                0,
+                0,
+                content.as_ref(),
+                &PixmapPaint::default(),
+                Transform::identity(),
+                None,
+            );
+            tiles.push(t);
+        };
+        shot(&mut |p| digital.draw_at(p, scale, moment));
+        shot(&mut |p| analog.draw_at(p, scale, moment));
+        shot(&mut |p| date.draw_at(p, scale, moment.date()));
+        shot(&mut |p| month.draw_at(p, scale, moment.date()));
+        shot(&mut |p| cpu.draw(p, scale));
+        shot(&mut |p| cores.draw(p, scale));
+        shot(&mut |p| mem.draw(p, scale));
+        shot(&mut |p| load.draw(p, scale));
+        shot(&mut |p| disk.draw(p, scale));
+        shot(&mut |p| net.draw(p, scale));
+        shot(&mut |p| battery.draw(p, scale));
+        shot(&mut |p| no_battery.draw(p, scale));
+        shot(&mut |p| temp.draw(p, scale));
+        shot(&mut |p| no_temp.draw(p, scale));
+
+        let per_row = 7;
+        let rows = tiles.len().div_ceil(per_row) as u32;
+        let gap = (6.0 * scale) as u32;
+        let mut sheet = Pixmap::new(
+            per_row as u32 * (size + gap) + gap,
+            rows * (size + gap) + gap,
+        )
+        .unwrap();
+        sheet.fill(Color::from_rgba8(84, 89, 110, 255));
+        for (i, t) in tiles.iter().enumerate() {
+            let (col, row) = ((i % per_row) as u32, (i / per_row) as u32);
+            sheet.draw_pixmap(
+                (gap + col * (size + gap)) as i32,
+                (gap + row * (size + gap)) as i32,
+                t.as_ref(),
+                &PixmapPaint::default(),
+                Transform::identity(),
+                None,
+            );
+        }
+        let path = out.join(format!("dockapps-{scale}x.png"));
+        sheet.save_png(&path).unwrap();
+        println!("{}", path.display());
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
