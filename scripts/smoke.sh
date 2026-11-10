@@ -80,6 +80,7 @@ dock {
     dockapp "waystep-net"
     dockapp "waystep-battery"
     dockapp "waystep-temp"
+    dockapp "waystep-binclock"
 }
 EOF
 sed 's/^terminal "foot"$/terminal "foot"\noutput "winit" { scale 2.0; }/' "$OUT/scale1.kdl" > "$OUT/scale2.kdl"
@@ -93,11 +94,11 @@ expect_fg "dock : tuile d'en-tête" 01-demarrage 1248 32
 expect_fg "dock : tuile du lanceur" 01-demarrage 1248 96
 expect_fg "barre de titre décorée par Waystep" 01-demarrage 400 59
 check "dock-app horloge : écran affiché dans la 3e tuile" "srgb(24,28,34)" "$(pixel 01-demarrage 1226 140)"
-check "les 9 dock-apps sont connectées" 9 "$(grep -c 'dock-app connectée' "$OUT/waystep-scale1.log")"
-# Tuiles 2 à 10 (après le logo et le lanceur), dans l'ordre de la configuration
+check "les 10 dock-apps sont connectées" 10 "$(grep -c 'dock-app connectée' "$OUT/waystep-scale1.log")"
+# Tuiles 2 à 11 (après le logo et le lanceur), dans l'ordre de la configuration
 # quel que soit l'ordre de connexion : seule l'éphéméride (tuile 3) a un bandeau rouge.
 LCD="srgb(24,28,34)"
-for i in 2 4 5 6 7 8 9 10; do
+for i in 2 4 5 6 7 8 9 10 11; do
     check "dock-app en tuile $i : écran affiché" "$LCD" "$(pixel 01-demarrage 1224 $((64 * i + 8)))"
 done
 check "ordre du dock : l'éphéméride est en tuile 3" "srgb(196,58,48)" "$(pixel 01-demarrage 1224 200)"

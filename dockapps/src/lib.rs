@@ -5,6 +5,7 @@
 //! (<https://www.dockapps.net/>), dessinées en vectoriel pour rester nettes
 //! de 1× à 3×. Chaque binaire `waystep-*` de ce crate en lance une.
 
+pub mod binclock;
 pub mod i18n;
 pub mod monitors;
 pub mod sources;

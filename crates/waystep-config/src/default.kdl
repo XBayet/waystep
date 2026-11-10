@@ -34,6 +34,7 @@ binds {
 // dockapp lance une dock-app native au démarrage (une tuile chacune, dans cet
 // ordre, sous les lanceurs). Livrées avec Waystep :
 //   waystep-clock [--analog]   horloge (clic : chiffres ou aiguilles)
+//   waystep-binclock [--horizontal]  horloge binaire (clic : autre disposition)
 //   waystep-date [--month]     éphéméride (clic : grille du mois)
 //   waystep-cpu                processeur (clic : une jauge par cœur)
 //   waystep-mem                mémoire et swap

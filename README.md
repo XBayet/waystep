@@ -15,7 +15,7 @@ Pas encore d'XWayland ni de dock-apps wm* historiques (jalon M2).
 | Souris | Glisser la barre de titre, **double-clic = enrouler (shade)**, Alt + glisser n'importe où, redimensionner par les poignées |
 | Dock | Colonne au bord droit (nouvelle colonne quand l'écran est plein), tuile d'en-tête, lanceurs (double-clic), icônes du thème freedesktop et des fichiers `.desktop` |
 | Appicons | Fenêtres miniaturisées en bas à gauche, double-clic pour restaurer ; le bouton « réduire » des applications GTK y mène aussi |
-| Dock-apps | Protocole `waystep-dockapp-v1`, SDK `waystep-dockapp`, neuf dock-apps livrées (voir plus bas) |
+| Dock-apps | Protocole `waystep-dockapp-v1`, SDK `waystep-dockapp`, dix dock-apps livrées (voir plus bas) |
 | Clavier | Disposition XKB et répétition configurables |
 | HiDPI | Scale par sortie (entier ou fractionnaire), scale automatique selon la densité en TTY |
 | Backends | `winit` (imbriqué, testé), `tty` (DRM/KMS + libinput + libseat, non testé sur matériel) |
@@ -109,6 +109,7 @@ anglais selon la locale.
 | Dock-app | Affiche | Clic | Inspirée de |
 | --- | --- | --- | --- |
 | `waystep-clock [--analog]` | Heure et date | Chiffres ↔ aiguilles | wmclock, wmtime |
+| `waystep-binclock [--horizontal]` | Heure en binaire | Colonnes par chiffre ↔ rangées en binaire pur | wmbinclock |
 | `waystep-date [--month]` | Éphéméride | Jour ↔ grille du mois | wmcalendar, hvclock |
 | `waystep-cpu` | Occupation du processeur, historique | Historique ↔ une jauge par cœur | wmcpuload, wmcore |
 | `waystep-mem` | Mémoire et swap | | wmmemload |
@@ -153,7 +154,7 @@ licence MIT ([`protocols/waystep-dockapp-v1.xml`](protocols/waystep-dockapp-v1.x
 
 ```sh
 cargo test --workspace
-scripts/smoke.sh    # 42 vérifications de bout en bout sous Xvfb, scale 1 et 2
+scripts/smoke.sh    # 43 vérifications de bout en bout sous Xvfb, scale 1 et 2
 ```
 
 Dépendances du test fumée : Xvfb, xdotool, foot, ImageMagick.
@@ -167,7 +168,7 @@ Dépendances du test fumée : Xvfb, xdotool, foot, ImageMagick.
 | `waystep-render` | Dessin des cadres, tuiles, icônes (tiny-skia, cosmic-text, resvg) | GPL-3.0-or-later |
 | `waystep-protocols` | Liaisons du protocole `waystep-dockapp-v1` | MIT |
 | `waystep-dockapp` | SDK des dock-apps et widgets communs | GPL-3.0-or-later |
-| `waystep-dockapps` (`dockapps/`) | Les neuf dock-apps livrées | GPL-3.0-or-later |
+| `waystep-dockapps` (`dockapps/`) | Les dix dock-apps livrées | GPL-3.0-or-later |
 
 ## Limites connues
 

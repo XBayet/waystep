@@ -11,6 +11,7 @@ use waystep_dockapp::{
     DockApp, TextRenderer,
 };
 use waystep_dockapps::{
+    binclock::BinClock,
     monitors::{BatteryApp, Cpu, Disk, Load, Memory, Net, Temperature},
     sources::Sys,
     time::{Clock, Date},
@@ -109,6 +110,8 @@ fn main() {
         .unwrap();
     let mut digital = Clock::new(false, lang);
     let mut analog = Clock::new(true, lang);
+    let mut binclock = BinClock::new(false);
+    let mut binclock_rows = BinClock::new(true);
     let mut date = Date::new(lang);
     let mut month = Date::new(lang);
     month.month_view = true;
@@ -134,6 +137,8 @@ fn main() {
         };
         shot(&mut |p| digital.draw_at(p, scale, moment));
         shot(&mut |p| analog.draw_at(p, scale, moment));
+        shot(&mut |p| binclock.draw_at(p, scale, moment.time()));
+        shot(&mut |p| binclock_rows.draw_at(p, scale, moment.time()));
         shot(&mut |p| date.draw_at(p, scale, moment.date()));
         shot(&mut |p| month.draw_at(p, scale, moment.date()));
         shot(&mut |p| cpu.draw(p, scale));
@@ -147,7 +152,7 @@ fn main() {
         shot(&mut |p| temp.draw(p, scale));
         shot(&mut |p| no_temp.draw(p, scale));
 
-        let per_row = 7;
+        let per_row = 8;
         let rows = tiles.len().div_ceil(per_row) as u32;
         let gap = (6.0 * scale) as u32;
         let mut sheet = Pixmap::new(

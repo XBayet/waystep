@@ -36,6 +36,6 @@ Dock-apps
 
 Les dock-apps de dockapps/ sont des réécritures originales en Rust. Elles
 reprennent les fonctions, pas le code, de dock-apps de Window Maker archivées
-sur https://www.dockapps.net/ : wmclock, wmtime, hvclock, wmcalendar,
+sur https://www.dockapps.net/ : wmclock, wmtime, wmbinclock, hvclock, wmcalendar,
 wmcpuload, wmcore, wmmemload, wmmon, wmfsm, wmnet, wmnd, wmbattery, wmgtemp.
 Merci à leurs auteurs.
