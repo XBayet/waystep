@@ -1,4 +1,4 @@
-use crate::{grabs::resize_grab, state::ClientState, Waystep};
+use crate::{grabs::resize_grab, shell::toplevel_surface, state::ClientState, Waystep};
 use smithay::{
     backend::renderer::utils::on_commit_buffer_handler,
     delegate_compositor, delegate_shm,
@@ -34,25 +34,24 @@ impl CompositorHandler for Waystep {
             while let Some(parent) = get_parent(&root) {
                 root = parent;
             }
-            if let Some(window) = self
-                .space
-                .elements()
-                .find(|w| w.toplevel().unwrap().wl_surface() == &root)
-            {
+            // Y compris les fenêtres miniaturisées, absentes de l'espace.
+            if let Some(window) = self.window_for(&root).or_else(|| {
+                self.miniaturized
+                    .iter()
+                    .map(|m| &m.window)
+                    .find(|w| toplevel_surface(w).as_ref() == Some(&root))
+                    .cloned()
+            }) {
                 window.on_commit();
             }
 
             // Premier commit avec contenu d'une nouvelle fenêtre : lui donner le focus.
             if let Some(idx) = self.pending_focus.iter().position(|s| *s == root) {
-                let window = self
-                    .space
-                    .elements()
-                    .find(|w| w.toplevel().is_some_and(|t| t.wl_surface() == &root))
-                    .filter(|w| w.geometry().size.w > 0)
-                    .cloned();
+                let window = self.window_for(&root).filter(|w| w.geometry().size.w > 0);
                 if let Some(window) = window {
                     self.pending_focus.swap_remove(idx);
                     self.focus_window(Some(&window), smithay::utils::SERIAL_COUNTER.next_serial());
+                    self.refresh_pointer_focus();
                 }
             }
         };

@@ -90,18 +90,46 @@ where
     .map(WaystepElement::Memory)
 }
 
+/// Met à jour l'entrée du cache correspondant à ce scale (`same_scale`) si sa
+/// clé a changé, ou la crée ; renvoie son indice.
+fn upsert<K: PartialEq + Clone>(
+    cache: &mut Vec<Cached<K>>,
+    same_scale: impl Fn(&K) -> bool,
+    key: &K,
+    draw: impl FnOnce() -> Pixmap,
+) -> usize {
+    match cache.iter().position(|c| same_scale(&c.key)) {
+        Some(i) => {
+            if cache[i].key != *key {
+                cache[i] = cached(key.clone(), &draw());
+            }
+            i
+        }
+        None => {
+            cache.push(cached(key.clone(), &draw()));
+            cache.len() - 1
+        }
+    }
+}
+
 /// Rendu d'une tuile (avec cache par scale).
 fn tile_pixmap(state: &mut Waystep, content: TileSource, scale: f64) -> Pixmap {
     let icon_px = (state.theme.tile_size * 0.75 * scale).round() as u32;
     let theme = &state.theme;
     let text = &mut state.text;
+    let icons = &state.icons;
     match content {
         TileSource::Logo => waystep_render::tile(theme, text, scale, TileContent::Logo),
         TileSource::App {
             icon: name,
             fallback,
         } => {
-            let loaded = name.as_deref().and_then(|n| icon::load(n, icon_px));
+            // Nom d'icône explicite d'abord, puis recherche par application
+            // (fichier .desktop, variantes du nom).
+            let loaded = name
+                .as_deref()
+                .and_then(|n| icons.load(n, icon_px))
+                .or_else(|| icons.load_for_app(&fallback, icon_px));
             match loaded {
                 Some(i) => waystep_render::tile(theme, text, scale, TileContent::Icon(&i)),
                 None => {
@@ -147,7 +175,7 @@ where
                 let source = match &state.dock[i].launcher {
                     None => TileSource::Logo,
                     Some(l) => TileSource::App {
-                        icon: l.icon.clone().or_else(|| l.command.first().cloned()),
+                        icon: l.icon.clone(),
                         fallback: l.command.first().cloned().unwrap_or_default(),
                     },
                 };
@@ -210,7 +238,7 @@ where
             if stale {
                 let (title, app_id) = title_and_app_id(&state.miniaturized[i].window);
                 let source = TileSource::App {
-                    icon: (!app_id.is_empty()).then(|| app_id.clone()),
+                    icon: None,
                     fallback: if app_id.is_empty() { title } else { app_id },
                 };
                 let p = tile_pixmap(state, source, scale);
@@ -239,8 +267,31 @@ where
             continue;
         };
         let shaded = window_data(&window).borrow().shaded;
+        let ssd = has_ssd(&window);
 
-        if has_ssd(&window) {
+        // Une fenêtre entièrement hors de cette sortie n'y est pas rendue.
+        let size = window.geometry().size;
+        let (th, rh) = if ssd {
+            (
+                state.theme.title_height.round() as i32,
+                state.theme.resizebar_height.round() as i32,
+            )
+        } else {
+            (0, 0)
+        };
+        let framed = Rectangle::new(
+            (loc.x, loc.y - th).into(),
+            (size.w, size.h + th + rh).into(),
+        );
+        let visible = state
+            .space
+            .element_bbox(&window)
+            .map_or(framed, |b| b.merge(framed));
+        if !visible.overlaps(out_geo) {
+            continue;
+        }
+
+        if ssd {
             if let Some(frame) = state.frame(&window) {
                 let (title, _) = title_and_app_id(&window);
                 let key = DecoKey {
@@ -250,38 +301,43 @@ where
                     scale,
                 };
                 let mut data = window_data(&window).borrow_mut();
-                if data.title_cache.as_ref().is_none_or(|c| c.key != key) {
-                    let p = waystep_render::titlebar(
-                        &state.theme,
-                        &mut state.text,
-                        key.width as f64,
-                        scale,
-                        &key.title,
-                        TitlebarState {
-                            focused: key.focused,
-                        },
-                    );
-                    data.title_cache = Some(cached(key, &p));
-                }
-                let rkey = (frame.resize.size.w, scale);
-                if data.resize_cache.as_ref().is_none_or(|c| c.key != rkey) {
-                    let p = waystep_render::resizebar(&state.theme, rkey.0 as f64, scale);
-                    data.resize_cache = Some(cached(rkey, &p));
-                }
-                let t = data.title_cache.as_ref().unwrap();
+                let data = &mut *data;
+                let ti = upsert(
+                    &mut data.title_cache,
+                    |k| k.scale == scale,
+                    &key,
+                    || {
+                        waystep_render::titlebar(
+                            &state.theme,
+                            &mut state.text,
+                            key.width as f64,
+                            scale,
+                            &key.title,
+                            TitlebarState {
+                                focused: key.focused,
+                            },
+                        )
+                    },
+                );
                 elements.extend(element(
                     renderer,
-                    t,
+                    &data.title_cache[ti],
                     frame.title.loc,
                     output_loc,
                     (frame.title.size.w, frame.title.size.h),
                     scale,
                 ));
                 if !shaded {
-                    let r = data.resize_cache.as_ref().unwrap();
+                    let rkey = (frame.resize.size.w, scale);
+                    let ri = upsert(
+                        &mut data.resize_cache,
+                        |k| k.1 == scale,
+                        &rkey,
+                        || waystep_render::resizebar(&state.theme, rkey.0 as f64, scale),
+                    );
                     elements.extend(element(
                         renderer,
-                        r,
+                        &data.resize_cache[ri],
                         frame.resize.loc,
                         output_loc,
                         (frame.resize.size.w, frame.resize.size.h),

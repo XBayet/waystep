@@ -88,20 +88,26 @@ pub fn init_winit(
                     let damage = Rectangle::from_size(size);
                     state.prune_miniaturized();
 
-                    {
-                        let (renderer, mut framebuffer) = backend.bind().unwrap();
-                        let elements = render::output_elements(state, renderer, &output);
-                        if let Err(err) = damage_tracker.render_output(
-                            renderer,
-                            &mut framebuffer,
-                            0,
-                            &elements,
-                            render::CLEAR_COLOR,
-                        ) {
-                            tracing::warn!(?err, "rendu impossible");
+                    // Une trame ratée (fenêtre hôte masquée, contexte perdu) ne
+                    // doit pas arrêter le compositeur : on réessaie à la suivante.
+                    match backend.bind() {
+                        Ok((renderer, mut framebuffer)) => {
+                            let elements = render::output_elements(state, renderer, &output);
+                            if let Err(err) = damage_tracker.render_output(
+                                renderer,
+                                &mut framebuffer,
+                                0,
+                                &elements,
+                                render::CLEAR_COLOR,
+                            ) {
+                                tracing::warn!(?err, "rendu impossible");
+                            }
                         }
+                        Err(err) => tracing::warn!(?err, "surface de rendu indisponible"),
                     }
-                    backend.submit(Some(&[damage])).unwrap();
+                    if let Err(err) = backend.submit(Some(&[damage])) {
+                        tracing::warn!(?err, "présentation de la trame impossible");
+                    }
 
                     render::post_render(state, &output);
 

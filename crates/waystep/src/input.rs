@@ -51,7 +51,9 @@ impl Waystep {
                 let cmd = self.config.terminal.clone();
                 crate::spawn(&cmd);
             }
-            Action::Spawn(cmd) => crate::spawn(&cmd),
+            Action::Spawn(cmd) => {
+                crate::spawn(&cmd);
+            }
             Action::Close => {
                 let focus = self.seat.get_keyboard().and_then(|k| k.current_focus());
                 if let Some(surface) = focus {
@@ -82,47 +84,46 @@ impl Waystep {
                 let keycode = event.key_code();
                 let key_state = event.state();
 
-                let action = self
-                    .seat
-                    .get_keyboard()
-                    .unwrap()
-                    .input::<Option<Action>, _>(
-                        self,
-                        keycode,
-                        key_state,
-                        serial,
-                        time,
-                        |state, mods, handle| {
-                            if key_state == KeyState::Released {
-                                // Le relâchement d'une touche interceptée ne doit pas atteindre le client.
-                                if state.suppressed_keys.remove(&keycode) {
-                                    return FilterResult::Intercept(None);
-                                }
-                                return FilterResult::Forward;
-                            }
-                            // Ctrl+Alt+F1…F12 : changement de console virtuelle (backend TTY).
-                            let sym = handle.modified_sym().raw();
-                            if (keysyms::KEY_XF86Switch_VT_1..=keysyms::KEY_XF86Switch_VT_12)
-                                .contains(&sym)
-                            {
-                                state.pending_vt =
-                                    Some((sym - keysyms::KEY_XF86Switch_VT_1 + 1) as i32);
-                                state.suppressed_keys.insert(keycode);
+                let Some(keyboard) = self.seat.get_keyboard() else {
+                    return;
+                };
+                let action = keyboard.input::<Option<Action>, _>(
+                    self,
+                    keycode,
+                    key_state,
+                    serial,
+                    time,
+                    |state, mods, handle| {
+                        if key_state == KeyState::Released {
+                            // Le relâchement d'une touche interceptée ne doit pas atteindre le client.
+                            if state.suppressed_keys.remove(&keycode) {
                                 return FilterResult::Intercept(None);
                             }
-                            match binds::find(
-                                &state.binds,
-                                mods,
-                                handle.raw_latin_sym_or_raw_current_sym(),
-                            ) {
-                                Some(action) => {
-                                    state.suppressed_keys.insert(keycode);
-                                    FilterResult::Intercept(Some(action))
-                                }
-                                None => FilterResult::Forward,
+                            return FilterResult::Forward;
+                        }
+                        // Ctrl+Alt+F1…F12 : changement de console virtuelle (backend TTY).
+                        let sym = handle.modified_sym().raw();
+                        if (keysyms::KEY_XF86Switch_VT_1..=keysyms::KEY_XF86Switch_VT_12)
+                            .contains(&sym)
+                        {
+                            state.pending_vt =
+                                Some((sym - keysyms::KEY_XF86Switch_VT_1 + 1) as i32);
+                            state.suppressed_keys.insert(keycode);
+                            return FilterResult::Intercept(None);
+                        }
+                        match binds::find(
+                            &state.binds,
+                            mods,
+                            handle.raw_latin_sym_or_raw_current_sym(),
+                        ) {
+                            Some(action) => {
+                                state.suppressed_keys.insert(keycode);
+                                FilterResult::Intercept(Some(action))
                             }
-                        },
-                    );
+                            None => FilterResult::Forward,
+                        }
+                    },
+                );
                 if let Some(Some(action)) = action {
                     self.run_action(action);
                 }
@@ -156,15 +157,16 @@ impl Waystep {
                 pointer.frame(self);
             }
             InputEvent::PointerMotionAbsolute { event, .. } => {
-                let output = self.space.outputs().next().unwrap();
-
-                let output_geo = self.space.output_geometry(output).unwrap();
+                // Sans écran (tous débranchés), il n'y a rien à pointer.
+                let (Some(output_geo), Some(pointer)) =
+                    (self.primary_output_geometry(), self.seat.get_pointer())
+                else {
+                    return;
+                };
 
                 let pos = event.position_transformed(output_geo.size) + output_geo.loc.to_f64();
 
                 let serial = SERIAL_COUNTER.next_serial();
-
-                let pointer = self.seat.get_pointer().unwrap();
 
                 let under = self.surface_under(pos);
 
@@ -180,8 +182,11 @@ impl Waystep {
                 pointer.frame(self);
             }
             InputEvent::PointerButton { event, .. } => {
-                let pointer = self.seat.get_pointer().unwrap();
-                let keyboard = self.seat.get_keyboard().unwrap();
+                let (Some(pointer), Some(keyboard)) =
+                    (self.seat.get_pointer(), self.seat.get_keyboard())
+                else {
+                    return;
+                };
 
                 let serial = SERIAL_COUNTER.next_serial();
 
@@ -252,9 +257,10 @@ impl Waystep {
                     }
                 }
 
-                let pointer = self.seat.get_pointer().unwrap();
-                pointer.axis(self, frame);
-                pointer.frame(self);
+                if let Some(pointer) = self.seat.get_pointer() {
+                    pointer.axis(self, frame);
+                    pointer.frame(self);
+                }
             }
             _ => {}
         }

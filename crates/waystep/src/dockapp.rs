@@ -25,6 +25,9 @@ pub struct DockApp {
     pub resource: WaystepDockappV1,
     pub surface: WlSurface,
     pub app_id: String,
+    /// Rang dans le dock : celui de la ligne `dockapp` de la configuration pour
+    /// une dock-app lancée par Waystep, après toutes les autres sinon.
+    pub slot: usize,
 }
 
 pub fn create_global(dh: &DisplayHandle) {
@@ -47,11 +50,11 @@ impl GlobalDispatch<WaystepDockappManagerV1, ()> for Waystep {
 impl Dispatch<WaystepDockappManagerV1, ()> for Waystep {
     fn request(
         state: &mut Self,
-        _client: &Client,
+        client: &Client,
         manager: &WaystepDockappManagerV1,
         request: waystep_dockapp_manager_v1::Request,
         _data: &(),
-        _dh: &DisplayHandle,
+        dh: &DisplayHandle,
         data_init: &mut DataInit<'_, Self>,
     ) {
         match request {
@@ -60,6 +63,10 @@ impl Dispatch<WaystepDockappManagerV1, ()> for Waystep {
                 surface,
                 app_id,
             } => {
+                // L'objet doit toujours être initialisé, même en cas d'erreur :
+                // wayland-server panique sinon, et un client fautif ferait
+                // tomber le compositeur.
+                let resource = data_init.init(id, ());
                 if compositor::give_role(&surface, ROLE).is_err() {
                     manager.post_error(
                         waystep_dockapp_manager_v1::Error::Role,
@@ -67,18 +74,26 @@ impl Dispatch<WaystepDockappManagerV1, ()> for Waystep {
                     );
                     return;
                 }
-                let resource = data_init.init(id, ());
                 let size = state.theme.tile_size.round() as u32;
                 resource.configure(SERIAL_COUNTER.next_serial().into(), size, size);
                 if let Some(output) = state.space.outputs().next() {
                     output.enter(&surface);
                 }
-                tracing::info!(%app_id, "dock-app connectée");
+                // Les dock-apps démarrent en parallèle : on les range d'après
+                // la configuration, pas d'après leur ordre de connexion.
+                let slot = client
+                    .get_credentials(dh)
+                    .ok()
+                    .and_then(|c| state.dockapp_slots.get(&(c.pid as u32)).copied())
+                    .unwrap_or(usize::MAX);
+                tracing::info!(%app_id, slot, "dock-app connectée");
                 state.dockapps.push(DockApp {
                     resource,
                     surface,
                     app_id,
+                    slot,
                 });
+                state.dockapps.sort_by_key(|d| d.slot);
             }
             waystep_dockapp_manager_v1::Request::Destroy => {}
             _ => {}

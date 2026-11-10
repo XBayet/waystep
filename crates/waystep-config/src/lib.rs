@@ -27,6 +27,35 @@ pub struct Config {
     pub dockapps: Vec<Vec<String>>,
     /// Réglages par sortie (écran).
     pub outputs: Vec<OutputConfig>,
+    /// Disposition et répétition du clavier.
+    pub keyboard: Keyboard,
+    /// Thème d'icônes à essayer en premier (sinon Adwaita, breeze, hicolor).
+    pub icon_theme: Option<String>,
+}
+
+/// Réglages du clavier. Les champs vides laissent libxkbcommon décider
+/// (variables `XKB_DEFAULT_*`, puis disposition « us »).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Keyboard {
+    pub layout: String,
+    pub variant: String,
+    pub options: Option<String>,
+    /// Délai avant répétition (ms).
+    pub repeat_delay: i32,
+    /// Répétitions par seconde.
+    pub repeat_rate: i32,
+}
+
+impl Default for Keyboard {
+    fn default() -> Self {
+        Keyboard {
+            layout: String::new(),
+            variant: String::new(),
+            options: None,
+            repeat_delay: 600,
+            repeat_rate: 25,
+        }
+    }
 }
 
 /// Lanceur du dock.
@@ -151,6 +180,8 @@ impl Config {
             dock: Vec::new(),
             dockapps: Vec::new(),
             outputs: Vec::new(),
+            keyboard: Keyboard::default(),
+            icon_theme: None,
         };
 
         for node in doc.nodes() {
@@ -177,6 +208,8 @@ impl Config {
                     }
                 }
                 "output" => config.outputs.push(parse_output(node)?),
+                "keyboard" => config.keyboard = parse_keyboard(node)?,
+                "icon-theme" => config.icon_theme = Some(single_string(node)?),
                 other => return Err(invalid(other, "nœud inconnu")),
             }
         }
@@ -204,6 +237,48 @@ fn command_args(node: &KdlNode) -> Result<Vec<String>, ConfigError> {
         return Err(invalid(name, "une commande est attendue"));
     }
     Ok(args)
+}
+
+/// Unique argument chaîne d'un nœud.
+fn single_string(node: &KdlNode) -> Result<String, ConfigError> {
+    let name = node.name().value();
+    match node.entries() {
+        [entry] if entry.name().is_none() => match entry.value() {
+            KdlValue::String(s) => Ok(s.clone()),
+            _ => Err(invalid(name, "une chaîne est attendue")),
+        },
+        _ => Err(invalid(name, "exactement une chaîne est attendue")),
+    }
+}
+
+/// Unique argument entier d'un nœud, borné.
+fn single_int(node: &KdlNode, min: i32, max: i32) -> Result<i32, ConfigError> {
+    let name = node.name().value();
+    match node.entries() {
+        [entry] if entry.name().is_none() => match entry.value() {
+            KdlValue::Integer(i) if (min as i128..=max as i128).contains(i) => Ok(*i as i32),
+            _ => Err(invalid(
+                name,
+                format!("un entier entre {min} et {max} est attendu"),
+            )),
+        },
+        _ => Err(invalid(name, "exactement un entier est attendu")),
+    }
+}
+
+fn parse_keyboard(node: &KdlNode) -> Result<Keyboard, ConfigError> {
+    let mut kb = Keyboard::default();
+    for child in node.children().map(|c| c.nodes()).unwrap_or_default() {
+        match child.name().value() {
+            "layout" => kb.layout = single_string(child)?,
+            "variant" => kb.variant = single_string(child)?,
+            "options" => kb.options = Some(single_string(child)?),
+            "repeat-delay" => kb.repeat_delay = single_int(child, 100, 5000)?,
+            "repeat-rate" => kb.repeat_rate = single_int(child, 1, 100)?,
+            other => return Err(invalid(other, "réglage de clavier inconnu")),
+        }
+    }
+    Ok(kb)
 }
 
 fn parse_launcher(node: &KdlNode) -> Result<Launcher, ConfigError> {
@@ -367,6 +442,32 @@ mod tests {
         assert_eq!(c.output_scale("HDMI-A-1"), None);
         assert!(Config::parse(r#"output "x" { scale 9.0; }"#).is_err());
         assert!(Config::parse(r#"dock { launcher icon="x"; }"#).is_err());
+    }
+
+    #[test]
+    fn keyboard_and_icon_theme() {
+        let c = Config::parse(
+            r#"
+            keyboard {
+                layout "fr"
+                variant "oss"
+                options "compose:ralt"
+                repeat-delay 300
+                repeat-rate 40
+            }
+            icon-theme "Papirus"
+            "#,
+        )
+        .unwrap();
+        assert_eq!(c.keyboard.layout, "fr");
+        assert_eq!(c.keyboard.variant, "oss");
+        assert_eq!(c.keyboard.options.as_deref(), Some("compose:ralt"));
+        assert_eq!((c.keyboard.repeat_delay, c.keyboard.repeat_rate), (300, 40));
+        assert_eq!(c.icon_theme.as_deref(), Some("Papirus"));
+        // Valeurs par défaut : libxkbcommon décide de la disposition.
+        assert_eq!(Config::parse("").unwrap().keyboard, Keyboard::default());
+        assert!(Config::parse("keyboard { repeat-rate 0; }").is_err());
+        assert!(Config::parse("keyboard { layout 3; }").is_err());
     }
 
     #[test]

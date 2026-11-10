@@ -7,7 +7,7 @@ use std::{cell::RefCell, time::Instant};
 use smithay::{
     backend::renderer::element::memory::MemoryRenderBuffer,
     desktop::{Window, WindowSurfaceType},
-    input::pointer::{Focus, GrabStartData as PointerGrabStartData},
+    input::pointer::{Focus, GrabStartData as PointerGrabStartData, MotionEvent},
     reexports::{
         wayland_protocols::xdg::{
             decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as DecorationMode,
@@ -15,7 +15,7 @@ use smithay::{
         },
         wayland_server::protocol::wl_surface::WlSurface,
     },
-    utils::{IsAlive, Logical, Point, Rectangle, Serial},
+    utils::{IsAlive, Logical, Point, Rectangle, Serial, SERIAL_COUNTER},
     wayland::{compositor::with_states, shell::xdg::XdgToplevelSurfaceData},
 };
 use waystep_config::Launcher;
@@ -48,8 +48,10 @@ pub struct DecoKey {
 #[derive(Default)]
 pub struct WindowData {
     pub shaded: bool,
-    pub title_cache: Option<Cached<DecoKey>>,
-    pub resize_cache: Option<Cached<(i32, f64)>>,
+    /// Une entrée par scale : une fenêtre à cheval sur deux écrans de scales
+    /// différents ne redessine pas sa barre de titre à chaque trame.
+    pub title_cache: Vec<Cached<DecoKey>>,
+    pub resize_cache: Vec<Cached<(i32, f64)>>,
 }
 
 pub fn window_data(window: &Window) -> &RefCell<WindowData> {
@@ -139,6 +141,27 @@ pub struct Frame {
     pub resize: Rectangle<i32, Logical>,
 }
 
+/// Change l'état « activée » d'une fenêtre et en informe le client, sauf
+/// avant son premier configure (envoyé à son premier commit).
+fn set_activated(window: &Window, active: bool) {
+    if !window.alive() {
+        return;
+    }
+    window.set_activated(active);
+    if let Some(t) = window.toplevel() {
+        if t.is_initial_configure_sent() {
+            t.send_pending_configure();
+        }
+    }
+}
+
+/// Position (relative à la sortie) de la tuile `i` du dock.
+pub fn dock_slot(i: usize, tile: i32, out_w: i32, out_h: i32) -> (i32, i32) {
+    let per_column = (out_h / tile).max(1) as usize;
+    let (column, row) = (i / per_column, i % per_column);
+    (out_w - tile * (column as i32 + 1), tile * row as i32)
+}
+
 impl Waystep {
     pub fn build_dock(launchers: &[Launcher]) -> Vec<DockTile> {
         std::iter::once(DockTile {
@@ -162,14 +185,47 @@ impl Waystep {
         self.theme.tile_size.round() as i32
     }
 
-    /// Rectangle de la tuile `i` du dock (colonne au bord droit, depuis le haut).
+    /// Rectangle de la tuile `i` du dock : colonne au bord droit, depuis le
+    /// haut ; quand l'écran est plein, une nouvelle colonne s'ouvre à gauche.
     pub fn dock_tile_rect(&self, i: usize) -> Option<Rectangle<i32, Logical>> {
         let out = self.primary_output_geometry()?;
+        let (x, y) = dock_slot(i, self.tile_size(), out.size.w, out.size.h);
         let s = self.tile_size();
         Some(Rectangle::new(
-            (out.loc.x + out.size.w - s, out.loc.y + s * i as i32).into(),
+            (out.loc.x + x, out.loc.y + y).into(),
             (s, s).into(),
         ))
+    }
+
+    /// Fenêtre affichée dont la surface principale est `surface`.
+    pub fn window_for(&self, surface: &WlSurface) -> Option<Window> {
+        self.space
+            .elements()
+            .find(|w| toplevel_surface(w).as_ref() == Some(surface))
+            .cloned()
+    }
+
+    /// Recalcule la surface sous le pointeur sans mouvement de souris (après
+    /// l'ouverture, la fermeture ou le déplacement d'une fenêtre).
+    pub fn refresh_pointer_focus(&mut self) {
+        let Some(pointer) = self.seat.get_pointer() else {
+            return;
+        };
+        if pointer.is_grabbed() {
+            return;
+        }
+        let location = pointer.current_location();
+        let under = self.surface_under(location);
+        pointer.motion(
+            self,
+            under,
+            &MotionEvent {
+                location,
+                serial: SERIAL_COUNTER.next_serial(),
+                time: self.start_time.elapsed().as_millis() as u32,
+            },
+        );
+        pointer.frame(self);
     }
 
     /// Rectangle de l'appicon `i` (rangée en bas à gauche).
@@ -294,10 +350,7 @@ impl Waystep {
         let focused = window.and_then(toplevel_surface);
         for w in self.space.elements() {
             let active = toplevel_surface(w) == focused && focused.is_some();
-            w.set_activated(active);
-            if let Some(t) = w.toplevel() {
-                t.send_pending_configure();
-            }
+            set_activated(w, active);
         }
         if let Some(keyboard) = self.seat.get_keyboard() {
             keyboard.set_focus(self, focused, serial);
@@ -327,6 +380,7 @@ impl Waystep {
         };
         let was_focused = self.focused_window().as_ref() == Some(window);
         self.space.unmap_elem(window);
+        set_activated(window, false);
         self.miniaturized.push(Miniaturized {
             window: window.clone(),
             location,
@@ -336,6 +390,7 @@ impl Waystep {
             let next = self.space.elements().next_back().cloned();
             self.focus_window(next.as_ref(), serial);
         }
+        self.refresh_pointer_focus();
     }
 
     pub fn restore(&mut self, index: usize, serial: Serial) {
@@ -347,9 +402,11 @@ impl Waystep {
         self.focus_window(Some(&m.window), serial);
     }
 
-    /// Retire les appicons des fenêtres fermées entre-temps.
+    /// Retire les appicons des fenêtres fermées et les dock-apps dont la
+    /// surface a disparu.
     pub fn prune_miniaturized(&mut self) {
         self.miniaturized.retain(|m| m.window.alive());
+        self.dockapps.retain(|d| d.surface.alive());
     }
 
     /// Vrai si ce clic complète un double-clic sur la même cible.
@@ -474,5 +531,21 @@ impl Waystep {
             Rectangle::new(loc, size),
         );
         pointer.set_grab(self, grab, serial, Focus::Clear);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dock_slot;
+
+    #[test]
+    fn dock_wraps_into_new_columns() {
+        // Écran 1280×400 pt (ex. 800 px de haut à 2×) : 6 tuiles par colonne.
+        assert_eq!(dock_slot(0, 64, 1280, 400), (1216, 0));
+        assert_eq!(dock_slot(5, 64, 1280, 400), (1216, 320));
+        assert_eq!(dock_slot(6, 64, 1280, 400), (1152, 0));
+        assert_eq!(dock_slot(13, 64, 1280, 400), (1088, 64));
+        // Écran plus petit qu'une tuile : une tuile par colonne, sans division par zéro.
+        assert_eq!(dock_slot(2, 64, 300, 40), (300 - 192, 0));
     }
 }

@@ -75,6 +75,8 @@ pub struct UdevData {
     scanner: DrmScanner,
     surfaces: HashMap<crtc::Handle, OutputSurface>,
     loop_handle: LoopHandle<'static, CalloopData>,
+    /// Faux tant qu'une autre console virtuelle est affichée : on ne rend rien.
+    active: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -195,11 +197,13 @@ pub fn init_udev(
             match event {
                 SessionEvent::PauseSession => {
                     tracing::info!("session suspendue");
+                    udev.active = false;
                     udev.libinput.suspend();
                     udev.manager.pause();
                 }
                 SessionEvent::ActivateSession => {
                     tracing::info!("session reprise");
+                    udev.active = true;
                     if let Err(err) = udev.libinput.resume() {
                         tracing::error!(?err, "reprise de libinput");
                     }
@@ -241,6 +245,7 @@ pub fn init_udev(
         scanner: DrmScanner::new(),
         surfaces: HashMap::new(),
         loop_handle: handle,
+        active: true,
     });
     device_changed(data);
     std::env::set_var("WAYLAND_DISPLAY", &data.state.socket_name);
@@ -430,7 +435,9 @@ fn frame_finish(data: &mut CalloopData, crtc: crtc::Handle) {
     if let Err(err) = surface.drm_output.frame_submitted() {
         tracing::warn!(?err, "fin de trame");
     }
-    schedule_render(&udev.loop_handle, crtc, Duration::ZERO);
+    if udev.active {
+        schedule_render(&udev.loop_handle, crtc, Duration::ZERO);
+    }
 }
 
 fn render_surface(data: &mut CalloopData, crtc: crtc::Handle) {
@@ -438,6 +445,12 @@ fn render_surface(data: &mut CalloopData, crtc: crtc::Handle) {
     let Some(mut udev) = data.state.udev.take() else {
         return;
     };
+    // Session suspendue (autre console affichée) : pas de rendu ni de
+    // reprogrammation ; la reprise de session relancera chaque écran.
+    if !udev.active {
+        data.state.udev = Some(udev);
+        return;
+    }
     let Some(surface) = udev.surfaces.get_mut(&crtc) else {
         data.state.udev = Some(udev);
         return;

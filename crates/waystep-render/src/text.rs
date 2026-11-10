@@ -2,7 +2,7 @@
 //! Rendu de texte (cosmic-text) dans un pixmap tiny-skia.
 
 use cosmic_text::{Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, SwashCache, Weight};
-use resvg::tiny_skia::{Paint, Pixmap, Rect as SkRect, Transform};
+use resvg::tiny_skia::{Pixmap, PremultipliedColorU8};
 
 use crate::theme::Rgba;
 
@@ -81,16 +81,37 @@ impl TextRenderer {
         b.set_size(None, None);
         b.set_text(&text, &attrs(bold), Shaping::Advanced, None);
         let base = Color::rgba(color.0, color.1, color.2, color.3);
+        // Composition directe dans le pixmap (source « over », alpha
+        // prémultiplié) : bien plus rapide qu'un rectangle par pixel de glyphe.
+        let (pw, ph) = (pixmap.width() as i32, pixmap.height() as i32);
+        let (ox, oy) = (ox.round() as i32, oy.round() as i32);
+        let pixels = pixmap.pixels_mut();
         b.draw(&mut self.cache, base, |gx, gy, gw, gh, c| {
-            let Some(rect) =
-                SkRect::from_xywh(ox + gx as f32, oy + gy as f32, gw as f32, gh as f32)
-            else {
+            let a = c.a() as u32;
+            if a == 0 {
                 return;
-            };
-            let mut paint = Paint::default();
-            paint.set_color_rgba8(c.r(), c.g(), c.b(), c.a());
-            paint.anti_alias = false;
-            pixmap.fill_rect(rect, &paint, Transform::identity(), None);
+            }
+            let inv = 255 - a;
+            let src = [
+                c.r() as u32 * a / 255,
+                c.g() as u32 * a / 255,
+                c.b() as u32 * a / 255,
+            ];
+            for y in (oy + gy).max(0)..(oy + gy + gh as i32).min(ph) {
+                for x in (ox + gx).max(0)..(ox + gx + gw as i32).min(pw) {
+                    let px = &mut pixels[(y * pw + x) as usize];
+                    let alpha = (a + px.alpha() as u32 * inv / 255).min(255);
+                    let mix = |s: u32, d: u8| (s + d as u32 * inv / 255).min(alpha) as u8;
+                    if let Some(out) = PremultipliedColorU8::from_rgba(
+                        mix(src[0], px.red()),
+                        mix(src[1], px.green()),
+                        mix(src[2], px.blue()),
+                        alpha as u8,
+                    ) {
+                        *px = out;
+                    }
+                }
+            }
         });
     }
 }

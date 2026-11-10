@@ -14,18 +14,15 @@ use smithay::{
             Resource,
         },
     },
-    utils::{Rectangle, Serial},
-    wayland::{
-        compositor::with_states,
-        shell::xdg::{
-            PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState,
-            XdgToplevelSurfaceData,
-        },
+    utils::{IsAlive, Rectangle, Serial, SERIAL_COUNTER},
+    wayland::shell::xdg::{
+        PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState,
     },
 };
 
 use crate::{
     grabs::{MoveSurfaceGrab, ResizeSurfaceGrab},
+    shell::toplevel_surface,
     Waystep,
 };
 
@@ -67,21 +64,52 @@ impl XdgShellHandler for Waystep {
         surface.send_repositioned(token);
     }
 
+    fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
+        let wl_surface = surface.wl_surface().clone();
+        self.pending_focus.retain(|s| *s != wl_surface);
+        self.miniaturized
+            .retain(|m| toplevel_surface(&m.window).as_ref() != Some(&wl_surface));
+        let Some(window) = self.window_for(&wl_surface) else {
+            return;
+        };
+        let had_focus = self
+            .seat
+            .get_keyboard()
+            .and_then(|k| k.current_focus())
+            .is_some_and(|f| f == wl_surface || !f.alive());
+        self.space.unmap_elem(&window);
+        // Comme Window Maker : le focus passe à la fenêtre la plus haute restante.
+        if had_focus {
+            let next = self.space.elements().next_back().cloned();
+            self.focus_window(next.as_ref(), SERIAL_COUNTER.next_serial());
+        }
+        self.refresh_pointer_focus();
+    }
+
+    fn minimize_request(&mut self, surface: ToplevelSurface) {
+        // Bouton « réduire » des applications qui dessinent leurs propres décorations.
+        if let Some(window) = self.window_for(surface.wl_surface()) {
+            self.miniaturize(&window, SERIAL_COUNTER.next_serial());
+        }
+    }
+
     fn move_request(&mut self, surface: ToplevelSurface, seat: wl_seat::WlSeat, serial: Serial) {
-        let seat = Seat::from_resource(&seat).unwrap();
+        let Some(seat) = Seat::from_resource(&seat) else {
+            return;
+        };
 
         let wl_surface = surface.wl_surface();
 
         if let Some(start_data) = check_grab(&seat, wl_surface, serial) {
-            let pointer = seat.get_pointer().unwrap();
-
-            let window = self
-                .space
-                .elements()
-                .find(|w| w.toplevel().unwrap().wl_surface() == wl_surface)
-                .unwrap()
-                .clone();
-            let initial_window_location = self.space.element_location(&window).unwrap();
+            // Une requête pour une fenêtre non affichée (miniaturisée…) est ignorée :
+            // un client ne doit pas pouvoir faire tomber le compositeur.
+            let (Some(pointer), Some(window)) = (seat.get_pointer(), self.window_for(wl_surface))
+            else {
+                return;
+            };
+            let Some(initial_window_location) = self.space.element_location(&window) else {
+                return;
+            };
 
             let grab = MoveSurfaceGrab {
                 start_data,
@@ -100,20 +128,20 @@ impl XdgShellHandler for Waystep {
         serial: Serial,
         edges: xdg_toplevel::ResizeEdge,
     ) {
-        let seat = Seat::from_resource(&seat).unwrap();
+        let Some(seat) = Seat::from_resource(&seat) else {
+            return;
+        };
 
         let wl_surface = surface.wl_surface();
 
         if let Some(start_data) = check_grab(&seat, wl_surface, serial) {
-            let pointer = seat.get_pointer().unwrap();
-
-            let window = self
-                .space
-                .elements()
-                .find(|w| w.toplevel().unwrap().wl_surface() == wl_surface)
-                .unwrap()
-                .clone();
-            let initial_window_location = self.space.element_location(&window).unwrap();
+            let (Some(pointer), Some(window)) = (seat.get_pointer(), self.window_for(wl_surface))
+            else {
+                return;
+            };
+            let Some(initial_window_location) = self.space.element_location(&window) else {
+                return;
+            };
             let initial_window_size = window.geometry().size;
 
             surface.with_pending_state(|state| {
@@ -167,23 +195,13 @@ fn check_grab(
 /// Should be called on `WlSurface::commit`
 pub fn handle_commit(popups: &mut PopupManager, space: &Space<Window>, surface: &WlSurface) {
     // Handle toplevel commits.
-    if let Some(window) = space
+    if let Some(toplevel) = space
         .elements()
-        .find(|w| w.toplevel().unwrap().wl_surface() == surface)
-        .cloned()
+        .filter_map(|w| w.toplevel())
+        .find(|t| t.wl_surface() == surface)
     {
-        let initial_configure_sent = with_states(surface, |states| {
-            states
-                .data_map
-                .get::<XdgToplevelSurfaceData>()
-                .unwrap()
-                .lock()
-                .unwrap()
-                .initial_configure_sent
-        });
-
-        if !initial_configure_sent {
-            window.toplevel().unwrap().send_configure();
+        if !toplevel.is_initial_configure_sent() {
+            toplevel.send_configure();
         }
     }
 
@@ -193,9 +211,9 @@ pub fn handle_commit(popups: &mut PopupManager, space: &Space<Window>, surface: 
         match popup {
             PopupKind::Xdg(ref xdg) => {
                 if !xdg.is_initial_configure_sent() {
-                    // NOTE: This should never fail as the initial configure is always
-                    // allowed.
-                    xdg.send_configure().expect("initial configure failed");
+                    if let Err(err) = xdg.send_configure() {
+                        tracing::warn!(?err, "configure initial d'une popup");
+                    }
                 }
             }
             PopupKind::InputMethod(ref _input_method) => {}
@@ -208,17 +226,22 @@ impl Waystep {
         let Ok(root) = find_popup_root_surface(&PopupKind::Xdg(popup.clone())) else {
             return;
         };
-        let Some(window) = self
+        let Some(window) = self.window_for(&root) else {
+            return;
+        };
+        // Sortie qui contient la fenêtre, à défaut la première.
+        let Some(window_geo) = self.space.element_geometry(&window) else {
+            return;
+        };
+        let Some(output_geo) = self
             .space
-            .elements()
-            .find(|w| w.toplevel().unwrap().wl_surface() == &root)
+            .outputs()
+            .filter_map(|o| self.space.output_geometry(o))
+            .find(|g| g.overlaps(window_geo))
+            .or_else(|| self.primary_output_geometry())
         else {
             return;
         };
-
-        let output = self.space.outputs().next().unwrap();
-        let output_geo = self.space.output_geometry(output).unwrap();
-        let window_geo = self.space.element_geometry(window).unwrap();
 
         // The target geometry for the positioner should be relative to its parent's geometry, so
         // we will compute that here.

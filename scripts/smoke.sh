@@ -93,6 +93,8 @@ shot 02-deux-terminaux
 xdotool key --clearmodifiers ctrl+alt+w; sleep 2
 check "Ctrl+Alt+W ferme la fenêtre focalisée" 1 "$(count_foot)"
 check "aucun processus zombie" 0 "$(count_zombies)"
+shot 02b-apres-fermeture
+check "le focus passe à la fenêtre restante (titre noir)" "srgb(0,0,0)" "$(pixel 02b-apres-fermeture 150 59)"
 
 # Fenêtre restante : contenu (48,70) 700×500, titre y 48–70.
 xdotool keydown alt; drag 300 300 600 500; xdotool keyup alt

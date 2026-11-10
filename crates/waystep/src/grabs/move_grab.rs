@@ -29,9 +29,25 @@ impl PointerGrab<Waystep> for MoveSurfaceGrab {
         handle.motion(data, None, event);
 
         let delta = event.location - self.start_data.location;
-        let new_location = self.initial_window_location.to_f64() + delta;
+        let mut new_location: Point<i32, Logical> =
+            (self.initial_window_location.to_f64() + delta).to_i32_round();
+        // La barre de titre ne sort pas par le haut de l'écran : la fenêtre
+        // resterait sinon impossible à rattraper à la souris.
+        let top = data
+            .space
+            .outputs()
+            .filter_map(|o| data.space.output_geometry(o))
+            .map(|g| g.loc.y)
+            .min()
+            .unwrap_or(0);
+        let title = if crate::shell::has_ssd(&self.window) {
+            data.theme.title_height.round() as i32
+        } else {
+            0
+        };
+        new_location.y = new_location.y.max(top + title);
         data.space
-            .map_element(self.window.clone(), new_location.to_i32_round(), true);
+            .map_element(self.window.clone(), new_location, true);
     }
 
     fn relative_motion(

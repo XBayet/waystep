@@ -4,6 +4,18 @@
 // Terminal lancé au démarrage et par l'action `terminal`.
 terminal "foot"
 
+// Clavier : disposition XKB et répétition. Sans ce bloc, la disposition vient
+// des variables XKB_DEFAULT_LAYOUT / XKB_DEFAULT_VARIANT, sinon « us ».
+// keyboard {
+//     layout "fr"
+//     variant "oss"
+//     repeat-delay 600
+//     repeat-rate 25
+// }
+
+// Thème d'icônes essayé en premier pour le dock et les appicons.
+// icon-theme "Papirus"
+
 // Programmes lancés au démarrage (un nœud par commande).
 // autostart "waybar"
 

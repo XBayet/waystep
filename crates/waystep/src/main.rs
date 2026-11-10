@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Waystep — compositeur Wayland dans l'esprit de Window Maker.
 //!
-//! Jalon M0 : compositeur imbriqué (backend winit), dérivé de l'exemple
-//! `smallvil` de Smithay (licence MIT, voir NOTICE).
+//! Deux backends : imbriqué (`winit`) et console (`tty`). Le socle dérive de
+//! l'exemple `smallvil` et du backend `udev` d'anvil (Smithay, MIT, voir NOTICE).
 
 #![allow(irrefutable_let_patterns)]
 
@@ -96,10 +96,8 @@ fn parse_cli() -> Result<Cli, String> {
 
 /// Lance une dock-app : un programme livré avec Waystep est cherché d'abord à
 /// côté de l'exécutable `waystep` (utile en développement), puis dans le PATH.
-pub fn spawn_dockapp(cmd: &[String]) {
-    let Some((prog, args)) = cmd.split_first() else {
-        return;
-    };
+pub fn spawn_dockapp(cmd: &[String]) -> Option<u32> {
+    let (prog, args) = cmd.split_first()?;
     let local = (!prog.contains('/'))
         .then(|| std::env::current_exe().ok())
         .flatten()
@@ -107,22 +105,26 @@ pub fn spawn_dockapp(cmd: &[String]) {
         .filter(|p| p.is_file());
     let mut full = vec![local.map_or_else(|| prog.clone(), |p| p.to_string_lossy().into_owned())];
     full.extend(args.iter().cloned());
-    spawn(&full);
+    spawn(&full)
 }
 
 /// Lance une commande (programme puis arguments) sans attendre sa fin.
-pub fn spawn(cmd: &[String]) {
-    let Some((prog, args)) = cmd.split_first() else {
-        return;
-    };
+/// Renvoie le PID du processus lancé.
+pub fn spawn(cmd: &[String]) -> Option<u32> {
+    let (prog, args) = cmd.split_first()?;
     match std::process::Command::new(prog).args(args).spawn() {
         // Récolte le processus à sa fin pour ne pas laisser de zombie.
         Ok(mut child) => {
+            let pid = child.id();
             std::thread::spawn(move || {
                 let _ = child.wait();
             });
+            Some(pid)
         }
-        Err(err) => tracing::warn!(%prog, %err, "lancement impossible"),
+        Err(err) => {
+            tracing::warn!(%prog, %err, "lancement impossible");
+            None
+        }
     }
 }
 
@@ -203,14 +205,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     match cli.command {
-        Some(command) => spawn(&[command]),
+        Some(command) => {
+            spawn(&[command]);
+        }
         None => {
             spawn(&data.state.config.terminal);
             for cmd in &data.state.config.autostart {
                 spawn(cmd);
             }
-            for cmd in &data.state.config.dockapps {
-                spawn_dockapp(cmd);
+            for (slot, cmd) in data.state.config.dockapps.clone().iter().enumerate() {
+                if let Some(pid) = spawn_dockapp(cmd) {
+                    data.state.dockapp_slots.insert(pid, slot);
+                }
             }
         }
     }

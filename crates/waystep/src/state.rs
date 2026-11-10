@@ -62,10 +62,13 @@ pub struct Waystep {
 
     pub theme: Theme,
     pub text: TextRenderer,
+    pub icons: waystep_render::icon::IconFinder,
     pub dock: Vec<DockTile>,
     pub miniaturized: Vec<Miniaturized>,
     pub last_click: Option<(std::time::Instant, ClickTarget)>,
     pub dockapps: Vec<crate::dockapp::DockApp>,
+    /// PID des dock-apps lancées par Waystep → rang dans la configuration.
+    pub dockapp_slots: std::collections::HashMap<u32, usize>,
     /// Image de curseur demandée par le client sous le pointeur.
     pub cursor_status: smithay::input::pointer::CursorImageStatus,
     pub cursors: crate::cursor::CursorCache,
@@ -108,9 +111,21 @@ impl Waystep {
         // A seat typically has a pointer and maintains a keyboard focus and a pointer focus.
         let mut seat: Seat<Self> = seat_state.new_wl_seat(&dh, "seat0");
 
-        // Notify clients that we have a keyboard, for the sake of the example we assume that keyboard is always present.
-        // You may want to track keyboard hot-plug in real compositor.
-        seat.add_keyboard(Default::default(), 200, 25).unwrap();
+        // Clavier : disposition de la configuration ; si elle est invalide, on
+        // retombe sur celle de l'environnement plutôt que de refuser de démarrer.
+        let kb = &config.keyboard;
+        let xkb = smithay::input::keyboard::XkbConfig {
+            layout: &kb.layout,
+            variant: &kb.variant,
+            options: kb.options.clone(),
+            ..Default::default()
+        };
+        if let Err(err) = seat.add_keyboard(xkb, kb.repeat_delay, kb.repeat_rate) {
+            tracing::error!(?err, layout = %kb.layout, variant = %kb.variant,
+                "disposition de clavier invalide, disposition par défaut utilisée");
+            seat.add_keyboard(Default::default(), kb.repeat_delay, kb.repeat_rate)
+                .expect("la disposition de clavier par défaut doit se charger");
+        }
 
         // Notify clients that we have a pointer (mouse)
         // Here we assume that there is always pointer plugged in
@@ -128,6 +143,7 @@ impl Waystep {
         let loop_signal = event_loop.get_signal();
 
         let dock = Waystep::build_dock(&config.dock);
+        let icons = waystep_render::icon::IconFinder::new(config.icon_theme.as_deref());
 
         Self {
             start_time,
@@ -153,10 +169,12 @@ impl Waystep {
 
             theme: Theme::default(),
             text: TextRenderer::new(),
+            icons,
             dock,
             miniaturized: Vec::new(),
             last_click: None,
             dockapps: Vec::new(),
+            dockapp_slots: std::collections::HashMap::new(),
             cursor_status: smithay::input::pointer::CursorImageStatus::default_named(),
             cursors: crate::cursor::CursorCache::default(),
             pending_vt: None,
