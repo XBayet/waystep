@@ -85,6 +85,7 @@ pub struct Waystep {
     pub xdg_decoration_state: XdgDecorationState,
     pub fractional_scale_state: FractionalScaleManagerState,
     pub viewporter_state: ViewporterState,
+    pub layer_shell_state: smithay::wayland::shell::wlr_layer::WlrLayerShellState,
 }
 
 impl Waystep {
@@ -107,6 +108,8 @@ impl Waystep {
         let xdg_decoration_state = XdgDecorationState::new::<Self>(&dh);
         let fractional_scale_state = FractionalScaleManagerState::new::<Self>(&dh);
         let viewporter_state = ViewporterState::new::<Self>(&dh);
+        let layer_shell_state =
+            smithay::wayland::shell::wlr_layer::WlrLayerShellState::new::<Self>(&dh);
         crate::dockapp::create_global(&dh);
 
         // A seat is a group of keyboards, pointer and touch devices.
@@ -188,6 +191,7 @@ impl Waystep {
             xdg_decoration_state,
             fractional_scale_state,
             viewporter_state,
+            layer_shell_state,
         }
     }
 

@@ -413,6 +413,16 @@ fn connector_disconnected(data: &mut CalloopData, _connector: connector::Info, c
     };
     if let Some(surface) = udev.surfaces.remove(&crtc) {
         tracing::info!(name = %surface.output.name(), "écran déconnecté");
+        // Les barres et fonds d'écran de cet écran sont fermés : leurs clients
+        // en recréent sur les écrans restants s'ils le souhaitent.
+        {
+            let mut map = smithay::desktop::layer_map_for_output(&surface.output);
+            let layers: Vec<_> = map.layers().cloned().collect();
+            for layer in layers {
+                layer.layer_surface().send_close();
+                map.unmap_layer(&layer);
+            }
+        }
         data.state.space.unmap_output(&surface.output);
         data.display_handle.remove_global::<Waystep>(surface.global);
     }

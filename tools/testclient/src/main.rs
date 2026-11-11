@@ -197,8 +197,7 @@ impl App {
     }
 
     fn open_popup(&mut self, qh: &QueueHandle<Self>, at: (f64, f64), serial: u32) {
-        let (Some(xdg), Main::Window(window), Some(seat)) = (&self.xdg, &self.main, &self.wl_seat)
-        else {
+        let (Some(xdg), Some(seat)) = (&self.xdg, &self.wl_seat) else {
             return;
         };
         let Ok(positioner) = XdgPositioner::new(xdg) else {
@@ -216,12 +215,18 @@ impl App {
         // Le grab doit précéder le premier commit de la popup (Popup::new de
         // SCTK commite aussitôt : on construit donc la surface à la main).
         let surface = self.compositor.create_surface(qh);
-        let Ok(popup) =
-            Popup::from_surface(Some(window.xdg_surface()), &positioner, qh, surface, xdg)
-        else {
+        // Parent : la fenêtre, ou la surface layer-shell (rattachée ensuite).
+        let parent = match &self.main {
+            Main::Window(window) => Some(window.xdg_surface()),
+            Main::Layer(_) => None,
+        };
+        let Ok(popup) = Popup::from_surface(parent, &positioner, qh, surface, xdg) else {
             emit("error popup");
             return;
         };
+        if let Main::Layer(layer) = &self.main {
+            layer.get_popup(popup.xdg_popup());
+        }
         popup.xdg_popup().grab(seat, serial);
         popup.wl_surface().commit();
         self.popup = Some((popup, size));
@@ -261,7 +266,8 @@ fn main() {
         layer.set_exclusive_zone(args.exclusive);
         layer.set_keyboard_interactivity(args.keyboard.unwrap_or(KeyboardInteractivity::None));
         layer.commit();
-        (Main::Layer(layer), None)
+        let xdg = XdgShell::bind(&globals, &qh).ok();
+        (Main::Layer(layer), xdg)
     } else {
         let xdg = XdgShell::bind(&globals, &qh).expect("xdg_wm_base");
         let window = xdg.create_window(surface, WindowDecorations::RequestServer, &qh);

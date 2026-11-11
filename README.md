@@ -15,6 +15,7 @@ Pas encore d'XWayland ni de dock-apps wm* historiques (jalon M2).
 | Souris | Glisser la barre de titre, **double-clic = enrouler (shade)**, Alt + glisser n'importe où, redimensionner par les poignées |
 | Dock | Colonne au bord droit (nouvelle colonne quand l'écran est plein), tuile d'en-tête, lanceurs (double-clic), icônes du thème freedesktop et des fichiers `.desktop` |
 | Appicons | Fenêtres miniaturisées en bas à gauche, double-clic pour restaurer ; le bouton « réduire » des applications GTK y mène aussi |
+| Layer-shell | `wlr-layer-shell` : barres (waybar) dont la zone exclusive réduit la zone utile et décale le dock, fonds d'écran (swaybg), notifications, lanceurs (fuzzel, wofi) avec clavier exclusif, menus des barres |
 | Dock-apps | Protocole `waystep-dockapp-v1`, SDK `waystep-dockapp`, dix dock-apps livrées (voir plus bas) |
 | Clavier | Disposition XKB et répétition configurables |
 | HiDPI | Scale par sortie (entier ou fractionnaire), scale automatique selon la densité en TTY |
@@ -159,7 +160,7 @@ licence MIT ([`protocols/waystep-dockapp-v1.xml`](protocols/waystep-dockapp-v1.x
 ```sh
 cargo test --workspace
 scripts/smoke.sh    # 43 vérifications de bout en bout sous Xvfb, scale 1 et 2
-scripts/features.sh # menus, placement, maximisation, plein écran (client de test)
+scripts/features.sh # menus, placement, maximisation, plein écran, layer-shell (client de test)
 ```
 
 Dépendances du test fumée : Xvfb, xdotool, foot, ImageMagick.
@@ -177,8 +178,6 @@ Dépendances du test fumée : Xvfb, xdotool, foot, ImageMagick.
 
 ## Limites connues
 
-- Pas de `wlr-layer-shell` : les barres (waybar), fonds d'écran (swaybg),
-  notifications (mako) et lanceurs (fuzzel, wofi) ne fonctionnent pas encore.
 - Pas de bureaux virtuels.
 - Pas d'XWayland : les applications X11 et les dock-apps wm* d'origine ne
   tournent pas encore.

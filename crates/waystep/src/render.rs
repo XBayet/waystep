@@ -2,6 +2,7 @@
 //! Construction de la liste des éléments à rendre pour une sortie, de l'avant
 //! vers l'arrière : dock, appicons, puis chaque fenêtre avec son cadre.
 
+use smithay::wayland::shell::wlr_layer::Layer;
 use smithay::{
     backend::{
         allocator::Fourcc,
@@ -172,6 +173,14 @@ where
     let focused = state.focused_window().and_then(|w| toplevel_surface(&w));
     let windows: Vec<_> = state.space.elements().rev().cloned().collect();
     let (above, below) = windows.split_at(state.windows_above_dock());
+    layer_elements(
+        state,
+        renderer,
+        output,
+        Layer::Overlay,
+        scale,
+        &mut elements,
+    );
     for window in above {
         window_elements(
             state,
@@ -183,6 +192,8 @@ where
             &mut elements,
         );
     }
+
+    layer_elements(state, renderer, output, Layer::Top, scale, &mut elements);
 
     if primary {
         // Dock.
@@ -287,7 +298,43 @@ where
             &mut elements,
         );
     }
+    layer_elements(state, renderer, output, Layer::Bottom, scale, &mut elements);
+    layer_elements(
+        state,
+        renderer,
+        output,
+        Layer::Background,
+        scale,
+        &mut elements,
+    );
     elements
+}
+
+/// Éléments des surfaces layer-shell d'un niveau, de l'avant vers l'arrière.
+fn layer_elements<R>(
+    state: &Waystep,
+    renderer: &mut R,
+    output: &Output,
+    level: Layer,
+    scale: f64,
+    elements: &mut Vec<WaystepElement<R>>,
+) where
+    R: Renderer + ImportAll + ImportMem,
+    R::TextureId: Send + Clone + 'static,
+{
+    let Some(out_geo) = state.space.output_geometry(output) else {
+        return;
+    };
+    for placed in state.layers_on(output, level) {
+        let loc: Point<i32, Physical> =
+            (placed.geometry.loc - out_geo.loc).to_physical_precise_round(scale);
+        elements.extend(placed.layer.render_elements::<WaystepElement<R>>(
+            renderer,
+            loc,
+            Scale::from(scale),
+            1.0,
+        ));
+    }
 }
 
 /// Éléments d'une fenêtre (cadre compris), ajoutés à `elements`.
@@ -535,6 +582,24 @@ pub fn post_render(state: &mut Waystep, output: &Output) {
                 Some(std::time::Duration::ZERO),
                 |_, _| Some(output.clone()),
             );
+        }
+    }
+    for level in [Layer::Overlay, Layer::Top, Layer::Bottom, Layer::Background] {
+        for placed in state.layers_on(output, level) {
+            placed.layer.with_surfaces(|surface, states| {
+                use smithay::wayland::{
+                    compositor::send_surface_state, fractional_scale::with_fractional_scale,
+                };
+                with_fractional_scale(states, |fs| {
+                    fs.set_preferred_scale(scale.fractional_scale())
+                });
+                send_surface_state(surface, states, scale.integer_scale(), transform);
+            });
+            placed
+                .layer
+                .send_frame(output, now, Some(std::time::Duration::ZERO), |_, _| {
+                    Some(output.clone())
+                });
         }
     }
     let out_geo = state.space.output_geometry(output);

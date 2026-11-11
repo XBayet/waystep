@@ -298,14 +298,21 @@ pub fn handle_commit(popups: &mut PopupManager, space: &Space<Window>, surface: 
 impl Waystep {
     /// La surface racine d'un menu peut-elle en prendre le grab ?
     fn can_grab_popup(&self, root: &WlSurface) -> bool {
-        self.window_for(root).is_some()
+        self.window_for(root).is_some() || self.placed_layer_for(root).is_some()
     }
 
-    fn unconstrain_popup(&self, popup: &PopupSurface) {
+    pub fn unconstrain_popup(&self, popup: &PopupSurface) {
         let Ok(root) = find_popup_root_surface(&PopupKind::Xdg(popup.clone())) else {
             return;
         };
         let Some(window) = self.window_for(&root) else {
+            // Menu d'une barre layer-shell : contraint à la sortie de la barre.
+            if let Some(mut target) = self.layer_popup_target(&root) {
+                target.loc -= get_popup_toplevel_coords(&PopupKind::Xdg(popup.clone()));
+                popup.with_pending_state(|state| {
+                    state.geometry = state.positioner.get_unconstrained_geometry(target);
+                });
+            }
             return;
         };
         // Sortie qui contient la fenêtre, à défaut la première.

@@ -16,7 +16,10 @@ use smithay::{
         wayland_server::protocol::wl_surface::WlSurface,
     },
     utils::{IsAlive, Logical, Point, Rectangle, Serial, SERIAL_COUNTER},
-    wayland::{compositor::with_states, shell::xdg::XdgToplevelSurfaceData},
+    wayland::{
+        compositor::with_states,
+        shell::{wlr_layer::Layer, xdg::XdgToplevelSurfaceData},
+    },
 };
 use waystep_config::Launcher;
 
@@ -116,6 +119,8 @@ pub enum Target {
     DockApp(usize),
     AppIcon(usize),
     Window(Window, Part),
+    /// Surface layer-shell (barre, fond d'écran, lanceur…).
+    Layer(crate::handlers::layer_shell::PlacedLayer),
     Background,
 }
 
@@ -181,10 +186,17 @@ impl Waystep {
         .collect()
     }
 
-    /// Géométrie de la sortie principale (dock et appicons y vivent).
+    /// Géométrie de la sortie principale.
     pub fn primary_output_geometry(&self) -> Option<Rectangle<i32, Logical>> {
         let output = self.space.outputs().next()?;
         self.space.output_geometry(output)
+    }
+
+    /// Zone du dock et des appicons : la sortie principale moins les zones
+    /// exclusives des barres layer-shell.
+    pub fn dock_zone(&self) -> Option<Rectangle<i32, Logical>> {
+        let output = self.space.outputs().next()?;
+        self.non_exclusive_zone(output)
     }
 
     fn tile_size(&self) -> i32 {
@@ -194,7 +206,7 @@ impl Waystep {
     /// Rectangle de la tuile `i` du dock : colonne au bord droit, depuis le
     /// haut ; quand l'écran est plein, une nouvelle colonne s'ouvre à gauche.
     pub fn dock_tile_rect(&self, i: usize) -> Option<Rectangle<i32, Logical>> {
-        let out = self.primary_output_geometry()?;
+        let out = self.dock_zone()?;
         let (x, y) = dock_slot(i, self.tile_size(), out.size.w, out.size.h);
         let s = self.tile_size();
         Some(Rectangle::new(
@@ -236,7 +248,7 @@ impl Waystep {
 
     /// Rectangle de l'appicon `i` (rangée en bas à gauche).
     pub fn appicon_rect(&self, i: usize) -> Option<Rectangle<i32, Logical>> {
-        let out = self.primary_output_geometry()?;
+        let out = self.dock_zone()?;
         let s = self.tile_size();
         Some(Rectangle::new(
             (out.loc.x + s * i as i32, out.loc.y + out.size.h - s).into(),
@@ -262,12 +274,21 @@ impl Waystep {
         let contains = |r: Rectangle<i32, Logical>| r.to_f64().contains(pos);
         let windows: Vec<&Window> = self.space.elements().rev().collect();
         let (above, below) = windows.split_at(self.windows_above_dock());
+        let layer = |level| self.layer_at(pos, level).map(Target::Layer);
 
-        // Les fenêtres plein écran (et celles ouvertes par-dessus) masquent le dock.
+        // De l'avant vers l'arrière : surfaces overlay, fenêtres plein écran
+        // (et celles ouvertes par-dessus), surfaces top, dock, appicons,
+        // fenêtres, surfaces bottom et background.
+        if let Some(target) = layer(Layer::Overlay) {
+            return target;
+        }
         for window in above {
             if let Some(target) = self.window_target_at(window, pos) {
                 return target;
             }
+        }
+        if let Some(target) = layer(Layer::Top) {
+            return target;
         }
         for i in 0..self.dock.len() {
             if self.dock_tile_rect(i).is_some_and(contains) {
@@ -292,7 +313,9 @@ impl Waystep {
                 return target;
             }
         }
-        Target::Background
+        layer(Layer::Bottom)
+            .or_else(|| layer(Layer::Background))
+            .unwrap_or(Target::Background)
     }
 
     /// Partie de `window` sous `pos`, si elle y est.
@@ -351,6 +374,13 @@ impl Waystep {
                 let rect = self.dock_tile_rect(self.dock.len() + j)?;
                 return Some((self.dockapps[j].surface.clone(), rect.loc.to_f64()));
             }
+            Target::Layer(placed) => {
+                let loc = placed.geometry.loc;
+                return placed
+                    .layer
+                    .surface_under(pos - loc.to_f64(), WindowSurfaceType::ALL)
+                    .map(|(s, p)| (s, (p + loc).to_f64()));
+            }
             _ => return None,
         };
         let render_loc = self.space.element_location(&window)? - window.geometry().loc;
@@ -370,8 +400,10 @@ impl Waystep {
             let active = toplevel_surface(w) == focused && focused.is_some();
             set_activated(w, active);
         }
+        // Une surface layer-shell « exclusive » (lanceur…) garde le clavier.
+        let keyboard_target = self.exclusive_keyboard_layer().or(focused);
         if let Some(keyboard) = self.seat.get_keyboard() {
-            keyboard.set_focus(self, focused, serial);
+            keyboard.set_focus(self, keyboard_target, serial);
         }
     }
 
@@ -495,6 +527,17 @@ impl Waystep {
                     Part::Content => unreachable!(),
                 }
                 true
+            }
+            Target::Layer(placed) => {
+                if placed.layer.can_receive_keyboard_focus() {
+                    if let Some(keyboard) = self.seat.get_keyboard() {
+                        keyboard.set_focus(self, Some(placed.layer.wl_surface().clone()), serial);
+                    }
+                } else if placed.layer.layer() == Layer::Background {
+                    // Un fond d'écran se comporte comme le bureau.
+                    self.focus_window(None, serial);
+                }
+                false
             }
             Target::Background => {
                 self.focus_window(None, serial);

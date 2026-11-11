@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Géométrie de l'espace de travail : zone utile (écran moins le dock),
+//! Géométrie de l'espace de travail : zone utile (écran moins les barres
+//! layer-shell et le dock),
 //! placement des nouvelles fenêtres, maximisation et plein écran.
 
 use smithay::{
@@ -129,10 +130,11 @@ impl Waystep {
             .or_else(|| self.space.outputs().next().cloned())
     }
 
-    /// Zone utile d'une sortie : la sortie moins les colonnes du dock (sur la
-    /// sortie principale), où se placent et se maximisent les fenêtres.
+    /// Zone utile d'une sortie : la sortie moins les zones exclusives des
+    /// barres layer-shell et, sur la sortie principale, les colonnes du dock.
+    /// Les fenêtres s'y placent et s'y maximisent.
     pub fn usable_area(&self, output: &Output) -> Option<Rectangle<i32, Logical>> {
-        let mut area = self.space.output_geometry(output)?;
+        let mut area = self.non_exclusive_zone(output)?;
         if self.space.outputs().next() == Some(output) {
             let tile = self.theme.tile_size.round() as i32;
             let columns = dock_columns(self.dock.len() + self.dockapps.len(), tile, area.size.h);
@@ -350,6 +352,7 @@ impl Waystep {
     /// change (écran redimensionné, dock-app ajoutée ou retirée, décorations
     /// acceptées par le client…). Ne fait rien si tout est déjà en place.
     pub fn refit_windows(&mut self) {
+        self.arrange_layers();
         let windows: Vec<Window> = self
             .space
             .elements()

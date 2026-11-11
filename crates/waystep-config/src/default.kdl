@@ -30,8 +30,7 @@ binds {
     "Super+Up" { maximize; }
     "Super+F" { fullscreen; }
     "Super+M" { miniaturize; }
-    // Les lanceurs comme fuzzel ou wofi ont besoin de wlr-layer-shell,
-    // que Waystep ne gère pas encore : préférez pour l'instant un lanceur en fenêtre.
+    // Lanceur layer-shell (fuzzel, wofi…).
     // "Super+D" { spawn "fuzzel"; }
 }
 
