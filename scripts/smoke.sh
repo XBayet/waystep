@@ -12,6 +12,7 @@ set -u
 
 cat > "$OUT/scale1.kdl" <<'EOF'
 terminal "foot"
+placement "cascade"
 binds {
     "Ctrl+Alt+T" { terminal; }
     "Ctrl+Alt+W" { close; }
@@ -113,9 +114,10 @@ stop
 echo "== Scale 2"
 start "$OUT/scale2.kdl"
 shot 20-scale2
-# Fenêtre en (48,70) pt → (96,140) px ; titre y 96–140 px.
-check "scale 2 : barre de titre focalisée (noire)" "srgb(0,0,0)" "$(pixel 20-scale2 400 118)"
-expect_fg "scale 2 : contenu de la fenêtre à 2×" 20-scale2 1300 600
+# Zone utile 512×400 pt (deux colonnes de dock) : foot (700×500 pt) n'y tient
+# pas et se cale dans le coin, contenu en (0,22) pt → (0,44) px ; titre y 0–44 px.
+check "scale 2 : barre de titre focalisée (noire)" "srgb(0,0,0)" "$(pixel 20-scale2 400 22)"
+expect_fg "scale 2 : contenu de la fenêtre à 2×" 20-scale2 600 600
 expect_fg "scale 2 : tuile du dock à 128 px" 20-scale2 1180 60
 check "scale 2 : horloge rendue à 2× (écran en 1172,280)" "srgb(24,28,34)" "$(pixel 20-scale2 1172 280)"
 # 400 pt de haut = 6 tuiles par colonne : la 7e tuile ouvre une colonne à gauche.

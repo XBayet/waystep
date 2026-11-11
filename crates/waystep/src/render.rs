@@ -21,7 +21,7 @@ use smithay::{
 use waystep_render::{icon, Pixmap, TileContent, TitlebarState};
 
 use crate::{
-    shell::{has_ssd, title_and_app_id, toplevel_surface, window_data, Cached, DecoKey},
+    shell::{title_and_app_id, toplevel_surface, window_data, Cached, DecoKey},
     Waystep,
 };
 
@@ -167,6 +167,23 @@ where
     let tile = state.theme.tile_size.round() as i32;
     let mut elements = Vec::new();
 
+    // De l'avant vers l'arrière : les fenêtres au-dessus du dock (plein écran),
+    // le dock et les appicons, puis les autres fenêtres.
+    let focused = state.focused_window().and_then(|w| toplevel_surface(&w));
+    let windows: Vec<_> = state.space.elements().rev().cloned().collect();
+    let (above, below) = windows.split_at(state.windows_above_dock());
+    for window in above {
+        window_elements(
+            state,
+            renderer,
+            window,
+            out_geo,
+            scale,
+            focused.as_ref(),
+            &mut elements,
+        );
+    }
+
     if primary {
         // Dock.
         for i in 0..state.dock.len() {
@@ -259,106 +276,121 @@ where
         }
     }
 
-    // Fenêtres, de la plus haute à la plus basse.
-    let focused = state.focused_window().and_then(|w| toplevel_surface(&w));
-    let windows: Vec<_> = state.space.elements().rev().cloned().collect();
-    for window in windows {
-        let Some(loc) = state.space.element_location(&window) else {
-            continue;
-        };
-        let shaded = window_data(&window).borrow().shaded;
-        let ssd = has_ssd(&window);
-
-        // Une fenêtre entièrement hors de cette sortie n'y est pas rendue.
-        let size = window.geometry().size;
-        let (th, rh) = if ssd {
-            (
-                state.theme.title_height.round() as i32,
-                state.theme.resizebar_height.round() as i32,
-            )
-        } else {
-            (0, 0)
-        };
-        let framed = Rectangle::new(
-            (loc.x, loc.y - th).into(),
-            (size.w, size.h + th + rh).into(),
+    for window in below {
+        window_elements(
+            state,
+            renderer,
+            window,
+            out_geo,
+            scale,
+            focused.as_ref(),
+            &mut elements,
         );
-        let visible = state
-            .space
-            .element_bbox(&window)
-            .map_or(framed, |b| b.merge(framed));
-        if !visible.overlaps(out_geo) {
-            continue;
-        }
+    }
+    elements
+}
 
-        if ssd {
-            if let Some(frame) = state.frame(&window) {
-                let (title, _) = title_and_app_id(&window);
-                let key = DecoKey {
-                    width: frame.title.size.w,
-                    title,
-                    focused: toplevel_surface(&window) == focused && focused.is_some(),
-                    scale,
-                };
-                let mut data = window_data(&window).borrow_mut();
-                let data = &mut *data;
-                let ti = upsert(
-                    &mut data.title_cache,
-                    |k| k.scale == scale,
-                    &key,
-                    || {
-                        waystep_render::titlebar(
-                            &state.theme,
-                            &mut state.text,
-                            key.width as f64,
-                            scale,
-                            &key.title,
-                            TitlebarState {
-                                focused: key.focused,
-                            },
-                        )
-                    },
+/// Éléments d'une fenêtre (cadre compris), ajoutés à `elements`.
+fn window_elements<R>(
+    state: &mut Waystep,
+    renderer: &mut R,
+    window: &smithay::desktop::Window,
+    out_geo: Rectangle<i32, Logical>,
+    scale: f64,
+    focused: Option<&smithay::reexports::wayland_server::protocol::wl_surface::WlSurface>,
+    elements: &mut Vec<WaystepElement<R>>,
+) where
+    R: Renderer + ImportAll + ImportMem,
+    R::TextureId: Send + Clone + 'static,
+{
+    let output_loc = out_geo.loc;
+    let Some(loc) = state.space.element_location(window) else {
+        return;
+    };
+    let shaded = window_data(window).borrow().shaded;
+    let ssd = state.decorated(window);
+
+    // Une fenêtre entièrement hors de cette sortie n'y est pas rendue.
+    let size = window.geometry().size;
+    let (th, rh) = state.decoration_heights(window);
+    let framed = Rectangle::new(
+        (loc.x, loc.y - th).into(),
+        (size.w, size.h + th + rh).into(),
+    );
+    let visible = state
+        .space
+        .element_bbox(window)
+        .map_or(framed, |b| b.merge(framed));
+    if !visible.overlaps(out_geo) {
+        return;
+    }
+
+    if ssd {
+        if let Some(frame) = state.frame(window) {
+            let (title, _) = title_and_app_id(window);
+            let key = DecoKey {
+                width: frame.title.size.w,
+                title,
+                focused: focused.is_some() && toplevel_surface(window).as_ref() == focused,
+                scale,
+            };
+            let mut data = window_data(window).borrow_mut();
+            let data = &mut *data;
+            let ti = upsert(
+                &mut data.title_cache,
+                |k| k.scale == scale,
+                &key,
+                || {
+                    waystep_render::titlebar(
+                        &state.theme,
+                        &mut state.text,
+                        key.width as f64,
+                        scale,
+                        &key.title,
+                        TitlebarState {
+                            focused: key.focused,
+                        },
+                    )
+                },
+            );
+            elements.extend(element(
+                renderer,
+                &data.title_cache[ti],
+                frame.title.loc,
+                output_loc,
+                (frame.title.size.w, frame.title.size.h),
+                scale,
+            ));
+            if !shaded {
+                let rkey = (frame.resize.size.w, scale);
+                let ri = upsert(
+                    &mut data.resize_cache,
+                    |k| k.1 == scale,
+                    &rkey,
+                    || waystep_render::resizebar(&state.theme, rkey.0 as f64, scale),
                 );
                 elements.extend(element(
                     renderer,
-                    &data.title_cache[ti],
-                    frame.title.loc,
+                    &data.resize_cache[ri],
+                    frame.resize.loc,
                     output_loc,
-                    (frame.title.size.w, frame.title.size.h),
+                    (frame.resize.size.w, frame.resize.size.h),
                     scale,
                 ));
-                if !shaded {
-                    let rkey = (frame.resize.size.w, scale);
-                    let ri = upsert(
-                        &mut data.resize_cache,
-                        |k| k.1 == scale,
-                        &rkey,
-                        || waystep_render::resizebar(&state.theme, rkey.0 as f64, scale),
-                    );
-                    elements.extend(element(
-                        renderer,
-                        &data.resize_cache[ri],
-                        frame.resize.loc,
-                        output_loc,
-                        (frame.resize.size.w, frame.resize.size.h),
-                        scale,
-                    ));
-                }
             }
         }
-
-        if !shaded {
-            let render_loc: Point<i32, Physical> =
-                (loc - window.geometry().loc - output_loc).to_physical_precise_round(scale);
-            elements.extend(window.render_elements::<WaystepElement<R>>(
-                renderer,
-                render_loc,
-                Scale::from(scale),
-                1.0,
-            ));
-        }
     }
-    elements
+
+    if !shaded {
+        let render_loc: Point<i32, Physical> =
+            (loc - window.geometry().loc - output_loc).to_physical_precise_round(scale);
+        elements.extend(window.render_elements::<WaystepElement<R>>(
+            renderer,
+            render_loc,
+            Scale::from(scale),
+            1.0,
+        ));
+    }
 }
 
 /// Indique à une arborescence de surfaces le scale préféré de la sortie

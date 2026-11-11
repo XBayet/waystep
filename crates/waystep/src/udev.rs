@@ -458,6 +458,7 @@ fn render_surface(data: &mut CalloopData, crtc: crtc::Handle) {
     let output = surface.output.clone();
     let state = &mut data.state;
     state.prune_miniaturized();
+    state.refit_windows();
 
     let mut elements = render::cursor_elements(state, &mut udev.renderer, &output);
     elements.extend(render::output_elements(state, &mut udev.renderer, &output));

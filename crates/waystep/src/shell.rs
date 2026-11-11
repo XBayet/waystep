@@ -52,6 +52,12 @@ pub struct WindowData {
     /// différents ne redessine pas sa barre de titre à chaque trame.
     pub title_cache: Vec<Cached<DecoKey>>,
     pub resize_cache: Vec<Cached<(i32, f64)>>,
+    /// Maximisée dans la zone utile de sa sortie.
+    pub maximized: bool,
+    /// En plein écran sur cette sortie (sans décorations, au-dessus du dock).
+    pub fullscreen: Option<smithay::output::Output>,
+    /// Géométrie du contenu avant maximisation ou plein écran.
+    pub restore: Option<Rectangle<i32, Logical>>,
 }
 
 pub fn window_data(window: &Window) -> &RefCell<WindowData> {
@@ -254,7 +260,15 @@ impl Waystep {
     /// Ce qui se trouve à la position `pos` (logique, globale).
     pub fn target_at(&self, pos: Point<f64, Logical>) -> Target {
         let contains = |r: Rectangle<i32, Logical>| r.to_f64().contains(pos);
+        let windows: Vec<&Window> = self.space.elements().rev().collect();
+        let (above, below) = windows.split_at(self.windows_above_dock());
 
+        // Les fenêtres plein écran (et celles ouvertes par-dessus) masquent le dock.
+        for window in above {
+            if let Some(target) = self.window_target_at(window, pos) {
+                return target;
+            }
+        }
         for i in 0..self.dock.len() {
             if self.dock_tile_rect(i).is_some_and(contains) {
                 return Target::DockTile(i);
@@ -273,52 +287,56 @@ impl Waystep {
                 return Target::AppIcon(i);
             }
         }
-
-        for window in self.space.elements().rev() {
-            let shaded = window_data(window).borrow().shaded;
-            let Some(loc) = self.space.element_location(window) else {
-                continue;
-            };
-            let render_loc = loc - window.geometry().loc;
-            if !shaded
-                && window
-                    .surface_under(pos - render_loc.to_f64(), WindowSurfaceType::ALL)
-                    .is_some()
-            {
-                return Target::Window(window.clone(), Part::Content);
-            }
-            if !has_ssd(window) {
-                continue;
-            }
-            let Some(frame) = self.frame(window) else {
-                continue;
-            };
-            if contains(frame.title) {
-                let local = pos - frame.title.loc.to_f64();
-                let layout = self.theme.titlebar_layout(frame.title.size.w as f64);
-                let part = if layout.miniaturize.contains(local.x, local.y) {
-                    Part::Miniaturize
-                } else if layout.close.contains(local.x, local.y) {
-                    Part::Close
-                } else {
-                    Part::Title
-                };
-                return Target::Window(window.clone(), part);
-            }
-            if !shaded && contains(frame.resize) {
-                let local = pos - frame.resize.loc.to_f64();
-                let layout = self.theme.resizebar_layout(frame.resize.size.w as f64);
-                let edge = if layout.left.contains(local.x, local.y) {
-                    ResizeEdge::BOTTOM_LEFT
-                } else if layout.right.contains(local.x, local.y) {
-                    ResizeEdge::BOTTOM_RIGHT
-                } else {
-                    ResizeEdge::BOTTOM
-                };
-                return Target::Window(window.clone(), Part::Resize(edge));
+        for window in below {
+            if let Some(target) = self.window_target_at(window, pos) {
+                return target;
             }
         }
         Target::Background
+    }
+
+    /// Partie de `window` sous `pos`, si elle y est.
+    fn window_target_at(&self, window: &Window, pos: Point<f64, Logical>) -> Option<Target> {
+        let contains = |r: Rectangle<i32, Logical>| r.to_f64().contains(pos);
+        let shaded = window_data(window).borrow().shaded;
+        let loc = self.space.element_location(window)?;
+        let render_loc = loc - window.geometry().loc;
+        if !shaded
+            && window
+                .surface_under(pos - render_loc.to_f64(), WindowSurfaceType::ALL)
+                .is_some()
+        {
+            return Some(Target::Window(window.clone(), Part::Content));
+        }
+        if !self.decorated(window) {
+            return None;
+        }
+        let frame = self.frame(window)?;
+        if contains(frame.title) {
+            let local = pos - frame.title.loc.to_f64();
+            let layout = self.theme.titlebar_layout(frame.title.size.w as f64);
+            let part = if layout.miniaturize.contains(local.x, local.y) {
+                Part::Miniaturize
+            } else if layout.close.contains(local.x, local.y) {
+                Part::Close
+            } else {
+                Part::Title
+            };
+            return Some(Target::Window(window.clone(), part));
+        }
+        if !shaded && contains(frame.resize) {
+            let local = pos - frame.resize.loc.to_f64();
+            let layout = self.theme.resizebar_layout(frame.resize.size.w as f64);
+            let edge = if layout.left.contains(local.x, local.y) {
+                ResizeEdge::BOTTOM_LEFT
+            } else if layout.right.contains(local.x, local.y) {
+                ResizeEdge::BOTTOM_RIGHT
+            } else {
+                ResizeEdge::BOTTOM
+            };
+            return Some(Target::Window(window.clone(), Part::Resize(edge)));
+        }
+        None
     }
 
     /// Surface client sous le pointeur (aucune si le pointeur est sur un
@@ -367,11 +385,21 @@ impl Waystep {
     }
 
     pub fn toggle_shade(&mut self, window: &Window) {
-        if !has_ssd(window) {
+        if !self.decorated(window) || window_data(window).borrow().maximized {
             return;
         }
         let mut data = window_data(window).borrow_mut();
         data.shaded = !data.shaded;
+    }
+
+    /// Une fenêtre plein écran ne se déplace pas ; une fenêtre maximisée
+    /// qu'on déplace ou redimensionne quitte l'état maximisé.
+    pub fn can_move_or_resize(&mut self, window: &Window) -> bool {
+        if window_data(window).borrow().fullscreen.is_some() {
+            return false;
+        }
+        self.drop_maximized(window);
+        true
     }
 
     pub fn miniaturize(&mut self, window: &Window, serial: Serial) {
@@ -485,6 +513,9 @@ impl Waystep {
         let Some(pointer) = self.seat.get_pointer() else {
             return;
         };
+        if !self.can_move_or_resize(&window) {
+            return;
+        }
         let Some(initial_window_location) = self.space.element_location(&window) else {
             return;
         };
@@ -512,6 +543,9 @@ impl Waystep {
         else {
             return;
         };
+        if !self.can_move_or_resize(&window) {
+            return;
+        }
         let Some(loc) = self.space.element_location(&window) else {
             return;
         };

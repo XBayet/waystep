@@ -130,6 +130,7 @@ struct Frames {
 impl Frames {
     fn frame(&mut self, state: &mut Waystep, output: &Output) {
         state.prune_miniaturized();
+        state.refit_windows();
 
         let full = state.full_redraw > 0;
         state.full_redraw = state.full_redraw.saturating_sub(1);

@@ -31,6 +31,21 @@ pub struct Config {
     pub keyboard: Keyboard,
     /// Thème d'icônes à essayer en premier (sinon Adwaita, breeze, hicolor).
     pub icon_theme: Option<String>,
+    /// Placement des nouvelles fenêtres.
+    pub placement: Placement,
+}
+
+/// Politique de placement des nouvelles fenêtres (comme `WindowPlacement`
+/// de Window Maker).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Placement {
+    /// Première place libre dans la zone utile, en cascade si l'écran est plein.
+    #[default]
+    Smart,
+    /// En cascade depuis le coin supérieur gauche.
+    Cascade,
+    /// Centrée dans la zone utile.
+    Center,
 }
 
 /// Réglages du clavier. Les champs vides laissent libxkbcommon décider
@@ -114,6 +129,12 @@ pub enum Action {
     Close,
     /// Quitte Waystep.
     Quit,
+    /// Maximise la fenêtre qui a le focus, ou la restaure.
+    Maximize,
+    /// Passe la fenêtre qui a le focus en plein écran, ou l'en sort.
+    Fullscreen,
+    /// Miniaturise la fenêtre qui a le focus.
+    Miniaturize,
 }
 
 /// Erreur de chargement ou d'interprétation de la configuration.
@@ -182,6 +203,7 @@ impl Config {
             outputs: Vec::new(),
             keyboard: Keyboard::default(),
             icon_theme: None,
+            placement: Placement::default(),
         };
 
         for node in doc.nodes() {
@@ -210,6 +232,19 @@ impl Config {
                 "output" => config.outputs.push(parse_output(node)?),
                 "keyboard" => config.keyboard = parse_keyboard(node)?,
                 "icon-theme" => config.icon_theme = Some(single_string(node)?),
+                "placement" => {
+                    config.placement = match single_string(node)?.as_str() {
+                        "smart" => Placement::Smart,
+                        "cascade" => Placement::Cascade,
+                        "center" => Placement::Center,
+                        other => {
+                            return Err(invalid(
+                                name,
+                                format!("`{other}` : smart, cascade ou center attendu"),
+                            ))
+                        }
+                    }
+                }
                 other => return Err(invalid(other, "nœud inconnu")),
             }
         }
@@ -351,6 +386,9 @@ fn parse_bind(node: &KdlNode) -> Result<Bind, ConfigError> {
         "terminal" => Action::Terminal,
         "close" => Action::Close,
         "quit" => Action::Quit,
+        "maximize" => Action::Maximize,
+        "fullscreen" => Action::Fullscreen,
+        "miniaturize" => Action::Miniaturize,
         "spawn" => Action::Spawn(command_args(action)?),
         other => return Err(invalid(combo, format!("action inconnue `{other}`"))),
     };
@@ -468,6 +506,29 @@ mod tests {
         assert_eq!(Config::parse("").unwrap().keyboard, Keyboard::default());
         assert!(Config::parse("keyboard { repeat-rate 0; }").is_err());
         assert!(Config::parse("keyboard { layout 3; }").is_err());
+    }
+
+    #[test]
+    fn placement_and_window_actions() {
+        assert_eq!(Config::parse("").unwrap().placement, Placement::Smart);
+        let c = Config::parse(
+            r#"
+            placement "cascade"
+            binds {
+                "Super+Up" { maximize; }
+                "Super+F" { fullscreen; }
+                "Super+M" { miniaturize; }
+            }
+            "#,
+        )
+        .unwrap();
+        assert_eq!(c.placement, Placement::Cascade);
+        let actions: Vec<_> = c.binds.iter().map(|b| b.action.clone()).collect();
+        assert_eq!(
+            actions,
+            [Action::Maximize, Action::Fullscreen, Action::Miniaturize]
+        );
+        assert!(Config::parse(r#"placement "random""#).is_err());
     }
 
     #[test]

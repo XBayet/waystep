@@ -8,10 +8,11 @@ use smithay::{
         pointer::{Focus, GrabStartData as PointerGrabStartData},
         Seat,
     },
+    output::Output,
     reexports::{
         wayland_protocols::xdg::shell::server::xdg_toplevel,
         wayland_server::{
-            protocol::{wl_seat, wl_surface::WlSurface},
+            protocol::{wl_output, wl_seat, wl_surface::WlSurface},
             Resource,
         },
     },
@@ -35,11 +36,10 @@ impl XdgShellHandler for Waystep {
     fn new_toplevel(&mut self, surface: ToplevelSurface) {
         let wl_surface = surface.wl_surface().clone();
         let window = Window::new_wayland_window(surface);
-        // Placement en cascade, en attendant le placement intelligent de Window Maker.
-        let n = self.space.elements().count() as i32 % 10;
+        // Position provisoire : la vraie place est choisie au premier
+        // affichage, quand la taille de la fenêtre est connue.
         let title = self.theme.title_height.round() as i32;
-        self.space
-            .map_element(window, (48 + 32 * n, 48 + 32 * n + title), false);
+        self.space.map_element(window, (48, 48 + title), false);
 
         // Comme Window Maker, la nouvelle fenêtre recevra le focus à son premier affichage.
         self.pending_focus.push(wl_surface);
@@ -87,6 +87,35 @@ impl XdgShellHandler for Waystep {
         self.refresh_pointer_focus();
     }
 
+    fn maximize_request(&mut self, surface: ToplevelSurface) {
+        if let Some(window) = self.window_for(surface.wl_surface()) {
+            self.set_maximized(&window, true);
+        }
+    }
+
+    fn unmaximize_request(&mut self, surface: ToplevelSurface) {
+        if let Some(window) = self.window_for(surface.wl_surface()) {
+            self.set_maximized(&window, false);
+        }
+    }
+
+    fn fullscreen_request(
+        &mut self,
+        surface: ToplevelSurface,
+        output: Option<wl_output::WlOutput>,
+    ) {
+        if let Some(window) = self.window_for(surface.wl_surface()) {
+            let output = output.as_ref().and_then(Output::from_resource);
+            self.set_fullscreen(&window, true, output);
+        }
+    }
+
+    fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
+        if let Some(window) = self.window_for(surface.wl_surface()) {
+            self.set_fullscreen(&window, false, None);
+        }
+    }
+
     fn minimize_request(&mut self, surface: ToplevelSurface) {
         // Bouton « réduire » des applications qui dessinent leurs propres décorations.
         if let Some(window) = self.window_for(surface.wl_surface()) {
@@ -108,6 +137,9 @@ impl XdgShellHandler for Waystep {
             else {
                 return;
             };
+            if !self.can_move_or_resize(&window) {
+                return;
+            }
             let Some(initial_window_location) = self.space.element_location(&window) else {
                 return;
             };
@@ -140,6 +172,9 @@ impl XdgShellHandler for Waystep {
             else {
                 return;
             };
+            if !self.can_move_or_resize(&window) {
+                return;
+            }
             let Some(initial_window_location) = self.space.element_location(&window) else {
                 return;
             };

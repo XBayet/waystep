@@ -16,6 +16,9 @@ terminal "foot"
 // Thème d'icônes essayé en premier pour le dock et les appicons.
 // icon-theme "Papirus"
 
+// Placement des nouvelles fenêtres : smart (première place libre), cascade ou center.
+// placement "smart"
+
 // Programmes lancés au démarrage (un nœud par commande).
 // autostart "waybar"
 
@@ -24,6 +27,9 @@ binds {
     "Super+Return" { terminal; }
     "Super+Q" { close; }
     "Super+Shift+E" { quit; }
+    "Super+Up" { maximize; }
+    "Super+F" { fullscreen; }
+    "Super+M" { miniaturize; }
     // Les lanceurs comme fuzzel ou wofi ont besoin de wlr-layer-shell,
     // que Waystep ne gère pas encore : préférez pour l'instant un lanceur en fenêtre.
     // "Super+D" { spawn "fuzzel"; }

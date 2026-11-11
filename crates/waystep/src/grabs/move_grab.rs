@@ -40,11 +40,7 @@ impl PointerGrab<Waystep> for MoveSurfaceGrab {
             .map(|g| g.loc.y)
             .min()
             .unwrap_or(0);
-        let title = if crate::shell::has_ssd(&self.window) {
-            data.theme.title_height.round() as i32
-        } else {
-            0
-        };
+        let title = data.decoration_heights(&self.window).0;
         new_location.y = new_location.y.max(top + title);
         data.space
             .map_element(self.window.clone(), new_location, true);

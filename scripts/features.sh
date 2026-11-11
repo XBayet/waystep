@@ -13,6 +13,7 @@ set -u
 
 cat > "$OUT/features.kdl" <<'EOF'
 terminal "foot"
+placement "cascade"
 binds {
     "Ctrl+Alt+Q" { quit; }
 }
@@ -64,6 +65,66 @@ expect_line "menu rouvert pour le test multi-fenêtres" menu "^popup-configure"
 click 900 600
 expect_line "un clic sur une autre fenêtre ferme le menu" menu "^popup-done"
 expect_line "… et donne le focus à cette fenêtre" other "^keyboard-enter main"
+stop
+
+echo "== Placement, maximisation, plein écran"
+cat > "$OUT/layout.kdl" <<'EOF'
+terminal "foot"
+binds {
+    "Ctrl+Alt+Q" { quit; }
+    "Ctrl+Alt+M" { maximize; }
+    "Ctrl+Alt+F" { fullscreen; }
+}
+EOF
+# Zone utile : 1280 − une colonne de dock (64) = 1216 × 800 ; titre 22, barre 8.
+not_blue() { [ "$(pixel "$1" "$2" "$3")" = "$BLUE" ] && echo bleu || echo autre; }
+start "$OUT/layout.kdl" -c true
+client a window --color 3a7d44
+expect_line "fenêtre A configurée" a "^configure "
+sleep 1
+client b window --color 3060c8
+expect_line "fenêtre B configurée" b "^configure "
+sleep 1
+shot 40-placement
+check "placement intelligent : A dans le coin de la zone utile" "$GREEN" "$(pixel 40-placement 10 40)"
+check "placement intelligent : B à droite de A, sans chevauchement" "$BLUE" "$(pixel 40-placement 310 40)"
+
+xdotool key --clearmodifiers ctrl+alt+m
+expect_line "maximiser : la zone utile moins le cadre" b "^configure 1216 770 maximized=true"
+sleep 1
+shot 41-maximise
+check "maximiser : la fenêtre couvre la zone utile" "$BLUE" "$(pixel 41-maximise 5 30)"
+check "maximiser : … jusqu'au bas de la zone" "$BLUE" "$(pixel 41-maximise 1210 790)"
+check "maximiser : le dock n'est pas recouvert" autre "$(not_blue 41-maximise 1248 32)"
+
+xdotool key --clearmodifiers ctrl+alt+m
+expect_line "restaurer : taille d'origine" b "^configure 300 200 maximized=false"
+sleep 1
+shot 42-restaure
+check "restaurer : A de nouveau visible" "$GREEN" "$(pixel 42-restaure 10 40)"
+check "restaurer : B à sa place" "$BLUE" "$(pixel 42-restaure 310 40)"
+
+xdotool key --clearmodifiers ctrl+alt+f
+expect_line "plein écran : toute la sortie" b "^configure 1280 800 maximized=false fullscreen=true"
+sleep 1
+shot 43-plein-ecran
+check "plein écran : pas de barre de titre" "$BLUE" "$(pixel 43-plein-ecran 5 5)"
+check "plein écran : le dock est recouvert" "$BLUE" "$(pixel 43-plein-ecran 1248 32)"
+: >"$OUT/client-b.log"
+click 1248 32
+expect_line "plein écran : un clic sur l'ancien dock va à la fenêtre" b "^click "
+
+xdotool key --clearmodifiers ctrl+alt+f
+expect_line "sortir du plein écran" b "^configure 300 200 maximized=false fullscreen=false"
+sleep 1
+shot 44-fenetre
+check "le dock réapparaît au premier plan" autre "$(not_blue 44-fenetre 1248 32)"
+check "B revient à sa place" "$BLUE" "$(pixel 44-fenetre 310 40)"
+
+client c window --maximize --color d04040
+expect_line "maximisée dès l'ouverture" c "^configure 1216 770 maximized=true"
+client d window --fullscreen --color d04040
+expect_line "plein écran dès l'ouverture" d "^configure 1280 800 maximized=false fullscreen=true"
 stop
 
 exit $fail

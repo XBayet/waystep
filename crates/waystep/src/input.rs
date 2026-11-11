@@ -73,6 +73,23 @@ impl Waystep {
                 }
             }
             Action::Quit => self.loop_signal.stop(),
+            Action::Maximize => {
+                if let Some(w) = self.focused_window() {
+                    let on = !crate::shell::window_data(&w).borrow().maximized;
+                    self.set_maximized(&w, on);
+                }
+            }
+            Action::Fullscreen => {
+                if let Some(w) = self.focused_window() {
+                    let on = crate::shell::window_data(&w).borrow().fullscreen.is_none();
+                    self.set_fullscreen(&w, on, None);
+                }
+            }
+            Action::Miniaturize => {
+                if let Some(w) = self.focused_window() {
+                    self.miniaturize(&w, smithay::utils::SERIAL_COUNTER.next_serial());
+                }
+            }
         }
     }
 

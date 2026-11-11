@@ -11,7 +11,7 @@ Pas encore d'XWayland ni de dock-apps wm* historiques (jalon M2).
 
 | Domaine | Ce qui marche |
 | --- | --- |
-| Fenêtres | Barre de titre Window Maker (miniaturiser, titre, fermer), barre de redimensionnement à poignées, placement en cascade, focus à l'ouverture |
+| Fenêtres | Barre de titre Window Maker (miniaturiser, titre, fermer), barre de redimensionnement à poignées, placement intelligent hors du dock (ou cascade, centré), maximisation dans la zone utile, plein écran par-dessus le dock, menus des applications (popup grabs), focus à l'ouverture |
 | Souris | Glisser la barre de titre, **double-clic = enrouler (shade)**, Alt + glisser n'importe où, redimensionner par les poignées |
 | Dock | Colonne au bord droit (nouvelle colonne quand l'écran est plein), tuile d'en-tête, lanceurs (double-clic), icônes du thème freedesktop et des fichiers `.desktop` |
 | Appicons | Fenêtres miniaturisées en bas à gauche, double-clic pour restaurer ; le bouton « réduire » des applications GTK y mène aussi |
@@ -74,11 +74,15 @@ keyboard {
     repeat-rate 25
 }
 icon-theme "Papirus"
+placement "smart"   // ou "cascade", "center"
 
 binds {
     "Super+Return" { terminal; }
     "Super+Q" { close; }
     "Super+Shift+E" { quit; }
+    "Super+Up" { maximize; }      // bascule
+    "Super+F" { fullscreen; }     // bascule
+    "Super+M" { miniaturize; }
     "Super+B" { spawn "firefox"; }
 }
 
@@ -155,6 +159,7 @@ licence MIT ([`protocols/waystep-dockapp-v1.xml`](protocols/waystep-dockapp-v1.x
 ```sh
 cargo test --workspace
 scripts/smoke.sh    # 43 vérifications de bout en bout sous Xvfb, scale 1 et 2
+scripts/features.sh # menus, placement, maximisation, plein écran (client de test)
 ```
 
 Dépendances du test fumée : Xvfb, xdotool, foot, ImageMagick.
@@ -172,12 +177,9 @@ Dépendances du test fumée : Xvfb, xdotool, foot, ImageMagick.
 
 ## Limites connues
 
-- Les menus déroulants des applications ne se ferment pas d'un clic à
-  l'extérieur (pas encore de « popup grab »).
 - Pas de `wlr-layer-shell` : les barres (waybar), fonds d'écran (swaybg),
   notifications (mako) et lanceurs (fuzzel, wofi) ne fonctionnent pas encore.
-- Pas de maximisation, de plein écran ni de bureaux virtuels.
-- Les nouvelles fenêtres peuvent s'ouvrir sous le dock.
+- Pas de bureaux virtuels.
 - Pas d'XWayland : les applications X11 et les dock-apps wm* d'origine ne
   tournent pas encore.
 - Le backend `tty` n'a jamais tourné sur du vrai matériel.
