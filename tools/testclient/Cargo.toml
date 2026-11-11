@@ -1,0 +1,12 @@
+[package]
+name = "waystep-testclient"
+description = "Client Wayland de test pour Waystep (fenêtres, popups, layer-shell) — non distribué"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }
+wayland-client = "0.31"

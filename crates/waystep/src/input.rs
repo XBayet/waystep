@@ -187,6 +187,9 @@ impl Waystep {
                 else {
                     return;
                 };
+                // Un menu ouvert (grab) intercepte le clic ; s'il le ferme, le
+                // clic est ensuite traité comme un clic ordinaire (plus bas).
+                let grabbed_before = pointer.is_grabbed();
 
                 let serial = SERIAL_COUNTER.next_serial();
 
@@ -220,6 +223,13 @@ impl Waystep {
                         time: event.time_msec(),
                     },
                 );
+                // Le clic vient de fermer un menu en sortant de son application :
+                // la fenêtre cliquée prend le focus, comme pour un clic ordinaire.
+                if grabbed_before && !pointer.is_grabbed() && button_state == ButtonState::Pressed {
+                    if let Target::Window(window, _) = self.target_at(pointer.current_location()) {
+                        self.focus_window(Some(&window), serial);
+                    }
+                }
                 pointer.frame(self);
             }
             InputEvent::PointerAxis { event, .. } => {

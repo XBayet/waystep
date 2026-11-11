@@ -8,59 +8,7 @@
 # par défaut de foot (700×500 pt).
 set -u
 
-BIN=${1:-target/debug/waystep}
-OUT=${OUT:-smoke-out}
-mkdir -p "$OUT"
-OUT=$(cd "$OUT" && pwd)
-
-export XDG_RUNTIME_DIR="$OUT/run"
-mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
-rm -f "$XDG_RUNTIME_DIR"/wayland-*
-
-for n in $(seq 90 120); do
-    [ -e "/tmp/.X$n-lock" ] || { DISPLAY_NUM=$n; break; }
-done
-export DISPLAY=":$DISPLAY_NUM"
-
-Xvfb "$DISPLAY" -screen 0 1600x1000x24 >"$OUT/xvfb.log" 2>&1 &
-XVFB=$!
-WS=""
-cleanup() {
-    [ -n "$WS" ] && kill "$WS" 2>/dev/null
-    kill "$XVFB" 2>/dev/null
-}
-trap cleanup EXIT
-sleep 2
-
-fail=0
-count_foot() { ps -o stat=,comm= --ppid "$WS" | awk '$2=="foot" && $1 !~ /^Z/' | wc -l; }
-count_zombies() { ps -o stat= --ppid "$WS" | grep -c '^Z' || true; }
-shot() { xwd -root -silent | convert xwd:- "$OUT/$1.png"; }
-pixel() { convert "$OUT/$1.png" -format "%[pixel:p{$2,$3}]" info:; }
-ok() { echo "ok   $1"; }
-ko() { echo "FAIL $1"; fail=1; }
-check() { # libellé, attendu, obtenu
-    if [ "$2" = "$3" ]; then ok "$1"; else ko "$1 (attendu $2, obtenu $3)"; fi
-}
-is_bg() { [ "$(pixel "$1" "$2" "$3")" = "$BG" ]; }
-expect_bg() { if is_bg "$2" "$3" "$4"; then ok "$1"; else ko "$1 (pixel $3,$4 = $(pixel "$2" "$3" "$4"))"; fi; }
-expect_fg() { if is_bg "$2" "$3" "$4"; then ko "$1 (pixel $3,$4 = fond)"; else ok "$1"; fi; }
-drag() { xdotool mousemove "$1" "$2" mousedown 1 mousemove $(( ($1+$3)/2 )) $(( ($2+$4)/2 )) mousemove "$3" "$4" mouseup 1; sleep 1.5; }
-dclick() { xdotool mousemove "$1" "$2" click --repeat 2 --delay 120 1; sleep 1.5; }
-click() { xdotool mousemove "$1" "$2" click 1; sleep 1.5; }
-
-start() { # fichier de configuration
-    "$BIN" --config "$1" --check-config >/dev/null || { ko "configuration $1"; exit 1; }
-    RUST_LOG=${RUST_LOG:-waystep=debug} "$BIN" --config "$1" >"$OUT/waystep-$(basename "$1" .kdl).log" 2>&1 &
-    WS=$!
-    sleep 8
-    xdotool windowfocus "$(xdotool search --name Waystep | head -1)"
-}
-stop() {
-    xdotool key --clearmodifiers ctrl+alt+q; sleep 2
-    if kill -0 "$WS" 2>/dev/null; then ko "Ctrl+Alt+Q quitte"; kill "$WS"; else ok "Ctrl+Alt+Q quitte"; fi
-    WS=""
-}
+. "$(dirname "$0")/lib.sh"
 
 cat > "$OUT/scale1.kdl" <<'EOF'
 terminal "foot"
