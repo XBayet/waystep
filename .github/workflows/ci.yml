@@ -18,7 +18,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwayland-dev libxkbcommon-dev libudev-dev \
             libinput-dev libgbm-dev libseat-dev libegl-dev libgles-dev \
-            xvfb libegl-mesa0 libgl1-mesa-dri foot x11-apps imagemagick xdotool
+            xvfb libegl-mesa0 libgl1-mesa-dri foot x11-apps imagemagick xdotool \
+            swayidle
 
       - uses: dtolnay/rust-toolchain@stable
         with:

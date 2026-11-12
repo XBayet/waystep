@@ -1,5 +1,7 @@
 mod compositor;
 pub mod layer_shell;
+mod session;
+pub use session::Lock;
 mod protocols;
 mod xdg_shell;
 

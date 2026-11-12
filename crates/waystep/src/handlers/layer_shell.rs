@@ -185,6 +185,9 @@ impl Waystep {
             return;
         }
         drop(map);
+        if self.is_locked() {
+            return;
+        }
         let keyboard = self.seat.get_keyboard();
         if let (Some(exclusive), Some(keyboard)) = (self.exclusive_keyboard_layer(), keyboard) {
             if keyboard.current_focus().as_ref() != Some(&exclusive) {
@@ -201,7 +204,7 @@ impl Waystep {
             .get_keyboard()
             .and_then(|k| k.current_focus())
             .is_some_and(|f| &f == surface);
-        if had_focus {
+        if had_focus && !self.is_locked() {
             let top = self.space.elements().next_back().cloned();
             self.focus_window(top.as_ref(), SERIAL_COUNTER.next_serial());
         }

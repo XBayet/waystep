@@ -158,6 +158,16 @@ impl Waystep {
     }
 
     pub fn process_input_event<I: InputBackend>(&mut self, event: InputEvent<I>) {
+        if matches!(
+            event,
+            InputEvent::Keyboard { .. }
+                | InputEvent::PointerMotion { .. }
+                | InputEvent::PointerMotionAbsolute { .. }
+                | InputEvent::PointerButton { .. }
+                | InputEvent::PointerAxis { .. }
+        ) {
+            self.notify_activity();
+        }
         match event {
             InputEvent::Keyboard { event, .. } => {
                 let serial = SERIAL_COUNTER.next_serial();
@@ -184,6 +194,11 @@ impl Waystep {
                         }
                         // Ctrl+Alt+F1…F12 : changement de console virtuelle (backend TTY).
                         let sym = handle.modified_sym().raw();
+                        // Session verrouillée : aucun raccourci, tout va à
+                        // la surface de verrouillage.
+                        if state.is_locked() {
+                            return FilterResult::Forward;
+                        }
                         // Un menu ouvert prend toutes les touches.
                         if state.menu_open() {
                             state.suppressed_keys.insert(keycode);
@@ -290,6 +305,21 @@ impl Waystep {
                 let button = event.button_code();
 
                 let button_state = event.state();
+
+                // Session verrouillée : le clic va tel quel à la surface de verrouillage.
+                if self.is_locked() {
+                    pointer.button(
+                        self,
+                        &ButtonEvent {
+                            button,
+                            state: button_state,
+                            serial,
+                            time: event.time_msec(),
+                        },
+                    );
+                    pointer.frame(self);
+                    return;
+                }
 
                 // Menus de Waystep : ni l'appui ni le relâchement n'atteignent les clients.
                 if !pointer.is_grabbed() && self.menu_button(button, button_state) {

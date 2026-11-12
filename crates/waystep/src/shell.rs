@@ -380,6 +380,9 @@ impl Waystep {
         &self,
         pos: Point<f64, Logical>,
     ) -> Option<(WlSurface, Point<f64, Logical>)> {
+        if self.is_locked() {
+            return self.lock_surface_under(pos);
+        }
         let window = match self.target_at(pos) {
             Target::Window(window, Part::Content) => window,
             Target::DockApp(j) => {
@@ -412,8 +415,16 @@ impl Waystep {
             let active = toplevel_surface(w) == focused && focused.is_some();
             set_activated(w, active);
         }
-        // Une surface layer-shell « exclusive » (lanceur…) garde le clavier.
-        let keyboard_target = self.exclusive_keyboard_layer().or(focused);
+        // Une surface layer-shell « exclusive » (lanceur…) garde le clavier ;
+        // session verrouillée : il reste à la surface de verrouillage.
+        let keyboard_target = if self.is_locked() {
+            self.lock
+                .surfaces
+                .first()
+                .map(|(_, s)| s.wl_surface().clone())
+        } else {
+            self.exclusive_keyboard_layer().or(focused)
+        };
         if let Some(keyboard) = self.seat.get_keyboard() {
             keyboard.set_focus(self, keyboard_target, serial);
         }

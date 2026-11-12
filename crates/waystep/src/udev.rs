@@ -152,14 +152,14 @@ pub fn init_udev(
     );
 
     // --- Protocoles dépendant du GPU --------------------------------------
-    let state = &mut data.state;
+    let state = &mut *data;
     state.shm_state.update_formats(renderer.shm_formats());
     let feedback = DmabufFeedbackBuilder::new(render_node.dev_id(), renderer.dmabuf_formats())
         .build()
         .map_err(init_err)?;
     state
         .dmabuf_state
-        .create_global_with_default_feedback::<Waystep>(&data.display_handle, &feedback);
+        .create_global_with_default_feedback::<Waystep>(&state.display_handle.clone(), &feedback);
 
     // --- Entrées : libinput ------------------------------------------------
     let mut libinput =
@@ -175,7 +175,7 @@ pub fn init_udev(
                 if let InputEvent::DeviceAdded { device } = &mut event {
                     configure_device(device);
                 }
-                data.state.process_input_event(event);
+                data.process_input_event(event);
             },
         )
         .map_err(init_err)?;
@@ -191,7 +191,7 @@ pub fn init_udev(
     // --- Session : changement de console virtuelle ---------------------------
     handle
         .insert_source(notifier, |event, _, data| {
-            let Some(udev) = data.state.udev.as_mut() else {
+            let Some(udev) = data.udev.as_mut() else {
                 return;
             };
             match event {
@@ -225,7 +225,6 @@ pub fn init_udev(
         .insert_source(udev_backend, move |event, _, data| {
             if let UdevEvent::Changed { device_id } = event {
                 if data
-                    .state
                     .udev
                     .as_ref()
                     .is_some_and(|u| u.node.dev_id() == device_id)
@@ -236,7 +235,7 @@ pub fn init_udev(
         })
         .map_err(init_err)?;
 
-    data.state.udev = Some(UdevData {
+    data.udev = Some(UdevData {
         session,
         libinput,
         node,
@@ -248,7 +247,7 @@ pub fn init_udev(
         active: true,
     });
     device_changed(data);
-    std::env::set_var("WAYLAND_DISPLAY", &data.state.socket_name);
+    std::env::set_var("WAYLAND_DISPLAY", &data.socket_name);
     Ok(())
 }
 
@@ -283,7 +282,7 @@ fn auto_scale(mode_w: u16, width_mm: u32) -> f64 {
 }
 
 fn device_changed(data: &mut CalloopData) {
-    let Some(udev) = data.state.udev.as_mut() else {
+    let Some(udev) = data.udev.as_mut() else {
         return;
     };
     let events = match udev.scanner.scan_connectors(udev.manager.device()) {
@@ -309,7 +308,7 @@ fn device_changed(data: &mut CalloopData) {
 }
 
 fn connector_connected(data: &mut CalloopData, connector: connector::Info, crtc: crtc::Handle) {
-    let state = &mut data.state;
+    let state = &mut *data;
     let name = format!(
         "{}-{}",
         connector.interface().as_str(),
@@ -340,7 +339,7 @@ fn connector_connected(data: &mut CalloopData, connector: connector::Info, crtc:
             model: "Inconnu".into(),
         },
     );
-    let global = output.create_global::<Waystep>(&data.display_handle);
+    let global = output.create_global::<Waystep>(&state.display_handle.clone());
 
     // Sorties posées de gauche à droite, dans l'ordre de détection.
     let x = state
@@ -408,7 +407,7 @@ fn connector_connected(data: &mut CalloopData, connector: connector::Info, crtc:
 }
 
 fn connector_disconnected(data: &mut CalloopData, _connector: connector::Info, crtc: crtc::Handle) {
-    let Some(udev) = data.state.udev.as_mut() else {
+    let Some(udev) = data.udev.as_mut() else {
         return;
     };
     if let Some(surface) = udev.surfaces.remove(&crtc) {
@@ -423,7 +422,7 @@ fn connector_disconnected(data: &mut CalloopData, _connector: connector::Info, c
                 map.unmap_layer(&layer);
             }
         }
-        data.state.space.unmap_output(&surface.output);
+        data.space.unmap_output(&surface.output);
         data.display_handle.remove_global::<Waystep>(surface.global);
     }
 }
@@ -436,7 +435,7 @@ fn schedule_render(handle: &LoopHandle<'static, CalloopData>, crtc: crtc::Handle
 }
 
 fn frame_finish(data: &mut CalloopData, crtc: crtc::Handle) {
-    let Some(udev) = data.state.udev.as_mut() else {
+    let Some(udev) = data.udev.as_mut() else {
         return;
     };
     let Some(surface) = udev.surfaces.get_mut(&crtc) else {
@@ -452,23 +451,24 @@ fn frame_finish(data: &mut CalloopData, crtc: crtc::Handle) {
 
 fn render_surface(data: &mut CalloopData, crtc: crtc::Handle) {
     // Le moteur de rendu vit dans `state.udev` ; on l'emprunte le temps de la trame.
-    let Some(mut udev) = data.state.udev.take() else {
+    let Some(mut udev) = data.udev.take() else {
         return;
     };
     // Session suspendue (autre console affichée) : pas de rendu ni de
     // reprogrammation ; la reprise de session relancera chaque écran.
     if !udev.active {
-        data.state.udev = Some(udev);
+        data.udev = Some(udev);
         return;
     }
     let Some(surface) = udev.surfaces.get_mut(&crtc) else {
-        data.state.udev = Some(udev);
+        data.udev = Some(udev);
         return;
     };
     let output = surface.output.clone();
-    let state = &mut data.state;
+    let state = &mut *data;
     state.prune_miniaturized();
     state.refit_windows();
+    state.update_idle_inhibit();
 
     let mut elements = render::cursor_elements(state, &mut udev.renderer, &output);
     elements.extend(render::output_elements(state, &mut udev.renderer, &output));
@@ -504,7 +504,7 @@ fn render_surface(data: &mut CalloopData, crtc: crtc::Handle) {
     if !queued {
         schedule_render(&udev.loop_handle, crtc, Duration::from_millis(refresh_ms));
     }
-    data.state.udev = Some(udev);
+    data.udev = Some(udev);
 }
 
 impl DmabufHandler for Waystep {

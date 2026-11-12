@@ -360,4 +360,62 @@ shot 79b-arrivee
 check "… B est sur le bureau 1" "$BLUE" "$(pixel 79b-arrivee 10 40)"
 stop
 
+echo "== Verrouillage et inactivité"
+start "$OUT/features.kdl" -c true
+client a window --color 3a7d44
+expect_line "fenêtre de test configurée" a "^configure "
+sleep 1
+: >"$OUT/client-a.log"
+client lk lock --color d04040
+expect_line "verrouillage confirmé (locked)" lk "^locked"
+expect_line "surface de verrouillage à la taille de l'écran" lk "^lock-configure 1280 800"
+expect_line "… qui reçoit le clavier" lk "^keyboard-enter main"
+sleep 1
+shot 80-verrouille
+check "seule la surface de verrouillage est affichée" "$LCD_RED" "$(pixel 80-verrouille 100 100)"
+check "… dock compris" "$LCD_RED" "$(pixel 80-verrouille 1248 32)"
+xdotool key --clearmodifiers x
+expect_line "les touches vont au verrouillage" lk "^key x"
+expect_no_line "… et pas à la fenêtre" a "^key "
+click 10 40
+expect_line "les clics aussi" lk "^click "
+xdotool key --clearmodifiers ctrl+alt+q; sleep 2
+check "les raccourcis sont inactifs (Ctrl+Alt+Q ne quitte pas)" vivant "$(kill -0 "$WS" 2>/dev/null && echo vivant || echo mort)"
+xdotool key --clearmodifiers u
+expect_line "déverrouillage" lk "^unlocked"
+expect_line "la fenêtre retrouve le clavier" a "^keyboard-enter main"
+sleep 1
+shot 81-deverrouille
+check "le bureau réapparaît" "$GREEN" "$(pixel 81-deverrouille 100 100)"
+
+client lk2 lock --color d04040
+expect_line "second verrouillage" lk2 "^lock-configure"
+sleep 1
+kill -9 "$CLIENT_lk2"; sleep 1
+shot 82-client-mort
+check "client de verrouillage tué : l'écran reste masqué" "$BG" "$(pixel 82-client-mort 100 100)"
+client lk3 lock --color d04040
+expect_line "un nouveau client peut reprendre le verrouillage" lk3 "^locked"
+expect_line "… et recevoir le clavier" lk3 "^keyboard-enter main"
+xdotool key --clearmodifiers u
+expect_line "… puis déverrouiller" lk3 "^unlocked"
+sleep 1
+shot 83-repris
+check "le bureau réapparaît après reprise" "$GREEN" "$(pixel 83-repris 100 100)"
+
+if command -v swayidle >/dev/null; then
+    : >"$OUT/swayidle.log"
+    WAYLAND_DISPLAY=$(socket) swayidle -w timeout 2 "echo idle >>$OUT/swayidle.log" \
+        resume "echo resume >>$OUT/swayidle.log" >/dev/null 2>&1 &
+    SWAYIDLE=$!
+    sleep 4
+    check "swayidle : inactivité signalée" idle "$(head -1 "$OUT/swayidle.log")"
+    xdotool mousemove 300 300 mousemove 310 310; sleep 1
+    check "swayidle : reprise à la première entrée" resume "$(sed -n 2p "$OUT/swayidle.log")"
+    kill "$SWAYIDLE" 2>/dev/null
+else
+    echo "skip swayidle absent"
+fi
+stop
+
 exit $fail

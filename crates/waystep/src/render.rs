@@ -186,6 +186,25 @@ where
     let tile = state.theme.tile_size.round() as i32;
     let mut elements = Vec::new();
 
+    // Session verrouillée : seulement la surface de verrouillage (ou rien).
+    if state.is_locked() {
+        if let Some(lock) = state.lock_surface_for(output) {
+            elements.extend(
+                render_elements_from_surface_tree(
+                    renderer,
+                    lock.wl_surface(),
+                    (0, 0),
+                    Scale::from(scale),
+                    1.0,
+                    Kind::Unspecified,
+                )
+                .into_iter()
+                .map(WaystepElement::Surface),
+            );
+        }
+        return elements;
+    }
+
     // Menus de Waystep, devant tout le reste (le plus profond d'abord).
     for i in (0..state.menus.len()).rev() {
         let rect = state.menus[i].rect;
@@ -627,6 +646,21 @@ pub fn post_render(state: &mut Waystep, output: &Output) {
     let transform = output.current_transform();
     let now = state.start_time.elapsed();
     let primary = state.space.outputs().next() == Some(output);
+    if state.is_locked() {
+        if let Some(lock) = state.lock_surface_for(output) {
+            send_preferred_scale(lock.wl_surface(), scale, transform);
+            smithay::desktop::utils::send_frames_surface_tree(
+                lock.wl_surface(),
+                output,
+                now,
+                Some(std::time::Duration::ZERO),
+                |_, _| Some(output.clone()),
+            );
+        }
+        // Les écrans ne montrent plus rien d'autre : le client peut le savoir.
+        state.confirm_lock();
+        return;
+    }
     if primary {
         for dockapp in &state.dockapps {
             send_preferred_scale(&dockapp.surface, scale, transform);

@@ -10,7 +10,11 @@
 //!                           [--anchor top,bottom,left,right] [--size LxH]
 //!                           [--exclusive N] [--keyboard none|exclusive|ondemand]
 //!                           [--color RRGGBB]
+//! waystep-testclient lock   [--color RRGGBB]
 //! ```
+//!
+//! `lock` verrouille la session (ext-session-lock) avec une surface unie sur
+//! la première sortie ; la touche `u` déverrouille et quitte.
 //!
 //! `--popup` : un clic gauche dans la fenêtre ouvre un menu (popup avec grab)
 //! de 120×80 au point cliqué ; un clic dans le menu écrit `popup-click`.
@@ -28,6 +32,10 @@ use smithay_client_toolkit::{
         keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers},
         pointer::{PointerEvent, PointerEventKind, PointerHandler},
         Capability, SeatHandler, SeatState,
+    },
+    session_lock::{
+        SessionLock, SessionLockHandler, SessionLockState, SessionLockSurface,
+        SessionLockSurfaceConfigure,
     },
     shell::{
         wlr_layer::{
@@ -59,6 +67,7 @@ fn emit(line: &str) {
 #[derive(Debug)]
 struct Args {
     layer_mode: bool,
+    lock_mode: bool,
     title: String,
     color: u32,
     size: (u32, u32),
@@ -78,6 +87,7 @@ fn parse_args() -> Result<Args, String> {
         color: 0x3a7d44,
         size: (300, 200),
         layer_mode: false,
+        lock_mode: false,
         maximize: false,
         fullscreen: false,
         popup: false,
@@ -89,7 +99,8 @@ fn parse_args() -> Result<Args, String> {
     match it.next().as_deref() {
         Some("window") => {}
         Some("layer") => a.layer_mode = true,
-        _ => return Err("usage : waystep-testclient window|layer [options]".into()),
+        Some("lock") => a.lock_mode = true,
+        _ => return Err("usage : waystep-testclient window|layer|lock [options]".into()),
     }
     while let Some(opt) = it.next() {
         let mut value = || it.next().ok_or(format!("{opt} attend une valeur"));
@@ -145,6 +156,11 @@ fn parse_args() -> Result<Args, String> {
 enum Main {
     Window(Window),
     Layer(LayerSurface),
+    Lock {
+        lock: SessionLock,
+        surface: wl_surface::WlSurface,
+        lock_surface: Option<SessionLockSurface>,
+    },
 }
 
 impl Main {
@@ -152,6 +168,7 @@ impl Main {
         match self {
             Main::Window(w) => w.wl_surface(),
             Main::Layer(l) => l.wl_surface(),
+            Main::Lock { surface, .. } => surface,
         }
     }
 }
@@ -218,7 +235,7 @@ impl App {
         // Parent : la fenêtre, ou la surface layer-shell (rattachée ensuite).
         let parent = match &self.main {
             Main::Window(window) => Some(window.xdg_surface()),
-            Main::Layer(_) => None,
+            Main::Layer(_) | Main::Lock { .. } => None,
         };
         let Ok(popup) = Popup::from_surface(parent, &positioner, qh, surface, xdg) else {
             emit("error popup");
@@ -249,7 +266,21 @@ fn main() {
     let shm = Shm::bind(&globals, &qh).expect("wl_shm");
     let surface = compositor.create_surface(&qh);
 
-    let (main, xdg) = if args.layer_mode {
+    let (main, xdg) = if args.lock_mode {
+        let state = SessionLockState::new(&globals, &qh);
+        let Ok(lock) = state.lock(&qh) else {
+            emit("error no-session-lock");
+            std::process::exit(3);
+        };
+        (
+            Main::Lock {
+                lock,
+                surface,
+                lock_surface: None,
+            },
+            None,
+        )
+    } else if args.layer_mode {
         let Ok(layer_shell) = LayerShell::bind(&globals, &qh) else {
             emit("error no-layer-shell");
             std::process::exit(3);
@@ -412,6 +443,43 @@ impl LayerShellHandler for App {
     }
 }
 
+impl SessionLockHandler for App {
+    fn locked(&mut self, _: &Connection, qh: &QueueHandle<Self>, _: SessionLock) {
+        emit("locked");
+        let Some(output) = self.outputs.outputs().next() else {
+            emit("error no-output");
+            return;
+        };
+        if let Main::Lock {
+            lock,
+            surface,
+            lock_surface,
+        } = &mut self.main
+        {
+            *lock_surface = Some(lock.create_lock_surface(surface.clone(), &output, qh));
+        }
+    }
+
+    fn finished(&mut self, _: &Connection, _: &QueueHandle<Self>, _: SessionLock) {
+        emit("lock-finished");
+        self.exit = true;
+    }
+
+    fn configure(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        surface: SessionLockSurface,
+        c: SessionLockSurfaceConfigure,
+        _: u32,
+    ) {
+        emit(&format!("lock-configure {} {}", c.new_size.0, c.new_size.1));
+        self.size = c.new_size;
+        let wl = surface.wl_surface().clone();
+        self.paint(&wl, self.size, self.color);
+    }
+}
+
 impl CompositorHandler for App {
     fn scale_factor_changed(
         &mut self,
@@ -531,10 +599,15 @@ impl KeyboardHandler for App {
         _: u32,
         event: KeyEvent,
     ) {
-        emit(&format!(
-            "key {}",
-            event.utf8.unwrap_or_else(|| format!("{:?}", event.keysym))
-        ));
+        let key = event.utf8.unwrap_or_else(|| format!("{:?}", event.keysym));
+        emit(&format!("key {key}"));
+        if let Main::Lock { lock, .. } = &self.main {
+            if key == "u" {
+                lock.unlock();
+                emit("unlocked");
+                self.exit = true;
+            }
+        }
     }
     fn repeat_key(
         &mut self,

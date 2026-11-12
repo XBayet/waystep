@@ -22,17 +22,13 @@ mod udev;
 mod winit;
 mod workspace;
 
-use smithay::reexports::{
-    calloop::EventLoop,
-    wayland_server::{Display, DisplayHandle},
-};
+use smithay::reexports::{calloop::EventLoop, wayland_server::Display};
 pub use state::Waystep;
 use waystep_config::Config;
 
-pub struct CalloopData {
-    state: Waystep,
-    display_handle: DisplayHandle,
-}
+/// Données de la boucle d'événements : l'état du compositeur lui-même
+/// (certains modules de Smithay, comme ext-idle-notify, l'exigent).
+pub type CalloopData = Waystep;
 
 const USAGE: &str = "\
 Usage : waystep [OPTIONS]
@@ -177,16 +173,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::process::exit(1);
     }
 
-    let mut event_loop: EventLoop<CalloopData> = EventLoop::try_new()?;
+    let mut event_loop: EventLoop<'static, CalloopData> = EventLoop::try_new()?;
 
     let display: Display<Waystep> = Display::new()?;
-    let display_handle = display.handle();
-    let state = Waystep::new(&mut event_loop, display, config);
-
-    let mut data = CalloopData {
-        state,
-        display_handle,
-    };
+    let mut data = Waystep::new(&mut event_loop, display, config);
 
     let backend = cli.backend.unwrap_or_else(|| {
         let nested =
@@ -213,23 +203,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             spawn(&[command]);
         }
         None => {
-            spawn(&data.state.config.terminal);
-            for cmd in &data.state.config.autostart {
+            spawn(&data.config.terminal);
+            for cmd in &data.config.autostart {
                 spawn(cmd);
             }
-            for (slot, cmd) in data.state.config.dockapps.clone().iter().enumerate() {
+            for (slot, cmd) in data.config.dockapps.clone().iter().enumerate() {
                 if let Some(pid) = spawn_dockapp(cmd) {
-                    data.state.dockapp_slots.insert(pid, slot);
+                    data.dockapp_slots.insert(pid, slot);
                 }
             }
         }
     }
 
     event_loop.run(None, &mut data, move |data| {
-        crate::udev::after_dispatch(&mut data.state);
+        crate::udev::after_dispatch(data);
         if backend == Backend::Tty {
-            data.state.space.refresh();
-            data.state.popups.cleanup();
+            data.space.refresh();
+            data.popups.cleanup();
         }
         // Les événements destinés aux clients partent sans attendre la trame suivante.
         let _ = data.display_handle.flush_clients();

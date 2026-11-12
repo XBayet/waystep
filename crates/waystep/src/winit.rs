@@ -35,8 +35,8 @@ pub fn init_winit(
     event_loop: &mut EventLoop<CalloopData>,
     data: &mut CalloopData,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let display_handle = &mut data.display_handle;
-    let state = &mut data.state;
+    let display_handle = data.display_handle.clone();
+    let state = &mut *data;
 
     let (backend, winit) = winit::init_from_attributes::<GlesRenderer>(
         WinitWindow::default_attributes()
@@ -59,7 +59,7 @@ pub fn init_winit(
             model: "Imbriqué".into(),
         },
     );
-    let _global = output.create_global::<Waystep>(display_handle);
+    let _global = output.create_global::<Waystep>(&display_handle);
     let scale = state.config.output_scale(OUTPUT_NAME).unwrap_or(1.0);
     output.change_current_state(
         Some(mode),
@@ -80,7 +80,7 @@ pub fn init_winit(
     event_loop
         .handle()
         .insert_source(winit, move |event, _, data| {
-            let state = &mut data.state;
+            let state = &mut *data;
             match event {
                 WinitEvent::Resized { size, .. } => {
                     events_output.change_current_state(
@@ -112,7 +112,7 @@ pub fn init_winit(
     event_loop
         .handle()
         .insert_source(Timer::immediate(), move |_, _, data| {
-            renderer.frame(&mut data.state, &output);
+            renderer.frame(&mut *data, &output);
             let _ = data.display_handle.flush_clients();
             TimeoutAction::ToDuration(FRAME)
         })?;
@@ -131,6 +131,7 @@ impl Frames {
     fn frame(&mut self, state: &mut Waystep, output: &Output) {
         state.prune_miniaturized();
         state.refit_windows();
+        state.update_idle_inhibit();
 
         let full = state.full_redraw > 0;
         state.full_redraw = state.full_redraw.saturating_sub(1);

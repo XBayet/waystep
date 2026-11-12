@@ -95,11 +95,18 @@ pub struct Waystep {
     /// Bureaux virtuels ; les fenêtres du bureau courant sont dans `space`.
     pub workspaces: Vec<crate::workspace::Workspace>,
     pub current_workspace: usize,
+
+    // Session
+    pub session_lock_state: smithay::wayland::session_lock::SessionLockManagerState,
+    pub lock: crate::handlers::Lock,
+    pub idle_notifier_state: smithay::wayland::idle_notify::IdleNotifierState<Waystep>,
+    pub idle_inhibit_state: smithay::wayland::idle_inhibit::IdleInhibitManagerState,
+    pub idle_inhibitors: Vec<WlSurface>,
 }
 
 impl Waystep {
     pub fn new(
-        event_loop: &mut EventLoop<CalloopData>,
+        event_loop: &mut EventLoop<'static, CalloopData>,
         display: Display<Self>,
         config: Config,
     ) -> Self {
@@ -125,6 +132,12 @@ impl Waystep {
         let viewporter_state = ViewporterState::new::<Self>(&dh);
         let layer_shell_state =
             smithay::wayland::shell::wlr_layer::WlrLayerShellState::new::<Self>(&dh);
+        let session_lock_state =
+            smithay::wayland::session_lock::SessionLockManagerState::new::<Self, _>(&dh, |_| true);
+        let idle_notifier_state =
+            smithay::wayland::idle_notify::IdleNotifierState::new(&dh, event_loop.handle());
+        let idle_inhibit_state =
+            smithay::wayland::idle_inhibit::IdleInhibitManagerState::new::<Self>(&dh);
         crate::dockapp::create_global(&dh);
 
         // A seat is a group of keyboards, pointer and touch devices.
@@ -210,6 +223,11 @@ impl Waystep {
             menus: Vec::new(),
             workspaces,
             current_workspace: 0,
+            session_lock_state,
+            lock: Default::default(),
+            idle_notifier_state,
+            idle_inhibit_state,
+            idle_inhibitors: Vec::new(),
             menu_buttons: HashSet::new(),
         }
     }
@@ -246,10 +264,7 @@ impl Waystep {
                 |_, display, state| {
                     // Safety: we don't drop the display
                     unsafe {
-                        display
-                            .get_mut()
-                            .dispatch_clients(&mut state.state)
-                            .unwrap();
+                        display.get_mut().dispatch_clients(state).unwrap();
                     }
                     Ok(PostAction::Continue)
                 },
