@@ -663,29 +663,25 @@ if [ -x "$PREFS" ]; then
 
     # Interface : seule fenêtre ouverte, placée comme la première de la cascade.
     kill "$CLIENT_a" 2>/dev/null; sleep 1
-    # Police fixée (Inter, paquet fonts-inter) : les clics visent des coordonnées.
-    mkdir -p "$OUT/gtkconf/gtk-4.0"
-    printf '[Settings]\ngtk-font-name=Inter 11\n' >"$OUT/gtkconf/gtk-4.0/settings.ini"
-    XDG_CONFIG_HOME="$OUT/gtkconf" WAYLAND_DISPLAY=$(socket) GSK_RENDERER=cairo \
+    WAYLAND_DISPLAY=$(socket) GSK_RENDERER=cairo \
         "$PREFS" >"$OUT/prefs-gui.log" 2>&1 &
     PREFS_PID=$!
     sleep 8
     shot 110-prefs
     check "la fenêtre des préférences s'ouvre" vivant "$(kill -0 $PREFS_PID 2>/dev/null && echo vivant || echo mort)"
-    # Écrans : on repère le bouton « Appliquer » (bleu d'accent) et on vise
-    # les autres éléments par rapport à lui (Orientation 267 px plus haut).
+    # Écrans : la mise en page varie (police, décorations) ; on repère les
+    # libellés par OCR et le bouton « Appliquer » par sa couleur d'accent.
     ACCENT="srgb(53,132,228)"
     BTN=$(convert "$OUT/110-prefs.png" -fill black +opaque "$ACCENT" -fill white -opaque "$ACCENT" \
         -trim -format "%w %h %X %Y" info: 2>/dev/null | tr -d '+')
     read -r BW BH BX BY <<<"$BTN"
-    echo "     (bouton Appliquer : ${BW}x${BH} en ${BX},${BY})"
-    if [ -n "${CI:-}" ]; then
-        # Diagnostic : capture réduite, en base64, dans le journal de la CI.
-        convert "$OUT/110-prefs.png" -crop 1280x800+0+0 -resize 50% -quality 60 jpg:- | base64 -w0 | sed 's/^/CAPTURE:/'; echo
-    fi
+    read -r OX OY <<<"$(find_word "$OUT/110-prefs.png" Orientation)"
+    echo "     (Appliquer ${BW}x${BH} en ${BX},${BY} ; Orientation en ${OX:-?},${OY:-?})"
     rotate_portrait() {
-        click $((BX + 45)) $((BY - 267)); sleep 1
-        click $((BX + 20)) $((BY - 184)); sleep 1
+        click "${OX:-0}" "${OY:-0}"; sleep 1
+        shot 111-prefs-orientation
+        read -r PX PY <<<"$(find_word "$OUT/111-prefs-orientation.png" Portrait)"
+        click "${PX:-0}" "${PY:-0}"; sleep 1
         xdotool mousemove 700 600; sleep 0.3
         click $((BX + BW / 2)) $((BY + BH / 2)); sleep 2
     }

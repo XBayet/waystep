@@ -93,3 +93,10 @@ expect_no_line() { # libellé, client, motif
 }
 # Dernière ligne correspondant au motif.
 last_line() { grep -E "$2" "$OUT/client-$1.log" | tail -1; }
+
+# Centre du premier mot commençant par $2 dans l'image $1 (OCR tesseract).
+find_word() {
+    convert "$1" -resize 200% -colorspace Gray png:- 2>/dev/null |
+        tesseract - - --psm 11 -l eng tsv 2>/dev/null |
+        awk -F'\t' -v w="$2" '$12 ~ "^"w {printf "%d %d\n", ($7+$9/2)/2, ($8+$10/2)/2; exit}'
+}
