@@ -418,4 +418,39 @@ else
 fi
 stop
 
+echo "== Captures d'écran (wlr-screencopy)"
+if command -v grim >/dev/null; then
+    start "$OUT/features.kdl" -c true
+    client a window --color 3a7d44
+    expect_line "fenêtre de test configurée" a "^configure "
+    sleep 1
+    shot 90-ecran
+    convert "$OUT/90-ecran.png" -crop 1280x800+0+0 +repage "$OUT/90-ecran-sortie.png"
+    if WAYLAND_DISPLAY=$(socket) grim "$OUT/90-grim.png" 2>"$OUT/grim.log"; then
+        ok "grim : capture de la sortie"
+        diff=$(compare -metric AE -fuzz 2% "$OUT/90-ecran-sortie.png" "$OUT/90-grim.png" null: 2>&1)
+        check "grim : identique à l'écran" 0 "${diff%% *}"
+    else
+        ko "grim : capture de la sortie ($(cat "$OUT/grim.log"))"
+    fi
+    if WAYLAND_DISPLAY=$(socket) grim -g "60,80 100x50" "$OUT/91-grim-zone.png" 2>>"$OUT/grim.log"; then
+        check "grim -g : taille de la zone" "100x50" "$(identify -format %wx%h "$OUT/91-grim-zone.png")"
+        check "grim -g : contenu de la zone" "$GREEN" "$(convert "$OUT/91-grim-zone.png" -format "%[pixel:p{10,10}]" info:)"
+    else
+        ko "grim -g : capture d'une zone ($(cat "$OUT/grim.log"))"
+    fi
+    client lk lock --color d04040
+    expect_line "session verrouillée" lk "^locked"
+    if WAYLAND_DISPLAY=$(socket) grim "$OUT/92-grim-verrou.png" 2>/dev/null; then
+        ko "aucune capture pendant le verrouillage"
+    else
+        ok "aucune capture pendant le verrouillage"
+    fi
+    xdotool key --clearmodifiers u
+    expect_line "déverrouillage" lk "^unlocked"
+    stop
+else
+    echo "skip grim absent"
+fi
+
 exit $fail

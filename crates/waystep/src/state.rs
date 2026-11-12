@@ -102,6 +102,8 @@ pub struct Waystep {
     pub idle_notifier_state: smithay::wayland::idle_notify::IdleNotifierState<Waystep>,
     pub idle_inhibit_state: smithay::wayland::idle_inhibit::IdleInhibitManagerState,
     pub idle_inhibitors: Vec<WlSurface>,
+    /// Captures d'écran à faire à la prochaine trame.
+    pub screencopies: Vec<crate::screencopy::PendingCopy>,
 }
 
 impl Waystep {
@@ -139,6 +141,7 @@ impl Waystep {
         let idle_inhibit_state =
             smithay::wayland::idle_inhibit::IdleInhibitManagerState::new::<Self>(&dh);
         crate::dockapp::create_global(&dh);
+        crate::screencopy::create_global(&dh);
 
         // A seat is a group of keyboards, pointer and touch devices.
         // A seat typically has a pointer and maintains a keyboard focus and a pointer focus.
@@ -228,6 +231,7 @@ impl Waystep {
             idle_notifier_state,
             idle_inhibit_state,
             idle_inhibitors: Vec::new(),
+            screencopies: Vec::new(),
             menu_buttons: HashSet::new(),
         }
     }

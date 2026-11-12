@@ -16,6 +16,7 @@ mod input;
 mod layout;
 mod menu;
 mod render;
+mod screencopy;
 mod shell;
 mod state;
 mod udev;

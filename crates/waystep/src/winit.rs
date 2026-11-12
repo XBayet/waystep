@@ -181,6 +181,7 @@ impl Frames {
             }
         }
 
+        crate::screencopy::process(state, self.backend.renderer(), output);
         render::post_render(state, output);
         state.space.refresh();
         state.popups.cleanup();

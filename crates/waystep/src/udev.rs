@@ -497,6 +497,7 @@ fn render_surface(data: &mut CalloopData, crtc: crtc::Handle) {
         }
     };
     drop(elements);
+    crate::screencopy::process(state, &mut udev.renderer, &output);
 
     render::post_render(state, &output);
     // Sans dommage (ou en cas d'échec), on réessaie à la trame suivante ; sinon
