@@ -491,8 +491,7 @@ if command -v wlr-randr >/dev/null; then
     check "… l'échelle est annoncée" "Scale: 2.000000" "$($R | grep -o 'Scale: [0-9.]*')"
     shot 96-scale2
     expect_fg "… et appliquée (tuile du dock à 128 px)" 96-scale2 1180 60
-    if $R --output winit --mode 800x600 2>/dev/null; then ko "changement de mode refusé"; else ok "changement de mode refusé"; fi
-    if $R --output winit --transform 90 2>/dev/null; then ko "rotation refusée"; else ok "rotation refusée"; fi
+    if $R --output winit --mode 800x600 2>/dev/null; then ko "mode que l'écran ne propose pas : refusé"; else ok "mode que l'écran ne propose pas : refusé"; fi
     $R --output winit --scale 1 2>/dev/null
     sleep 1
     check "retour à l'échelle 1" "Scale: 1.000000" "$($R | grep -o 'Scale: [0-9.]*')"
@@ -593,5 +592,48 @@ click 600 50
 sleep 1
 check "molette vers le haut : retour à la première entrée" 0 "$(tail -1 "$OUT/menu-choix.log")"
 stop
+
+echo "== Écrans : rotation (portrait) et résolution"
+if command -v wlr-randr >/dev/null; then
+    start "$OUT/features.kdl" -c true
+    R="env WAYLAND_DISPLAY=$(socket) timeout 5 wlr-randr"
+    if $R --output winit --transform 90 2>/dev/null; then ok "rotation de 90° acceptée"; else ko "rotation de 90° acceptée"; fi
+    sleep 2
+    check "… annoncée" "Transform: 90" "$($R | grep -o 'Transform: [0-9a-z-]*')"
+    shot 100-portrait
+    # Espace logique 800×1280 affiché tourné : le haut logique est à droite de
+    # la fenêtre, le logo du dock (coin haut droit logique) en bas à droite.
+    expect_fg "portrait : logo du dock en bas à droite de la fenêtre" 100-portrait 1248 768
+    expect_bg "portrait : plus de dock en haut à droite" 100-portrait 1248 32
+    xdotool mousemove 300 300 click 3; sleep 1
+    shot 101-portrait-menu
+    check "portrait : le menu s'ouvre sous le pointeur (entrée souris tournée)" "srgb(0,0,0)" "$(pixel 101-portrait-menu 300 345)"
+    xdotool key Escape; sleep 0.5
+    if command -v grim >/dev/null; then
+        WAYLAND_DISPLAY=$(socket) grim "$OUT/102-grim-portrait.png" 2>/dev/null
+        check "grim : capture en portrait" "800x1280" "$(identify -format %wx%h "$OUT/102-grim-portrait.png" 2>/dev/null)"
+    fi
+    if $R --output winit --custom-mode 1024x768 2>/dev/null; then ok "résolution 1024×768 acceptée"; else ko "résolution 1024×768 acceptée"; fi
+    sleep 2
+    check "… appliquée" 1 "$($R | grep -c '1024x768 px.*current')"
+    shot 103-1024
+    check "… la sortie fait 1024 de large" "srgb(0,0,0)" "$(pixel 103-1024 1100 400)"
+    $R --output winit --transform normal --custom-mode 1280x800 2>/dev/null
+    sleep 2
+    shot 104-retour
+    expect_fg "retour en paysage : dock en haut à droite" 104-retour 1248 32
+    stop
+
+    sed 's/^placement "cascade"$/placement "cascade"\noutput "winit" { transform "270"; }/' "$OUT/features.kdl" > "$OUT/portrait.kdl"
+    start "$OUT/portrait.kdl" -c true
+    R="env WAYLAND_DISPLAY=$(socket) timeout 5 wlr-randr"
+    check "rotation dans la configuration (output { transform })" "Transform: 270" "$($R | grep -o 'Transform: [0-9a-z-]*')"
+    shot 105-portrait-270
+    # 270° : le haut logique est à gauche, le logo du dock en haut à gauche.
+    expect_fg "270° : logo du dock en haut à gauche de la fenêtre" 105-portrait-270 32 32
+    stop
+else
+    echo "skip wlr-randr absent"
+fi
 
 exit $fail

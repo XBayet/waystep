@@ -261,13 +261,21 @@ impl Waystep {
             }
             InputEvent::PointerMotionAbsolute { event, .. } => {
                 // Sans écran (tous débranchés), il n'y a rien à pointer.
-                let (Some(output_geo), Some(pointer)) =
-                    (self.primary_output_geometry(), self.seat.get_pointer())
-                else {
+                let (Some(output), Some(pointer)) = (
+                    self.space.outputs().next().cloned(),
+                    self.seat.get_pointer(),
+                ) else {
                     return;
                 };
-
-                let pos = event.position_transformed(output_geo.size) + output_geo.loc.to_f64();
+                let Some(mode) = output.current_mode() else {
+                    return;
+                };
+                // Pixel du périphérique (sortie non tournée) → espace global,
+                // rotation de la sortie comprise.
+                let px = event.position_transformed((mode.size.w, mode.size.h).into());
+                let Some(pos) = self.absolute_to_global(&output, (px.x, px.y).into()) else {
+                    return;
+                };
 
                 let serial = SERIAL_COUNTER.next_serial();
 

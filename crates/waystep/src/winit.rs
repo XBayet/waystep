@@ -68,6 +68,17 @@ pub fn init_winit(
         Some((0, 0).into()),
     );
     output.set_preferred(mode);
+    let conf = state.config.output(OUTPUT_NAME).cloned();
+    crate::outputs::set_user_transform(
+        &output,
+        conf.as_ref()
+            .and_then(|c| c.transform)
+            .map(crate::outputs::from_config)
+            .unwrap_or(Transform::Normal),
+    );
+    if let Some(m) = conf.as_ref().and_then(|c| c.mode) {
+        state.winit_resize = Some((m.width, m.height).into());
+    }
     tracing::info!(scale, "sortie imbriquée");
 
     state.space.map_output(&output, (0, 0));
@@ -129,6 +140,13 @@ struct Frames {
 
 impl Frames {
     fn frame(&mut self, state: &mut Waystep, output: &Output) {
+        if let Some(size) = state.winit_resize.take() {
+            let size =
+                smithay::reexports::winit::dpi::PhysicalSize::new(size.w as u32, size.h as u32);
+            if let Some(now) = self.backend.window().request_inner_size(size) {
+                tracing::debug!(?now, "fenêtre hôte redimensionnée");
+            }
+        }
         state.prune_miniaturized();
         state.refit_windows();
         state.update_idle_inhibit();

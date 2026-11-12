@@ -146,15 +146,94 @@ pub struct OutputConfig {
     pub name: String,
     /// Facteur d'échelle, entier ou fractionnaire (1.0 à 4.0).
     pub scale: Option<f64>,
+    /// Résolution voulue (`mode "2560x1440"` ou `"2560x1440@59.95"`).
+    pub mode: Option<OutputMode>,
+    /// Rotation (sens des protocoles Wayland : antihoraire).
+    pub transform: Option<OutputTransform>,
+    /// Position du coin haut gauche dans l'espace global (points).
+    pub position: Option<(i32, i32)>,
+}
+
+/// Résolution d'une sortie, en pixels ; fréquence en mHz (0 : la meilleure).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OutputMode {
+    pub width: i32,
+    pub height: i32,
+    pub refresh_mhz: i32,
+}
+
+impl std::str::FromStr for OutputMode {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        let (size, refresh) = match s.split_once('@') {
+            Some((size, r)) => (size, Some(r)),
+            None => (s, None),
+        };
+        let (w, h) = size
+            .split_once('x')
+            .ok_or_else(|| format!("`{s}` : LARGEURxHAUTEUR[@Hz] attendu"))?;
+        let parse = |v: &str| v.trim().parse::<i32>().ok().filter(|v| *v > 0);
+        let (Some(width), Some(height)) = (parse(w), parse(h)) else {
+            return Err(format!("`{s}` : dimensions invalides"));
+        };
+        let refresh_mhz = match refresh {
+            None => 0,
+            Some(r) => match r.trim().parse::<f64>() {
+                Ok(hz) if hz > 0.0 && hz < 1000.0 => (hz * 1000.0).round() as i32,
+                _ => return Err(format!("`{s}` : fréquence invalide")),
+            },
+        };
+        Ok(OutputMode {
+            width,
+            height,
+            refresh_mhz,
+        })
+    }
+}
+
+/// Rotation d'une sortie (valeurs de `wl_output.transform`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutputTransform {
+    Normal,
+    Rotate90,
+    Rotate180,
+    Rotate270,
+    Flipped,
+    Flipped90,
+    Flipped180,
+    Flipped270,
+}
+
+impl std::str::FromStr for OutputTransform {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        Ok(match s {
+            "normal" | "0" => OutputTransform::Normal,
+            "90" => OutputTransform::Rotate90,
+            "180" => OutputTransform::Rotate180,
+            "270" => OutputTransform::Rotate270,
+            "flipped" => OutputTransform::Flipped,
+            "flipped-90" => OutputTransform::Flipped90,
+            "flipped-180" => OutputTransform::Flipped180,
+            "flipped-270" => OutputTransform::Flipped270,
+            _ => {
+                return Err(format!(
+                    "`{s}` : normal, 90, 180, 270, flipped, flipped-90, flipped-180 ou flipped-270 attendu"
+                ))
+            }
+        })
+    }
 }
 
 impl Config {
+    /// Réglages d'une sortie, s'il y en a.
+    pub fn output(&self, name: &str) -> Option<&OutputConfig> {
+        self.outputs.iter().find(|o| o.name == name)
+    }
+
     /// Scale configuré pour une sortie, s'il y en a un.
     pub fn output_scale(&self, name: &str) -> Option<f64> {
-        self.outputs
-            .iter()
-            .find(|o| o.name == name)
-            .and_then(|o| o.scale)
+        self.output(name).and_then(|o| o.scale)
     }
 }
 
@@ -438,6 +517,9 @@ fn parse_output(node: &KdlNode) -> Result<OutputConfig, ConfigError> {
     let mut out = OutputConfig {
         name: name.clone(),
         scale: None,
+        mode: None,
+        transform: None,
+        position: None,
     };
     for child in node.children().map(|c| c.nodes()).unwrap_or_default() {
         match child.name().value() {
@@ -451,6 +533,39 @@ fn parse_output(node: &KdlNode) -> Result<OutputConfig, ConfigError> {
                     return Err(invalid("scale", "valeur attendue entre 1.0 et 4.0"));
                 }
                 out.scale = Some(scale);
+            }
+            "mode" => {
+                out.mode = Some(
+                    single_string(child)?
+                        .parse()
+                        .map_err(|e| invalid("mode", e))?,
+                )
+            }
+            "transform" => {
+                out.transform = Some(
+                    single_string(child)?
+                        .parse()
+                        .map_err(|e| invalid("transform", e))?,
+                )
+            }
+            "position" => {
+                let mut x = None;
+                let mut y = None;
+                for e in child.entries() {
+                    let v = match e.value() {
+                        KdlValue::Integer(i) => i32::try_from(*i).ok(),
+                        _ => None,
+                    };
+                    match e.name().map(|n| n.value()) {
+                        Some("x") => x = v,
+                        Some("y") => y = v,
+                        _ => {}
+                    }
+                }
+                let (Some(x), Some(y)) = (x, y) else {
+                    return Err(invalid("position", "position x=… y=… attendu"));
+                };
+                out.position = Some((x, y));
             }
             other => return Err(invalid(other, "réglage de sortie inconnu")),
         }
@@ -624,6 +739,29 @@ mod tests {
         assert_eq!(c.output_scale("DP-1"), Some(2.0));
         assert_eq!(c.output_scale("HDMI-A-1"), None);
         assert!(Config::parse(r#"output "x" { scale 9.0; }"#).is_err());
+        let c = Config::parse(
+            r#"
+            output "DP-1" { mode "2560x1440@59.95"; position x=0 y=0; }
+            output "HDMI-A-1" { mode "1920x1080"; transform "90"; position x=2560 y=0; }
+            "#,
+        )
+        .unwrap();
+        let dp = c.output("DP-1").unwrap();
+        assert_eq!(
+            dp.mode,
+            Some(OutputMode {
+                width: 2560,
+                height: 1440,
+                refresh_mhz: 59950
+            })
+        );
+        let hdmi = c.output("HDMI-A-1").unwrap();
+        assert_eq!(hdmi.transform, Some(OutputTransform::Rotate90));
+        assert_eq!(hdmi.position, Some((2560, 0)));
+        assert_eq!(hdmi.mode.unwrap().refresh_mhz, 0);
+        assert!(Config::parse(r#"output "x" { mode "1920*1080"; }"#).is_err());
+        assert!(Config::parse(r#"output "x" { transform "45"; }"#).is_err());
+        assert!(Config::parse(r#"output "x" { position x=1; }"#).is_err());
         assert!(Config::parse(r#"dock { launcher icon="x"; }"#).is_err());
     }
 

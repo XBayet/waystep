@@ -64,6 +64,8 @@ struct OutputSurface {
     output: Output,
     drm_output: Surface,
     global: GlobalId,
+    /// Modes proposés par l'écran.
+    modes: Vec<smithay::reexports::drm::control::Mode>,
 }
 
 pub struct UdevData {
@@ -314,12 +316,22 @@ fn connector_connected(data: &mut CalloopData, connector: connector::Info, crtc:
         connector.interface().as_str(),
         connector.interface_id()
     );
-    let Some(&drm_mode) = connector
+    let conf = state.config.output(&name).cloned();
+    let preferred = connector
         .modes()
         .iter()
         .find(|m| m.mode_type().contains(ModeTypeFlags::PREFERRED))
         .or_else(|| connector.modes().first())
-    else {
+        .copied();
+    // Mode configuré (résolution, et fréquence si donnée, sinon la meilleure).
+    let configured = conf.as_ref().and_then(|c| c.mode).and_then(|want| {
+        let found = pick_mode(connector.modes(), want.width, want.height, want.refresh_mhz);
+        if found.is_none() {
+            tracing::warn!(%name, ?want, "mode configuré inconnu de l'écran");
+        }
+        found
+    });
+    let Some(drm_mode) = configured.or(preferred) else {
         tracing::warn!(%name, "aucun mode d'affichage");
         return;
     };
@@ -341,22 +353,38 @@ fn connector_connected(data: &mut CalloopData, connector: connector::Info, crtc:
     );
     let global = output.create_global::<Waystep>(&state.display_handle.clone());
 
-    // Sorties posées de gauche à droite, dans l'ordre de détection.
-    let x = state
+    // Position configurée, sinon de gauche à droite dans l'ordre de détection.
+    let auto_x = state
         .space
         .outputs()
         .filter_map(|o| state.space.output_geometry(o))
         .map(|g| g.loc.x + g.size.w)
         .max()
         .unwrap_or(0);
-    output.set_preferred(wl_mode);
+    let position = conf
+        .as_ref()
+        .and_then(|c| c.position)
+        .unwrap_or((auto_x, 0));
+    for m in connector.modes() {
+        output.add_mode(WlMode::from(*m));
+    }
+    if let Some(p) = preferred {
+        output.set_preferred(WlMode::from(p));
+    }
     output.change_current_state(
         Some(wl_mode),
-        Some(Transform::Normal),
+        None,
         Some(Scale::Fractional(scale)),
-        Some((x, 0).into()),
+        Some(position.into()),
     );
-    state.space.map_output(&output, (x, 0));
+    crate::outputs::set_user_transform(
+        &output,
+        conf.as_ref()
+            .and_then(|c| c.transform)
+            .map(crate::outputs::from_config)
+            .unwrap_or(Transform::Normal),
+    );
+    state.space.map_output(&output, position);
     tracing::info!(%name, mode = ?drm_mode.size(), refresh = drm_mode.vrefresh(), scale, "écran connecté");
 
     let Some(udev) = state.udev.as_mut() else {
@@ -401,9 +429,54 @@ fn connector_connected(data: &mut CalloopData, connector: connector::Info, crtc:
             output,
             drm_output,
             global,
+            modes: connector.modes().to_vec(),
         },
     );
     schedule_render(&udev.loop_handle, crtc, Duration::ZERO);
+}
+
+/// Mode de l'écran de cette taille ; à la fréquence demandée (mHz, à 0,5 Hz
+/// près) ou, à défaut (0), la plus élevée.
+fn pick_mode(
+    modes: &[smithay::reexports::drm::control::Mode],
+    width: i32,
+    height: i32,
+    refresh_mhz: i32,
+) -> Option<smithay::reexports::drm::control::Mode> {
+    modes
+        .iter()
+        .filter(|m| m.size() == (width as u16, height as u16))
+        .filter(|m| refresh_mhz == 0 || (WlMode::from(**m).refresh - refresh_mhz).abs() <= 500)
+        .max_by_key(|m| WlMode::from(**m).refresh)
+        .copied()
+}
+
+/// Change la résolution d'un écran (wlr-output-management).
+pub fn use_mode(state: &mut Waystep, output: &Output, mode: WlMode) -> bool {
+    let Some(udev) = state.udev.as_mut() else {
+        return false;
+    };
+    let Some((crtc, surface)) = udev.surfaces.iter_mut().find(|(_, s)| s.output == *output) else {
+        return false;
+    };
+    let crtc = *crtc;
+    let Some(drm_mode) = pick_mode(&surface.modes, mode.size.w, mode.size.h, mode.refresh) else {
+        return false;
+    };
+    if let Err(err) = surface
+        .drm_output
+        .use_mode::<_, render::WaystepElement<GlesRenderer>>(
+            drm_mode,
+            &mut udev.renderer,
+            &DrmOutputRenderElements::default(),
+        )
+    {
+        tracing::warn!(?err, "changement de mode impossible");
+        return false;
+    }
+    output.change_current_state(Some(WlMode::from(drm_mode)), None, None, None);
+    schedule_render(&udev.loop_handle, crtc, Duration::ZERO);
+    true
 }
 
 fn connector_disconnected(data: &mut CalloopData, _connector: connector::Info, crtc: crtc::Handle) {

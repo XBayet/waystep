@@ -96,6 +96,8 @@ pub struct Waystep {
     pub menu_autoscroll_timer: bool,
     /// Position du clic qui a ouvert le menu (jusqu'au relâchement).
     pub menu_open_pos: Option<smithay::utils::Point<f64, smithay::utils::Logical>>,
+    /// Taille demandée pour la fenêtre hôte (backend winit).
+    pub winit_resize: Option<smithay::utils::Size<i32, smithay::utils::Physical>>,
     pub loop_handle: smithay::reexports::calloop::LoopHandle<'static, Waystep>,
 
     /// Bureaux virtuels ; les fenêtres du bureau courant sont dans `space`.
@@ -287,6 +289,7 @@ impl Waystep {
             menu_autoscroll: None,
             menu_autoscroll_timer: false,
             menu_open_pos: None,
+            winit_resize: None,
             loop_handle: event_loop.handle(),
         }
     }

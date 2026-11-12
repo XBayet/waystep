@@ -2,8 +2,8 @@
 //! Réglage des écrans : `wlr-output-management-unstable-v1` (wlr-randr,
 //! kanshi, wdisplays).
 //!
-//! Appliqués : échelle et position. Refusés (la configuration échoue, rien
-//! n'est changé) : changement de mode, rotation, extinction d'un écran.
+//! Appliqués : résolution (modes de l'écran ; tout mode en imbriqué),
+//! rotation, échelle, position. Refusée : l'extinction d'un écran.
 
 use std::sync::{Arc, Mutex};
 
@@ -91,15 +91,7 @@ pub fn create_global(dh: &DisplayHandle) {
     dh.create_global::<Waystep, ZwlrOutputManagerV1, _>(VERSION, ());
 }
 
-/// Rotation telle que l'utilisateur la voit : en mode imbriqué, le
-/// retournement interne du backend n'en est pas une.
-fn user_transform(output: &Output) -> Transform {
-    if output.name() == "winit" {
-        Transform::Normal
-    } else {
-        output.current_transform()
-    }
-}
+use crate::outputs::user_transform;
 
 impl Waystep {
     fn head_state(&self, output: &Output) -> HeadState {
@@ -235,7 +227,8 @@ impl Waystep {
             config.cancelled();
             return;
         }
-        // Ce que Waystep sait faire : échelle et position.
+        // Vérification : modes connus de l'écran (ou personnalisés en mode
+        // imbriqué), échelles raisonnables. L'extinction n'est pas prise en charge.
         let mut changes = Vec::new();
         for (output, conf) in &pending.heads {
             let Some(conf) = conf else {
@@ -246,29 +239,54 @@ impl Waystep {
                 config.failed();
                 return;
             };
-            let current = output.current_mode();
-            if conf.custom_mode.is_some() || conf.mode.is_some_and(|m| Some(m) != current) {
-                tracing::info!(
-                    output = output.name(),
-                    "changement de mode : non pris en charge"
-                );
-                config.failed();
-                return;
-            }
-            if conf.transform.is_some_and(|t| t != user_transform(output)) {
-                tracing::info!(output = output.name(), "rotation : non prise en charge");
-                config.failed();
-                return;
-            }
+            let mode = match (conf.mode, conf.custom_mode) {
+                (Some(m), _) => Some((m, false)),
+                (None, Some((w, h, refresh))) => {
+                    if !crate::outputs::is_nested(output) {
+                        tracing::info!(
+                            output = output.name(),
+                            "mode personnalisé : non pris en charge sur un vrai écran"
+                        );
+                        config.failed();
+                        return;
+                    }
+                    let refresh = if refresh > 0 { refresh } else { 60_000 };
+                    Some((
+                        Mode {
+                            size: (w, h).into(),
+                            refresh,
+                        },
+                        true,
+                    ))
+                }
+                (None, None) => None,
+            };
             if conf.scale.is_some_and(|s| !(0.5..=4.0).contains(&s)) {
                 config.failed();
                 return;
             }
-            changes.push((output.clone(), conf.scale, conf.position));
+            changes.push((
+                output.clone(),
+                mode,
+                conf.transform,
+                conf.scale,
+                conf.position,
+            ));
         }
         drop(pending);
         if apply {
-            for (output, scale, position) in changes {
+            for (output, mode, transform, scale, position) in changes {
+                if let Some((mode, custom)) = mode {
+                    if !self.set_output_mode(&output, mode, custom) {
+                        tracing::warn!(output = output.name(), ?mode, "changement de mode refusé");
+                        config.failed();
+                        self.output_management_refresh();
+                        return;
+                    }
+                }
+                if let Some(t) = transform {
+                    crate::outputs::set_user_transform(&output, t);
+                }
                 if let Some(scale) = scale {
                     output.change_current_state(None, None, Some(Scale::Fractional(scale)), None);
                 }
@@ -276,8 +294,17 @@ impl Waystep {
                     output.change_current_state(None, None, None, Some(pos));
                     self.space.map_output(&output, pos);
                 }
-                tracing::info!(output = output.name(), ?scale, ?position, "sortie réglée");
+                tracing::info!(
+                    output = output.name(),
+                    ?mode,
+                    ?transform,
+                    ?scale,
+                    ?position,
+                    "sortie réglée"
+                );
             }
+            // Les menus ouverts se rapportaient à l'ancienne géométrie.
+            self.close_menus();
             self.full_redraw = self.full_redraw.max(2);
             self.output_management_refresh();
         }

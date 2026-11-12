@@ -17,6 +17,7 @@ mod input;
 mod layout;
 mod menu;
 mod output_management;
+mod outputs;
 mod render;
 mod screencopy;
 mod shell;
