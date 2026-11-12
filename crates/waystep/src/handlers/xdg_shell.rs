@@ -70,6 +70,7 @@ impl XdgShellHandler for Waystep {
         self.pending_focus.retain(|s| *s != wl_surface);
         self.miniaturized
             .retain(|m| toplevel_surface(&m.window).as_ref() != Some(&wl_surface));
+        self.forget_hidden_window(&wl_surface);
         let Some(window) = self.window_for(&wl_surface) else {
             return;
         };

@@ -40,20 +40,23 @@ check "terminal au démarrage" 1 "$(count_foot)"
 shot 01-demarrage
 BG=$(pixel 01-demarrage 1000 700)
 expect_fg "dock : tuile d'en-tête" 01-demarrage 1248 32
-expect_fg "dock : tuile du lanceur" 01-demarrage 1248 96
+expect_fg "dock : Clip sous l'en-tête" 01-demarrage 1248 96
+expect_fg "dock : tuile du lanceur" 01-demarrage 1248 160
 expect_fg "barre de titre décorée par Waystep" 01-demarrage 400 59
-check "dock-app horloge : écran affiché dans la 3e tuile" "srgb(24,28,34)" "$(pixel 01-demarrage 1226 140)"
+check "dock-app horloge : écran affiché dans la 4e tuile" "srgb(24,28,34)" "$(pixel 01-demarrage 1226 204)"
 check "les 10 dock-apps sont connectées" 10 "$(grep -c 'dock-app connectée' "$OUT/waystep-scale1.log")"
-# Tuiles 2 à 11 (après le logo et le lanceur), dans l'ordre de la configuration
-# quel que soit l'ordre de connexion : seule l'éphéméride (tuile 3) a un bandeau rouge.
+# Tuiles 3 à 12 (après le logo, le Clip et le lanceur), dans l'ordre de la
+# configuration quel que soit l'ordre de connexion : seule l'éphéméride (tuile 4)
+# a un bandeau rouge. 12 tuiles par colonne : la 13e ouvre une colonne à gauche.
 LCD="srgb(24,28,34)"
-for i in 2 4 5 6 7 8 9 10 11; do
+for i in 3 5 6 7 8 9 10 11; do
     check "dock-app en tuile $i : écran affiché" "$LCD" "$(pixel 01-demarrage 1224 $((64 * i + 8)))"
 done
-check "ordre du dock : l'éphéméride est en tuile 3" "srgb(196,58,48)" "$(pixel 01-demarrage 1224 200)"
-click 1248 224
+check "dock-app en tuile 12 : deuxième colonne" "$LCD" "$(pixel 01-demarrage 1160 8)"
+check "ordre du dock : l'éphéméride est en tuile 4" "srgb(196,58,48)" "$(pixel 01-demarrage 1224 264)"
+click 1248 288
 shot 01b-clic-dockapp
-check "clic transmis à la dock-app (grille du mois)" "$LCD" "$(pixel 01b-clic-dockapp 1224 200)"
+check "clic transmis à la dock-app (grille du mois)" "$LCD" "$(pixel 01b-clic-dockapp 1224 264)"
 
 xdotool key --clearmodifiers ctrl+alt+t; sleep 4
 check "Ctrl+Alt+T ouvre un terminal" 2 "$(count_foot)"
@@ -100,7 +103,7 @@ sleep 1
 shot 09-redimensionne
 expect_fg "redimensionner par la poignée d'angle" 09-redimensionne 900 720
 
-dclick 1248 96
+dclick 1248 160
 sleep 3
 check "double-clic sur un lanceur du dock" 2 "$(count_foot)"
 shot 10-lanceur
@@ -114,12 +117,12 @@ stop
 echo "== Scale 2"
 start "$OUT/scale2.kdl"
 shot 20-scale2
-# Zone utile 512×400 pt (deux colonnes de dock) : foot (700×500 pt) n'y tient
+# Zone utile 448×400 pt (trois colonnes de dock) : foot (700×500 pt) n'y tient
 # pas et se cale dans le coin, contenu en (0,22) pt → (0,44) px ; titre y 0–44 px.
 check "scale 2 : barre de titre focalisée (noire)" "srgb(0,0,0)" "$(pixel 20-scale2 400 22)"
 expect_fg "scale 2 : contenu de la fenêtre à 2×" 20-scale2 600 600
 expect_fg "scale 2 : tuile du dock à 128 px" 20-scale2 1180 60
-check "scale 2 : horloge rendue à 2× (écran en 1172,280)" "srgb(24,28,34)" "$(pixel 20-scale2 1172 280)"
+check "scale 2 : horloge rendue à 2× (écran en 1172,408)" "srgb(24,28,34)" "$(pixel 20-scale2 1172 408)"
 # 400 pt de haut = 6 tuiles par colonne : la 7e tuile ouvre une colonne à gauche.
 check "scale 2 : le dock passe sur une deuxième colonne" "srgb(24,28,34)" "$(pixel 20-scale2 1044 20)"
 stop

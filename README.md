@@ -13,6 +13,7 @@ Pas encore d'XWayland ni de dock-apps wm* historiques (jalon M2).
 | --- | --- |
 | Fenêtres | Barre de titre Window Maker (miniaturiser, titre, fermer), barre de redimensionnement à poignées, placement intelligent hors du dock (ou cascade, centré), maximisation dans la zone utile, plein écran par-dessus le dock, menus des applications (popup grabs), focus à l'ouverture |
 | Menus | **Clic droit sur le bureau : menu racine** (configurable, sous-menus, applications installées par catégorie d'après les fichiers `.desktop`), **clic du milieu : liste des fenêtres**, clic droit sur une barre de titre : menu de fenêtre (maximiser, plein écran, miniaturiser, enrouler, fermer, tuer) ; souris ou clavier (flèches, Entrée, Échap) |
+| Bureaux | Bureaux virtuels nommés, Clip (sous le logo du dock : numéro et nom du bureau, coins fléchés vers les bureaux voisins, clic droit : menu des bureaux), raccourcis `workspace N` / `move-to-workspace N` / `workspace-next` / `workspace-previous`, « Déplacer vers » dans le menu de fenêtre, liste des fenêtres de tous les bureaux |
 | Souris | Glisser la barre de titre, **double-clic = enrouler (shade)**, Alt + glisser n'importe où, redimensionner par les poignées |
 | Dock | Colonne au bord droit (nouvelle colonne quand l'écran est plein), tuile d'en-tête, lanceurs (double-clic), icônes du thème freedesktop et des fichiers `.desktop` |
 | Appicons | Fenêtres miniaturisées en bas à gauche, double-clic pour restaurer ; le bouton « réduire » des applications GTK y mène aussi |
@@ -77,6 +78,7 @@ keyboard {
 }
 icon-theme "Papirus"
 placement "smart"   // ou "cascade", "center"
+workspaces "Principal" "Web" "Code"   // ou un nombre : workspaces 4
 
 binds {
     "Super+Return" { terminal; }
@@ -85,6 +87,9 @@ binds {
     "Super+Up" { maximize; }      // bascule
     "Super+F" { fullscreen; }     // bascule
     "Super+M" { miniaturize; }
+    "Super+2" { workspace 2; }
+    "Super+Shift+2" { move-to-workspace 2; }
+    "Super+Right" { workspace-next; }
     "Super+B" { spawn "firefox"; }
 }
 
@@ -94,6 +99,7 @@ menu "Waystep" {
     item "Navigateur" { spawn "firefox"; }
     applications
     windows
+    workspaces
     submenu "Session" {
         item "Quitter Waystep" { quit; }
     }
@@ -190,7 +196,8 @@ Dépendances du test fumée : Xvfb, xdotool, foot, ImageMagick.
 
 ## Limites connues
 
-- Pas de bureaux virtuels.
+- Le Clip est intégré au dock (sous le logo) au lieu d'être une tuile isolée en
+  haut à gauche comme dans Window Maker, et ne retient pas d'appicons.
 - Un menu plus haut que l'écran est tronqué (pas encore de défilement).
 - Pas d'XWayland : les applications X11 et les dock-apps wm* d'origine ne
   tournent pas encore.

@@ -20,6 +20,7 @@ mod shell;
 mod state;
 mod udev;
 mod winit;
+mod workspace;
 
 use smithay::reexports::{
     calloop::EventLoop,

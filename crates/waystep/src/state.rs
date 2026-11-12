@@ -91,6 +91,10 @@ pub struct Waystep {
     pub menus: Vec<crate::menu::OpenMenu>,
     /// Boutons dont l'appui a été pris par un menu : leur relâchement aussi.
     pub menu_buttons: HashSet<u32>,
+
+    /// Bureaux virtuels ; les fenêtres du bureau courant sont dans `space`.
+    pub workspaces: Vec<crate::workspace::Workspace>,
+    pub current_workspace: usize,
 }
 
 impl Waystep {
@@ -100,6 +104,12 @@ impl Waystep {
         config: Config,
     ) -> Self {
         let start_time = std::time::Instant::now();
+        let workspaces = config
+            .workspaces
+            .iter()
+            .cloned()
+            .map(crate::workspace::Workspace::new)
+            .collect();
 
         let dh = display.handle();
 
@@ -198,6 +208,8 @@ impl Waystep {
             viewporter_state,
             layer_shell_state,
             menus: Vec::new(),
+            workspaces,
+            current_workspace: 0,
             menu_buttons: HashSet::new(),
         }
     }

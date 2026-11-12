@@ -99,6 +99,14 @@ impl Waystep {
                     self.miniaturize(&w, smithay::utils::SERIAL_COUNTER.next_serial());
                 }
             }
+            Action::Workspace(i) => self.switch_workspace(i),
+            Action::MoveToWorkspace(i) => {
+                if let Some(w) = self.focused_window() {
+                    self.move_to_workspace(&w, i);
+                }
+            }
+            Action::WorkspaceNext => self.switch_workspace_relative(1),
+            Action::WorkspacePrevious => self.switch_workspace_relative(-1),
         }
     }
 
@@ -134,6 +142,9 @@ impl Waystep {
                 } else {
                     self.window_list_menu()
                 }
+            }
+            (BTN_RIGHT, Target::DockTile(i)) if self.dock.get(i).is_some_and(|t| t.clip) => {
+                self.workspaces_menu()
             }
             (BTN_RIGHT, Target::Window(window, part)) if part != crate::shell::Part::Content => {
                 self.focus_window(Some(&window), SERIAL_COUNTER.next_serial());

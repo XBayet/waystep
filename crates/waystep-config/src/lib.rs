@@ -35,6 +35,13 @@ pub struct Config {
     pub placement: Placement,
     /// Menu racine (clic droit sur le bureau).
     pub menu: Menu,
+    /// Noms des bureaux virtuels (au moins un).
+    pub workspaces: Vec<String>,
+}
+
+/// Bureaux par défaut : quatre, nommés « Bureau 1 »…
+pub fn default_workspaces(count: usize) -> Vec<String> {
+    (1..=count).map(|i| format!("Bureau {i}")).collect()
 }
 
 /// Menu racine de Window Maker : clic droit sur le bureau.
@@ -56,6 +63,8 @@ pub enum MenuItem {
     Applications,
     /// Sous-menu « Fenêtres » : la liste des fenêtres, miniaturisées comprises.
     Windows,
+    /// Sous-menu « Bureaux » : passer à un autre bureau.
+    Workspaces,
 }
 
 impl Default for Menu {
@@ -69,6 +78,7 @@ impl Default for Menu {
                 },
                 MenuItem::Applications,
                 MenuItem::Windows,
+                MenuItem::Workspaces,
                 MenuItem::Submenu {
                     label: "Session".into(),
                     items: vec![MenuItem::Action {
@@ -181,6 +191,14 @@ pub enum Action {
     Fullscreen,
     /// Miniaturise la fenêtre qui a le focus.
     Miniaturize,
+    /// Passe au bureau d'indice donné (0 = le premier).
+    Workspace(usize),
+    /// Envoie la fenêtre qui a le focus sur le bureau d'indice donné.
+    MoveToWorkspace(usize),
+    /// Bureau suivant (après le dernier : le premier).
+    WorkspaceNext,
+    /// Bureau précédent.
+    WorkspacePrevious,
 }
 
 /// Erreur de chargement ou d'interprétation de la configuration.
@@ -251,6 +269,7 @@ impl Config {
             icon_theme: None,
             placement: Placement::default(),
             menu: Menu::default(),
+            workspaces: default_workspaces(4),
         };
 
         for node in doc.nodes() {
@@ -279,6 +298,7 @@ impl Config {
                 "output" => config.outputs.push(parse_output(node)?),
                 "keyboard" => config.keyboard = parse_keyboard(node)?,
                 "icon-theme" => config.icon_theme = Some(single_string(node)?),
+                "workspaces" => config.workspaces = parse_workspaces(node)?,
                 "menu" => {
                     config.menu = Menu {
                         title: single_string(node)?,
@@ -451,8 +471,27 @@ fn parse_action(action: &KdlNode, context: &str) -> Result<Action, ConfigError> 
         "fullscreen" => Action::Fullscreen,
         "miniaturize" => Action::Miniaturize,
         "spawn" => Action::Spawn(command_args(action)?),
+        "workspace" => Action::Workspace(single_int(action, 1, 32)? as usize - 1),
+        "move-to-workspace" => Action::MoveToWorkspace(single_int(action, 1, 32)? as usize - 1),
+        "workspace-next" => Action::WorkspaceNext,
+        "workspace-previous" => Action::WorkspacePrevious,
         other => return Err(invalid(context, format!("action inconnue `{other}`"))),
     })
+}
+
+/// `workspaces 4` (nombre) ou `workspaces "Principal" "Web" …` (noms).
+fn parse_workspaces(node: &KdlNode) -> Result<Vec<String>, ConfigError> {
+    let name = node.name().value();
+    if let [entry] = node.entries() {
+        if let KdlValue::Integer(_) = entry.value() {
+            return Ok(default_workspaces(single_int(node, 1, 32)? as usize));
+        }
+    }
+    let names = command_args(node)?;
+    if names.len() > 32 {
+        return Err(invalid(name, "32 bureaux au plus"));
+    }
+    Ok(names)
 }
 
 /// Entrées d'un menu ou sous-menu.
@@ -478,10 +517,11 @@ fn parse_menu_items(node: &KdlNode) -> Result<Vec<MenuItem>, ConfigError> {
             },
             "applications" => MenuItem::Applications,
             "windows" => MenuItem::Windows,
+            "workspaces" => MenuItem::Workspaces,
             other => {
                 return Err(invalid(
                     other,
-                    "item, submenu, applications ou windows attendu dans un menu",
+                    "item, submenu, applications, windows ou workspaces attendu dans un menu",
                 ))
             }
         });
@@ -666,6 +706,46 @@ mod tests {
         assert!(Config::parse(r#"menu "M" { item "x"; }"#).is_err());
         assert!(Config::parse(r#"menu "M" { truc; }"#).is_err());
         assert!(Config::parse(r#"menu { windows; }"#).is_err());
+    }
+
+    #[test]
+    fn workspaces() {
+        assert_eq!(Config::parse("").unwrap().workspaces.len(), 4);
+        assert_eq!(Config::parse("").unwrap().workspaces[0], "Bureau 1");
+        assert_eq!(
+            Config::parse("workspaces 2").unwrap().workspaces,
+            ["Bureau 1", "Bureau 2"]
+        );
+        assert_eq!(
+            Config::parse(r#"workspaces "Principal" "Web""#)
+                .unwrap()
+                .workspaces,
+            ["Principal", "Web"]
+        );
+        assert!(Config::parse("workspaces 0").is_err());
+        assert!(Config::parse("workspaces").is_err());
+        let c = Config::parse(
+            r#"
+            binds {
+                "Super+2" { workspace 2; }
+                "Super+Shift+2" { move-to-workspace 2; }
+                "Super+Right" { workspace-next; }
+                "Super+Left" { workspace-previous; }
+            }
+            "#,
+        )
+        .unwrap();
+        let actions: Vec<_> = c.binds.iter().map(|b| b.action.clone()).collect();
+        assert_eq!(
+            actions,
+            [
+                Action::Workspace(1),
+                Action::MoveToWorkspace(1),
+                Action::WorkspaceNext,
+                Action::WorkspacePrevious
+            ]
+        );
+        assert!(Config::parse(r#"binds { "Super+0" { workspace 0; } }"#).is_err());
     }
 
     #[test]

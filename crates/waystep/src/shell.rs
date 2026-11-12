@@ -134,10 +134,13 @@ pub enum ClickTarget {
     AppIcon(usize),
 }
 
-/// Tuile du dock : la première est l'en-tête (logo), les suivantes des lanceurs.
+/// Tuile du dock : l'en-tête (logo), le Clip, puis les lanceurs.
 pub struct DockTile {
     pub launcher: Option<Launcher>,
-    pub cache: Option<Cached<f64>>,
+    /// Le Clip : bureau courant et flèches vers les bureaux voisins.
+    pub clip: bool,
+    /// Clé : (scale, bureau affiché par le Clip).
+    pub cache: Option<Cached<(f64, usize)>>,
 }
 
 /// Fenêtre miniaturisée, représentée par une appicon en bas de l'écran.
@@ -156,7 +159,7 @@ pub struct Frame {
 
 /// Change l'état « activée » d'une fenêtre et en informe le client, sauf
 /// avant son premier configure (envoyé à son premier commit).
-fn set_activated(window: &Window, active: bool) {
+pub(crate) fn set_activated(window: &Window, active: bool) {
     if !window.alive() {
         return;
     }
@@ -177,15 +180,19 @@ pub fn dock_slot(i: usize, tile: i32, out_w: i32, out_h: i32) -> (i32, i32) {
 
 impl Waystep {
     pub fn build_dock(launchers: &[Launcher]) -> Vec<DockTile> {
-        std::iter::once(DockTile {
-            launcher: None,
-            cache: None,
-        })
-        .chain(launchers.iter().map(|l| DockTile {
-            launcher: Some(l.clone()),
-            cache: None,
-        }))
-        .collect()
+        [false, true]
+            .into_iter()
+            .map(|clip| DockTile {
+                launcher: None,
+                clip,
+                cache: None,
+            })
+            .chain(launchers.iter().map(|l| DockTile {
+                launcher: Some(l.clone()),
+                clip: false,
+                cache: None,
+            }))
+            .collect()
     }
 
     /// Géométrie de la sortie principale.
@@ -492,6 +499,17 @@ impl Waystep {
         serial: Serial,
     ) -> bool {
         match self.target_at(pos) {
+            Target::DockTile(i) if self.dock.get(i).is_some_and(|t| t.clip) => {
+                if let Some(rect) = self.dock_tile_rect(i) {
+                    let local = pos - rect.loc.to_f64();
+                    match waystep_render::clip_part(local.x, local.y, rect.size.w as f64) {
+                        waystep_render::ClipPart::Next => self.switch_workspace_relative(1),
+                        waystep_render::ClipPart::Previous => self.switch_workspace_relative(-1),
+                        waystep_render::ClipPart::Body => {}
+                    }
+                }
+                true
+            }
             Target::DockTile(i) => {
                 if self.is_double_click(ClickTarget::DockTile(i)) {
                     if let Some(l) = self.dock.get(i).and_then(|t| t.launcher.clone()) {

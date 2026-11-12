@@ -27,6 +27,37 @@ pub enum TileContent<'a> {
     Label(&'a str),
     /// Logo de Waystep (tuile d'en-tête du dock).
     Logo,
+    /// Clip : numéro et nom du bureau courant, flèches vers les bureaux
+    /// voisins (suivant en haut à droite, précédent en bas à gauche).
+    Clip {
+        number: usize,
+        name: &'a str,
+    },
+}
+
+/// Partie du Clip sous le pointeur.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClipPart {
+    Next,
+    Previous,
+    Body,
+}
+
+/// Fraction du côté occupée par chaque flèche du Clip.
+const CLIP_ARROW: f64 = 0.3;
+
+/// Partie du Clip en (`x`, `y`), relatifs à son coin, pour un côté `size`
+/// (mêmes unités).
+pub fn clip_part(x: f64, y: f64, size: f64) -> ClipPart {
+    let a = size * CLIP_ARROW;
+    // Triangles rectangles dans les coins.
+    if (size - x) + y <= a {
+        ClipPart::Next
+    } else if x + (size - y) <= a {
+        ClipPart::Previous
+    } else {
+        ClipPart::Body
+    }
 }
 
 pub(crate) fn new_pixmap(w: u32, h: u32) -> Pixmap {
@@ -203,6 +234,48 @@ pub fn tile(theme: &Theme, text: &mut TextRenderer, scale: f64, content: TileCon
             );
         }
         TileContent::Logo => logo(&mut p, sf, theme),
+        TileContent::Clip { number, name } => {
+            text.draw_centered(
+                &mut p,
+                &number.to_string(),
+                (24.0 * scale) as f32,
+                true,
+                theme.glyph,
+                t * 2.0,
+                sf - t * 4.0,
+                sf * 0.45,
+            );
+            text.draw_centered(
+                &mut p,
+                name,
+                (9.0 * scale) as f32,
+                false,
+                theme.glyph,
+                sf * CLIP_ARROW as f32,
+                sf * (1.0 - 2.0 * CLIP_ARROW as f32),
+                sf * 0.8,
+            );
+            let a = sf * CLIP_ARROW as f32 - t;
+            for (x0, y0, dx, dy) in [(sf - t, t, -a, a), (t, sf - t, a, -a)] {
+                let mut pb = PathBuilder::new();
+                pb.move_to(x0, y0);
+                pb.line_to(x0 + dx, y0);
+                pb.line_to(x0, y0 + dy);
+                pb.close();
+                if let Some(path) = pb.finish() {
+                    let mut paint = Paint::default();
+                    paint.set_color(Rgba::rgb(30, 30, 34).skia());
+                    paint.anti_alias = true;
+                    p.fill_path(
+                        &path,
+                        &paint,
+                        resvg::tiny_skia::FillRule::Winding,
+                        Transform::identity(),
+                        None,
+                    );
+                }
+            }
+        }
         TileContent::Label(label) => {
             text.draw_centered(
                 &mut p,
@@ -251,6 +324,27 @@ mod tests {
     fn pixel(p: &Pixmap, x: u32, y: u32) -> (u8, u8, u8) {
         let c = p.pixel(x, y).unwrap();
         (c.red(), c.green(), c.blue())
+    }
+
+    #[test]
+    fn clip_corners() {
+        assert_eq!(clip_part(60.0, 4.0, 64.0), ClipPart::Next);
+        assert_eq!(clip_part(4.0, 60.0, 64.0), ClipPart::Previous);
+        assert_eq!(clip_part(32.0, 32.0, 64.0), ClipPart::Body);
+        assert_eq!(clip_part(4.0, 4.0, 64.0), ClipPart::Body);
+        let theme = Theme::default();
+        let mut text = TextRenderer::new();
+        let p = tile(
+            &theme,
+            &mut text,
+            1.0,
+            TileContent::Clip {
+                number: 2,
+                name: "Web",
+            },
+        );
+        assert_eq!(pixel(&p, 60, 4), (30, 30, 34));
+        assert_eq!(pixel(&p, 4, 60), (30, 30, 34));
     }
 
     #[test]

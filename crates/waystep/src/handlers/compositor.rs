@@ -34,13 +34,14 @@ impl CompositorHandler for Waystep {
             while let Some(parent) = get_parent(&root) {
                 root = parent;
             }
-            // Y compris les fenêtres miniaturisées, absentes de l'espace.
+            // Y compris les fenêtres miniaturisées ou sur un autre bureau, absentes de l'espace.
             if let Some(window) = self.window_for(&root).or_else(|| {
                 self.miniaturized
                     .iter()
                     .map(|m| &m.window)
                     .find(|w| toplevel_surface(w).as_ref() == Some(&root))
                     .cloned()
+                    .or_else(|| self.hidden_window_for(&root).map(|(_, w)| w))
             }) {
                 window.on_commit();
             }

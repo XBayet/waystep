@@ -43,6 +43,8 @@ pub enum Command {
     /// Donne le focus à une fenêtre (la restaure si elle est miniaturisée).
     Focus(Window),
     Window(WindowOp, Window),
+    Workspace(usize),
+    MoveToWorkspace(Window, usize),
 }
 
 #[derive(Debug, Clone)]
@@ -146,6 +148,10 @@ impl Waystep {
                     label: "Fenêtres".into(),
                     kind: EntryKind::Submenu(self.window_list_menu()),
                 },
+                MenuItem::Workspaces => Entry {
+                    label: "Bureaux".into(),
+                    kind: EntryKind::Submenu(self.workspaces_menu()),
+                },
             })
             .collect()
     }
@@ -167,6 +173,18 @@ impl Waystep {
             .rev()
             .map(|w| command(label(w), Command::Focus(w.clone())))
             .collect();
+        // Fenêtres des autres bureaux.
+        for (i, ws) in self.workspaces.iter().enumerate() {
+            if i == self.current_workspace {
+                continue;
+            }
+            entries.extend(ws.windows.iter().rev().map(|(w, _)| {
+                command(
+                    format!("{} ({})", label(w), ws.name),
+                    Command::Focus(w.clone()),
+                )
+            }));
+        }
         entries.extend(self.miniaturized.iter().map(|m| {
             command(
                 format!("{} (miniaturisée)", label(&m.window)),
@@ -182,6 +200,26 @@ impl Waystep {
         Menu {
             title: "Fenêtres".into(),
             entries,
+        }
+    }
+
+    /// Bureaux : le courant est marqué d'une puce.
+    pub fn workspaces_menu(&self) -> Menu {
+        Menu {
+            title: "Bureaux".into(),
+            entries: self
+                .workspaces
+                .iter()
+                .enumerate()
+                .map(|(i, ws)| {
+                    let mark = if i == self.current_workspace {
+                        "• "
+                    } else {
+                        ""
+                    };
+                    command(format!("{mark}{}", ws.name), Command::Workspace(i))
+                })
+                .collect(),
         }
     }
 
@@ -218,6 +256,25 @@ impl Waystep {
                     if data.shaded { "Dérouler" } else { "Enrouler" },
                     WindowOp::Shade,
                 ),
+                Entry {
+                    label: "Déplacer vers".into(),
+                    kind: EntryKind::Submenu(Menu {
+                        title: "Déplacer vers".into(),
+                        entries: self
+                            .workspaces
+                            .iter()
+                            .enumerate()
+                            .map(|(i, ws)| Entry {
+                                label: ws.name.clone(),
+                                kind: if i == self.current_workspace {
+                                    EntryKind::Disabled
+                                } else {
+                                    EntryKind::Command(Command::MoveToWorkspace(window.clone(), i))
+                                },
+                            })
+                            .collect(),
+                    }),
+                },
                 op("Fermer", WindowOp::Close),
                 op("Tuer l'application", WindowOp::Kill),
             ],
@@ -386,14 +443,11 @@ impl Waystep {
                 };
                 crate::spawn(&cmd);
             }
-            Command::Focus(window) => {
-                if !window.alive() {
-                    return;
-                }
-                if let Some(i) = self.miniaturized.iter().position(|m| m.window == window) {
-                    self.restore(i, serial);
-                } else {
-                    self.focus_window(Some(&window), serial);
+            Command::Focus(window) => self.show_window(&window),
+            Command::Workspace(i) => self.switch_workspace(i),
+            Command::MoveToWorkspace(window, i) => {
+                if window.alive() {
+                    self.move_to_workspace(&window, i);
                 }
             }
             Command::Window(op, window) => {

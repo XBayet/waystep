@@ -210,7 +210,7 @@ XDG_DATA_HOME="$APPS" XDG_DATA_DIRS="$APPS" start "$OUT/menu.kdl" -c true
 
 # Menu racine (largeur minimale 120) : titre centré sous le pointeur en
 # (600,400) → x 540–660, titre y 389–411, entrées de 20 : Terminal (421),
-# Applications (441), Fenêtres (461), Session (481).
+# Applications (441), Fenêtres (461), Bureaux (481), Session (501).
 xdotool mousemove 600 400 click 3; sleep 1
 shot 60-menu-racine
 check "clic droit sur le bureau : menu racine (titre)" "srgb(0,0,0)" "$(pixel 60-menu-racine 600 395)"
@@ -272,7 +272,7 @@ check "Échap ferme les menus" "$BG" "$(pixel 69-echap 775 412)"
 expect_no_line "les touches du menu ne vont pas à la fenêtre" app "^key "
 
 xdotool mousemove 150 11 click 3; sleep 1
-click 150 132
+click 150 152
 expect_line "menu de fenêtre : Tuer l'application" app "^protocol-error"
 sleep 1
 shot 69b-tuee
@@ -280,10 +280,84 @@ check "… et sa fenêtre disparaît" "$BG" "$(pixel 69b-tuee 10 40)"
 
 # Session → Quitter Waystep.
 xdotool mousemove 600 400 click 3; sleep 1
-xdotool mousemove 630 481; sleep 1
-click 700 481
+xdotool mousemove 630 501; sleep 1
+click 700 501
 sleep 2
 if kill -0 "$WS" 2>/dev/null; then ko "Session → Quitter Waystep"; kill "$WS"; else ok "Session → Quitter Waystep"; fi
 WS=""
+
+echo "== Bureaux virtuels et Clip"
+cat > "$OUT/ws.kdl" <<'EOF'
+terminal "foot"
+workspaces "Un" "Deux" "Trois"
+binds {
+    "Ctrl+Alt+Q" { quit; }
+    "Ctrl+Alt+1" { workspace 1; }
+    "Ctrl+Alt+2" { workspace 2; }
+    "Ctrl+Alt+Shift+3" { move-to-workspace 3; }
+}
+EOF
+# Clip : tuile 1 du dock, (1216,64)–(1280,128) ; flèche « suivant » en haut à
+# droite, « précédent » en bas à gauche.
+ARROW="srgb(30,30,34)"
+start "$OUT/ws.kdl" -c true
+shot 70-clip
+check "Clip : flèche vers le bureau suivant" "$ARROW" "$(pixel 70-clip 1274 68)"
+check "Clip : flèche vers le bureau précédent" "$ARROW" "$(pixel 70-clip 1220 124)"
+client a window --color 3a7d44
+expect_line "fenêtre A sur le bureau 1" a "^configure "
+sleep 1
+: >"$OUT/client-a.log"
+xdotool key --clearmodifiers ctrl+alt+2
+expect_line "bureau 2 : A n'est plus active" a "activated=false"
+shot 71-bureau2
+check "bureau 2 : A n'est plus affichée" "$BG" "$(pixel 71-bureau2 10 40)"
+client b window --color 3060c8
+expect_line "fenêtre B sur le bureau 2" b "^configure "
+sleep 1
+shot 72-b
+check "B prend la place libre du bureau 2" "$BLUE" "$(pixel 72-b 10 40)"
+: >"$OUT/client-a.log"
+xdotool key --clearmodifiers ctrl+alt+1
+expect_line "retour au bureau 1 : A retrouve le clavier" a "^keyboard-enter main"
+shot 73-bureau1
+check "bureau 1 : A de nouveau affichée, B cachée" "$GREEN" "$(pixel 73-bureau1 10 40)"
+click 1274 68
+shot 74-clip-suivant
+check "flèche du Clip : bureau suivant" "$BLUE" "$(pixel 74-clip-suivant 10 40)"
+click 1220 124
+shot 75-clip-precedent
+check "flèche du Clip : bureau précédent" "$GREEN" "$(pixel 75-clip-precedent 10 40)"
+
+xdotool key --clearmodifiers ctrl+alt+shift+3
+sleep 1
+shot 76-deplacee
+check "envoyer A sur le bureau 3" "$BG" "$(pixel 76-deplacee 10 40)"
+# Liste des fenêtres : B (Deux) en 421, A (Trois) en 441.
+: >"$OUT/client-a.log"
+xdotool mousemove 600 400 click 2; sleep 1
+click 600 441
+expect_line "liste des fenêtres : A, sur un autre bureau, reprend le clavier" a "^keyboard-enter main"
+shot 77-liste
+check "… on passe sur son bureau" "$GREEN" "$(pixel 77-liste 10 40)"
+
+# Clic droit sur le Clip : menu des bureaux (gardé dans l'écran, x 1160–1280,
+# titre y 85–107) : Un (117), Deux (137), • Trois (157).
+xdotool mousemove 1248 96 click 3; sleep 1
+click 1200 117
+shot 78-menu-bureaux
+check "menu des bureaux : bureau 1 (vide)" "$BG" "$(pixel 78-menu-bureaux 10 40)"
+
+# Menu de fenêtre au clavier : ↓×5 = Déplacer vers, → puis Entrée = « Un ».
+xdotool key --clearmodifiers ctrl+alt+2; sleep 1
+xdotool mousemove 150 11 click 3; sleep 1
+xdotool mousemove 600 700; sleep 0.5
+xdotool key Down Down Down Down Down Right Return; sleep 1
+shot 79-deplacer-vers
+check "menu de fenêtre → Déplacer vers → Un" "$BG" "$(pixel 79-deplacer-vers 10 40)"
+xdotool key --clearmodifiers ctrl+alt+1; sleep 1
+shot 79b-arrivee
+check "… B est sur le bureau 1" "$BLUE" "$(pixel 79b-arrivee 10 40)"
+stop
 
 exit $fail

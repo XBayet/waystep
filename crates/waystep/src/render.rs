@@ -121,6 +121,23 @@ fn tile_pixmap(state: &mut Waystep, content: TileSource, scale: f64) -> Pixmap {
     let icons = &state.icons;
     match content {
         TileSource::Logo => waystep_render::tile(theme, text, scale, TileContent::Logo),
+        TileSource::Clip => {
+            let index = state.current_workspace;
+            let name = state
+                .workspaces
+                .get(index)
+                .map(|w| w.name.clone())
+                .unwrap_or_default();
+            waystep_render::tile(
+                theme,
+                text,
+                scale,
+                TileContent::Clip {
+                    number: index + 1,
+                    name: &name,
+                },
+            )
+        }
         TileSource::App {
             icon: name,
             fallback,
@@ -144,6 +161,7 @@ fn tile_pixmap(state: &mut Waystep, content: TileSource, scale: f64) -> Pixmap {
 
 enum TileSource {
     Logo,
+    Clip,
     App {
         icon: Option<String>,
         fallback: String,
@@ -228,9 +246,16 @@ where
     if primary {
         // Dock.
         for i in 0..state.dock.len() {
-            let stale = state.dock[i].cache.as_ref().is_none_or(|c| c.key != scale);
+            let shown = if state.dock[i].clip {
+                state.current_workspace
+            } else {
+                0
+            };
+            let key = (scale, shown);
+            let stale = state.dock[i].cache.as_ref().is_none_or(|c| c.key != key);
             if stale {
                 let source = match &state.dock[i].launcher {
+                    None if state.dock[i].clip => TileSource::Clip,
                     None => TileSource::Logo,
                     Some(l) => TileSource::App {
                         icon: l.icon.clone(),
@@ -238,7 +263,7 @@ where
                     },
                 };
                 let p = tile_pixmap(state, source, scale);
-                state.dock[i].cache = Some(cached(scale, &p));
+                state.dock[i].cache = Some(cached(key, &p));
             }
             if let (Some(rect), Some(c)) = (state.dock_tile_rect(i), state.dock[i].cache.as_ref()) {
                 elements.extend(element(

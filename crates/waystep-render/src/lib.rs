@@ -17,7 +17,7 @@ mod menu;
 mod text;
 pub mod theme;
 
-pub use draw::{resizebar, tile, titlebar, TileContent, TitlebarState};
+pub use draw::{clip_part, resizebar, tile, titlebar, ClipPart, TileContent, TitlebarState};
 pub use menu::{menu, menu_size, MenuEntryView, MenuView};
 pub use text::{Align, TextRenderer};
 pub use theme::Theme;
