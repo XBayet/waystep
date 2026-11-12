@@ -679,6 +679,10 @@ if [ -x "$PREFS" ]; then
         -trim -format "%w %h %X %Y" info: 2>/dev/null | tr -d '+')
     read -r BW BH BX BY <<<"$BTN"
     echo "     (bouton Appliquer : ${BW}x${BH} en ${BX},${BY})"
+    if [ -n "${CI:-}" ]; then
+        # Diagnostic : capture réduite, en base64, dans le journal de la CI.
+        convert "$OUT/110-prefs.png" -crop 1280x800+0+0 -resize 50% -quality 60 jpg:- | base64 -w0 | sed 's/^/CAPTURE:/'; echo
+    fi
     rotate_portrait() {
         click $((BX + 45)) $((BY - 267)); sleep 1
         click $((BX + 20)) $((BY - 184)); sleep 1
