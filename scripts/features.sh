@@ -663,7 +663,11 @@ if [ -x "$PREFS" ]; then
 
     # Interface : seule fenêtre ouverte, placée comme la première de la cascade.
     kill "$CLIENT_a" 2>/dev/null; sleep 1
-    WAYLAND_DISPLAY=$(socket) GSK_RENDERER=cairo "$PREFS" >"$OUT/prefs-gui.log" 2>&1 &
+    # Police fixée (Inter, paquet fonts-inter) : les clics visent des coordonnées.
+    mkdir -p "$OUT/gtkconf/gtk-4.0"
+    printf '[Settings]\ngtk-font-name=Inter 11\n' >"$OUT/gtkconf/gtk-4.0/settings.ini"
+    XDG_CONFIG_HOME="$OUT/gtkconf" WAYLAND_DISPLAY=$(socket) GSK_RENDERER=cairo \
+        "$PREFS" >"$OUT/prefs-gui.log" 2>&1 &
     PREFS_PID=$!
     sleep 8
     shot 110-prefs
