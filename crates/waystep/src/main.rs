@@ -10,6 +10,7 @@ mod apps;
 mod binds;
 mod cursor;
 mod dockapp;
+mod focus;
 mod grabs;
 mod handlers;
 mod input;
@@ -24,6 +25,7 @@ mod toplevels;
 mod udev;
 mod winit;
 mod workspace;
+mod xwayland;
 
 use smithay::reexports::{calloop::EventLoop, wayland_server::Display};
 pub use state::Waystep;
@@ -201,21 +203,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    match cli.command {
-        Some(command) => {
-            spawn(&[command]);
+    data.startup = Some(cli.command.clone());
+    let xwayland_available = std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|d| d.join("Xwayland").is_file()));
+    if data.config.xwayland && xwayland_available {
+        crate::xwayland::start(&mut event_loop, &mut data);
+    } else {
+        if data.config.xwayland {
+            tracing::info!("Xwayland introuvable : pas d'applications X11");
         }
-        None => {
-            spawn(&data.config.terminal);
-            for cmd in &data.config.autostart {
-                spawn(cmd);
-            }
-            for (slot, cmd) in data.config.dockapps.clone().iter().enumerate() {
-                if let Some(pid) = spawn_dockapp(cmd) {
-                    data.dockapp_slots.insert(pid, slot);
-                }
-            }
-        }
+        data.launch_startup_programs();
     }
 
     event_loop.run(None, &mut data, move |data| {

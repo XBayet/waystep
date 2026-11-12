@@ -78,7 +78,7 @@ impl XdgShellHandler for Waystep {
             .seat
             .get_keyboard()
             .and_then(|k| k.current_focus())
-            .is_some_and(|f| f == wl_surface || !f.alive());
+            .is_some_and(|f| f.surface().as_ref() == Some(&wl_surface) || !f.alive());
         self.space.unmap_elem(&window);
         // Comme Window Maker : le focus passe à la fenêtre la plus haute restante.
         if had_focus {
@@ -214,7 +214,7 @@ impl XdgShellHandler for Waystep {
             let _ = PopupManager::dismiss_popup(&root, &kind);
             return;
         }
-        let Ok(mut grab) = self.popups.grab_popup(root, kind, &seat, serial) else {
+        let Ok(mut grab) = self.popups.grab_popup(root.into(), kind, &seat, serial) else {
             return;
         };
         if let Some(keyboard) = seat.get_keyboard() {
@@ -260,7 +260,7 @@ fn check_grab(
 
     let (focus, _) = start_data.focus.as_ref()?;
     // If the focus was for a different surface, ignore the request.
-    if !focus.id().same_client_as(&surface.id()) {
+    if !smithay::wayland::seat::WaylandFocus::same_client_as(focus, &surface.id()) {
         return None;
     }
 

@@ -51,6 +51,8 @@ pub struct DecoKey {
 #[derive(Default)]
 pub struct WindowData {
     pub shaded: bool,
+    /// Fenêtre non gérée (menu X11…) : ni cadre, ni placement, ni focus.
+    pub unmanaged: bool,
     /// Une entrée par scale : une fenêtre à cheval sur deux écrans de scales
     /// différents ne redessine pas sa barre de titre à chaque trame.
     pub title_cache: Vec<Cached<DecoKey>>,
@@ -70,13 +72,42 @@ pub fn window_data(window: &Window) -> &RefCell<WindowData> {
     window.user_data().get::<RefCell<WindowData>>().unwrap()
 }
 
+/// Surface principale d'une fenêtre (Wayland, ou X11 une fois associée).
 pub fn toplevel_surface(window: &Window) -> Option<WlSurface> {
-    window.toplevel().map(|t| t.wl_surface().clone())
+    smithay::wayland::seat::WaylandFocus::wl_surface(window).map(|s| s.into_owned())
+}
+
+/// Demande poliment à une fenêtre de se fermer.
+pub fn close_window(window: &Window) {
+    if let Some(t) = window.toplevel() {
+        t.send_close();
+    } else if let Some(x) = window.x11_surface() {
+        let _ = x.close();
+    }
+}
+
+/// Cible du clavier pour une fenêtre.
+pub fn focus_target(window: &Window) -> Option<crate::focus::FocusTarget> {
+    match window.x11_surface() {
+        Some(x) => Some(crate::focus::FocusTarget::X11(x.clone())),
+        None => toplevel_surface(window).map(crate::focus::FocusTarget::Surface),
+    }
+}
+
+/// La cible du clavier est-elle cette fenêtre ?
+pub fn is_focus_of(window: &Window, focus: &crate::focus::FocusTarget) -> bool {
+    match focus {
+        crate::focus::FocusTarget::X11(x) => window.x11_surface() == Some(x),
+        crate::focus::FocusTarget::Surface(s) => toplevel_surface(window).as_ref() == Some(s),
+    }
 }
 
 /// Titre et app_id d'une fenêtre.
 pub fn title_and_app_id(window: &Window) -> (String, String) {
-    let Some(surface) = toplevel_surface(window) else {
+    if let Some(x) = window.x11_surface() {
+        return (x.title(), x.class());
+    }
+    let Some(surface) = window.toplevel().map(|t| t.wl_surface().clone()) else {
         return (String::new(), String::new());
     };
     with_states(&surface, |states| {
@@ -96,6 +127,13 @@ pub fn title_and_app_id(window: &Window) -> (String, String) {
 
 /// La fenêtre utilise-t-elle les décorations dessinées par Waystep ?
 pub fn has_ssd(window: &Window) -> bool {
+    if let Some(x) = window.x11_surface() {
+        // Fenêtre X11 : décorée par Waystep sauf menus et fenêtres qui se
+        // décorent elles-mêmes (indications Motif).
+        return !x.is_override_redirect()
+            && !x.is_decorated()
+            && !window_data(window).borrow().unmanaged;
+    }
     window
         .toplevel()
         .is_some_and(|t| t.current_state().decoration_mode == Some(DecorationMode::ServerSide))
@@ -379,6 +417,13 @@ impl Waystep {
     pub fn surface_under(
         &self,
         pos: Point<f64, Logical>,
+    ) -> Option<(crate::focus::FocusTarget, Point<f64, Logical>)> {
+        self.wl_surface_under(pos).map(|(s, p)| (s.into(), p))
+    }
+
+    fn wl_surface_under(
+        &self,
+        pos: Point<f64, Logical>,
     ) -> Option<(WlSurface, Point<f64, Logical>)> {
         if self.is_locked() {
             return self.lock_surface_under(pos);
@@ -387,7 +432,7 @@ impl Waystep {
             Target::Window(window, Part::Content) => window,
             Target::DockApp(j) => {
                 let rect = self.dock_tile_rect(self.dock.len() + j)?;
-                return Some((self.dockapps[j].surface.clone(), rect.loc.to_f64()));
+                return Some((self.dockapps[j].surface()?, rect.loc.to_f64()));
             }
             Target::Layer(placed) => {
                 let loc = placed.geometry.loc;
@@ -410,20 +455,19 @@ impl Waystep {
         if let Some(w) = window {
             self.space.raise_element(w, true);
         }
-        let focused = window.and_then(toplevel_surface);
         for w in self.space.elements() {
-            let active = toplevel_surface(w) == focused && focused.is_some();
-            set_activated(w, active);
+            set_activated(w, Some(w) == window);
         }
+        let focused = window.and_then(focus_target);
         // Une surface layer-shell « exclusive » (lanceur…) garde le clavier ;
         // session verrouillée : il reste à la surface de verrouillage.
         let keyboard_target = if self.is_locked() {
             self.lock
                 .surfaces
                 .first()
-                .map(|(_, s)| s.wl_surface().clone())
+                .map(|(_, s)| s.wl_surface().clone().into())
         } else {
-            self.exclusive_keyboard_layer().or(focused)
+            self.exclusive_keyboard_layer().map(Into::into).or(focused)
         };
         if let Some(keyboard) = self.seat.get_keyboard() {
             keyboard.set_focus(self, keyboard_target, serial);
@@ -435,7 +479,7 @@ impl Waystep {
         let focus = self.seat.get_keyboard()?.current_focus()?;
         self.space
             .elements()
-            .find(|w| toplevel_surface(w).as_ref() == Some(&focus))
+            .find(|w| is_focus_of(w, &focus))
             .cloned()
     }
 
@@ -489,7 +533,7 @@ impl Waystep {
     /// surface a disparu.
     pub fn prune_miniaturized(&mut self) {
         self.miniaturized.retain(|m| m.window.alive());
-        self.dockapps.retain(|d| d.surface.alive());
+        self.dockapps.retain(|d| d.alive());
     }
 
     /// Vrai si ce clic complète un double-clic sur la même cible.
@@ -543,11 +587,7 @@ impl Waystep {
             Target::Window(window, part) => {
                 self.focus_window(Some(&window), serial);
                 match part {
-                    Part::Close => {
-                        if let Some(t) = window.toplevel() {
-                            t.send_close();
-                        }
-                    }
+                    Part::Close => close_window(&window),
                     Part::Miniaturize => self.miniaturize(&window, serial),
                     Part::Title => {
                         let surface = toplevel_surface(&window);
@@ -565,7 +605,11 @@ impl Waystep {
             Target::Layer(placed) => {
                 if placed.layer.can_receive_keyboard_focus() {
                     if let Some(keyboard) = self.seat.get_keyboard() {
-                        keyboard.set_focus(self, Some(placed.layer.wl_surface().clone()), serial);
+                        keyboard.set_focus(
+                            self,
+                            Some(placed.layer.wl_surface().clone().into()),
+                            serial,
+                        );
                     }
                 } else if placed.layer.layer() == Layer::Background {
                     // Un fond d'écran se comporte comme le bureau.
@@ -608,7 +652,7 @@ impl Waystep {
         pointer.set_grab(self, grab, serial, Focus::Clear);
     }
 
-    fn start_resize(
+    pub fn start_resize(
         &mut self,
         window: Window,
         edges: ResizeEdge,

@@ -37,6 +37,8 @@ pub struct Config {
     pub menu: Menu,
     /// Noms des bureaux virtuels (au moins un).
     pub workspaces: Vec<String>,
+    /// Lancer XWayland pour les applications X11 et les dock-apps wm*.
+    pub xwayland: bool,
 }
 
 /// Bureaux par défaut : quatre, nommés « Bureau 1 »…
@@ -270,6 +272,7 @@ impl Config {
             placement: Placement::default(),
             menu: Menu::default(),
             workspaces: default_workspaces(4),
+            xwayland: true,
         };
 
         for node in doc.nodes() {
@@ -299,6 +302,15 @@ impl Config {
                 "keyboard" => config.keyboard = parse_keyboard(node)?,
                 "icon-theme" => config.icon_theme = Some(single_string(node)?),
                 "workspaces" => config.workspaces = parse_workspaces(node)?,
+                "xwayland" => {
+                    config.xwayland = match node.entries() {
+                        [e] if e.name().is_none() => match e.value() {
+                            KdlValue::Bool(b) => *b,
+                            _ => return Err(invalid(name, "#true ou #false attendu")),
+                        },
+                        _ => return Err(invalid(name, "#true ou #false attendu")),
+                    }
+                }
                 "menu" => {
                     config.menu = Menu {
                         title: single_string(node)?,
@@ -746,6 +758,9 @@ mod tests {
             ]
         );
         assert!(Config::parse(r#"binds { "Super+0" { workspace 0; } }"#).is_err());
+        assert!(Config::parse("").unwrap().xwayland);
+        assert!(!Config::parse("xwayland #false").unwrap().xwayland);
+        assert!(Config::parse("xwayland 1").is_err());
     }
 
     #[test]

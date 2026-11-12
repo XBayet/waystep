@@ -7,7 +7,6 @@ use smithay::{
         GestureSwipeEndEvent, GestureSwipeUpdateEvent, GrabStartData as PointerGrabStartData,
         MotionEvent, PointerGrab, PointerInnerHandle, RelativeMotionEvent,
     },
-    reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Point},
 };
 
@@ -22,7 +21,7 @@ impl PointerGrab<Waystep> for MoveSurfaceGrab {
         &mut self,
         data: &mut Waystep,
         handle: &mut PointerInnerHandle<'_, Waystep>,
-        _focus: Option<(WlSurface, Point<f64, Logical>)>,
+        _focus: Option<(crate::focus::FocusTarget, Point<f64, Logical>)>,
         event: &MotionEvent,
     ) {
         // While the grab is active, no client has pointer focus
@@ -44,13 +43,14 @@ impl PointerGrab<Waystep> for MoveSurfaceGrab {
         new_location.y = new_location.y.max(top + title);
         data.space
             .map_element(self.window.clone(), new_location, true);
+        data.sync_x11_geometry(&self.window);
     }
 
     fn relative_motion(
         &mut self,
         data: &mut Waystep,
         handle: &mut PointerInnerHandle<'_, Waystep>,
-        focus: Option<(WlSurface, Point<f64, Logical>)>,
+        focus: Option<(crate::focus::FocusTarget, Point<f64, Logical>)>,
         event: &RelativeMotionEvent,
     ) {
         handle.relative_motion(data, focus, event);

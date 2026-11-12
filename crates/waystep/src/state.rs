@@ -108,6 +108,38 @@ pub struct Waystep {
     pub toplevels: crate::toplevels::Toplevels,
     /// Clients de réglage des écrans (wlr-randr, kanshi).
     pub output_management: crate::output_management::OutputManagement,
+
+    // XWayland
+    pub xstate: crate::xwayland::XState,
+    pub xwayland_shell_state: smithay::wayland::xwayland_shell::XWaylandShellState,
+    /// Programmes de démarrage pas encore lancés (`Some(commande -c)`).
+    pub startup: Option<Option<String>>,
+}
+
+impl Waystep {
+    /// Lance le terminal (ou la commande `-c`), l'autostart et les dock-apps,
+    /// une seule fois.
+    pub fn launch_startup_programs(&mut self) {
+        let Some(command) = self.startup.take() else {
+            return;
+        };
+        match command {
+            Some(command) => {
+                crate::spawn(&[command]);
+            }
+            None => {
+                crate::spawn(&self.config.terminal);
+                for cmd in &self.config.autostart {
+                    crate::spawn(cmd);
+                }
+                for (slot, cmd) in self.config.dockapps.clone().iter().enumerate() {
+                    if let Some(pid) = crate::spawn_dockapp(cmd) {
+                        self.dockapp_slots.insert(pid, slot);
+                    }
+                }
+            }
+        }
+    }
 }
 
 impl Waystep {
@@ -148,6 +180,8 @@ impl Waystep {
         crate::screencopy::create_global(&dh);
         let toplevels = crate::toplevels::Toplevels::new(&dh);
         crate::output_management::create_global(&dh);
+        let xwayland_shell_state =
+            smithay::wayland::xwayland_shell::XWaylandShellState::new::<Self>(&dh);
 
         // A seat is a group of keyboards, pointer and touch devices.
         // A seat typically has a pointer and maintains a keyboard focus and a pointer focus.
@@ -240,6 +274,9 @@ impl Waystep {
             screencopies: Vec::new(),
             toplevels,
             output_management: Default::default(),
+            xstate: Default::default(),
+            xwayland_shell_state,
+            startup: None,
             menu_buttons: HashSet::new(),
         }
     }

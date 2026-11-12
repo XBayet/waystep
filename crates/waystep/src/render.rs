@@ -307,10 +307,13 @@ where
             };
             let loc: Point<i32, Physical> =
                 (rect.loc - output_loc).to_physical_precise_round(scale);
+            let Some(surface) = state.dockapps[j].surface() else {
+                continue;
+            };
             elements.extend(
                 render_elements_from_surface_tree(
                     renderer,
-                    &state.dockapps[j].surface,
+                    &surface,
                     loc,
                     Scale::from(scale),
                     1.0,
@@ -662,10 +665,10 @@ pub fn post_render(state: &mut Waystep, output: &Output) {
         return;
     }
     if primary {
-        for dockapp in &state.dockapps {
-            send_preferred_scale(&dockapp.surface, scale, transform);
+        for surface in state.dockapps.iter().filter_map(|d| d.surface()) {
+            send_preferred_scale(&surface, scale, transform);
             smithay::desktop::utils::send_frames_surface_tree(
-                &dockapp.surface,
+                &surface,
                 output,
                 now,
                 Some(std::time::Duration::ZERO),

@@ -20,14 +20,46 @@ use crate::Waystep;
 /// Rôle de surface attribué par `get_dockapp`.
 pub const ROLE: &str = "waystep_dockapp_v1";
 
-/// Dock-app connectée.
+/// Dock-app connectée : native (protocole Waystep) ou d'origine X11
+/// (fenêtre-icône d'une dock-app Window Maker, via XWayland).
 pub struct DockApp {
-    pub resource: WaystepDockappV1,
-    pub surface: WlSurface,
+    pub source: DockAppSource,
     pub app_id: String,
     /// Rang dans le dock : celui de la ligne `dockapp` de la configuration pour
     /// une dock-app lancée par Waystep, après toutes les autres sinon.
     pub slot: usize,
+}
+
+#[allow(clippy::large_enum_variant)]
+pub enum DockAppSource {
+    Native {
+        resource: WaystepDockappV1,
+        surface: WlSurface,
+    },
+    X11 {
+        /// Fenêtre principale (« withdrawn », jamais affichée).
+        main: smithay::xwayland::X11Surface,
+        /// Fenêtre-icône affichée dans la tuile.
+        icon: smithay::xwayland::X11Surface,
+    },
+}
+
+impl DockApp {
+    /// Surface à afficher (absente tant qu'XWayland ne l'a pas associée).
+    pub fn surface(&self) -> Option<WlSurface> {
+        match &self.source {
+            DockAppSource::Native { surface, .. } => Some(surface.clone()),
+            DockAppSource::X11 { icon, .. } => icon.wl_surface(),
+        }
+    }
+
+    pub fn alive(&self) -> bool {
+        use smithay::utils::IsAlive;
+        match &self.source {
+            DockAppSource::Native { surface, .. } => surface.alive(),
+            DockAppSource::X11 { icon, main } => icon.alive() && main.alive(),
+        }
+    }
 }
 
 pub fn create_global(dh: &DisplayHandle) {
@@ -88,8 +120,7 @@ impl Dispatch<WaystepDockappManagerV1, ()> for Waystep {
                     .unwrap_or(usize::MAX);
                 tracing::info!(%app_id, slot, "dock-app connectée");
                 state.dockapps.push(DockApp {
-                    resource,
-                    surface,
+                    source: DockAppSource::Native { resource, surface },
                     app_id,
                     slot,
                 });
@@ -120,7 +151,7 @@ impl Dispatch<WaystepDockappV1, ()> for Waystep {
 
     fn destroyed(state: &mut Self, _client: ClientId, resource: &WaystepDockappV1, _data: &()) {
         state.dockapps.retain(|d| {
-            let keep = d.resource.id() != resource.id();
+            let keep = !matches!(&d.source, DockAppSource::Native { resource: r, .. } if r.id() == resource.id());
             if !keep {
                 tracing::info!(app_id = %d.app_id, "dock-app retirée");
             }

@@ -76,7 +76,7 @@ impl SessionLockHandler for Waystep {
             if let Some(keyboard) = self.seat.get_keyboard() {
                 keyboard.set_focus(
                     self,
-                    Some(surface.wl_surface().clone()),
+                    Some(surface.wl_surface().clone().into()),
                     SERIAL_COUNTER.next_serial(),
                 );
             }

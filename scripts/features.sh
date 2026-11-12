@@ -501,4 +501,58 @@ else
     echo "skip wlr-randr absent"
 fi
 
+echo "== XWayland et dock-apps Window Maker"
+if command -v Xwayland >/dev/null && command -v xeyes >/dev/null; then
+    cat > "$OUT/x11.kdl" <<'K'
+terminal "true"
+placement "cascade"
+binds {
+    "Ctrl+Alt+Q" { quit; }
+}
+dock {
+    dockapp "wmclock"
+}
+K
+    start "$OUT/x11.kdl"
+    XLOG="$OUT/waystep-x11.log"
+    XDISP=$(sed 's/\x1b\[[0-9;]*m//g' "$XLOG" | grep -o "XWayland prêt display_number=[0-9]*" | grep -o "[0-9]*$")
+    check "XWayland démarré" 1 "$([ -n "$XDISP" ] && echo 1 || echo 0)"
+    if command -v wmclock >/dev/null; then
+        check "dock-app X11 (wmclock) rangée selon la configuration" 1 \
+            "$(sed 's/\x1b\[[0-9;]*m//g' "$XLOG" | grep -c 'dock-app X11 connectée app_id=WMClock slot=0')"
+        shot 97-wmclock
+        check "… affichée dans sa tuile (sous le Clip)" "srgb(0,0,0)" "$(pixel 97-wmclock 1218 188)"
+    else
+        echo "skip wmclock absent"
+    fi
+    DISPLAY=":$XDISP" xeyes >/dev/null 2>&1 &
+    XEYES=$!
+    sleep 3
+    W=$(DISPLAY=":$XDISP" xwininfo -name xeyes 2>/dev/null | awk '/Width:/ {print $2}')
+    shot 98-xeyes
+    # Titre focalisé noir ; on vise le bord droit du texte, entre titre et boutons.
+    check "fenêtre X11 décorée par Waystep (titre focalisé noir)" "srgb(0,0,0)" "$(pixel 98-xeyes $((48 + W - 30)) 52)"
+    expect_fg "… avec son contenu" 98-xeyes 90 100
+    if command -v wlrctl >/dev/null; then
+        check "… et listée pour les barres des tâches" 1 \
+            "$(env WAYLAND_DISPLAY=$(socket) wlrctl toplevel list 2>/dev/null | grep -c 'XEyes')"
+    fi
+    # Bouton fermer : bord droit de la barre de titre.
+    click $((48 + W - 11)) 59
+    sleep 1
+    check "bouton fermer : xeyes se termine" mort "$(kill -0 $XEYES 2>/dev/null && echo vivant || echo mort)"
+    if command -v xev >/dev/null; then
+        DISPLAY=":$XDISP" xev -event keyboard >"$OUT/xev.log" 2>&1 &
+        XEV=$!
+        sleep 3
+        xdotool key --clearmodifiers a b; sleep 1
+        check "le clavier atteint l'application X11 qui a le focus" "a b" \
+            "$(grep -o 'keysym 0x6[12], [ab]' "$OUT/xev.log" | awk '{print $3}' | uniq | xargs)"
+        kill $XEV 2>/dev/null
+    fi
+    stop
+else
+    echo "skip Xwayland ou xeyes absent"
+fi
+
 exit $fail

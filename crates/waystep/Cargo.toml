@@ -16,6 +16,8 @@ bitflags = "2"
 thiserror.workspace = true
 smithay-drm-extras = { version = "0.1", default-features = false }
 xcursor = "0.3"
+# Lecture brute de WM_HINTS (état « withdrawn » des dock-apps, que x11rb refuse).
+x11rb = { version = "0.13", default-features = false }
 
 [dependencies.smithay]
 workspace = true
@@ -30,4 +32,5 @@ features = [
     "renderer_gl",
     "wayland_frontend",
     "desktop",
+    "xwayland",
 ]

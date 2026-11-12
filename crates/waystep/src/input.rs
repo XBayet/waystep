@@ -63,24 +63,10 @@ impl Waystep {
             Action::Spawn(cmd) => {
                 crate::spawn(&cmd);
             }
-            Action::Close => {
-                let focus = self.seat.get_keyboard().and_then(|k| k.current_focus());
-                if let Some(surface) = focus {
-                    let window = self
-                        .space
-                        .elements()
-                        .find(|w| w.toplevel().is_some_and(|t| *t.wl_surface() == surface))
-                        .cloned();
-                    match window.as_ref().and_then(|w| w.toplevel()) {
-                        Some(toplevel) => toplevel.send_close(),
-                        None => {
-                            tracing::debug!("close : la surface focalisée n'est pas une fenêtre")
-                        }
-                    }
-                } else {
-                    tracing::debug!("close : aucune fenêtre n'a le focus");
-                }
-            }
+            Action::Close => match self.focused_window() {
+                Some(w) => crate::shell::close_window(&w),
+                None => tracing::debug!("close : aucune fenêtre n'a le focus"),
+            },
             Action::Quit => self.loop_signal.stop(),
             Action::Maximize => {
                 if let Some(w) = self.focused_window() {

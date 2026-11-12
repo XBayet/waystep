@@ -148,7 +148,7 @@ impl Waystep {
     pub fn place_new_window(&mut self, window: &Window) {
         {
             let data = window_data(window).borrow();
-            if data.maximized || data.fullscreen.is_some() {
+            if data.maximized || data.fullscreen.is_some() || data.unmanaged {
                 return;
             }
         }
@@ -195,6 +195,18 @@ impl Waystep {
         for w in &above {
             self.space.raise_element(w, false);
         }
+        self.sync_x11_geometry(window);
+    }
+
+    /// Une fenêtre X11 doit connaître sa position et sa taille réelles
+    /// (ses menus sont placés en coordonnées absolues).
+    pub fn sync_x11_geometry(&self, window: &Window) {
+        if let (Some(x), Some(loc)) = (window.x11_surface(), self.space.element_location(window)) {
+            let rect = Rectangle::new(loc, x.geometry().size);
+            if x.geometry() != rect {
+                let _ = x.configure(rect);
+            }
+        }
     }
 
     /// Géométrie imposée du contenu (maximisée ou plein écran), s'il y en a une.
@@ -229,6 +241,21 @@ impl Waystep {
 
     /// Envoie au client la taille et les états imposés, et place la fenêtre.
     fn apply_geometry(&mut self, window: &Window) {
+        if let Some(x) = window.x11_surface().cloned() {
+            let (fullscreen, maximized) = {
+                let data = window_data(window).borrow();
+                (data.fullscreen.is_some(), data.maximized)
+            };
+            let _ = x.set_fullscreen(fullscreen);
+            let _ = x.set_maximized(maximized && !fullscreen);
+            if let Some(rect) = self.imposed_geometry(window) {
+                if x.geometry() != rect {
+                    let _ = x.configure(rect);
+                }
+                self.relocate(window, rect.loc);
+            }
+            return;
+        }
         let Some(toplevel) = window.toplevel().cloned() else {
             return;
         };
@@ -275,6 +302,15 @@ impl Waystep {
     /// Revient à la géométrie mémorisée (taille laissée au client si inconnue).
     fn restore_geometry(&mut self, window: &Window) {
         let restore = window_data(window).borrow_mut().restore.take();
+        if let Some(x) = window.x11_surface().cloned() {
+            let _ = x.set_fullscreen(false);
+            let _ = x.set_maximized(false);
+            if let Some(r) = restore.filter(|r| r.size.w > 0 && r.size.h > 0) {
+                let _ = x.configure(r);
+                self.relocate(window, r.loc);
+            }
+            return;
+        }
         if let Some(t) = window.toplevel() {
             t.with_pending_state(|s| {
                 s.size = restore.map(|r| r.size).filter(|s| s.w > 0 && s.h > 0);
@@ -338,6 +374,9 @@ impl Waystep {
         data.maximized = false;
         data.restore = None;
         drop(data);
+        if let Some(x) = window.x11_surface() {
+            let _ = x.set_maximized(false);
+        }
         if let Some(t) = window.toplevel() {
             t.with_pending_state(|s| {
                 s.states.unset(xdg_toplevel::State::Maximized);
@@ -353,6 +392,7 @@ impl Waystep {
     /// acceptées par le client…). Ne fait rien si tout est déjà en place.
     pub fn refit_windows(&mut self) {
         self.arrange_layers();
+        self.place_x11_dockapps();
         let windows: Vec<Window> = self
             .space
             .elements()

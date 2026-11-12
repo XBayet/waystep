@@ -19,6 +19,11 @@ terminal "foot"
 // Placement des nouvelles fenêtres : smart (première place libre), cascade ou center.
 // placement "smart"
 
+// XWayland : applications X11 et dock-apps Window Maker d'origine (wmclock…),
+// qui prennent place dans le dock. Les programmes de démarrage attendent qu'il
+// soit prêt.
+// xwayland #false
+
 // Programmes lancés au démarrage (un nœud par commande).
 // autostart "waybar"
 
