@@ -555,4 +555,43 @@ else
     echo "skip Xwayland ou xeyes absent"
 fi
 
+echo "== Menus plus hauts que l'écran (défilement)"
+{
+    echo 'terminal "foot"'
+    echo 'binds { "Ctrl+Alt+Q" { quit; }; }'
+    echo 'menu "Long" {'
+    for i in $(seq 0 59); do
+        echo "    item \"Entrée $i\" { spawn \"sh\" \"-c\" \"echo $i >>$OUT/menu-choix.log\"; }"
+    done
+    echo '}'
+} > "$OUT/long.kdl"
+: >"$OUT/menu-choix.log"
+start "$OUT/long.kdl" -c true
+# 60 entrées, écran de 800 : 38 rangées (titre 22 + 38 × 20 = 782) ; le menu,
+# remonté pour tenir dans l'écran, a son titre en y 18–40 : rangée r centrée
+# en y = 50 + 20 r, flèche du bas en rangée 37 (y 790).
+xdotool mousemove 600 400 click 3; sleep 1
+shot 99-menu-long
+check "menu tronqué à l'écran : flèche du bas" "srgb(0,0,0)" "$(pixel 99-menu-long 600 790)"
+check "… pas de flèche du haut au départ" "$WIDGET" "$(pixel 99-menu-long 600 50)"
+xdotool mousemove 600 790; sleep 3
+xdotool mousemove 600 400; sleep 0.5
+shot 99b-menu-bas
+check "survol de la flèche : défilement jusqu'en bas (flèche du haut)" "srgb(0,0,0)" "$(pixel 99b-menu-bas 600 50)"
+check "… plus de flèche du bas" "$WIDGET" "$(pixel 99b-menu-bas 650 790)"
+click 600 70
+sleep 1
+check "l'entrée cliquée est celle affichée (23)" 23 "$(tail -1 "$OUT/menu-choix.log")"
+xdotool mousemove 600 400 click 3; sleep 1
+# (Sous Xvfb, winit reçoit parfois deux événements par cran : on vérifie
+# l'aller-retour plutôt qu'un nombre exact d'entrées.)
+for i in $(seq 1 5); do xdotool click 5; done; sleep 0.5
+shot 99c-molette
+check "molette vers le bas : le menu défile (flèche du haut)" "srgb(0,0,0)" "$(pixel 99c-molette 600 50)"
+for i in $(seq 1 12); do xdotool click 4; done; sleep 0.5
+click 600 50
+sleep 1
+check "molette vers le haut : retour à la première entrée" 0 "$(tail -1 "$OUT/menu-choix.log")"
+stop
+
 exit $fail

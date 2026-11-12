@@ -106,11 +106,21 @@ impl Waystep {
                 return false;
             }
             if self.menu_open() {
-                self.menu_release(pos);
+                // Relâcher le bouton qui a ouvert le menu sans avoir bougé ne
+                // choisit rien : le menu, recadré dans l'écran, peut s'être
+                // ouvert avec une entrée sous le pointeur.
+                let still = self
+                    .menu_open_pos
+                    .take()
+                    .is_some_and(|o| (o.x - pos.x).abs() < 4.0 && (o.y - pos.y).abs() < 4.0);
+                if !still {
+                    self.menu_release(pos);
+                }
             }
             return true;
         }
         if self.menu_open() {
+            self.menu_open_pos = None;
             self.menu_press(pos);
             self.menu_buttons.insert(button);
             return true;
@@ -139,6 +149,7 @@ impl Waystep {
             _ => return false,
         };
         self.open_menu(menu, pos);
+        self.menu_open_pos = Some(pos);
         self.menu_buttons.insert(button);
         true
     }
@@ -351,6 +362,20 @@ impl Waystep {
             }
             InputEvent::PointerAxis { event, .. } => {
                 let source = event.source();
+                // Molette sur un menu de Waystep : il défile.
+                if self.menu_open() {
+                    // Un cran de molette (120 en v120) = une entrée.
+                    let amount = event
+                        .amount_v120(Axis::Vertical)
+                        .map(|v| v / 120.0 * 15.0)
+                        .or_else(|| event.amount(Axis::Vertical))
+                        .unwrap_or(0.0);
+                    if let Some(pos) = self.seat.get_pointer().map(|p| p.current_location()) {
+                        if self.menu_wheel(pos, amount) {
+                            return;
+                        }
+                    }
+                }
 
                 let horizontal_amount = event.amount(Axis::Horizontal).unwrap_or_else(|| {
                     event.amount_v120(Axis::Horizontal).unwrap_or(0.0) * 15.0 / 120.

@@ -87,6 +87,7 @@ where
         Some(logical.into()),
         Kind::Unspecified,
     )
+    .map_err(|err| tracing::warn!(?err, "élément mémoire impossible"))
     .ok()
     .map(WaystepElement::Memory)
 }
@@ -211,7 +212,7 @@ where
         if !rect.overlaps(out_geo) {
             continue;
         }
-        let key = (state.menus[i].highlighted, scale);
+        let key = (state.menus[i].highlighted, state.menus[i].scroll, scale);
         if state.menus[i].cache.as_ref().is_none_or(|c| c.key != key) {
             let view = state.menus[i].view();
             let p = waystep_render::menu(

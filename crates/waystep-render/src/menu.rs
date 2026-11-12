@@ -19,6 +19,26 @@ pub struct MenuEntryView {
     pub submenu: bool,
     /// Grisée et inactive.
     pub disabled: bool,
+    /// Rangée de défilement (flèche vers le haut ou vers le bas) au lieu
+    /// d'une entrée, quand le menu dépasse l'écran.
+    pub scroll: Option<ScrollArrow>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ScrollArrow {
+    Up,
+    Down,
+}
+
+impl MenuEntryView {
+    pub fn arrow(arrow: ScrollArrow) -> Self {
+        MenuEntryView {
+            label: String::new(),
+            submenu: false,
+            disabled: false,
+            scroll: Some(arrow),
+        }
+    }
 }
 
 /// Un menu tel qu'affiché.
@@ -95,6 +115,30 @@ pub fn menu(
         };
         fill(&mut p, 0.0, y, w as f32, ih_px, bg);
         bevel(&mut p, 0.0, y, w as f32, ih_px, t, theme);
+        if let Some(arrow) = entry.scroll {
+            // Triangle centré, pointe vers le haut ou le bas.
+            let s = px(ih * 0.4);
+            let (cx, cy) = (w as f32 / 2.0, y + ih_px / 2.0);
+            let dir = if arrow == ScrollArrow::Up { -1.0 } else { 1.0 };
+            let mut pb = PathBuilder::new();
+            pb.move_to(cx - s, cy - dir * s * 0.5);
+            pb.line_to(cx + s, cy - dir * s * 0.5);
+            pb.line_to(cx, cy + dir * s * 0.5);
+            pb.close();
+            if let Some(path) = pb.finish() {
+                let mut paint = Paint::default();
+                paint.set_color(fg.skia());
+                paint.anti_alias = true;
+                p.fill_path(
+                    &path,
+                    &paint,
+                    FillRule::Winding,
+                    Transform::identity(),
+                    None,
+                );
+            }
+            continue;
+        }
         let arrow_w = if entry.submenu { px(ARROW_SPACE) } else { 0.0 };
         text.draw_aligned(
             &mut p,
@@ -152,6 +196,7 @@ mod tests {
                     label: format!("Entrée {i}"),
                     submenu: i == 0,
                     disabled: false,
+                    scroll: None,
                 })
                 .collect(),
             highlighted,
@@ -182,5 +227,13 @@ mod tests {
         assert_eq!(at(mid(2.0)), (wd.0, wd.1, wd.2));
         // Titre noir.
         assert_eq!(at(2.0), (0, 0, 0));
+
+        // Rangée de défilement : flèche noire au centre.
+        let mut v = view(2, None);
+        v.entries.push(MenuEntryView::arrow(ScrollArrow::Down));
+        let p = menu(&theme, &mut text, 1.0, w, &v);
+        let y = (theme.title_height + 2.5 * theme.menu_item_height) as u32;
+        let c = p.pixel((w / 2.0) as u32, y).unwrap();
+        assert_eq!((c.red(), c.green(), c.blue()), (0, 0, 0));
     }
 }

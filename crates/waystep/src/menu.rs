@@ -12,7 +12,7 @@ use smithay::{
     utils::{IsAlive, Logical, Point, Rectangle, SERIAL_COUNTER},
 };
 use waystep_config::{Action, MenuItem};
-use waystep_render::{MenuEntryView, MenuView};
+use waystep_render::{MenuEntryView, MenuView, ScrollArrow};
 
 use crate::{
     apps,
@@ -67,32 +67,141 @@ pub struct Menu {
     pub entries: Vec<Entry>,
 }
 
-/// Un menu ouvert à l'écran.
+/// Un menu ouvert à l'écran. S'il est plus haut que l'écran, seules
+/// `rows` rangées sont affichées, avec des flèches de défilement.
 pub struct OpenMenu {
     pub menu: Menu,
     pub rect: Rectangle<i32, Logical>,
     pub highlighted: Option<usize>,
-    pub cache: Option<Cached<(Option<usize>, f64)>>,
+    /// Première entrée affichée.
+    pub scroll: usize,
+    /// Rangées affichées sous le titre (flèches comprises).
+    pub rows: usize,
+    /// Clé : (entrée en évidence, défilement, scale).
+    pub cache: Option<Cached<(Option<usize>, usize, f64)>>,
+}
+
+/// Contenu d'une rangée d'un menu ouvert.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Slot {
+    Entry(usize),
+    /// Flèche de défilement : -1 vers le haut, +1 vers le bas.
+    Scroll(i32),
 }
 
 impl OpenMenu {
+    fn new(menu: Menu, rect: Rectangle<i32, Logical>, rows: usize) -> Self {
+        OpenMenu {
+            menu,
+            rect,
+            highlighted: None,
+            scroll: 0,
+            rows,
+            cache: None,
+        }
+    }
+
+    /// Flèche du haut ?, première entrée, nombre d'entrées, flèche du bas ?
+    fn window(&self) -> (bool, usize, usize, bool) {
+        let n = self.menu.entries.len();
+        if n <= self.rows {
+            return (false, 0, n, false);
+        }
+        let up = self.scroll > 0;
+        let mut count = self.rows - usize::from(up);
+        let down = self.scroll + count < n;
+        if down {
+            count -= 1;
+        }
+        (up, self.scroll, count, down)
+    }
+
+    pub fn slot(&self, row: usize) -> Option<Slot> {
+        let (up, first, count, down) = self.window();
+        let mut row = row;
+        if up {
+            if row == 0 {
+                return Some(Slot::Scroll(-1));
+            }
+            row -= 1;
+        }
+        if row < count {
+            return Some(Slot::Entry(first + row));
+        }
+        (down && row == count).then_some(Slot::Scroll(1))
+    }
+
+    /// Rangée où est affichée l'entrée `i`, si elle l'est.
+    pub fn row_of(&self, i: usize) -> Option<usize> {
+        let (up, first, count, _) = self.window();
+        (first..first + count)
+            .contains(&i)
+            .then(|| i - first + usize::from(up))
+    }
+
+    fn max_scroll(&self) -> usize {
+        let n = self.menu.entries.len();
+        if n <= self.rows {
+            0
+        } else {
+            // En bas : flèche du haut seule, rows - 1 entrées.
+            n - (self.rows - 1)
+        }
+    }
+
+    /// Fait défiler de `delta` entrées ; renvoie vrai si quelque chose a bougé.
+    pub fn scroll_by(&mut self, delta: i32) -> bool {
+        let next = (self.scroll as i64 + delta as i64).clamp(0, self.max_scroll() as i64) as usize;
+        let changed = next != self.scroll;
+        self.scroll = next;
+        changed
+    }
+
+    /// Fait défiler juste assez pour que l'entrée `i` soit visible.
+    pub fn reveal(&mut self, i: usize) {
+        while self.row_of(i).is_none() {
+            let (_, first, _, _) = self.window();
+            if !self.scroll_by(if i < first { -1 } else { 1 }) {
+                break;
+            }
+        }
+    }
+
     pub fn view(&self) -> MenuView {
-        view(&self.menu, self.highlighted)
+        let (up, first, count, down) = self.window();
+        let mut entries = Vec::with_capacity(self.rows);
+        if up {
+            entries.push(MenuEntryView::arrow(ScrollArrow::Up));
+        }
+        entries.extend(
+            self.menu.entries[first..first + count]
+                .iter()
+                .map(entry_view),
+        );
+        if down {
+            entries.push(MenuEntryView::arrow(ScrollArrow::Down));
+        }
+        MenuView {
+            title: self.menu.title.clone(),
+            entries,
+            highlighted: self.highlighted.and_then(|i| self.row_of(i)),
+        }
+    }
+}
+
+fn entry_view(e: &Entry) -> MenuEntryView {
+    MenuEntryView {
+        label: e.label.clone(),
+        submenu: matches!(e.kind, EntryKind::Submenu(_)),
+        disabled: matches!(e.kind, EntryKind::Disabled),
+        scroll: None,
     }
 }
 
 fn view(menu: &Menu, highlighted: Option<usize>) -> MenuView {
     MenuView {
         title: menu.title.clone(),
-        entries: menu
-            .entries
-            .iter()
-            .map(|e| MenuEntryView {
-                label: e.label.clone(),
-                submenu: matches!(e.kind, EntryKind::Submenu(_)),
-                disabled: matches!(e.kind, EntryKind::Disabled),
-            })
-            .collect(),
+        entries: menu.entries.iter().map(entry_view).collect(),
         highlighted,
     }
 }
@@ -102,8 +211,10 @@ fn view(menu: &Menu, highlighted: Option<usize>) -> MenuView {
 pub struct MenuHit {
     /// Profondeur (0 : le menu de départ).
     pub depth: usize,
-    /// Entrée, ou `None` sur la barre de titre.
+    /// Entrée, ou `None` sur la barre de titre ou une flèche.
     pub entry: Option<usize>,
+    /// Flèche de défilement sous le pointeur (-1 haut, +1 bas, 0 aucune).
+    pub scroll: i32,
 }
 
 fn command(label: impl Into<String>, command: Command) -> Entry {
@@ -284,20 +395,36 @@ impl Waystep {
     /// Ouvre un menu sous le pointeur : sa barre de titre centrée sur `pos`,
     /// le menu entier gardé dans la sortie.
     pub fn open_menu(&mut self, menu: Menu, pos: Point<f64, Logical>) {
-        let (w, h) = self.menu_size(&menu);
+        let (w, h, rows) = self.fitted_menu_size(&menu, pos);
         let th = self.theme.title_height.round() as i32;
         let loc = Point::<i32, Logical>::from((pos.x as i32 - w / 2, pos.y as i32 - th / 2));
         let rect = self.clamp_rect(Rectangle::new(loc, (w, h).into()), pos);
-        self.menus = vec![OpenMenu {
-            menu,
-            rect,
-            highlighted: None,
-            cache: None,
-        }];
+        tracing::debug!(?rect, rows, "menu ouvert");
+        self.menus = vec![OpenMenu::new(menu, rect, rows)];
+        self.menu_autoscroll = None;
+    }
+
+    /// Taille d'un menu limitée à la hauteur de la sortie sous `anchor`, et
+    /// nombre de rangées affichées.
+    fn fitted_menu_size(&mut self, menu: &Menu, anchor: Point<f64, Logical>) -> (i32, i32, usize) {
+        let (w, _) = self.menu_size(menu);
+        let th = self.theme.title_height;
+        let ih = self.theme.menu_item_height;
+        let out_h = self
+            .space
+            .output_under(anchor)
+            .next()
+            .and_then(|o| self.space.output_geometry(o))
+            .or_else(|| self.primary_output_geometry())
+            .map_or(i32::MAX, |g| g.size.h);
+        let fit = (((out_h as f64 - th) / ih).floor().max(3.0)) as usize;
+        let rows = menu.entries.len().min(fit);
+        (w, (th + rows as f64 * ih).round() as i32, rows)
     }
 
     pub fn close_menus(&mut self) {
         self.menus.clear();
+        self.menu_autoscroll = None;
     }
 
     fn menu_size(&mut self, menu: &Menu) -> (i32, i32) {
@@ -341,19 +468,93 @@ impl Waystep {
                 return None;
             }
             let y = pos.y - m.rect.loc.y as f64 - th;
-            let entry = (y >= 0.0)
-                .then(|| (y / ih) as usize)
-                .filter(|i| *i < m.menu.entries.len());
-            Some(MenuHit { depth, entry })
+            let slot = (y >= 0.0).then(|| m.slot((y / ih) as usize)).flatten();
+            Some(match slot {
+                Some(Slot::Entry(i)) => MenuHit {
+                    depth,
+                    entry: Some(i),
+                    scroll: 0,
+                },
+                Some(Slot::Scroll(d)) => MenuHit {
+                    depth,
+                    entry: None,
+                    scroll: d,
+                },
+                None => MenuHit {
+                    depth,
+                    entry: None,
+                    scroll: 0,
+                },
+            })
         })
     }
 
     /// Survol : met l'entrée en évidence et ouvre son sous-menu.
     pub fn menu_hover(&mut self, pos: Point<f64, Logical>) {
         let Some(hit) = self.menu_at(pos) else {
+            self.menu_autoscroll = None;
             return;
         };
+        if hit.scroll != 0 {
+            // Flèche : le menu défile tant que le pointeur reste dessus.
+            if self.menu_autoscroll != Some((hit.depth, hit.scroll)) {
+                self.menu_autoscroll = Some((hit.depth, hit.scroll));
+                self.scroll_menu(hit.depth, hit.scroll);
+                self.start_menu_autoscroll();
+            }
+            return;
+        }
+        self.menu_autoscroll = None;
         self.select(hit.depth, hit.entry);
+    }
+
+    /// Fait défiler le menu `depth` ; ses sous-menus se ferment.
+    pub fn scroll_menu(&mut self, depth: usize, delta: i32) {
+        let Some(m) = self.menus.get_mut(depth) else {
+            return;
+        };
+        if m.scroll_by(delta) {
+            m.highlighted = None;
+            self.menus.truncate(depth + 1);
+        }
+    }
+
+    /// Molette au-dessus d'un menu : il défile. Renvoie vrai si consommée.
+    pub fn menu_wheel(&mut self, pos: Point<f64, Logical>, amount: f64) -> bool {
+        let Some(hit) = self.menu_at(pos) else {
+            return false;
+        };
+        if amount != 0.0 {
+            let steps = (amount.abs() / 15.0).round().max(1.0) as i32;
+            self.scroll_menu(hit.depth, steps * amount.signum() as i32);
+            self.menu_hover(pos);
+        }
+        true
+    }
+
+    /// Minuterie de défilement continu (toutes les 80 ms tant que le
+    /// pointeur est sur une flèche).
+    fn start_menu_autoscroll(&mut self) {
+        use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
+        if self.menu_autoscroll_timer {
+            return;
+        }
+        self.menu_autoscroll_timer = true;
+        let period = std::time::Duration::from_millis(80);
+        let _ = self
+            .loop_handle
+            .insert_source(Timer::from_duration(period), move |_, _, state| match state
+                .menu_autoscroll
+            {
+                Some((depth, dir)) if state.menus.len() > depth => {
+                    state.scroll_menu(depth, dir);
+                    TimeoutAction::ToDuration(period)
+                }
+                _ => {
+                    state.menu_autoscroll_timer = false;
+                    TimeoutAction::Drop
+                }
+            });
     }
 
     /// Sélectionne l'entrée `entry` du menu `depth` : ferme les menus plus
@@ -380,11 +581,12 @@ impl Waystep {
         };
         let sub = sub.clone();
         let parent = self.menus[depth].rect;
-        let (w, h) = self.menu_size(&sub);
+        let row = self.menus[depth].row_of(i).unwrap_or(0);
+        let (w, h, rows) = self.fitted_menu_size(&sub, parent.loc.to_f64());
         let ih = self.theme.menu_item_height;
         // À droite du parent, première entrée en face de l'entrée choisie ;
         // à gauche s'il n'y a pas la place.
-        let y = parent.loc.y + (i as f64 * ih).round() as i32;
+        let y = parent.loc.y + (row as f64 * ih).round() as i32;
         let mut x = parent.loc.x + parent.size.w;
         let anchor = parent.loc.to_f64();
         let out = self
@@ -396,12 +598,7 @@ impl Waystep {
             x = parent.loc.x - w;
         }
         let rect = self.clamp_rect(Rectangle::new((x, y).into(), (w, h).into()), anchor);
-        self.menus.push(OpenMenu {
-            menu: sub,
-            rect,
-            highlighted: None,
-            cache: None,
-        });
+        self.menus.push(OpenMenu::new(sub, rect, rows));
     }
 
     /// Bouton relâché sur un menu : exécute l'entrée sous le pointeur.
@@ -409,6 +606,7 @@ impl Waystep {
         if let Some(MenuHit {
             depth,
             entry: Some(i),
+            ..
         }) = self.menu_at(pos)
         {
             self.activate(depth, i);
@@ -508,6 +706,7 @@ impl Waystep {
                 };
                 // Au clavier, le sous-menu ne s'ouvre qu'avec → ou Entrée.
                 self.menus[depth].highlighted = Some(next);
+                self.menus[depth].reveal(next);
             }
             k::KEY_Right | k::KEY_Return | k::KEY_KP_Enter => {
                 let Some(i) = current else {
@@ -566,5 +765,66 @@ fn applications_menu() -> Menu {
     Menu {
         title: "Applications".into(),
         entries,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn open(n: usize, rows: usize) -> OpenMenu {
+        let entries = (0..n)
+            .map(|i| Entry {
+                label: format!("{i}"),
+                kind: EntryKind::Disabled,
+            })
+            .collect();
+        OpenMenu::new(
+            Menu {
+                title: "t".into(),
+                entries,
+            },
+            Rectangle::default(),
+            rows,
+        )
+    }
+
+    #[test]
+    fn short_menu_has_no_arrows() {
+        let m = open(3, 5);
+        assert_eq!(m.slot(0), Some(Slot::Entry(0)));
+        assert_eq!(m.slot(2), Some(Slot::Entry(2)));
+        assert_eq!(m.slot(3), None);
+        assert_eq!(m.view().entries.len(), 3);
+    }
+
+    #[test]
+    fn long_menu_scrolls_between_arrows() {
+        // 10 entrées, 4 rangées.
+        let mut m = open(10, 4);
+        // En haut : 3 entrées puis la flèche du bas.
+        assert_eq!(m.slot(0), Some(Slot::Entry(0)));
+        assert_eq!(m.slot(3), Some(Slot::Scroll(1)));
+        assert!(m.scroll_by(1));
+        // Au milieu : flèche, 2 entrées, flèche.
+        assert_eq!(m.slot(0), Some(Slot::Scroll(-1)));
+        assert_eq!(m.slot(1), Some(Slot::Entry(1)));
+        assert_eq!(m.slot(2), Some(Slot::Entry(2)));
+        assert_eq!(m.slot(3), Some(Slot::Scroll(1)));
+        // En bas : flèche du haut puis les 3 dernières entrées.
+        assert!(m.scroll_by(100));
+        assert_eq!(m.scroll, 7);
+        assert_eq!(m.slot(0), Some(Slot::Scroll(-1)));
+        assert_eq!(m.slot(3), Some(Slot::Entry(9)));
+        assert!(!m.scroll_by(1));
+        // Révéler une entrée du haut au clavier.
+        m.reveal(0);
+        assert_eq!(m.scroll, 0);
+        assert_eq!(m.row_of(0), Some(0));
+        m.reveal(9);
+        assert_eq!(m.row_of(9), Some(3));
+        let v = m.view();
+        assert_eq!(v.entries.len(), 4);
+        assert_eq!(v.entries[0].scroll, Some(ScrollArrow::Up));
     }
 }

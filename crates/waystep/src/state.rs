@@ -91,6 +91,12 @@ pub struct Waystep {
     pub menus: Vec<crate::menu::OpenMenu>,
     /// Boutons dont l'appui a été pris par un menu : leur relâchement aussi.
     pub menu_buttons: HashSet<u32>,
+    /// Menu en cours de défilement par une flèche : (profondeur, sens).
+    pub menu_autoscroll: Option<(usize, i32)>,
+    pub menu_autoscroll_timer: bool,
+    /// Position du clic qui a ouvert le menu (jusqu'au relâchement).
+    pub menu_open_pos: Option<smithay::utils::Point<f64, smithay::utils::Logical>>,
+    pub loop_handle: smithay::reexports::calloop::LoopHandle<'static, Waystep>,
 
     /// Bureaux virtuels ; les fenêtres du bureau courant sont dans `space`.
     pub workspaces: Vec<crate::workspace::Workspace>,
@@ -278,6 +284,10 @@ impl Waystep {
             xwayland_shell_state,
             startup: None,
             menu_buttons: HashSet::new(),
+            menu_autoscroll: None,
+            menu_autoscroll_timer: false,
+            menu_open_pos: None,
+            loop_handle: event_loop.handle(),
         }
     }
 
