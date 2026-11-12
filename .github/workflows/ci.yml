@@ -16,7 +16,7 @@ jobs:
       - name: Dépendances système
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwayland-dev libxkbcommon-dev libudev-dev \
+          sudo apt-get install -y libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 libudev-dev \
             libinput-dev libgbm-dev libseat-dev libegl-dev libgles-dev \
             xvfb libegl-mesa0 libgl1-mesa-dri foot x11-apps imagemagick xdotool \
             swayidle grim wlrctl wlr-randr xwayland wmclock x11-utils
