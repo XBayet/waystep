@@ -120,6 +120,10 @@ pub struct Waystep {
     // XWayland
     pub xstate: crate::xwayland::XState,
     pub xwayland_shell_state: smithay::wayland::xwayland_shell::XWaylandShellState,
+    /// Fichier de configuration donné par `--config`.
+    pub config_file: Option<std::path::PathBuf>,
+    /// Socket du canal de commande (supprimé à la sortie).
+    pub ipc_path: Option<std::path::PathBuf>,
     /// Programmes de démarrage pas encore lancés (`Some(commande -c)`).
     pub startup: Option<Option<String>>,
 }
@@ -285,6 +289,8 @@ impl Waystep {
             xstate: Default::default(),
             xwayland_shell_state,
             startup: None,
+            config_file: None,
+            ipc_path: None,
             menu_buttons: HashSet::new(),
             menu_autoscroll: None,
             menu_autoscroll_timer: false,

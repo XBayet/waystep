@@ -19,6 +19,7 @@ sans autre session) est écrit mais **pas encore testé sur du vrai matériel**.
 | Layer-shell | `wlr-layer-shell` : barres (waybar) dont la zone exclusive réduit la zone utile et décale le dock, fonds d'écran (swaybg), notifications, lanceurs (fuzzel, wofi) avec clavier exclusif, menus des barres |
 | Session | Verrouillage `ext-session-lock` (swaylock) : rien d'autre n'est affiché ni ne reçoit d'entrées, raccourcis inactifs, l'écran reste masqué si le verrouilleur meurt ; inactivité `ext-idle-notify` (swayidle) ; inhibition de la veille `idle-inhibit` ; captures `wlr-screencopy` (grim, y compris une zone ; refusées pendant le verrouillage) ; barres des tâches `wlr-foreign-toplevel-management` (waybar : activer, fermer, miniaturiser, maximiser, plein écran) et `ext-foreign-toplevel-list` ; réglage des écrans `wlr-output-management` (wlr-randr, kanshi : résolution propre à chaque écran, rotation paysage/portrait, échelle, position ; extinction d'un écran pas encore prise en charge) et mêmes réglages dans la configuration |
 | XWayland | Applications X11 gérées comme les autres (cadre, placement, focus clavier, maximisation, plein écran, bureaux, barres des tâches), menus X11 ; **dock-apps Window Maker d'origine** (wmclock…) rangées dans le dock comme les natives |
+| Préférences | **`waystep-prefs`** (l'équivalent de WPrefs.app, menu racine → Préférences) : écrans (résolution, orientation paysage/portrait, échelle, position — appliqués avec retour automatique sans confirmation sous 15 s), clavier (dispositions et variantes XKB, disposition secondaire, Compose, répétition), langue de Waystep et locale des applications (LANG, LC_*), imprimantes (CUPS : liste, imprimante par défaut, ouverture de l'outil du système), placement, bureaux, dock, terminal, thème d'icônes, XWayland. Tout est enregistré dans `waystep.kdl` (commentaires conservés) et appliqué à chaud ; aussi en ligne de commande (`waystep-prefs set keyboard.layout fr`) |
 | Dock-apps | Protocole `waystep-dockapp-v1`, SDK `waystep-dockapp`, dix dock-apps livrées (voir plus bas) |
 | Clavier | Disposition XKB et répétition configurables |
 | HiDPI | Scale par sortie (entier ou fractionnaire), scale automatique selon la densité en TTY |
@@ -32,15 +33,30 @@ les décorations Waystep ; les autres (GTK) gardent les leurs.
 Arch Linux :
 
 ```sh
-sudo pacman -S --needed rust wayland libxkbcommon libinput mesa seatd systemd-libs
+sudo pacman -S --needed rust wayland libxkbcommon libinput mesa seatd systemd-libs gtk4 libadwaita
 cargo build --release
 ```
 
-Debian / Ubuntu : `libwayland-dev libxkbcommon-dev libudev-dev libinput-dev libgbm-dev libseat-dev libegl-dev libgles-dev`.
+Debian / Ubuntu : `libwayland-dev libxkbcommon-dev libudev-dev libinput-dev libgbm-dev libseat-dev libegl-dev libgles-dev libgtk-4-dev libadwaita-1-dev`.
+Facultatif à l'exécution : `xwayland` (applications X11), `cups` (imprimantes).
 
-Les binaires produits : `target/release/waystep` (compositeur) et les
-dock-apps `target/release/waystep-*`. Waystep cherche ses dock-apps d'abord à
+Les binaires produits : `target/release/waystep` (compositeur), l'outil de
+préférences `target/release/waystep-prefs` et les dock-apps
+`target/release/waystep-*`. Waystep cherche ses dock-apps d'abord à
 côté de son exécutable, puis dans le `PATH`.
+
+## Préférences
+
+`waystep-prefs` ouvre la fenêtre des préférences (aussi dans le menu racine).
+En ligne de commande :
+
+```sh
+waystep-prefs list outputs              # écrans, modes, rotation
+waystep-prefs set output.HDMI-A-1.transform 90
+waystep-prefs set keyboard.layout fr,us
+waystep-prefs set locale.lang fr_FR.UTF-8
+waystep msg reload                      # relire waystep.kdl après une modification à la main
+```
 
 ## Lancer
 
@@ -180,7 +196,7 @@ licence MIT ([`protocols/waystep-dockapp-v1.xml`](protocols/waystep-dockapp-v1.x
 ```sh
 cargo test --workspace
 scripts/smoke.sh    # 44 vérifications de bout en bout sous Xvfb, scale 1 et 2
-scripts/features.sh # 179 vérifications : menus, placement, layer-shell, bureaux, session… (client de test, swayidle, grim, wlrctl, wlr-randr)
+scripts/features.sh # 192 vérifications : menus, placement, layer-shell, bureaux, session… (client de test, swayidle, grim, wlrctl, wlr-randr)
 ```
 
 Dépendances du test fumée : Xvfb, xdotool, foot, ImageMagick.

@@ -210,7 +210,7 @@ XDG_DATA_HOME="$APPS" XDG_DATA_DIRS="$APPS" start "$OUT/menu.kdl" -c true
 
 # Menu racine (largeur minimale 120) : titre centré sous le pointeur en
 # (600,400) → x 540–660, titre y 389–411, entrées de 20 : Terminal (421),
-# Applications (441), Fenêtres (461), Bureaux (481), Session (501).
+# Applications (441), Fenêtres (461), Bureaux (481), Préférences (501), Session (521).
 xdotool mousemove 600 400 click 3; sleep 1
 shot 60-menu-racine
 check "clic droit sur le bureau : menu racine (titre)" "srgb(0,0,0)" "$(pixel 60-menu-racine 600 395)"
@@ -280,8 +280,8 @@ check "… et sa fenêtre disparaît" "$BG" "$(pixel 69b-tuee 10 40)"
 
 # Session → Quitter Waystep.
 xdotool mousemove 600 400 click 3; sleep 1
-xdotool mousemove 630 501; sleep 1
-click 700 501
+xdotool mousemove 630 521; sleep 1
+click 700 521
 sleep 2
 if kill -0 "$WS" 2>/dev/null; then ko "Session → Quitter Waystep"; kill "$WS"; else ok "Session → Quitter Waystep"; fi
 WS=""
@@ -634,6 +634,56 @@ if command -v wlr-randr >/dev/null; then
     stop
 else
     echo "skip wlr-randr absent"
+fi
+
+echo "== Préférences (waystep-prefs)"
+PREFS="$(dirname "$BIN")/waystep-prefs"
+if [ -x "$PREFS" ]; then
+    cp "$OUT/features.kdl" "$OUT/prefs.kdl"
+    start "$OUT/prefs.kdl" -c true
+    P="env WAYLAND_DISPLAY=$(socket) $PREFS"
+    client a window --color 3a7d44
+    expect_line "fenêtre de test" a "^configure "
+    sleep 1
+
+    # Ligne de commande : enregistre dans le fichier et applique aussitôt.
+    $P set keyboard.layout fr >/dev/null
+    check "set keyboard.layout : écrit dans la configuration" 1 "$(grep -c 'layout fr' "$OUT/prefs.kdl")"
+    : >"$OUT/client-a.log"
+    xdotool key --clearmodifiers q
+    expect_line "… et appliqué à chaud (q en AZERTY donne a)" a "^key a"
+    $P set keyboard.layout us >/dev/null
+    $P set workspaces Alpha Beta >/dev/null
+    check "set workspaces" 1 "$(grep -c 'workspaces Alpha Beta' "$OUT/prefs.kdl")"
+    $P set output.winit.transform 270 >/dev/null
+    check "set output.<nom>.transform : rotation appliquée" "rotation 270" "$($P list outputs | head -1 | cut -f4)"
+    $P set output.winit.transform normal >/dev/null
+    check "les commentaires du fichier sont gardés" 1 "$(grep -c '^binds' "$OUT/prefs.kdl")"
+    if $P set placement partout 2>/dev/null; then ko "valeur invalide refusée"; else ok "valeur invalide refusée"; fi
+
+    # Interface : seule fenêtre ouverte, placée comme la première de la cascade.
+    kill "$CLIENT_a" 2>/dev/null; sleep 1
+    WAYLAND_DISPLAY=$(socket) GSK_RENDERER=cairo "$PREFS" >"$OUT/prefs-gui.log" 2>&1 &
+    PREFS_PID=$!
+    sleep 8
+    shot 110-prefs
+    check "la fenêtre des préférences s'ouvre" vivant "$(kill -0 $PREFS_PID 2>/dev/null && echo vivant || echo mort)"
+    # Écrans : Orientation → Portrait (90°), Appliquer, puis rien : retour au bout de 15 s.
+    click 815 255; sleep 1; click 790 338; sleep 1
+    xdotool mousemove 700 600; sleep 0.3; click 821 538; sleep 2
+    check "écrans : orientation appliquée tout de suite" "rotation 90" "$($P list outputs | head -1 | cut -f4)"
+    sleep 16
+    check "… et rétablie faute de confirmation" "rotation normal" "$($P list outputs | head -1 | cut -f4)"
+    click 815 255; sleep 1; click 790 338; sleep 1
+    xdotool mousemove 700 600; sleep 0.3; click 821 538; sleep 2
+    xdotool key Tab Return; sleep 2
+    check "« Garder » : orientation conservée" "rotation 90" "$($P list outputs | head -1 | cut -f4)"
+    check "… et enregistrée" 1 "$(grep -c 'transform "90"' "$OUT/prefs.kdl")"
+    check "l'application n'a pas planté" vivant "$(kill -0 $PREFS_PID 2>/dev/null && echo vivant || echo mort)"
+    kill $PREFS_PID 2>/dev/null
+    stop
+else
+    echo "skip waystep-prefs absent"
 fi
 
 exit $fail

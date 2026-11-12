@@ -7,6 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+waystep-i18n = { path = "../waystep-i18n" }
 waystep-config = { path = "../waystep-config" }
 waystep-render = { path = "../waystep-render" }
 waystep-protocols = { path = "../waystep-protocols", features = ["server"] }

@@ -1,0 +1,19 @@
+[package]
+name = "waystep-prefs"
+description = "Préférences de Waystep : écrans, clavier, langue, imprimantes, fenêtres, dock"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "waystep-prefs"
+path = "src/main.rs"
+
+[dependencies]
+waystep-config = { path = "../waystep-config" }
+roxmltree = "0.21"
+wayland-client = "0.31"
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+gtk = { package = "gtk4", version = "0.9", features = ["v4_14"] }
+adw = { package = "libadwaita", version = "0.7", features = ["v1_5"] }

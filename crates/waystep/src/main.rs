@@ -13,7 +13,9 @@ mod dockapp;
 mod focus;
 mod grabs;
 mod handlers;
+mod i18n;
 mod input;
+mod ipc;
 mod layout;
 mod menu;
 mod output_management;
@@ -46,6 +48,9 @@ Options :
   -c, --command <PROG>   Lance PROG au démarrage à la place du terminal et de l'autostart
       --config <FICHIER> Utilise ce fichier de configuration KDL
       --check-config     Vérifie la configuration et quitte
+
+  waystep msg <commande> Envoie une commande à la session en cours
+                         (reload, config-path, version)
   -h, --help             Affiche cette aide
   -V, --version          Affiche la version";
 
@@ -135,6 +140,29 @@ pub fn spawn(cmd: &[String]) -> Option<u32> {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // `waystep msg reload` : client du canal de commande.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("msg") {
+        let command = args[1..].join(" ");
+        if command.is_empty() {
+            eprintln!("usage : waystep msg reload|config-path|version");
+            std::process::exit(2);
+        }
+        match ipc::send(&command) {
+            Ok(reply) if reply.starts_with("ok") => {
+                println!("{}", reply.trim_start_matches("ok").trim_start());
+                return Ok(());
+            }
+            Ok(reply) => {
+                eprintln!("{}", reply.trim_start_matches("erreur").trim_start());
+                std::process::exit(1);
+            }
+            Err(err) => {
+                eprintln!("{err}");
+                std::process::exit(1);
+            }
+        }
+    }
     let cli = match parse_cli() {
         Ok(cli) => cli,
         Err(msg) => {
@@ -171,6 +199,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         tracing::error!(%err, "configuration invalide, valeurs par défaut utilisées");
         Config::default()
     });
+    i18n::apply(&config);
 
     if std::env::var_os("XDG_RUNTIME_DIR").is_none() {
         eprintln!(
@@ -205,6 +234,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     data.startup = Some(cli.command.clone());
+    data.config_file = cli.config.clone();
+    ipc::listen(&mut event_loop, &mut data);
     let xwayland_available = std::env::var_os("PATH")
         .is_some_and(|path| std::env::split_paths(&path).any(|d| d.join("Xwayland").is_file()));
     if data.config.xwayland && xwayland_available {
@@ -228,5 +259,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let _ = data.display_handle.flush_clients();
     })?;
 
+    if let Some(path) = data.ipc_path.take() {
+        let _ = std::fs::remove_file(path);
+    }
     Ok(())
 }

@@ -7,6 +7,9 @@
 
 use std::path::{Path, PathBuf};
 
+pub mod edit;
+pub use edit::ConfigEditor;
+
 use kdl::{KdlDocument, KdlNode, KdlValue};
 
 /// Configuration embarquée, utilisée quand aucun fichier n'existe.
@@ -39,6 +42,83 @@ pub struct Config {
     pub workspaces: Vec<String>,
     /// Lancer XWayland pour les applications X11 et les dock-apps wm*.
     pub xwayland: bool,
+    /// Langue de l'interface de Waystep.
+    pub language: Language,
+    /// Locale transmise aux programmes lancés par Waystep.
+    pub locale: Locale,
+}
+
+/// Langue de l'interface de Waystep.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Language {
+    /// D'après la locale (`locale { lang }`, sinon LANG).
+    #[default]
+    Auto,
+    Fr,
+    En,
+}
+
+/// Locale de session : variables LANG et LC_* des programmes lancés.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Locale {
+    pub lang: Option<String>,
+    pub time: Option<String>,
+    pub numeric: Option<String>,
+    pub monetary: Option<String>,
+    pub paper: Option<String>,
+    pub measurement: Option<String>,
+}
+
+impl Locale {
+    /// Couples (variable, valeur) à exporter.
+    pub fn variables(&self) -> Vec<(&'static str, &str)> {
+        [
+            ("LANG", &self.lang),
+            ("LC_TIME", &self.time),
+            ("LC_NUMERIC", &self.numeric),
+            ("LC_MONETARY", &self.monetary),
+            ("LC_PAPER", &self.paper),
+            ("LC_MEASUREMENT", &self.measurement),
+        ]
+        .into_iter()
+        .filter_map(|(k, v)| v.as_deref().map(|v| (k, v)))
+        .collect()
+    }
+
+    /// Nœuds KDL de la locale, dans l'ordre du fichier.
+    pub const KEYS: [&'static str; 6] = [
+        "lang",
+        "time",
+        "numeric",
+        "monetary",
+        "paper",
+        "measurement",
+    ];
+
+    pub fn get(&self, key: &str) -> Option<&str> {
+        match key {
+            "lang" => self.lang.as_deref(),
+            "time" => self.time.as_deref(),
+            "numeric" => self.numeric.as_deref(),
+            "monetary" => self.monetary.as_deref(),
+            "paper" => self.paper.as_deref(),
+            "measurement" => self.measurement.as_deref(),
+            _ => None,
+        }
+    }
+
+    pub fn set(&mut self, key: &str, value: Option<String>) {
+        let slot = match key {
+            "lang" => &mut self.lang,
+            "time" => &mut self.time,
+            "numeric" => &mut self.numeric,
+            "monetary" => &mut self.monetary,
+            "paper" => &mut self.paper,
+            "measurement" => &mut self.measurement,
+            _ => return,
+        };
+        *slot = value;
+    }
 }
 
 /// Bureaux par défaut : quatre, nommés « Bureau 1 »…
@@ -81,6 +161,10 @@ impl Default for Menu {
                 MenuItem::Applications,
                 MenuItem::Windows,
                 MenuItem::Workspaces,
+                MenuItem::Action {
+                    label: "Préférences".into(),
+                    action: Action::Spawn(vec!["waystep-prefs".into()]),
+                },
                 MenuItem::Submenu {
                     label: "Session".into(),
                     items: vec![MenuItem::Action {
@@ -352,6 +436,8 @@ impl Config {
             menu: Menu::default(),
             workspaces: default_workspaces(4),
             xwayland: true,
+            language: Language::default(),
+            locale: Locale::default(),
         };
 
         for node in doc.nodes() {
@@ -381,6 +467,31 @@ impl Config {
                 "keyboard" => config.keyboard = parse_keyboard(node)?,
                 "icon-theme" => config.icon_theme = Some(single_string(node)?),
                 "workspaces" => config.workspaces = parse_workspaces(node)?,
+                "language" => {
+                    config.language = match single_string(node)?.as_str() {
+                        "auto" => Language::Auto,
+                        "fr" => Language::Fr,
+                        "en" => Language::En,
+                        other => {
+                            return Err(invalid(
+                                name,
+                                format!("`{other}` : auto, fr ou en attendu"),
+                            ))
+                        }
+                    }
+                }
+                "locale" => {
+                    for child in node.children().map(|c| c.nodes()).unwrap_or_default() {
+                        let key = child.name().value();
+                        if !Locale::KEYS.contains(&key) {
+                            return Err(invalid(
+                                key,
+                                "lang, time, numeric, monetary, paper ou measurement attendu",
+                            ));
+                        }
+                        config.locale.set(key, Some(single_string(child)?));
+                    }
+                }
                 "xwayland" => {
                     config.xwayland = match node.entries() {
                         [e] if e.name().is_none() => match e.value() {
@@ -899,6 +1010,28 @@ mod tests {
         assert!(Config::parse("").unwrap().xwayland);
         assert!(!Config::parse("xwayland #false").unwrap().xwayland);
         assert!(Config::parse("xwayland 1").is_err());
+    }
+
+    #[test]
+    fn language_and_locale() {
+        let c = Config::parse(
+            r#"
+            language "en"
+            locale {
+                lang "en_US.UTF-8"
+                time "fr_FR.UTF-8"
+            }
+            "#,
+        )
+        .unwrap();
+        assert_eq!(c.language, Language::En);
+        assert_eq!(
+            c.locale.variables(),
+            [("LANG", "en_US.UTF-8"), ("LC_TIME", "fr_FR.UTF-8")]
+        );
+        assert_eq!(Config::parse("").unwrap().language, Language::Auto);
+        assert!(Config::parse(r#"language "de""#).is_err());
+        assert!(Config::parse(r#"locale { couleur "x"; }"#).is_err());
     }
 
     #[test]

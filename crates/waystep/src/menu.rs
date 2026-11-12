@@ -16,6 +16,7 @@ use waystep_render::{MenuEntryView, MenuView, ScrollArrow};
 
 use crate::{
     apps,
+    i18n::{tr, workspace_name},
     shell::{title_and_app_id, window_data, Cached},
     Waystep,
 };
@@ -232,7 +233,7 @@ impl Waystep {
     /// Menu racine d'après la configuration.
     pub fn root_menu(&self) -> Menu {
         Menu {
-            title: self.config.menu.title.clone(),
+            title: tr(&self.config.menu.title).into(),
             entries: self.menu_entries(&self.config.menu.items),
         }
     }
@@ -242,25 +243,25 @@ impl Waystep {
             .iter()
             .map(|item| match item {
                 MenuItem::Action { label, action } => {
-                    command(label, Command::Action(action.clone()))
+                    command(tr(label), Command::Action(action.clone()))
                 }
                 MenuItem::Submenu { label, items } => Entry {
-                    label: label.clone(),
+                    label: tr(label).into(),
                     kind: EntryKind::Submenu(Menu {
-                        title: label.clone(),
+                        title: tr(label).into(),
                         entries: self.menu_entries(items),
                     }),
                 },
                 MenuItem::Applications => Entry {
-                    label: "Applications".into(),
+                    label: tr("Applications").into(),
                     kind: EntryKind::Submenu(applications_menu()),
                 },
                 MenuItem::Windows => Entry {
-                    label: "Fenêtres".into(),
+                    label: tr("Fenêtres").into(),
                     kind: EntryKind::Submenu(self.window_list_menu()),
                 },
                 MenuItem::Workspaces => Entry {
-                    label: "Bureaux".into(),
+                    label: tr("Bureaux").into(),
                     kind: EntryKind::Submenu(self.workspaces_menu()),
                 },
             })
@@ -275,7 +276,7 @@ impl Waystep {
             match (title.is_empty(), app_id.is_empty()) {
                 (false, _) => title,
                 (true, false) => app_id,
-                (true, true) => "(sans titre)".into(),
+                (true, true) => tr("(sans titre)").into(),
             }
         };
         let mut entries: Vec<Entry> = self
@@ -291,25 +292,25 @@ impl Waystep {
             }
             entries.extend(ws.windows.iter().rev().map(|(w, _)| {
                 command(
-                    format!("{} ({})", label(w), ws.name),
+                    format!("{} ({})", label(w), workspace_name(&ws.name)),
                     Command::Focus(w.clone()),
                 )
             }));
         }
         entries.extend(self.miniaturized.iter().map(|m| {
             command(
-                format!("{} (miniaturisée)", label(&m.window)),
+                format!("{} {}", label(&m.window), tr("(miniaturisée)")),
                 Command::Focus(m.window.clone()),
             )
         }));
         if entries.is_empty() {
             entries.push(Entry {
-                label: "Aucune fenêtre".into(),
+                label: tr("Aucune fenêtre").into(),
                 kind: EntryKind::Disabled,
             });
         }
         Menu {
-            title: "Fenêtres".into(),
+            title: tr("Fenêtres").into(),
             entries,
         }
     }
@@ -317,7 +318,7 @@ impl Waystep {
     /// Bureaux : le courant est marqué d'une puce.
     pub fn workspaces_menu(&self) -> Menu {
         Menu {
-            title: "Bureaux".into(),
+            title: tr("Bureaux").into(),
             entries: self
                 .workspaces
                 .iter()
@@ -328,7 +329,10 @@ impl Waystep {
                     } else {
                         ""
                     };
-                    command(format!("{mark}{}", ws.name), Command::Workspace(i))
+                    command(
+                        format!("{mark}{}", workspace_name(&ws.name)),
+                        Command::Workspace(i),
+                    )
                 })
                 .collect(),
         }
@@ -338,10 +342,10 @@ impl Waystep {
     pub fn window_menu(&self, window: &Window) -> Menu {
         let (title, _) = title_and_app_id(window);
         let data = window_data(window).borrow();
-        let op = |label: &str, op| command(label, Command::Window(op, window.clone()));
+        let op = |label: &str, op| command(tr(label), Command::Window(op, window.clone()));
         Menu {
             title: if title.is_empty() {
-                "Fenêtre".into()
+                tr("Fenêtre").into()
             } else {
                 title
             },
@@ -368,15 +372,15 @@ impl Waystep {
                     WindowOp::Shade,
                 ),
                 Entry {
-                    label: "Déplacer vers".into(),
+                    label: tr("Déplacer vers").into(),
                     kind: EntryKind::Submenu(Menu {
-                        title: "Déplacer vers".into(),
+                        title: tr("Déplacer vers").into(),
                         entries: self
                             .workspaces
                             .iter()
                             .enumerate()
                             .map(|(i, ws)| Entry {
-                                label: ws.name.clone(),
+                                label: workspace_name(&ws.name),
                                 kind: if i == self.current_workspace {
                                     EntryKind::Disabled
                                 } else {
@@ -738,9 +742,9 @@ fn applications_menu() -> Menu {
     let mut entries: Vec<Entry> = apps::by_category(apps)
         .into_iter()
         .map(|(category, apps)| Entry {
-            label: category.into(),
+            label: tr(category).into(),
             kind: EntryKind::Submenu(Menu {
-                title: category.into(),
+                title: tr(category).into(),
                 entries: apps
                     .into_iter()
                     .map(|a| {
@@ -758,12 +762,12 @@ fn applications_menu() -> Menu {
         .collect();
     if entries.is_empty() {
         entries.push(Entry {
-            label: "Aucune application".into(),
+            label: tr("Aucune application").into(),
             kind: EntryKind::Disabled,
         });
     }
     Menu {
-        title: "Applications".into(),
+        title: tr("Applications").into(),
         entries,
     }
 }

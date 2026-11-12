@@ -62,6 +62,7 @@ menu "Waystep" {
     applications
     windows
     workspaces
+    item "Préférences" { spawn "waystep-prefs"; }
     submenu "Session" {
         item "Quitter Waystep" { quit; }
     }
@@ -89,6 +90,19 @@ dock {
     dockapp "waystep-mem"
     dockapp "waystep-net"
 }
+
+// Langue de l'interface de Waystep : auto (d'après la locale), fr ou en.
+// language "auto"
+
+// Locale transmise aux programmes lancés par Waystep (LANG et LC_*).
+// locale {
+//     lang "fr_FR.UTF-8"
+//     time "fr_FR.UTF-8"
+//     numeric "fr_FR.UTF-8"
+//     monetary "fr_FR.UTF-8"
+//     paper "fr_FR.UTF-8"
+//     measurement "fr_FR.UTF-8"
+// }
 
 // Réglages par sortie (noms : voir wlr-randr ; "winit" = la fenêtre en mode imbriqué) :
 //   scale      facteur d'échelle, 1.0 à 4.0, fractionnaire accepté

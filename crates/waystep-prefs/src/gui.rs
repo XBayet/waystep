@@ -1,0 +1,1178 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Fenêtre des préférences (GTK 4 / libadwaita). Chaque changement est
+//! enregistré dans waystep.kdl puis appliqué aussitôt par la session ; les
+//! écrans s'appliquent sur demande, avec retour automatique faute de
+//! confirmation.
+
+use std::{cell::RefCell, rc::Rc};
+
+use adw::prelude::*;
+use gtk::{gio, glib};
+use waystep_config::{
+    Config, ConfigEditor, ConfigError, Keyboard, Language, Launcher, OutputConfig, OutputMode,
+    OutputTransform, Placement,
+};
+use waystep_prefs::{locales, outputs, printers, session, xkb};
+
+const APP_ID: &str = "org.waystep.Prefs";
+
+struct Prefs {
+    editor: RefCell<ConfigEditor>,
+    toasts: adw::ToastOverlay,
+    stack: gtk::Stack,
+    window: RefCell<Option<adw::ApplicationWindow>>,
+}
+
+impl Prefs {
+    fn config(&self) -> Config {
+        self.editor
+            .borrow()
+            .config()
+            .unwrap_or_else(|_| Config::default())
+    }
+
+    fn toast(&self, text: &str) {
+        self.toasts.add_toast(adw::Toast::new(text));
+    }
+
+    /// Modifie, enregistre et fait appliquer la configuration.
+    fn commit(&self, change: impl FnOnce(&mut ConfigEditor) -> Result<(), ConfigError>) {
+        let mut editor = self.editor.borrow_mut();
+        let result = change(&mut editor).and_then(|()| editor.save());
+        if let Err(err) = result {
+            // Annule la modification refusée.
+            if let Ok(fresh) = ConfigEditor::open(editor.path()) {
+                *editor = fresh;
+            }
+            drop(editor);
+            self.toast(&format!("Réglage refusé : {err}"));
+            return;
+        }
+        drop(editor);
+        if let Err(err) = session::reload() {
+            self.toast(&format!(
+                "Enregistré ; sera appliqué au prochain démarrage ({err})"
+            ));
+        }
+    }
+}
+
+/// Lance l'application ; rend le code de sortie de GTK.
+pub fn run() -> glib::ExitCode {
+    let app = adw::Application::builder().application_id(APP_ID).build();
+    app.connect_activate(build);
+    app.run_with_args::<&str>(&[])
+}
+
+type PageBuilder = fn(&Rc<Prefs>) -> gtk::Widget;
+
+const PAGES: [(&str, &str, PageBuilder); 7] = [
+    ("screens", "Écrans", screens_page),
+    ("keyboard", "Clavier", keyboard_page),
+    ("language", "Langue et région", language_page),
+    ("printers", "Imprimantes", printers_page),
+    ("windows", "Fenêtres et bureaux", windows_page),
+    ("dock", "Dock", dock_page),
+    ("general", "Général", general_page),
+];
+
+fn build(app: &adw::Application) {
+    let path = session::config_path().unwrap_or_else(|| "waystep.kdl".into());
+    let editor = match ConfigEditor::open(&path) {
+        Ok(e) => e,
+        Err(err) => {
+            eprintln!("configuration illisible ({}) : {err}", path.display());
+            match ConfigEditor::open(std::path::Path::new("/nonexistent/waystep.kdl")) {
+                Ok(e) => e,
+                Err(_) => return,
+            }
+        }
+    };
+    let stack = gtk::Stack::builder()
+        .transition_type(gtk::StackTransitionType::Crossfade)
+        .hexpand(true)
+        .build();
+    let prefs = Rc::new(Prefs {
+        editor: RefCell::new(editor),
+        toasts: adw::ToastOverlay::new(),
+        stack: stack.clone(),
+        window: RefCell::new(None),
+    });
+    // Chaque page vit dans une boîte stable : la reconstruire remplace le
+    // contenu de la boîte, jamais l'enfant du Stack (GTK 4.14 plante en
+    // retirant une page suivie par la barre latérale).
+    for (name, title, builder) in PAGES {
+        let holder = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        holder.set_vexpand(true);
+        holder.append(&builder(&prefs));
+        stack.add_titled(&holder, Some(name), title);
+    }
+    let sidebar = gtk::StackSidebar::builder()
+        .stack(&stack)
+        .width_request(200)
+        .build();
+    let body = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    body.append(&sidebar);
+    body.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+    body.append(&stack);
+    prefs.toasts.set_child(Some(&body));
+
+    let view = adw::ToolbarView::new();
+    view.add_top_bar(&adw::HeaderBar::new());
+    view.set_content(Some(&prefs.toasts));
+
+    let window = adw::ApplicationWindow::builder()
+        .application(app)
+        .title("Préférences de Waystep")
+        .default_width(900)
+        .default_height(640)
+        .content(&view)
+        .build();
+    *prefs.window.borrow_mut() = Some(window.clone());
+    window.present();
+}
+
+/// Reconstruit une page (après un ajout ou un retrait dans une liste).
+fn rebuild(p: &Rc<Prefs>, name: &str) {
+    let Some((_, _, builder)) = PAGES.iter().find(|(n, _, _)| *n == name) else {
+        return;
+    };
+    let Some(holder) = p
+        .stack
+        .child_by_name(name)
+        .and_then(|c| c.downcast::<gtk::Box>().ok())
+    else {
+        return;
+    };
+    while let Some(child) = holder.first_child() {
+        holder.remove(&child);
+    }
+    holder.append(&builder(p));
+}
+
+fn string_list(items: &[String]) -> gtk::StringList {
+    let refs: Vec<&str> = items.iter().map(String::as_str).collect();
+    gtk::StringList::new(&refs)
+}
+
+fn combo(title: &str, items: &[String], selected: usize) -> adw::ComboRow {
+    let row = adw::ComboRow::builder()
+        .title(title)
+        .model(&string_list(items))
+        .enable_search(items.len() > 12)
+        .build();
+    row.set_selected(selected.min(items.len().saturating_sub(1)) as u32);
+    row
+}
+
+fn spin(title: &str, min: f64, max: f64, step: f64, value: f64, digits: u32) -> adw::SpinRow {
+    let row = adw::SpinRow::with_range(min, max, step);
+    row.set_title(title);
+    row.set_digits(digits);
+    row.set_value(value);
+    row
+}
+
+fn group(title: &str, description: Option<&str>) -> adw::PreferencesGroup {
+    let g = adw::PreferencesGroup::builder().title(title).build();
+    if let Some(d) = description {
+        g.set_description(Some(d));
+    }
+    g
+}
+
+fn scrolled(page: adw::PreferencesPage) -> gtk::Widget {
+    page.set_vexpand(true);
+    page.upcast()
+}
+
+// ── Écrans ────────────────────────────────────────────────────────────────
+
+const ROTATIONS: [(&str, outputs::Transform); 4] = [
+    ("Paysage", outputs::Transform::Normal),
+    ("Portrait (90°)", outputs::Transform::_90),
+    ("Paysage retourné (180°)", outputs::Transform::_180),
+    ("Portrait (270°)", outputs::Transform::_270),
+];
+
+struct ScreenRows {
+    head: outputs::Head,
+    mode: adw::ComboRow,
+    rotation: adw::ComboRow,
+    scale: adw::SpinRow,
+    x: adw::SpinRow,
+    y: adw::SpinRow,
+}
+
+impl ScreenRows {
+    fn setting(&self) -> outputs::Setting {
+        let mode = self.head.modes.get(self.mode.selected() as usize).copied();
+        outputs::Setting {
+            name: self.head.name.clone(),
+            mode: mode.map(|m| (m.width, m.height, m.refresh)),
+            position: Some((self.x.value() as i32, self.y.value() as i32)),
+            transform: ROTATIONS
+                .get(self.rotation.selected() as usize)
+                .map(|r| r.1),
+            scale: Some(self.scale.value()),
+        }
+    }
+
+    fn previous(&self) -> outputs::Setting {
+        outputs::Setting {
+            name: self.head.name.clone(),
+            mode: self.head.current.map(|m| (m.width, m.height, m.refresh)),
+            position: Some(self.head.position),
+            transform: Some(self.head.transform),
+            scale: Some(self.head.scale),
+        }
+    }
+}
+
+fn screens_page(p: &Rc<Prefs>) -> gtk::Widget {
+    let page = adw::PreferencesPage::new();
+    let heads = match outputs::list() {
+        Ok(h) => h,
+        Err(err) => {
+            let g = group(
+                "Écrans",
+                Some(&format!("Impossible de lire les écrans : {err}")),
+            );
+            page.add(&g);
+            return scrolled(page);
+        }
+    };
+    let rows: Rc<Vec<ScreenRows>> = Rc::new(
+        heads
+            .into_iter()
+            .map(|head| {
+                let g = group(&head.name, Some(&head.description));
+                let labels: Vec<String> = head
+                    .modes
+                    .iter()
+                    .map(|m| {
+                        if m.preferred {
+                            format!("{} (recommandée)", m.label())
+                        } else {
+                            m.label()
+                        }
+                    })
+                    .collect();
+                let current = head
+                    .current
+                    .and_then(|c| head.modes.iter().position(|m| *m == c))
+                    .unwrap_or(0);
+                let mode = combo("Résolution", &labels, current);
+                let rot_labels: Vec<String> = ROTATIONS.iter().map(|r| r.0.to_owned()).collect();
+                let rot_now = ROTATIONS
+                    .iter()
+                    .position(|r| r.1 == head.transform)
+                    .unwrap_or(0);
+                let rotation = combo("Orientation", &rot_labels, rot_now);
+                let scale = spin("Échelle", 0.5, 4.0, 0.25, head.scale, 2);
+                let x = spin(
+                    "Position horizontale",
+                    -16384.0,
+                    16384.0,
+                    1.0,
+                    head.position.0 as f64,
+                    0,
+                );
+                let y = spin(
+                    "Position verticale",
+                    -16384.0,
+                    16384.0,
+                    1.0,
+                    head.position.1 as f64,
+                    0,
+                );
+                for r in [
+                    mode.upcast_ref::<gtk::Widget>(),
+                    rotation.upcast_ref(),
+                    scale.upcast_ref(),
+                    x.upcast_ref(),
+                    y.upcast_ref(),
+                ] {
+                    g.add(r);
+                }
+                page.add(&g);
+                ScreenRows {
+                    head,
+                    mode,
+                    rotation,
+                    scale,
+                    x,
+                    y,
+                }
+            })
+            .collect(),
+    );
+
+    let actions = group(
+        "",
+        Some("Les réglages s'appliquent tout de suite ; sans confirmation dans les 15 secondes, les précédents reviennent."),
+    );
+    let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    buttons.set_halign(gtk::Align::End);
+    let refresh = gtk::Button::with_label("Actualiser");
+    let apply = gtk::Button::with_label("Appliquer");
+    apply.add_css_class("suggested-action");
+    buttons.append(&refresh);
+    buttons.append(&apply);
+    actions.add(&buttons);
+    page.add(&actions);
+
+    let pr = p.clone();
+    refresh.connect_clicked(move |_| rebuild(&pr, "screens"));
+    let pa = p.clone();
+    apply.connect_clicked(move |_| {
+        let wanted: Vec<_> = rows.iter().map(ScreenRows::setting).collect();
+        let previous: Vec<_> = rows.iter().map(ScreenRows::previous).collect();
+        if let Err(err) = outputs::apply(&wanted) {
+            pa.toast(&err);
+            return;
+        }
+        confirm_screens(&pa, wanted, previous);
+    });
+    scrolled(page)
+}
+
+/// « Garder ces réglages ? » — retour automatique au bout de 15 s.
+fn confirm_screens(p: &Rc<Prefs>, wanted: Vec<outputs::Setting>, previous: Vec<outputs::Setting>) {
+    let dialog = adw::AlertDialog::new(
+        Some("Garder ces réglages d'écran ?"),
+        Some("Retour aux réglages précédents dans 15 secondes."),
+    );
+    dialog.add_responses(&[("revert", "Revenir"), ("keep", "Garder")]);
+    dialog.set_response_appearance("keep", adw::ResponseAppearance::Suggested);
+    dialog.set_default_response(Some("revert"));
+    dialog.set_close_response("revert");
+    let remaining = Rc::new(std::cell::Cell::new(15));
+    let decided = Rc::new(std::cell::Cell::new(false));
+    {
+        let (dialog, remaining, decided) = (dialog.clone(), remaining.clone(), decided.clone());
+        glib::timeout_add_seconds_local(1, move || {
+            if decided.get() {
+                return glib::ControlFlow::Break;
+            }
+            let left = remaining.get() - 1;
+            remaining.set(left);
+            if left <= 0 {
+                // Comme un clic sur « Revenir ».
+                dialog.set_close_response("revert");
+                dialog.close();
+                return glib::ControlFlow::Break;
+            }
+            dialog.set_body(&format!(
+                "Retour aux réglages précédents dans {left} secondes."
+            ));
+            glib::ControlFlow::Continue
+        });
+    }
+    let pc = p.clone();
+    dialog.connect_response(None, move |_, response| {
+        decided.set(true);
+        // Hors du signal du dialogue : la page des écrans est reconstruite.
+        let (pc, wanted, previous, keep) = (
+            pc.clone(),
+            wanted.clone(),
+            previous.clone(),
+            response == "keep",
+        );
+        glib::idle_add_local_once(move || {
+            if keep {
+                pc.commit(|e| {
+                    for s in &wanted {
+                        let current = e.config().ok().and_then(|c| c.output(&s.name).cloned());
+                        e.set_output(&output_config(s, current))?;
+                    }
+                    Ok(())
+                });
+                pc.toast("Réglages d'écran enregistrés");
+            } else {
+                match outputs::apply(&previous) {
+                    Ok(()) => pc.toast("Réglages précédents rétablis"),
+                    Err(err) => pc.toast(&format!("Retour impossible : {err}")),
+                }
+            }
+            rebuild(&pc, "screens");
+        });
+    });
+    if let Some(w) = p.window.borrow().as_ref() {
+        dialog.present(Some(w));
+    }
+}
+
+fn output_config(s: &outputs::Setting, current: Option<OutputConfig>) -> OutputConfig {
+    let mut o = current.unwrap_or(OutputConfig {
+        name: s.name.clone(),
+        scale: None,
+        mode: None,
+        transform: None,
+        position: None,
+    });
+    if let Some((w, h, r)) = s.mode {
+        o.mode = Some(OutputMode {
+            width: w,
+            height: h,
+            refresh_mhz: r,
+        });
+    }
+    o.scale = s.scale;
+    o.position = s.position;
+    o.transform = s
+        .transform
+        .and_then(|t| outputs::transform_name(t).parse::<OutputTransform>().ok());
+    o
+}
+
+// ── Clavier ───────────────────────────────────────────────────────────────
+
+const OPTION_GROUPS: [(&str, &str); 3] = [
+    ("grp", "Changer de disposition"),
+    ("compose", "Touche Compose"),
+    ("caps", "Verrouillage majuscules"),
+];
+
+fn keyboard_page(p: &Rc<Prefs>) -> gtk::Widget {
+    let page = adw::PreferencesPage::new();
+    let reg = Rc::new(xkb::Registry::load());
+    let kb = p.config().keyboard;
+    let layouts: Vec<&str> = kb.layout.split(',').map(str::trim).collect();
+    let variants: Vec<&str> = kb.variant.split(',').map(str::trim).collect();
+    let options: Vec<String> = kb
+        .options
+        .as_deref()
+        .unwrap_or("")
+        .split(',')
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    let layout_labels: Vec<String> = reg.layouts.iter().map(|l| l.description.clone()).collect();
+    let index_of = |name: &str| reg.layouts.iter().position(|l| l.name == name);
+
+    let g = group("Disposition", None);
+    let main = combo(
+        "Disposition principale",
+        &layout_labels,
+        index_of(layouts.first().copied().unwrap_or("us"))
+            .or_else(|| index_of("us"))
+            .unwrap_or(0),
+    );
+    let variant = adw::ComboRow::builder().title("Variante").build();
+    let mut second_labels = vec!["Aucune".to_owned()];
+    second_labels.extend(layout_labels.iter().cloned());
+    let second = combo(
+        "Disposition secondaire",
+        &second_labels,
+        layouts
+            .get(1)
+            .and_then(|n| index_of(n))
+            .map_or(0, |i| i + 1),
+    );
+    second.set_enable_search(true);
+    g.add(&main);
+    g.add(&variant);
+    g.add(&second);
+    page.add(&g);
+
+    let fill_variants = {
+        let reg = reg.clone();
+        let variant = variant.clone();
+        move |layout_index: usize, chosen: &str| {
+            let mut labels = vec!["Par défaut".to_owned()];
+            let mut names = vec![String::new()];
+            if let Some(l) = reg.layouts.get(layout_index) {
+                for v in &l.variants {
+                    labels.push(v.description.clone());
+                    names.push(v.name.clone());
+                }
+            }
+            variant.set_model(Some(&string_list(&labels)));
+            variant.set_enable_search(labels.len() > 12);
+            variant.set_selected(names.iter().position(|n| n == chosen).unwrap_or(0) as u32);
+            names
+        }
+    };
+    let variant_names = Rc::new(RefCell::new(fill_variants(
+        main.selected() as usize,
+        variants.first().copied().unwrap_or(""),
+    )));
+
+    let og = group("Options", None);
+    let mut option_rows = Vec::new();
+    for (grp, title) in OPTION_GROUPS {
+        let prefix = format!("{grp}:");
+        let choices: Vec<&xkb::XkbOption> = reg
+            .options
+            .iter()
+            .filter(|o| o.name.starts_with(&prefix))
+            .collect();
+        let mut labels = vec!["Aucune".to_owned()];
+        labels.extend(choices.iter().map(|o| o.description.clone()));
+        let names: Vec<String> = choices.iter().map(|o| o.name.clone()).collect();
+        let current = names
+            .iter()
+            .position(|n| options.contains(n))
+            .map_or(0, |i| i + 1);
+        let row = combo(title, &labels, current);
+        og.add(&row);
+        option_rows.push((row, names));
+    }
+    page.add(&og);
+
+    let rg = group("Répétition", None);
+    let delay = spin(
+        "Délai avant répétition (ms)",
+        100.0,
+        2000.0,
+        50.0,
+        kb.repeat_delay as f64,
+        0,
+    );
+    let rate = spin(
+        "Répétitions par seconde",
+        1.0,
+        100.0,
+        1.0,
+        kb.repeat_rate as f64,
+        0,
+    );
+    rg.add(&delay);
+    rg.add(&rate);
+    let test = adw::EntryRow::builder()
+        .title("Essayer le clavier ici")
+        .build();
+    rg.add(&test);
+    page.add(&rg);
+
+    // Options d'autres groupes, conservées telles quelles.
+    let other_options: Vec<String> = options
+        .iter()
+        .filter(|o| {
+            !OPTION_GROUPS
+                .iter()
+                .any(|(g, _)| o.starts_with(&format!("{g}:")))
+        })
+        .cloned()
+        .collect();
+    let option_rows = Rc::new(option_rows);
+    let save = {
+        let (p, reg, main, variant, second, delay, rate, option_rows, variant_names) = (
+            p.clone(),
+            reg.clone(),
+            main.clone(),
+            variant.clone(),
+            second.clone(),
+            delay.clone(),
+            rate.clone(),
+            option_rows.clone(),
+            variant_names.clone(),
+        );
+        Rc::new(move || {
+            let main_name = reg
+                .layouts
+                .get(main.selected() as usize)
+                .map(|l| l.name.clone())
+                .unwrap_or_else(|| "us".into());
+            let var = variant_names
+                .borrow()
+                .get(variant.selected() as usize)
+                .cloned()
+                .unwrap_or_default();
+            let (layout, variant) = match (second.selected() as usize).checked_sub(1) {
+                Some(i) => match reg.layouts.get(i) {
+                    Some(l) => (format!("{main_name},{}", l.name), format!("{var},")),
+                    None => (main_name, var),
+                },
+                None => (main_name, var),
+            };
+            let mut opts = other_options.clone();
+            for (row, names) in option_rows.iter() {
+                if let Some(i) = (row.selected() as usize).checked_sub(1) {
+                    if let Some(n) = names.get(i) {
+                        opts.push(n.clone());
+                    }
+                }
+            }
+            let kb = Keyboard {
+                layout,
+                variant: if variant.trim_matches(',').is_empty() {
+                    String::new()
+                } else {
+                    variant
+                },
+                options: (!opts.is_empty()).then(|| opts.join(",")),
+                repeat_delay: delay.value() as i32,
+                repeat_rate: rate.value() as i32,
+            };
+            p.commit(|e| e.set_keyboard(&kb));
+        })
+    };
+    {
+        let (save, fill, names) = (save.clone(), fill_variants.clone(), variant_names.clone());
+        main.connect_selected_notify(move |row| {
+            *names.borrow_mut() = fill(row.selected() as usize, "");
+            save();
+        });
+    }
+    {
+        let save = save.clone();
+        variant.connect_selected_notify(move |_| save());
+    }
+    {
+        let save = save.clone();
+        second.connect_selected_notify(move |_| save());
+    }
+    for (row, _) in option_rows.iter() {
+        let save = save.clone();
+        row.connect_selected_notify(move |_| save());
+    }
+    for row in [&delay, &rate] {
+        let save = save.clone();
+        row.connect_value_notify(move |_| save());
+    }
+    scrolled(page)
+}
+
+// ── Langue et région ──────────────────────────────────────────────────────
+
+const FORMATS: [(&str, &str); 5] = [
+    ("time", "Dates et heures"),
+    ("numeric", "Nombres"),
+    ("monetary", "Monnaie"),
+    ("paper", "Format de papier"),
+    ("measurement", "Unités de mesure"),
+];
+
+fn language_page(p: &Rc<Prefs>) -> gtk::Widget {
+    let page = adw::PreferencesPage::new();
+    let config = p.config();
+    let available = Rc::new(locales::available());
+
+    let g = group("Waystep", None);
+    let ui = combo(
+        "Langue de Waystep",
+        &[
+            "Automatique (d'après la langue des applications)".into(),
+            "Français".into(),
+            "English".into(),
+        ],
+        match config.language {
+            Language::Auto => 0,
+            Language::Fr => 1,
+            Language::En => 2,
+        },
+    );
+    g.add(&ui);
+    page.add(&g);
+    let pc = p.clone();
+    ui.connect_selected_notify(move |row| {
+        let l = match row.selected() {
+            1 => Language::Fr,
+            2 => Language::En,
+            _ => Language::Auto,
+        };
+        pc.commit(|e| e.set_language(l));
+    });
+
+    let desc = if available.is_empty() {
+        "Aucune locale UTF-8 n'est installée (voir locale-gen ou le paquet de langues de la distribution)."
+    } else {
+        "S'applique aux applications lancées après le changement."
+    };
+    let lg = group("Applications", Some(desc));
+    let row_for = |title: &str, first: &str, key: &str| {
+        let mut items = vec![first.to_owned()];
+        items.extend(available.iter().cloned());
+        let current = config
+            .locale
+            .get(key)
+            .and_then(|v| available.iter().position(|a| a == v))
+            .map_or(0, |i| i + 1);
+        combo(title, &items, current)
+    };
+    let lang = row_for("Langue", "Celle du système", "lang");
+    lg.add(&lang);
+    let formats = adw::ExpanderRow::builder()
+        .title("Formats")
+        .subtitle("Dates, nombres, monnaie, papier, unités")
+        .build();
+    let mut rows = vec![("lang", lang)];
+    for (key, title) in FORMATS {
+        let r = row_for(title, "Comme la langue", key);
+        formats.add_row(&r);
+        rows.push((key, r));
+    }
+    lg.add(&formats);
+    page.add(&lg);
+    for (key, row) in rows {
+        let (pc, available) = (p.clone(), available.clone());
+        row.connect_selected_notify(move |row| {
+            let value = (row.selected() as usize)
+                .checked_sub(1)
+                .and_then(|i| available.get(i).cloned());
+            let mut locale = pc.config().locale;
+            locale.set(key, value);
+            pc.commit(|e| e.set_locale(&locale));
+        });
+    }
+    scrolled(page)
+}
+
+// ── Imprimantes ───────────────────────────────────────────────────────────
+
+fn printers_page(p: &Rc<Prefs>) -> gtk::Widget {
+    let page = adw::PreferencesPage::new();
+    let manage = gtk::Button::with_label("Gérer les imprimantes…");
+    let pm = p.clone();
+    manage.connect_clicked(move |_| match printers::open_manager() {
+        Ok(tool) => pm.toast(&format!("Ouverture de {tool}")),
+        Err(err) => pm.toast(&err),
+    });
+    if !printers::available() {
+        let g = group(
+            "Imprimantes",
+            Some("Le service d'impression CUPS n'est pas installé ou pas démarré. Installez « cups » et activez le service cups, puis revenez ici."),
+        );
+        g.set_header_suffix(Some(&manage));
+        page.add(&g);
+        return scrolled(page);
+    }
+    let list = printers::list();
+    let g = group(
+        "Imprimantes",
+        Some(if list.is_empty() {
+            "Aucune imprimante. « Gérer les imprimantes… » ouvre l'outil du système pour en ajouter."
+        } else {
+            "L'imprimante par défaut choisie ici vaut pour votre compte (lpoptions). Ajout et réglages : outil du système."
+        }),
+    );
+    let actions = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let refresh = gtk::Button::from_icon_name("view-refresh-symbolic");
+    refresh.set_tooltip_text(Some("Actualiser"));
+    actions.append(&refresh);
+    actions.append(&manage);
+    g.set_header_suffix(Some(&actions));
+    let pr = p.clone();
+    refresh.connect_clicked(move |_| rebuild(&pr, "printers"));
+    let mut first: Option<gtk::CheckButton> = None;
+    for printer in list {
+        let row = adw::ActionRow::builder()
+            .title(&printer.name)
+            .subtitle(&printer.status)
+            .build();
+        let check = gtk::CheckButton::builder()
+            .tooltip_text("Imprimante par défaut")
+            .valign(gtk::Align::Center)
+            .active(printer.default)
+            .build();
+        if let Some(f) = &first {
+            check.set_group(Some(f));
+        } else {
+            first = Some(check.clone());
+        }
+        row.add_suffix(&check);
+        row.set_activatable_widget(Some(&check));
+        let (pc, name) = (p.clone(), printer.name.clone());
+        check.connect_toggled(move |c| {
+            if c.is_active() {
+                match printers::set_default(&name) {
+                    Ok(()) => pc.toast(&format!("{name} est l'imprimante par défaut")),
+                    Err(err) => pc.toast(&err),
+                }
+            }
+        });
+        g.add(&row);
+    }
+    page.add(&g);
+    scrolled(page)
+}
+
+// ── Fenêtres et bureaux ───────────────────────────────────────────────────
+
+fn windows_page(p: &Rc<Prefs>) -> gtk::Widget {
+    let page = adw::PreferencesPage::new();
+    let config = p.config();
+    let g = group("Nouvelles fenêtres", None);
+    let placement = combo(
+        "Placement",
+        &[
+            "Première place libre".into(),
+            "En cascade".into(),
+            "Au centre".into(),
+        ],
+        match config.placement {
+            Placement::Smart => 0,
+            Placement::Cascade => 1,
+            Placement::Center => 2,
+        },
+    );
+    g.add(&placement);
+    page.add(&g);
+    let pc = p.clone();
+    placement.connect_selected_notify(move |row| {
+        let pl = match row.selected() {
+            1 => Placement::Cascade,
+            2 => Placement::Center,
+            _ => Placement::Smart,
+        };
+        pc.commit(|e| e.set_placement(pl));
+    });
+
+    let wg = group(
+        "Bureaux virtuels",
+        Some("Un nom par bureau. Les fenêtres d'un bureau retiré passent sur le dernier."),
+    );
+    let names = adw::EntryRow::builder()
+        .title("Noms, séparés par des virgules")
+        .text(config.workspaces.join(", "))
+        .show_apply_button(true)
+        .build();
+    wg.add(&names);
+    page.add(&wg);
+    let pc = p.clone();
+    names.connect_apply(move |row| {
+        let list: Vec<String> = row
+            .text()
+            .split(',')
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if list.is_empty() {
+            pc.toast("Il faut au moins un bureau");
+            return;
+        }
+        pc.commit(|e| e.set_workspaces(&list));
+    });
+    scrolled(page)
+}
+
+// ── Dock ──────────────────────────────────────────────────────────────────
+
+/// Découpe une commande saisie : espaces, guillemets simples ou doubles.
+pub fn split_command(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    let mut any = false;
+    for c in s.chars() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), c) => cur.push(c),
+            (None, '"' | '\'') => {
+                quote = Some(c);
+                any = true;
+            }
+            (None, c) if c.is_whitespace() => {
+                if any || !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                    any = false;
+                }
+            }
+            (None, c) => cur.push(c),
+        }
+    }
+    if any || !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// Dock-apps de Waystep installées (waystep-clock…).
+fn installed_dockapps() -> Vec<String> {
+    let mut found: Vec<String> = std::env::var_os("PATH")
+        .map(|path| {
+            std::env::split_paths(&path)
+                .filter_map(|d| std::fs::read_dir(d).ok())
+                .flatten()
+                .flatten()
+                .filter_map(|e| e.file_name().into_string().ok())
+                .filter(|n| {
+                    n.starts_with("waystep-")
+                        && !matches!(n.as_str(), "waystep-prefs" | "waystep-testclient")
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    found.sort();
+    found.dedup();
+    found
+}
+
+fn dock_page(p: &Rc<Prefs>) -> gtk::Widget {
+    let page = adw::PreferencesPage::new();
+    let config = p.config();
+
+    let lg = group(
+        "Lanceurs",
+        Some("Double-clic sur une tuile du dock pour lancer."),
+    );
+    for (i, l) in config.dock.iter().enumerate() {
+        let row = adw::ActionRow::builder()
+            .title(l.command.join(" "))
+            .subtitle(l.icon.clone().unwrap_or_default())
+            .build();
+        let remove = gtk::Button::from_icon_name("user-trash-symbolic");
+        remove.set_valign(gtk::Align::Center);
+        remove.set_tooltip_text(Some("Retirer"));
+        remove.add_css_class("flat");
+        row.add_suffix(&remove);
+        lg.add(&row);
+        let pc = p.clone();
+        remove.connect_clicked(move |_| {
+            let c = pc.config();
+            let mut launchers = c.dock.clone();
+            if i < launchers.len() {
+                launchers.remove(i);
+            }
+            pc.commit(|e| e.set_dock(&launchers, &c.dockapps));
+            rebuild(&pc, "dock");
+        });
+    }
+    let add = adw::EntryRow::builder()
+        .title("Ajouter un lanceur (commande)")
+        .show_apply_button(true)
+        .build();
+    lg.add(&add);
+    page.add(&lg);
+    let pc = p.clone();
+    add.connect_apply(move |row| {
+        let command = split_command(&row.text());
+        if command.is_empty() {
+            return;
+        }
+        let c = pc.config();
+        let mut launchers = c.dock.clone();
+        launchers.push(Launcher {
+            command,
+            icon: None,
+        });
+        pc.commit(|e| e.set_dock(&launchers, &c.dockapps));
+        rebuild(&pc, "dock");
+    });
+
+    let dg = group(
+        "Dock-apps",
+        Some("Petites applications dans les tuiles du dock. Ajouts et retraits prennent effet au prochain démarrage de Waystep."),
+    );
+    for (i, d) in config.dockapps.iter().enumerate() {
+        let row = adw::ActionRow::builder().title(d.join(" ")).build();
+        let remove = gtk::Button::from_icon_name("user-trash-symbolic");
+        remove.set_valign(gtk::Align::Center);
+        remove.set_tooltip_text(Some("Retirer"));
+        remove.add_css_class("flat");
+        row.add_suffix(&remove);
+        dg.add(&row);
+        let pc = p.clone();
+        remove.connect_clicked(move |_| {
+            let c = pc.config();
+            let mut apps = c.dockapps.clone();
+            if i < apps.len() {
+                apps.remove(i);
+            }
+            pc.commit(|e| e.set_dock(&c.dock, &apps));
+            rebuild(&pc, "dock");
+        });
+    }
+    let installed = installed_dockapps();
+    if !installed.is_empty() {
+        let mut items = vec!["Ajouter une dock-app…".to_owned()];
+        items.extend(installed.iter().cloned());
+        let choose = combo("Dock-apps installées", &items, 0);
+        dg.add(&choose);
+        let pc = p.clone();
+        choose.connect_selected_notify(move |row| {
+            let Some(name) = (row.selected() as usize)
+                .checked_sub(1)
+                .and_then(|i| installed.get(i).cloned())
+            else {
+                return;
+            };
+            let c = pc.config();
+            let mut apps = c.dockapps.clone();
+            apps.push(vec![name]);
+            pc.commit(|e| e.set_dock(&c.dock, &apps));
+            rebuild(&pc, "dock");
+        });
+    }
+    let other = adw::EntryRow::builder()
+        .title("Autre dock-app (commande, ex. wmclock)")
+        .show_apply_button(true)
+        .build();
+    dg.add(&other);
+    page.add(&dg);
+    let pc = p.clone();
+    other.connect_apply(move |row| {
+        let command = split_command(&row.text());
+        if command.is_empty() {
+            return;
+        }
+        let c = pc.config();
+        let mut apps = c.dockapps.clone();
+        apps.push(command);
+        pc.commit(|e| e.set_dock(&c.dock, &apps));
+        rebuild(&pc, "dock");
+    });
+    scrolled(page)
+}
+
+// ── Général ───────────────────────────────────────────────────────────────
+
+fn icon_themes() -> Vec<String> {
+    let mut dirs = vec![std::path::PathBuf::from("/usr/share/icons")];
+    if let Some(home) = std::env::var_os("HOME") {
+        dirs.push(std::path::PathBuf::from(home).join(".local/share/icons"));
+    }
+    let mut themes: Vec<String> = dirs
+        .iter()
+        .filter_map(|d| std::fs::read_dir(d).ok())
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().join("index.theme").exists())
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| n != "default" && n != "hicolor")
+        .collect();
+    themes.sort();
+    themes.dedup();
+    themes
+}
+
+fn describe_action(a: &waystep_config::Action) -> String {
+    use waystep_config::Action::*;
+    match a {
+        Terminal => "Ouvrir un terminal".into(),
+        Spawn(cmd) => format!("Lancer « {} »", cmd.join(" ")),
+        Close => "Fermer la fenêtre".into(),
+        Quit => "Quitter Waystep".into(),
+        Maximize => "Maximiser / restaurer".into(),
+        Fullscreen => "Plein écran".into(),
+        Miniaturize => "Miniaturiser".into(),
+        Workspace(i) => format!("Aller au bureau {}", i + 1),
+        MoveToWorkspace(i) => format!("Envoyer la fenêtre au bureau {}", i + 1),
+        WorkspaceNext => "Bureau suivant".into(),
+        WorkspacePrevious => "Bureau précédent".into(),
+    }
+}
+
+fn general_page(p: &Rc<Prefs>) -> gtk::Widget {
+    let page = adw::PreferencesPage::new();
+    let config = p.config();
+
+    let g = group("Applications", None);
+    let terminal = adw::EntryRow::builder()
+        .title("Terminal")
+        .text(config.terminal.join(" "))
+        .show_apply_button(true)
+        .build();
+    g.add(&terminal);
+    let pc = p.clone();
+    terminal.connect_apply(move |row| {
+        let cmd = split_command(&row.text());
+        if !cmd.is_empty() {
+            pc.commit(|e| e.set_strings("terminal", &cmd));
+        }
+    });
+    let themes = icon_themes();
+    if !themes.is_empty() {
+        let mut items = vec!["Automatique".to_owned()];
+        items.extend(themes.iter().cloned());
+        let current = config
+            .icon_theme
+            .as_ref()
+            .and_then(|t| themes.iter().position(|x| x == t))
+            .map_or(0, |i| i + 1);
+        let row = combo("Thème d'icônes du dock", &items, current);
+        g.add(&row);
+        let pc = p.clone();
+        row.connect_selected_notify(move |row| {
+            match (row.selected() as usize)
+                .checked_sub(1)
+                .and_then(|i| themes.get(i))
+            {
+                Some(t) => pc.commit(|e| e.set_strings("icon-theme", std::slice::from_ref(t))),
+                None => pc.commit(|e| {
+                    e.remove("icon-theme", None);
+                    Ok(())
+                }),
+            }
+        });
+    }
+    let xwayland = adw::SwitchRow::builder()
+        .title("Applications X11 (XWayland)")
+        .subtitle("Et dock-apps Window Maker d'origine. Prise en compte au prochain démarrage.")
+        .active(config.xwayland)
+        .build();
+    g.add(&xwayland);
+    let pc = p.clone();
+    xwayland.connect_active_notify(move |row| {
+        let on = row.is_active();
+        pc.commit(|e| e.set_bool("xwayland", on));
+    });
+    page.add(&g);
+
+    let bg = group(
+        "Raccourcis clavier",
+        Some("À modifier dans le fichier de configuration (section binds)."),
+    );
+    for b in &config.binds {
+        let mut combo = String::new();
+        for (on, name) in [
+            (b.mods.logo, "Super+"),
+            (b.mods.ctrl, "Ctrl+"),
+            (b.mods.alt, "Alt+"),
+            (b.mods.shift, "Maj+"),
+        ] {
+            if on {
+                combo += name;
+            }
+        }
+        combo += &b.key;
+        let row = adw::ActionRow::builder()
+            .title(describe_action(&b.action))
+            .build();
+        let label = gtk::Label::new(Some(&combo));
+        label.add_css_class("dim-label");
+        row.add_suffix(&label);
+        bg.add(&row);
+    }
+    page.add(&bg);
+
+    let fg = group("Fichier de configuration", None);
+    let path = p.editor.borrow().path().to_path_buf();
+    let row = adw::ActionRow::builder()
+        .title(path.display().to_string())
+        .build();
+    let open = gtk::Button::with_label("Ouvrir");
+    open.set_valign(gtk::Align::Center);
+    row.add_suffix(&open);
+    fg.add(&row);
+    page.add(&fg);
+    let pc = p.clone();
+    open.connect_clicked(move |_| {
+        let file = gio::File::for_path(&path);
+        if let Err(err) =
+            gio::AppInfo::launch_default_for_uri(&file.uri(), None::<&gio::AppLaunchContext>)
+        {
+            pc.toast(&format!("Ouverture impossible : {err}"));
+        }
+    });
+    scrolled(page)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn command_splitting() {
+        assert_eq!(split_command("foot -e htop"), ["foot", "-e", "htop"]);
+        assert_eq!(
+            split_command(r#"sh -c "echo a b" 'x y'"#),
+            ["sh", "-c", "echo a b", "x y"]
+        );
+        assert_eq!(split_command(r#"prog """#), ["prog", ""]);
+        assert!(split_command("   ").is_empty());
+    }
+}

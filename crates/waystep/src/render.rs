@@ -127,7 +127,7 @@ fn tile_pixmap(state: &mut Waystep, content: TileSource, scale: f64) -> Pixmap {
             let name = state
                 .workspaces
                 .get(index)
-                .map(|w| w.name.clone())
+                .map(|w| crate::i18n::workspace_name(&w.name))
                 .unwrap_or_default();
             waystep_render::tile(
                 theme,
