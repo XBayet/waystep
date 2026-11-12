@@ -29,16 +29,16 @@ pub enum TileContent<'a> {
     Logo,
 }
 
-fn new_pixmap(w: u32, h: u32) -> Pixmap {
+pub(crate) fn new_pixmap(w: u32, h: u32) -> Pixmap {
     Pixmap::new(w.max(1), h.max(1)).expect("taille de pixmap valide")
 }
 
 /// Épaisseur d'un trait de 1 pt en pixels physiques.
-fn line(scale: f64) -> f32 {
+pub(crate) fn line(scale: f64) -> f32 {
     (scale.round().max(1.0)) as f32
 }
 
-fn fill(p: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, c: Rgba) {
+pub(crate) fn fill(p: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, c: Rgba) {
     if let Some(r) = SkRect::from_xywh(x, y, w, h) {
         let mut paint = Paint::default();
         paint.set_color(c.skia());
@@ -47,7 +47,7 @@ fn fill(p: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, c: Rgba) {
 }
 
 /// Relief « à la NeXT » : clair en haut et à gauche, sombre puis noir en bas et à droite.
-fn bevel(p: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, t: f32, theme: &Theme) {
+pub(crate) fn bevel(p: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, t: f32, theme: &Theme) {
     fill(p, x, y, w, t, theme.widget_light);
     fill(p, x, y, t, h, theme.widget_light);
     fill(p, x, y + h - t, w, t, theme.widget_black);

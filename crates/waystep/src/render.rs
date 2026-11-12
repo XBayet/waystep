@@ -168,6 +168,36 @@ where
     let tile = state.theme.tile_size.round() as i32;
     let mut elements = Vec::new();
 
+    // Menus de Waystep, devant tout le reste (le plus profond d'abord).
+    for i in (0..state.menus.len()).rev() {
+        let rect = state.menus[i].rect;
+        if !rect.overlaps(out_geo) {
+            continue;
+        }
+        let key = (state.menus[i].highlighted, scale);
+        if state.menus[i].cache.as_ref().is_none_or(|c| c.key != key) {
+            let view = state.menus[i].view();
+            let p = waystep_render::menu(
+                &state.theme,
+                &mut state.text,
+                scale,
+                rect.size.w as f64,
+                &view,
+            );
+            state.menus[i].cache = Some(cached(key, &p));
+        }
+        if let Some(c) = state.menus[i].cache.as_ref() {
+            elements.extend(element(
+                renderer,
+                c,
+                rect.loc,
+                output_loc,
+                (rect.size.w, rect.size.h),
+                scale,
+            ));
+        }
+    }
+
     // De l'avant vers l'arrière : les fenêtres au-dessus du dock (plein écran),
     // le dock et les appicons, puis les autres fenêtres.
     let focused = state.focused_window().and_then(|w| toplevel_surface(&w));

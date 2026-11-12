@@ -86,6 +86,11 @@ pub struct Waystep {
     pub fractional_scale_state: FractionalScaleManagerState,
     pub viewporter_state: ViewporterState,
     pub layer_shell_state: smithay::wayland::shell::wlr_layer::WlrLayerShellState,
+
+    /// Menus ouverts, du menu de départ au sous-menu le plus profond.
+    pub menus: Vec<crate::menu::OpenMenu>,
+    /// Boutons dont l'appui a été pris par un menu : leur relâchement aussi.
+    pub menu_buttons: HashSet<u32>,
 }
 
 impl Waystep {
@@ -192,6 +197,8 @@ impl Waystep {
             fractional_scale_state,
             viewporter_state,
             layer_shell_state,
+            menus: Vec::new(),
+            menu_buttons: HashSet::new(),
         }
     }
 

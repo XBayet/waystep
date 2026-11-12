@@ -6,6 +6,7 @@
 
 #![allow(irrefutable_let_patterns)]
 
+mod apps;
 mod binds;
 mod cursor;
 mod dockapp;
@@ -13,6 +14,7 @@ mod grabs;
 mod handlers;
 mod input;
 mod layout;
+mod menu;
 mod render;
 mod shell;
 mod state;

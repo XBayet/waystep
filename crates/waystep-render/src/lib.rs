@@ -13,10 +13,12 @@ pub use resvg::tiny_skia;
 
 mod draw;
 pub mod icon;
+mod menu;
 mod text;
 pub mod theme;
 
 pub use draw::{resizebar, tile, titlebar, TileContent, TitlebarState};
+pub use menu::{menu, menu_size, MenuEntryView, MenuView};
 pub use text::{Align, TextRenderer};
 pub use theme::Theme;
 pub use tiny_skia::Pixmap;

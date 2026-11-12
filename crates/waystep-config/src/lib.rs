@@ -33,6 +33,52 @@ pub struct Config {
     pub icon_theme: Option<String>,
     /// Placement des nouvelles fenêtres.
     pub placement: Placement,
+    /// Menu racine (clic droit sur le bureau).
+    pub menu: Menu,
+}
+
+/// Menu racine de Window Maker : clic droit sur le bureau.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Menu {
+    pub title: String,
+    pub items: Vec<MenuItem>,
+}
+
+/// Entrée du menu racine.
+#[derive(Debug, Clone, PartialEq)]
+pub enum MenuItem {
+    /// Entrée qui déclenche une action (mêmes actions que les raccourcis).
+    Action { label: String, action: Action },
+    /// Sous-menu.
+    Submenu { label: String, items: Vec<MenuItem> },
+    /// Sous-menu « Applications » généré depuis les fichiers `.desktop`,
+    /// rangés par catégorie.
+    Applications,
+    /// Sous-menu « Fenêtres » : la liste des fenêtres, miniaturisées comprises.
+    Windows,
+}
+
+impl Default for Menu {
+    fn default() -> Self {
+        Menu {
+            title: "Waystep".into(),
+            items: vec![
+                MenuItem::Action {
+                    label: "Terminal".into(),
+                    action: Action::Terminal,
+                },
+                MenuItem::Applications,
+                MenuItem::Windows,
+                MenuItem::Submenu {
+                    label: "Session".into(),
+                    items: vec![MenuItem::Action {
+                        label: "Quitter Waystep".into(),
+                        action: Action::Quit,
+                    }],
+                },
+            ],
+        }
+    }
 }
 
 /// Politique de placement des nouvelles fenêtres (comme `WindowPlacement`
@@ -204,6 +250,7 @@ impl Config {
             keyboard: Keyboard::default(),
             icon_theme: None,
             placement: Placement::default(),
+            menu: Menu::default(),
         };
 
         for node in doc.nodes() {
@@ -232,6 +279,12 @@ impl Config {
                 "output" => config.outputs.push(parse_output(node)?),
                 "keyboard" => config.keyboard = parse_keyboard(node)?,
                 "icon-theme" => config.icon_theme = Some(single_string(node)?),
+                "menu" => {
+                    config.menu = Menu {
+                        title: single_string(node)?,
+                        items: parse_menu_items(node)?,
+                    }
+                }
                 "placement" => {
                     config.placement = match single_string(node)?.as_str() {
                         "smart" => Placement::Smart,
@@ -382,7 +435,15 @@ fn parse_bind(node: &KdlNode) -> Result<Bind, ConfigError> {
         return Err(invalid(combo, "exactement une action est attendue"));
     };
 
-    let action = match action.name().value() {
+    let action = parse_action(action, combo)?;
+
+    Ok(Bind { mods, key, action })
+}
+
+/// Action décrite par un nœud (`terminal`, `spawn "cmd"`…) ; `context`
+/// nomme le nœud parent dans les messages d'erreur.
+fn parse_action(action: &KdlNode, context: &str) -> Result<Action, ConfigError> {
+    Ok(match action.name().value() {
         "terminal" => Action::Terminal,
         "close" => Action::Close,
         "quit" => Action::Quit,
@@ -390,10 +451,42 @@ fn parse_bind(node: &KdlNode) -> Result<Bind, ConfigError> {
         "fullscreen" => Action::Fullscreen,
         "miniaturize" => Action::Miniaturize,
         "spawn" => Action::Spawn(command_args(action)?),
-        other => return Err(invalid(combo, format!("action inconnue `{other}`"))),
-    };
+        other => return Err(invalid(context, format!("action inconnue `{other}`"))),
+    })
+}
 
-    Ok(Bind { mods, key, action })
+/// Entrées d'un menu ou sous-menu.
+fn parse_menu_items(node: &KdlNode) -> Result<Vec<MenuItem>, ConfigError> {
+    let mut items = Vec::new();
+    for child in node.children().map(|c| c.nodes()).unwrap_or_default() {
+        let name = child.name().value();
+        items.push(match name {
+            "item" => {
+                let label = single_string(child)?;
+                let actions = child.children().map(|c| c.nodes()).unwrap_or_default();
+                let [action] = actions else {
+                    return Err(invalid(&label, "exactement une action est attendue"));
+                };
+                MenuItem::Action {
+                    action: parse_action(action, &label)?,
+                    label,
+                }
+            }
+            "submenu" => MenuItem::Submenu {
+                label: single_string(child)?,
+                items: parse_menu_items(child)?,
+            },
+            "applications" => MenuItem::Applications,
+            "windows" => MenuItem::Windows,
+            other => {
+                return Err(invalid(
+                    other,
+                    "item, submenu, applications ou windows attendu dans un menu",
+                ))
+            }
+        });
+    }
+    Ok(items)
 }
 
 /// Découpe `Super+Shift+E` en modificateurs et touche.
@@ -529,6 +622,50 @@ mod tests {
             [Action::Maximize, Action::Fullscreen, Action::Miniaturize]
         );
         assert!(Config::parse(r#"placement "random""#).is_err());
+    }
+
+    #[test]
+    fn root_menu() {
+        assert_eq!(Config::parse("").unwrap().menu, Menu::default());
+        // La configuration embarquée décrit le menu par défaut.
+        assert_eq!(Config::default().menu, Menu::default());
+        let c = Config::parse(
+            r#"
+            menu "Racine" {
+                item "Navigateur" { spawn "firefox" "--new-window"; }
+                submenu "Outils" {
+                    item "Moniteur" { spawn "foot" "htop"; }
+                    windows
+                }
+                applications
+            }
+            "#,
+        )
+        .unwrap();
+        assert_eq!(c.menu.title, "Racine");
+        assert_eq!(
+            c.menu.items,
+            [
+                MenuItem::Action {
+                    label: "Navigateur".into(),
+                    action: Action::Spawn(vec!["firefox".into(), "--new-window".into()]),
+                },
+                MenuItem::Submenu {
+                    label: "Outils".into(),
+                    items: vec![
+                        MenuItem::Action {
+                            label: "Moniteur".into(),
+                            action: Action::Spawn(vec!["foot".into(), "htop".into()]),
+                        },
+                        MenuItem::Windows,
+                    ],
+                },
+                MenuItem::Applications,
+            ]
+        );
+        assert!(Config::parse(r#"menu "M" { item "x"; }"#).is_err());
+        assert!(Config::parse(r#"menu "M" { truc; }"#).is_err());
+        assert!(Config::parse(r#"menu { windows; }"#).is_err());
     }
 
     #[test]

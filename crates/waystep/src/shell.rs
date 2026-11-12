@@ -114,6 +114,8 @@ pub enum Part {
 /// Ce qui se trouve sous le pointeur, de l'avant vers l'arrière.
 #[derive(Debug, Clone)]
 pub enum Target {
+    /// Menu de Waystep ouvert.
+    Menu(crate::menu::MenuHit),
     DockTile(usize),
     /// Dock-app `j` (tuile `dock.len() + j`).
     DockApp(usize),
@@ -276,7 +278,10 @@ impl Waystep {
         let (above, below) = windows.split_at(self.windows_above_dock());
         let layer = |level| self.layer_at(pos, level).map(Target::Layer);
 
-        // De l'avant vers l'arrière : surfaces overlay, fenêtres plein écran
+        if let Some(hit) = self.menu_at(pos) {
+            return Target::Menu(hit);
+        }
+        // De l'avant vers l'arrière : menus de Waystep, surfaces overlay, fenêtres plein écran
         // (et celles ouvertes par-dessus), surfaces top, dock, appicons,
         // fenêtres, surfaces bottom et background.
         if let Some(target) = layer(Layer::Overlay) {
@@ -495,7 +500,7 @@ impl Waystep {
                 }
                 true
             }
-            Target::DockApp(_) => false,
+            Target::DockApp(_) | Target::Menu(_) => false,
             Target::AppIcon(i) => {
                 if self.is_double_click(ClickTarget::AppIcon(i)) {
                     self.restore(i, serial);

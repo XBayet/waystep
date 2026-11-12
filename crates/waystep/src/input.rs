@@ -13,8 +13,17 @@ use waystep_config::Action;
 
 use crate::{binds, shell::Target, state::Waystep};
 
-/// Code evdev du bouton gauche.
+/// Codes evdev des boutons.
 const BTN_LEFT: u32 = 0x110;
+const BTN_RIGHT: u32 = 0x111;
+const BTN_MIDDLE: u32 = 0x112;
+
+/// Ce que le filtre clavier a intercepté.
+enum KeyOutcome {
+    Action(Action),
+    /// Touche destinée au menu ouvert (keysym).
+    Menu(u32),
+}
 
 impl Waystep {
     /// Ramène une position dans l'union des sorties (le pointeur ne sort pas de l'écran).
@@ -93,6 +102,50 @@ impl Waystep {
         }
     }
 
+    /// Boutons et menus de Waystep. Renvoie `true` si le bouton est consommé.
+    fn menu_button(&mut self, button: u32, state: ButtonState) -> bool {
+        let Some(pos) = self.seat.get_pointer().map(|p| p.current_location()) else {
+            return false;
+        };
+        if state == ButtonState::Released {
+            if !self.menu_buttons.remove(&button) {
+                return false;
+            }
+            if self.menu_open() {
+                self.menu_release(pos);
+            }
+            return true;
+        }
+        if self.menu_open() {
+            self.menu_press(pos);
+            self.menu_buttons.insert(button);
+            return true;
+        }
+        let menu = match (button, self.target_at(pos)) {
+            (BTN_RIGHT, Target::Background) => self.root_menu(),
+            (BTN_MIDDLE, Target::Background) => self.window_list_menu(),
+            // Un fond d'écran layer-shell se comporte comme le bureau.
+            (BTN_RIGHT | BTN_MIDDLE, Target::Layer(placed))
+                if placed.layer.layer()
+                    == smithay::wayland::shell::wlr_layer::Layer::Background =>
+            {
+                if button == BTN_RIGHT {
+                    self.root_menu()
+                } else {
+                    self.window_list_menu()
+                }
+            }
+            (BTN_RIGHT, Target::Window(window, part)) if part != crate::shell::Part::Content => {
+                self.focus_window(Some(&window), SERIAL_COUNTER.next_serial());
+                self.window_menu(&window)
+            }
+            _ => return false,
+        };
+        self.open_menu(menu, pos);
+        self.menu_buttons.insert(button);
+        true
+    }
+
     pub fn process_input_event<I: InputBackend>(&mut self, event: InputEvent<I>) {
         match event {
             InputEvent::Keyboard { event, .. } => {
@@ -104,7 +157,7 @@ impl Waystep {
                 let Some(keyboard) = self.seat.get_keyboard() else {
                     return;
                 };
-                let action = keyboard.input::<Option<Action>, _>(
+                let action = keyboard.input::<Option<KeyOutcome>, _>(
                     self,
                     keycode,
                     key_state,
@@ -120,6 +173,11 @@ impl Waystep {
                         }
                         // Ctrl+Alt+F1…F12 : changement de console virtuelle (backend TTY).
                         let sym = handle.modified_sym().raw();
+                        // Un menu ouvert prend toutes les touches.
+                        if state.menu_open() {
+                            state.suppressed_keys.insert(keycode);
+                            return FilterResult::Intercept(Some(KeyOutcome::Menu(sym)));
+                        }
                         if (keysyms::KEY_XF86Switch_VT_1..=keysyms::KEY_XF86Switch_VT_12)
                             .contains(&sym)
                         {
@@ -135,14 +193,16 @@ impl Waystep {
                         ) {
                             Some(action) => {
                                 state.suppressed_keys.insert(keycode);
-                                FilterResult::Intercept(Some(action))
+                                FilterResult::Intercept(Some(KeyOutcome::Action(action)))
                             }
                             None => FilterResult::Forward,
                         }
                     },
                 );
-                if let Some(Some(action)) = action {
-                    self.run_action(action);
+                match action {
+                    Some(Some(KeyOutcome::Action(action))) => self.run_action(action),
+                    Some(Some(KeyOutcome::Menu(sym))) => self.menu_key(sym),
+                    _ => {}
                 }
             }
             InputEvent::PointerMotion { event, .. } => {
@@ -172,6 +232,9 @@ impl Waystep {
                     },
                 );
                 pointer.frame(self);
+                if self.menu_open() {
+                    self.menu_hover(pos);
+                }
             }
             InputEvent::PointerMotionAbsolute { event, .. } => {
                 // Sans écran (tous débranchés), il n'y a rien à pointer.
@@ -197,6 +260,9 @@ impl Waystep {
                     },
                 );
                 pointer.frame(self);
+                if self.menu_open() {
+                    self.menu_hover(pos);
+                }
             }
             InputEvent::PointerButton { event, .. } => {
                 let (Some(pointer), Some(keyboard)) =
@@ -213,6 +279,13 @@ impl Waystep {
                 let button = event.button_code();
 
                 let button_state = event.state();
+
+                // Menus de Waystep : ni l'appui ni le relâchement n'atteignent les clients.
+                if !pointer.is_grabbed() && self.menu_button(button, button_state) {
+                    pointer.frame(self);
+                    self.refresh_pointer_focus();
+                    return;
+                }
 
                 if ButtonState::Pressed == button_state && !pointer.is_grabbed() {
                     let pos = pointer.current_location();

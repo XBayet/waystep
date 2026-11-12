@@ -45,6 +45,15 @@ pub struct Theme {
     /// Dégradé vertical des tuiles du dock (haut, bas).
     pub tile_top: Rgba,
     pub tile_bottom: Rgba,
+    /// Hauteur d'une entrée de menu (pt).
+    pub menu_item_height: f64,
+    pub menu_font_size: f64,
+    pub menu_text: Rgba,
+    /// Entrée sous le pointeur.
+    pub menu_highlight: Rgba,
+    pub menu_highlight_text: Rgba,
+    /// Entrée inactive (sous-menu vide…).
+    pub menu_disabled_text: Rgba,
 }
 
 impl Default for Theme {
@@ -67,6 +76,12 @@ impl Default for Theme {
             glyph: Rgba::rgb(0, 0, 0),
             tile_top: Rgba::rgb(200, 200, 200),
             tile_bottom: Rgba::rgb(110, 110, 110),
+            menu_item_height: 20.0,
+            menu_font_size: 12.0,
+            menu_text: Rgba::rgb(0, 0, 0),
+            menu_highlight: Rgba::rgb(255, 255, 255),
+            menu_highlight_text: Rgba::rgb(0, 0, 0),
+            menu_disabled_text: Rgba::rgb(110, 110, 110),
         }
     }
 }

@@ -185,4 +185,105 @@ kill "$CLIENT_launcher"
 expect_line "lanceur fermé : la fenêtre retrouve le clavier" w "^keyboard-enter main"
 stop
 
+echo "== Menus de Waystep"
+# Applications : uniquement celles du dossier de test.
+APPS="$OUT/apps"
+mkdir -p "$APPS/applications"
+TC=$(realpath "$TESTCLIENT")
+cat > "$APPS/applications/waystep-test.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Appli de test
+Exec=sh -c "exec $TC window --title \\\\"Appli de test\\\\" --color 3a7d44 >>$OUT/client-app.log 2>&1" %U
+Categories=Utility;
+EOF
+: >"$OUT/client-app.log"
+cat > "$OUT/menu.kdl" <<'EOF'
+terminal "foot"
+binds {
+    "Ctrl+Alt+Q" { quit; }
+}
+EOF
+WIDGET="srgb(174,170,174)"
+WHITE="srgb(255,255,255)"
+XDG_DATA_HOME="$APPS" XDG_DATA_DIRS="$APPS" start "$OUT/menu.kdl" -c true
+
+# Menu racine (largeur minimale 120) : titre centré sous le pointeur en
+# (600,400) → x 540–660, titre y 389–411, entrées de 20 : Terminal (421),
+# Applications (441), Fenêtres (461), Session (481).
+xdotool mousemove 600 400 click 3; sleep 1
+shot 60-menu-racine
+check "clic droit sur le bureau : menu racine (titre)" "srgb(0,0,0)" "$(pixel 60-menu-racine 600 395)"
+check "… entrées grises" "$WIDGET" "$(pixel 60-menu-racine 630 421)"
+xdotool mousemove 630 441; sleep 1
+shot 61-sous-menu
+check "survol : entrée en évidence" "$WHITE" "$(pixel 61-sous-menu 630 441)"
+check "survol : sous-menu Applications ouvert à droite" "srgb(0,0,0)" "$(pixel 61-sous-menu 775 412)"
+xdotool mousemove 700 441; sleep 1
+shot 62-categorie
+check "catégorie Accessoires : ses applications" "srgb(0,0,0)" "$(pixel 62-categorie 895 412)"
+xdotool mousemove 800 441; sleep 0.5
+click 800 441
+expect_line "clic sur une application : elle est lancée" app "^configure "
+shot 63-menu-ferme
+check "le menu se ferme" "$BG" "$(pixel 63-menu-ferme 600 395)"
+
+# Menu de fenêtre : la fenêtre (300×200) est en (0,22), titre y 0–22 ; le
+# menu, gardé dans l'écran, a son titre en y 0–22. Entrées : Maximiser (32), Plein écran (52), Miniaturiser (72), Enrouler (92),
+# Fermer (112), Tuer l'application (132).
+xdotool mousemove 150 11 click 3; sleep 1
+click 150 32
+expect_line "menu de fenêtre : Maximiser" app "^configure 1216 770 maximized=true"
+xdotool mousemove 150 11 click 3; sleep 1
+click 150 32
+expect_line "menu de fenêtre : Restaurer" app "^configure 300 200 maximized=false"
+sleep 1
+xdotool mousemove 150 11 click 3; sleep 1
+click 150 72
+shot 64-miniaturisee
+check "menu de fenêtre : Miniaturiser" "$BG" "$(pixel 64-miniaturisee 10 40)"
+
+# Liste des fenêtres (clic du milieu) : une entrée, la fenêtre miniaturisée.
+xdotool mousemove 600 400 click 2; sleep 1
+shot 65-liste
+check "clic du milieu : liste des fenêtres" "$WIDGET" "$(pixel 65-liste 690 421)"
+click 600 421
+shot 66-restauree
+check "liste des fenêtres : la fenêtre est restaurée" "$GREEN" "$(pixel 66-restauree 10 40)"
+
+# Un clic hors du menu le ferme sans atteindre la fenêtre.
+: >"$OUT/client-app.log"
+xdotool mousemove 600 400 click 3; sleep 1
+click 100 100
+expect_no_line "un clic hors du menu ne va pas à la fenêtre" app "^click "
+shot 67-ferme-par-clic
+check "… mais ferme le menu" "$BG" "$(pixel 67-ferme-par-clic 600 395)"
+
+# Clavier : ↓ ↓ → ouvre Applications, Échap ferme tout.
+xdotool mousemove 600 400 click 3; sleep 1
+xdotool mousemove 900 700; sleep 0.5
+xdotool key Down Down Right; sleep 1
+shot 68-clavier
+check "clavier : ↓ ↓ → ouvre le sous-menu" "srgb(0,0,0)" "$(pixel 68-clavier 775 412)"
+check "… sa première entrée en évidence" "$WHITE" "$(pixel 68-clavier 750 441)"
+xdotool key Escape; sleep 1
+shot 69-echap
+check "Échap ferme les menus" "$BG" "$(pixel 69-echap 775 412)"
+expect_no_line "les touches du menu ne vont pas à la fenêtre" app "^key "
+
+xdotool mousemove 150 11 click 3; sleep 1
+click 150 132
+expect_line "menu de fenêtre : Tuer l'application" app "^protocol-error"
+sleep 1
+shot 69b-tuee
+check "… et sa fenêtre disparaît" "$BG" "$(pixel 69b-tuee 10 40)"
+
+# Session → Quitter Waystep.
+xdotool mousemove 600 400 click 3; sleep 1
+xdotool mousemove 630 481; sleep 1
+click 700 481
+sleep 2
+if kill -0 "$WS" 2>/dev/null; then ko "Session → Quitter Waystep"; kill "$WS"; else ok "Session → Quitter Waystep"; fi
+WS=""
+
 exit $fail

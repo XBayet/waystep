@@ -12,6 +12,7 @@ Pas encore d'XWayland ni de dock-apps wm* historiques (jalon M2).
 | Domaine | Ce qui marche |
 | --- | --- |
 | Fenêtres | Barre de titre Window Maker (miniaturiser, titre, fermer), barre de redimensionnement à poignées, placement intelligent hors du dock (ou cascade, centré), maximisation dans la zone utile, plein écran par-dessus le dock, menus des applications (popup grabs), focus à l'ouverture |
+| Menus | **Clic droit sur le bureau : menu racine** (configurable, sous-menus, applications installées par catégorie d'après les fichiers `.desktop`), **clic du milieu : liste des fenêtres**, clic droit sur une barre de titre : menu de fenêtre (maximiser, plein écran, miniaturiser, enrouler, fermer, tuer) ; souris ou clavier (flèches, Entrée, Échap) |
 | Souris | Glisser la barre de titre, **double-clic = enrouler (shade)**, Alt + glisser n'importe où, redimensionner par les poignées |
 | Dock | Colonne au bord droit (nouvelle colonne quand l'écran est plein), tuile d'en-tête, lanceurs (double-clic), icônes du thème freedesktop et des fichiers `.desktop` |
 | Appicons | Fenêtres miniaturisées en bas à gauche, double-clic pour restaurer ; le bouton « réduire » des applications GTK y mène aussi |
@@ -85,6 +86,17 @@ binds {
     "Super+F" { fullscreen; }     // bascule
     "Super+M" { miniaturize; }
     "Super+B" { spawn "firefox"; }
+}
+
+// Menu racine : item, submenu, applications (fichiers .desktop), windows.
+menu "Waystep" {
+    item "Terminal" { terminal; }
+    item "Navigateur" { spawn "firefox"; }
+    applications
+    windows
+    submenu "Session" {
+        item "Quitter Waystep" { quit; }
+    }
 }
 
 dock {
@@ -179,6 +191,7 @@ Dépendances du test fumée : Xvfb, xdotool, foot, ImageMagick.
 ## Limites connues
 
 - Pas de bureaux virtuels.
+- Un menu plus haut que l'écran est tronqué (pas encore de défilement).
 - Pas d'XWayland : les applications X11 et les dock-apps wm* d'origine ne
   tournent pas encore.
 - Le backend `tty` n'a jamais tourné sur du vrai matériel.

@@ -34,6 +34,18 @@ binds {
     // "Super+D" { spawn "fuzzel"; }
 }
 
+// Menu racine (clic droit sur le bureau ; clic du milieu : liste des fenêtres).
+// item "libellé" { action; } avec les actions des raccourcis ; submenu "libellé" { … } ;
+// applications : les applications installées par catégorie ; windows : les fenêtres.
+menu "Waystep" {
+    item "Terminal" { terminal; }
+    applications
+    windows
+    submenu "Session" {
+        item "Quitter Waystep" { quit; }
+    }
+}
+
 // Dock : un lanceur par ligne. icon= accepte un nom d'icône freedesktop ou un chemin.
 // Double-clic sur une tuile pour lancer l'application.
 // dockapp lance une dock-app native au démarrage (une tuile chacune, dans cet
