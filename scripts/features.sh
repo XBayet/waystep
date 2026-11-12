@@ -672,14 +672,24 @@ if [ -x "$PREFS" ]; then
     sleep 8
     shot 110-prefs
     check "la fenêtre des préférences s'ouvre" vivant "$(kill -0 $PREFS_PID 2>/dev/null && echo vivant || echo mort)"
-    # Écrans : Orientation → Portrait (90°), Appliquer, puis rien : retour au bout de 15 s.
-    click 815 255; sleep 1; click 790 338; sleep 1
-    xdotool mousemove 700 600; sleep 0.3; click 821 538; sleep 2
+    # Écrans : on repère le bouton « Appliquer » (bleu d'accent) et on vise
+    # les autres éléments par rapport à lui (Orientation 267 px plus haut).
+    ACCENT="srgb(53,132,228)"
+    BTN=$(convert "$OUT/110-prefs.png" -fill black +opaque "$ACCENT" -fill white -opaque "$ACCENT" \
+        -trim -format "%w %h %X %Y" info: 2>/dev/null | tr -d '+')
+    read -r BW BH BX BY <<<"$BTN"
+    echo "     (bouton Appliquer : ${BW}x${BH} en ${BX},${BY})"
+    rotate_portrait() {
+        click $((BX + 45)) $((BY - 267)); sleep 1
+        click $((BX + 20)) $((BY - 184)); sleep 1
+        xdotool mousemove 700 600; sleep 0.3
+        click $((BX + BW / 2)) $((BY + BH / 2)); sleep 2
+    }
+    rotate_portrait
     check "écrans : orientation appliquée tout de suite" "rotation 90" "$($P list outputs | head -1 | cut -f4)"
     sleep 16
     check "… et rétablie faute de confirmation" "rotation normal" "$($P list outputs | head -1 | cut -f4)"
-    click 815 255; sleep 1; click 790 338; sleep 1
-    xdotool mousemove 700 600; sleep 0.3; click 821 538; sleep 2
+    rotate_portrait
     xdotool key Tab Return; sleep 2
     check "« Garder » : orientation conservée" "rotation 90" "$($P list outputs | head -1 | cut -f4)"
     check "… et enregistrée" 1 "$(grep -c 'transform "90"' "$OUT/prefs.kdl")"
