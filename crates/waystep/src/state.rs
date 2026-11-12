@@ -104,6 +104,8 @@ pub struct Waystep {
     pub idle_inhibitors: Vec<WlSurface>,
     /// Captures d'écran à faire à la prochaine trame.
     pub screencopies: Vec<crate::screencopy::PendingCopy>,
+    /// Fenêtres annoncées aux barres des tâches.
+    pub toplevels: crate::toplevels::Toplevels,
 }
 
 impl Waystep {
@@ -142,6 +144,7 @@ impl Waystep {
             smithay::wayland::idle_inhibit::IdleInhibitManagerState::new::<Self>(&dh);
         crate::dockapp::create_global(&dh);
         crate::screencopy::create_global(&dh);
+        let toplevels = crate::toplevels::Toplevels::new(&dh);
 
         // A seat is a group of keyboards, pointer and touch devices.
         // A seat typically has a pointer and maintains a keyboard focus and a pointer focus.
@@ -232,6 +235,7 @@ impl Waystep {
             idle_inhibit_state,
             idle_inhibitors: Vec::new(),
             screencopies: Vec::new(),
+            toplevels,
             menu_buttons: HashSet::new(),
         }
     }

@@ -19,6 +19,7 @@ mod render;
 mod screencopy;
 mod shell;
 mod state;
+mod toplevels;
 mod udev;
 mod winit;
 mod workspace;
@@ -218,6 +219,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     event_loop.run(None, &mut data, move |data| {
         crate::udev::after_dispatch(data);
+        data.refresh_toplevels();
         if backend == Backend::Tty {
             data.space.refresh();
             data.popups.cleanup();

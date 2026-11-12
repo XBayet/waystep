@@ -453,4 +453,32 @@ else
     echo "skip grim absent"
 fi
 
+echo "== Barres des tâches (wlr-foreign-toplevel-management)"
+if command -v wlrctl >/dev/null; then
+    start "$OUT/features.kdl" -c true
+    client a window --title alpha --color 3a7d44
+    expect_line "fenêtre alpha" a "^configure "
+    sleep 1
+    client b window --title beta --color 3060c8
+    expect_line "fenêtre beta" b "^configure "
+    sleep 1
+    W="env WAYLAND_DISPLAY=$(socket) wlrctl toplevel"
+    check "liste des fenêtres" 2 "$($W list 2>/dev/null | grep -cE ': (alpha|beta)$')"
+    : >"$OUT/client-a.log"
+    $W focus title:alpha
+    expect_line "activer : alpha reçoit le clavier" a "^keyboard-enter main"
+    # beta seule en (370,290) : alpha (48,70)–(348,270), beta (80,102)–(380,302).
+    $W minimize title:beta; sleep 1
+    shot 95-minimise
+    check "miniaturiser : beta disparaît" "$BG" "$(pixel 95-minimise 370 290)"
+    expect_fg "… et devient une appicon" 95-minimise 32 768
+    $W maximize title:alpha
+    expect_line "maximiser alpha" a "^configure 1216 770 maximized=true"
+    $W close title:beta
+    expect_line "fermer beta (miniaturisée)" b "^close"
+    stop
+else
+    echo "skip wlrctl absent"
+fi
+
 exit $fail
