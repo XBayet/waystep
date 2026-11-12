@@ -18,7 +18,7 @@ Pas encore d'XWayland ni de dock-apps wm* historiques (jalon M2).
 | Dock | Colonne au bord droit (nouvelle colonne quand l'écran est plein), tuile d'en-tête, lanceurs (double-clic), icônes du thème freedesktop et des fichiers `.desktop` |
 | Appicons | Fenêtres miniaturisées en bas à gauche, double-clic pour restaurer ; le bouton « réduire » des applications GTK y mène aussi |
 | Layer-shell | `wlr-layer-shell` : barres (waybar) dont la zone exclusive réduit la zone utile et décale le dock, fonds d'écran (swaybg), notifications, lanceurs (fuzzel, wofi) avec clavier exclusif, menus des barres |
-| Session | Verrouillage `ext-session-lock` (swaylock) : rien d'autre n'est affiché ni ne reçoit d'entrées, raccourcis inactifs, l'écran reste masqué si le verrouilleur meurt ; inactivité `ext-idle-notify` (swayidle) ; inhibition de la veille `idle-inhibit` ; captures `wlr-screencopy` (grim, y compris une zone ; refusées pendant le verrouillage) ; barres des tâches `wlr-foreign-toplevel-management` (waybar : activer, fermer, miniaturiser, maximiser, plein écran) et `ext-foreign-toplevel-list` |
+| Session | Verrouillage `ext-session-lock` (swaylock) : rien d'autre n'est affiché ni ne reçoit d'entrées, raccourcis inactifs, l'écran reste masqué si le verrouilleur meurt ; inactivité `ext-idle-notify` (swayidle) ; inhibition de la veille `idle-inhibit` ; captures `wlr-screencopy` (grim, y compris une zone ; refusées pendant le verrouillage) ; barres des tâches `wlr-foreign-toplevel-management` (waybar : activer, fermer, miniaturiser, maximiser, plein écran) et `ext-foreign-toplevel-list` ; réglage des écrans `wlr-output-management` (wlr-randr, kanshi : échelle et position ; changement de mode, rotation et extinction refusés pour l'instant) |
 | Dock-apps | Protocole `waystep-dockapp-v1`, SDK `waystep-dockapp`, dix dock-apps livrées (voir plus bas) |
 | Clavier | Disposition XKB et répétition configurables |
 | HiDPI | Scale par sortie (entier ou fractionnaire), scale automatique selon la densité en TTY |
@@ -178,8 +178,8 @@ licence MIT ([`protocols/waystep-dockapp-v1.xml`](protocols/waystep-dockapp-v1.x
 
 ```sh
 cargo test --workspace
-scripts/smoke.sh    # 43 vérifications de bout en bout sous Xvfb, scale 1 et 2
-scripts/features.sh # menus, placement, maximisation, plein écran, layer-shell (client de test)
+scripts/smoke.sh    # 44 vérifications de bout en bout sous Xvfb, scale 1 et 2
+scripts/features.sh # 149 vérifications : menus, placement, layer-shell, bureaux, session… (client de test, swayidle, grim, wlrctl, wlr-randr)
 ```
 
 Dépendances du test fumée : Xvfb, xdotool, foot, ImageMagick.

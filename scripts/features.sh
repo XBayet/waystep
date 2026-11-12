@@ -481,4 +481,24 @@ else
     echo "skip wlrctl absent"
 fi
 
+echo "== Réglage des écrans (wlr-output-management)"
+if command -v wlr-randr >/dev/null; then
+    start "$OUT/features.kdl" -c true
+    R="env WAYLAND_DISPLAY=$(socket) timeout 5 wlr-randr"
+    check "wlr-randr : la sortie est listée" 1 "$($R 2>/dev/null | grep -c '^winit')"
+    if $R --output winit --scale 2 2>/dev/null; then ok "wlr-randr --scale 2 accepté"; else ko "wlr-randr --scale 2 accepté"; fi
+    sleep 2
+    check "… l'échelle est annoncée" "Scale: 2.000000" "$($R | grep -o 'Scale: [0-9.]*')"
+    shot 96-scale2
+    expect_fg "… et appliquée (tuile du dock à 128 px)" 96-scale2 1180 60
+    if $R --output winit --mode 800x600 2>/dev/null; then ko "changement de mode refusé"; else ok "changement de mode refusé"; fi
+    if $R --output winit --transform 90 2>/dev/null; then ko "rotation refusée"; else ok "rotation refusée"; fi
+    $R --output winit --scale 1 2>/dev/null
+    sleep 1
+    check "retour à l'échelle 1" "Scale: 1.000000" "$($R | grep -o 'Scale: [0-9.]*')"
+    stop
+else
+    echo "skip wlr-randr absent"
+fi
+
 exit $fail

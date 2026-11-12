@@ -15,6 +15,7 @@ mod handlers;
 mod input;
 mod layout;
 mod menu;
+mod output_management;
 mod render;
 mod screencopy;
 mod shell;
@@ -220,6 +221,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     event_loop.run(None, &mut data, move |data| {
         crate::udev::after_dispatch(data);
         data.refresh_toplevels();
+        data.output_management_refresh();
         if backend == Backend::Tty {
             data.space.refresh();
             data.popups.cleanup();

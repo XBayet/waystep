@@ -106,6 +106,8 @@ pub struct Waystep {
     pub screencopies: Vec<crate::screencopy::PendingCopy>,
     /// Fenêtres annoncées aux barres des tâches.
     pub toplevels: crate::toplevels::Toplevels,
+    /// Clients de réglage des écrans (wlr-randr, kanshi).
+    pub output_management: crate::output_management::OutputManagement,
 }
 
 impl Waystep {
@@ -145,6 +147,7 @@ impl Waystep {
         crate::dockapp::create_global(&dh);
         crate::screencopy::create_global(&dh);
         let toplevels = crate::toplevels::Toplevels::new(&dh);
+        crate::output_management::create_global(&dh);
 
         // A seat is a group of keyboards, pointer and touch devices.
         // A seat typically has a pointer and maintains a keyboard focus and a pointer focus.
@@ -236,6 +239,7 @@ impl Waystep {
             idle_inhibitors: Vec::new(),
             screencopies: Vec::new(),
             toplevels,
+            output_management: Default::default(),
             menu_buttons: HashSet::new(),
         }
     }
