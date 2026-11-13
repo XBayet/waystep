@@ -45,24 +45,46 @@ pub struct Report {
     pub min: f64,
 }
 
-/// Valeur numérique d'une clé JSON simple (`"clé": 12.3`), première occurrence.
-pub fn json_number(text: &str, key: &str) -> Option<f64> {
-    let needle = format!("\"{key}\"");
-    let i = text.find(&needle)? + needle.len();
-    let rest = text[i..].trim_start().strip_prefix(':')?.trim_start();
+/// Valeur numérique de `key` dans l'objet JSON `section` (`"current"`,
+/// `"daily"`), première occurrence. La section est cherchée d'abord : la
+/// réponse contient aussi `current_units`, `daily_units`… où les mêmes clés
+/// ont pour valeur une unité (`"°C"`), dans un ordre que l'API ne garantit pas.
+pub fn json_number(text: &str, section: &str, key: &str) -> Option<f64> {
+    let start = find_key(text, section)?;
+    let body = &text[start..];
+    let body = body.trim_start().strip_prefix('{')?;
+    // Fin de l'objet de la section (sans objet imbriqué chez open-meteo).
+    let body = &body[..body.find('}')?];
+    let i = find_key(body, key)?;
+    let rest = body[i..].trim_start();
     // open-meteo renvoie les extrêmes du jour dans des tableaux.
-    let rest = rest.trim_start_matches('[');
-    let end =
-        rest.find(|c: char| !(c.is_ascii_digit() || matches!(c, '-' | '+' | '.' | 'e' | 'E')))?;
+    let rest = rest.trim_start_matches('[').trim_start();
+    let end = rest
+        .find(|c: char| !(c.is_ascii_digit() || matches!(c, '-' | '+' | '.' | 'e' | 'E')))
+        .unwrap_or(rest.len());
     rest[..end].parse::<f64>().ok()
+}
+
+/// Position juste après `"key":` dans `text`.
+fn find_key(text: &str, key: &str) -> Option<usize> {
+    let needle = format!("\"{key}\"");
+    let mut from = 0;
+    while let Some(i) = text[from..].find(&needle) {
+        let after = from + i + needle.len();
+        if let Some(rest) = text[after..].trim_start().strip_prefix(':') {
+            return Some(text.len() - rest.len());
+        }
+        from = after;
+    }
+    None
 }
 
 pub fn parse_report(text: &str) -> Option<Report> {
     Some(Report {
-        temp: json_number(text, "temperature_2m")?,
-        code: json_number(text, "weather_code")? as u32,
-        max: json_number(text, "temperature_2m_max")?,
-        min: json_number(text, "temperature_2m_min")?,
+        temp: json_number(text, "current", "temperature_2m")?,
+        code: json_number(text, "current", "weather_code")? as u32,
+        max: json_number(text, "daily", "temperature_2m_max")?,
+        min: json_number(text, "daily", "temperature_2m_min")?,
     })
 }
 
@@ -233,25 +255,25 @@ impl DockApp for Weather {
         );
         match self.report {
             Some(r) => {
-                Self::draw_sky(&mut g, sky_from_code(r.code), 32.0, 30.0);
+                Self::draw_sky(&mut g, sky_from_code(r.code), 32.0, 26.0);
                 g.text(
                     &format!("{:.0}°", r.temp),
-                    15.0,
+                    12.0,
                     true,
                     color::INK,
                     INNER.x,
                     INNER.w,
-                    51.0,
+                    44.0,
                     Align::Center,
                 );
                 g.text(
-                    &format!("{:.0}°/{:.0}°", r.min, r.max),
-                    7.0,
+                    &format!("{:.0}° / {:.0}°", r.min, r.max),
+                    6.5,
                     false,
                     color::DIM,
                     INNER.x,
                     INNER.w,
-                    60.0,
+                    53.0,
                     Align::Center,
                 );
             }
@@ -305,11 +327,19 @@ mod tests {
         assert_eq!(sky_from_code(r.code), Sky::Rain);
     }
 
+    /// Réponse réelle d'open-meteo : les unités viennent avant les valeurs.
+    #[test]
+    fn units_sections_are_skipped() {
+        let text = r#"{"latitude":-22.25,"longitude":166.5,"current_units":{"time":"iso8601","interval":"seconds","temperature_2m":"°C","weather_code":"wmo code"},"current":{"time":"2026-11-13T15:00","interval":900,"temperature_2m":27.1,"weather_code":2},"daily_units":{"time":"iso8601","temperature_2m_max":"°C","temperature_2m_min":"°C"},"daily":{"time":["2026-11-13"],"temperature_2m_max":[28.4],"temperature_2m_min":[21.0]}}"#;
+        let r = parse_report(text).unwrap();
+        assert_eq!((r.temp, r.code, r.max, r.min), (27.1, 2, 28.4, 21.0));
+    }
+
     #[test]
     fn malformed_json_gives_nothing() {
         assert_eq!(parse_report("{\"current\":{}}"), None);
         assert_eq!(parse_report(""), None);
-        assert_eq!(json_number("{\"a\":true}", "a"), None);
+        assert_eq!(json_number("{\"s\":{\"a\":true}}", "s", "a"), None);
     }
 
     #[test]

@@ -83,8 +83,10 @@ impl Mixer {
             Backend::Pactl => ("pactl", args),
             Backend::Amixer => ("amixer", args),
         };
+        // Sortie en anglais : pactl traduit « Mute: yes » (« Sourdine : oui »).
         Command::new(cmd)
             .args(rest)
+            .env("LC_ALL", "C")
             .output()
             .ok()
             .filter(|o| o.status.success())

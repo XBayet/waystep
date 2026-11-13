@@ -13,8 +13,7 @@ use waystep_dockapp::{
 
 use crate::sources::{self, Sys};
 
-/// Ticks d'horloge par seconde (USER_HZ standard de Linux).
-/// Taille de page pour `rss` (kB → pages).
+/// Taille de page pour `rss` (pages → kB).
 const PAGE_SIZE: u64 = 4096;
 
 /// Analyse `/proc/<pid>/stat` : (commande, ticks cpu, pages rss). La commande
@@ -26,7 +25,7 @@ pub fn parse_proc_stat(text: &str) -> Option<(String, u64, u64)> {
         return None;
     }
     let comm = text[open + 1..close].to_owned();
-    let fields: Vec<&str> = text[close + 2..].split_whitespace().collect();
+    let fields: Vec<&str> = text.get(close + 1..)?.split_whitespace().collect();
     // Après l'état (champ 3), utime = 14, stime = 15 : index 11 et 12 ici.
     let utime: u64 = fields.get(11)?.parse().ok()?;
     let stime: u64 = fields.get(12)?.parse().ok()?;
@@ -198,21 +197,21 @@ impl DockApp for Top {
             let pct = if self.by_cpu { p.cpu } else { p.mem * 100.0 };
             g.text(
                 &p.name,
-                7.5,
+                7.0,
                 false,
                 color::DIM,
                 INNER.x,
-                INNER.w - 18.0,
+                INNER.w - 28.0,
                 y,
                 Align::Left,
             );
             g.text(
                 &format!("{:.0}%", pct),
-                7.5,
+                7.0,
                 true,
                 level_color(pct / 100.0),
-                INNER.x + INNER.w - 18.0,
-                18.0,
+                INNER.x + INNER.w - 27.0,
+                27.0,
                 y,
                 Align::Right,
             );

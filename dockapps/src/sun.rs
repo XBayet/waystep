@@ -83,8 +83,9 @@ impl SunApp {
         let now = t.time().num_seconds_from_midnight() as f64;
 
         let (x0, x1) = (INNER.x + 2.0, INNER.x + INNER.w - 2.0);
-        let horizon = 44.0;
-        let top = 12.0;
+        // Arc entre l'horizon et le haut de l'écran ; les heures en dessous.
+        let horizon = 43.0;
+        let top = 13.0;
         let arc_y = |p: f32| horizon - (horizon - top) * (std::f32::consts::PI * p).sin();
         // Arc théorique de la journée (lever à gauche, coucher à droite).
         let arc = |g: &mut Painter, c: Rgba| {
@@ -109,7 +110,8 @@ impl SunApp {
                     rise.num_seconds_from_midnight() as f64,
                     set.num_seconds_from_midnight() as f64,
                 );
-                let day = s > r;
+                // Jour : le Soleil est levé à cette heure-ci.
+                let day = s > r && (r..=s).contains(&now);
                 g.rect(
                     INNER.x,
                     INNER.y,
@@ -121,7 +123,7 @@ impl SunApp {
                 // Ligne d'horizon.
                 g.line(INNER.x, horizon, INNER.x + INNER.w, horizon, 1.0, HORIZON);
                 // Soleil sur son arc (sous l'horizon la nuit, en creux).
-                let p = if day && s > r {
+                let p = if day {
                     ((now - r) / (s - r)).clamp(0.0, 1.0)
                 } else {
                     -0.35
@@ -134,24 +136,25 @@ impl SunApp {
                     if day { SUN } else { color::DIM },
                 );
                 // Heures de lever et de coucher.
+                let labels = if day { color::INK } else { color::DIM };
                 g.text(
-                    &format!("↑ {}", rise.format("%H:%M")),
-                    7.5,
+                    &format!("↑{}", rise.format("%H:%M")),
+                    6.0,
                     true,
-                    color::DIM,
+                    labels,
                     INNER.x,
                     INNER.w,
-                    9.0,
+                    51.0,
                     waystep_dockapp::Align::Left,
                 );
                 g.text(
-                    &format!("↓ {}", set.format("%H:%M")),
-                    7.5,
+                    &format!("↓{}", set.format("%H:%M")),
+                    6.0,
                     true,
-                    color::DIM,
+                    labels,
                     INNER.x,
                     INNER.w,
-                    57.0,
+                    51.0,
                     waystep_dockapp::Align::Right,
                 );
             }

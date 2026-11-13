@@ -94,14 +94,14 @@ impl SysMon {
     }
 
     fn row(g: &mut Painter, label: &str, value: &str, y: f32, value_color: Rgba) {
-        g.text(label, 7.5, false, color::DIM, INNER.x, 20.0, y, Align::Left);
+        g.text(label, 6.5, false, color::DIM, INNER.x, 20.0, y, Align::Left);
         g.text(
             value,
-            9.5,
+            8.0,
             true,
             value_color,
-            INNER.x + 14.0,
-            INNER.w - 14.0,
+            INNER.x + 20.0,
+            INNER.w - 20.0,
             y,
             Align::Right,
         );
@@ -128,12 +128,12 @@ impl DockApp for SysMon {
         let up = self.uptime.map(uptime_label).unwrap_or_else(|| "—".into());
         g.text(
             &up,
-            11.0,
+            8.5,
             true,
             color::INK,
             INNER.x,
             INNER.w,
-            12.0,
+            11.0,
             Align::Center,
         );
         let mem = self.mem.as_ref();
@@ -142,10 +142,10 @@ impl DockApp for SysMon {
             &mut g,
             "MEM",
             &format!("{} %", (mem_used * 100.0).round() as u32),
-            23.0,
+            21.0,
             level_color(mem_used),
         );
-        g.bar(INNER.x, 27.0, INNER.w, 4.0, mem_used, level_color(mem_used));
+        g.bar(INNER.x, 25.0, INNER.w, 3.0, mem_used, level_color(mem_used));
         let swap_used = mem.and_then(|m| m.swap_fraction());
         Self::row(
             &mut g,
@@ -153,11 +153,11 @@ impl DockApp for SysMon {
             &swap_used
                 .map(|f| format!("{} %", (f * 100.0).round() as u32))
                 .unwrap_or_else(|| "—".into()),
-            35.0,
+            32.0,
             swap_used.map_or(color::DIM, level_color),
         );
         if let Some(f) = swap_used {
-            g.bar(INNER.x, 39.0, INNER.w, 4.0, f, level_color(f));
+            g.bar(INNER.x, 36.0, INNER.w, 3.0, f, level_color(f));
         }
         Self::row(
             &mut g,
@@ -166,7 +166,7 @@ impl DockApp for SysMon {
                 .intr_rate
                 .map(|r| format!("{:.0}/s", r))
                 .unwrap_or_else(|| "—".into()),
-            46.0,
+            44.5,
             color::INK,
         );
         Self::row(
@@ -176,7 +176,7 @@ impl DockApp for SysMon {
                 .load
                 .map(|l| format!("{:.2}", l[0]))
                 .unwrap_or_else(|| "—".into()),
-            54.0,
+            53.0,
             color::INK,
         );
     }
