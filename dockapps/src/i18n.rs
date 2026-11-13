@@ -344,6 +344,17 @@ impl Lang {
             Lang::Pt => "sem rede",
         }
     }
+
+    pub fn no_mailbox(self) -> &'static str {
+        match self {
+            Lang::Fr => "pas de boîte",
+            Lang::En => "no mailbox",
+            Lang::De => "kein Postfach",
+            Lang::It => "nessuna casella",
+            Lang::Es => "sin buzón",
+            Lang::Pt => "sem caixa",
+        }
+    }
 }
 
 #[cfg(test)]

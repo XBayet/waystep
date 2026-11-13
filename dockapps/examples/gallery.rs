@@ -4,6 +4,7 @@
 //! `dockapps-1x.png` et `dockapps-2x.png`.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use chrono::NaiveDate;
 use waystep_dockapp::{
@@ -12,6 +13,8 @@ use waystep_dockapp::{
 };
 use waystep_dockapps::{
     binclock::BinClock,
+    cpufreq::{CpuFreq, Freqs},
+    mail::{Mail, MailCounts},
     mixer::{Mixer, Volume},
     monitors::{BatteryApp, Cpu, Disk, Load, Memory, Net, Temperature},
     moon::MoonApp,
@@ -19,6 +22,7 @@ use waystep_dockapps::{
     sun::{Place, SunApp},
     sysmon::SysMon,
     time::{Clock, Date},
+    timer::Timer,
     top::Top,
     weather::{Report, Weather},
     Lang,
@@ -162,6 +166,16 @@ fn main() {
         &pid_stat("waystep", 440, 160, 900_000),
     );
     top.tick();
+    let mut timer = Timer::countdown(Duration::from_secs(300));
+    let mut mail = Mail::preset(MailCounts {
+        unread: 3,
+        total: 12,
+    });
+    let mut cpufreq = CpuFreq::preset(Freqs {
+        cur: 3_650_000,
+        min: 2_200_000,
+        max: 4_600_000,
+    });
 
     let moment = NaiveDate::from_ymd_opt(2026, 11, 5)
         .unwrap()
@@ -216,6 +230,9 @@ fn main() {
         shot(&mut |p| weather.draw(p, scale));
         shot(&mut |p| sysmon.draw(p, scale));
         shot(&mut |p| top.draw(p, scale));
+        shot(&mut |p| timer.draw_at(p, scale, Duration::from_secs(205)));
+        shot(&mut |p| mail.draw(p, scale));
+        shot(&mut |p| cpufreq.draw(p, scale));
 
         let per_row = 8;
         let rows = tiles.len().div_ceil(per_row) as u32;

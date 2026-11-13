@@ -6,7 +6,9 @@
 //! de 1× à 3×. Chaque binaire `waystep-*` de ce crate en lance une.
 
 pub mod binclock;
+pub mod cpufreq;
 pub mod i18n;
+pub mod mail;
 pub mod mixer;
 pub mod monitors;
 pub mod moon;
@@ -14,6 +16,7 @@ pub mod sources;
 pub mod sun;
 pub mod sysmon;
 pub mod time;
+pub mod timer;
 pub mod top;
 pub mod weather;
 
