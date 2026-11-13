@@ -237,6 +237,36 @@ impl Waystep {
             }
         }
 
+        if config.theme != self.config.theme {
+            if let Some(theme) = waystep_render::Theme::built_in(&config.theme) {
+                self.theme = theme;
+                // Tout ce qui est dessiné avec le thème est redessiné : dock,
+                // tuiles des dock-apps, appicons, et les cadres de toutes les
+                // fenêtres (y compris sur les autres bureaux et miniaturisées).
+                for tile in &mut self.dock {
+                    tile.cache = None;
+                }
+                self.empty_tile = None;
+                for m in &mut self.miniaturized {
+                    m.cache = None;
+                }
+                let windows = self
+                    .space
+                    .elements()
+                    .chain(
+                        self.workspaces
+                            .iter()
+                            .flat_map(|ws| ws.windows.iter().map(|(w, _)| w)),
+                    )
+                    .chain(self.miniaturized.iter().map(|m| &m.window));
+                for window in windows {
+                    let mut data = crate::shell::window_data(window).borrow_mut();
+                    data.title_cache.clear();
+                    data.resize_cache.clear();
+                }
+            }
+        }
+
         let language_changed = config.language != self.config.language;
         self.config = config;
         crate::i18n::apply(&self.config);

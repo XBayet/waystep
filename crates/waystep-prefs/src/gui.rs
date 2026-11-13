@@ -849,6 +849,26 @@ fn printers_page(p: &Rc<Prefs>) -> gtk::Widget {
 fn windows_page(p: &Rc<Prefs>) -> gtk::Widget {
     let page = adw::PreferencesPage::new();
     let config = p.config();
+    let g = group("Apparence", None);
+    let theme = combo(
+        "Thème",
+        &["NeXT".into(), "Métal brossé (Enlightenment)".into()],
+        match config.theme.as_str() {
+            "brushed-metal" => 1,
+            _ => 0,
+        },
+    );
+    g.add(&theme);
+    page.add(&g);
+    let pc = p.clone();
+    theme.connect_selected_notify(move |row| {
+        let t = match row.selected() {
+            1 => "brushed-metal",
+            _ => "next",
+        };
+        pc.commit(|e| e.set_strings("theme", &[t.into()]));
+    });
+
     let g = group("Nouvelles fenêtres", None);
     let placement = combo(
         "Placement",

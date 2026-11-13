@@ -91,6 +91,28 @@ pub(crate) fn bevel(p: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, t: f32, them
     fill(p, x + w - 2.0 * t, y + t, t, h - 2.0 * t, theme.widget_dark);
 }
 
+/// Texture « métal brossé » : lignes horizontales d'un pixel, claires ou
+/// sombres, d'intensité pseudo-aléatoire mais déterministe (une même barre
+/// ne scintille pas d'une trame à l'autre).
+pub(crate) fn brush(p: &mut Pixmap, x: f32, y: f32, w: f32, h: f32) {
+    let (x0, y0) = (x.round() as i32, y.round() as i32);
+    let (x1, y1) = ((x + w).round() as i32, (y + h).round() as i32);
+    let mut seed: u32 = 0x9e37_79b9;
+    for row in y0..y1.max(y0) {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let alpha = ((seed >> 24) & 0x0f) as u8;
+        if alpha == 0 {
+            continue;
+        }
+        let c = if (seed >> 28) & 1 == 0 {
+            Rgba(255, 255, 255, alpha)
+        } else {
+            Rgba(0, 0, 0, alpha)
+        };
+        fill(p, x0 as f32, row as f32, (x1 - x0).max(0) as f32, 1.0, c);
+    }
+}
+
 /// Bouton carré en relief, coordonnées physiques.
 fn button(p: &mut Pixmap, x: f32, y: f32, s: f32, t: f32, theme: &Theme) {
     fill(p, x, y, s, s, theme.widget);
@@ -160,6 +182,9 @@ pub fn titlebar(
         };
         p.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
     }
+    if theme.brushed {
+        brush(&mut p, 0.0, 0.0, w as f32, h as f32);
+    }
 
     // Titre centré entre les boutons.
     let (tx, _, tw, _) = px_rect(layout.title, scale);
@@ -185,6 +210,9 @@ pub fn resizebar(theme: &Theme, width: f64, scale: f64) -> Pixmap {
     let t = line(scale);
     fill(&mut p, 0.0, 0.0, w as f32, h as f32, theme.widget);
     bevel(&mut p, 0.0, 0.0, w as f32, h as f32, t, theme);
+    if theme.brushed {
+        brush(&mut p, 0.0, 0.0, w as f32, h as f32);
+    }
 
     // Rainures séparant les poignées d'angle.
     let layout = theme.resizebar_layout(width);
@@ -222,6 +250,9 @@ pub fn tile(theme: &Theme, text: &mut TextRenderer, scale: f64, content: TileCon
         p.fill_rect(r, &paint, Transform::identity(), None);
     }
     bevel(&mut p, 0.0, 0.0, sf, sf, t, theme);
+    if theme.brushed {
+        brush(&mut p, 0.0, 0.0, sf, sf);
+    }
 
     match content {
         TileContent::Empty => {}

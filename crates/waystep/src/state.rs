@@ -245,6 +245,7 @@ impl Waystep {
         let dock = Waystep::build_dock(&config.dock);
         let dockapp_commands = config.dockapps.clone();
         let icons = waystep_render::icon::IconFinder::new(config.icon_theme.as_deref());
+        let theme = Theme::built_in(&config.theme).unwrap_or_default();
 
         Self {
             start_time,
@@ -268,7 +269,7 @@ impl Waystep {
             suppressed_keys: HashSet::new(),
             pending_focus: Vec::new(),
 
-            theme: Theme::default(),
+            theme,
             text: TextRenderer::new(),
             icons,
             dock,

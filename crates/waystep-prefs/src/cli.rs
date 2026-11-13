@@ -21,8 +21,8 @@ Réglages :
   language auto|fr|en|de|it|es|pt
                             locale.lang|time|numeric|monetary|paper|measurement <locale>
   workspaces <nom…>         placement smart|cascade|center
-  terminal <commande…>      icon-theme <thème>   xwayland true|false
-  edge-snapping true|false";
+  terminal <commande…>      icon-theme <thème>   theme next|brushed-metal
+  xwayland true|false       edge-snapping true|false";
 
 pub fn run(args: &[String]) -> Result<(), String> {
     match args.first().map(String::as_str) {
@@ -168,6 +168,13 @@ pub fn set(key: &str, values: &[String]) -> Result<(), String> {
                 }
             })
             .map_err(err)?,
+        "theme" => {
+            let v = one(values, key)?;
+            if v != "next" && v != "brushed-metal" {
+                return Err(format!("theme : next ou brushed-metal, pas « {v} »"));
+            }
+            editor.set_strings("theme", &[v.to_owned()]).map_err(err)?;
+        }
         "workspaces" => editor.set_workspaces(values).map_err(err)?,
         "placement" => editor
             .set_placement(match one(values, key)? {
