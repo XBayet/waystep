@@ -668,11 +668,19 @@ fn language_page(p: &Rc<Prefs>) -> gtk::Widget {
             "Automatique (d'après la langue des applications)".into(),
             "Français".into(),
             "English".into(),
+            "Deutsch".into(),
+            "Italiano".into(),
+            "Español".into(),
+            "Português".into(),
         ],
         match config.language {
             Language::Auto => 0,
             Language::Fr => 1,
             Language::En => 2,
+            Language::De => 3,
+            Language::It => 4,
+            Language::Es => 5,
+            Language::Pt => 6,
         },
     );
     g.add(&ui);
@@ -682,6 +690,10 @@ fn language_page(p: &Rc<Prefs>) -> gtk::Widget {
         let l = match row.selected() {
             1 => Language::Fr,
             2 => Language::En,
+            3 => Language::De,
+            4 => Language::It,
+            5 => Language::Es,
+            6 => Language::Pt,
             _ => Language::Auto,
         };
         pc.commit(|e| e.set_language(l));
