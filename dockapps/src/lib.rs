@@ -7,9 +7,15 @@
 
 pub mod binclock;
 pub mod i18n;
+pub mod mixer;
 pub mod monitors;
+pub mod moon;
 pub mod sources;
+pub mod sun;
+pub mod sysmon;
 pub mod time;
+pub mod top;
+pub mod weather;
 
 pub use i18n::Lang;
 

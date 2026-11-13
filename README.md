@@ -20,7 +20,7 @@ sans autre session) est écrit mais **pas encore testé sur du vrai matériel**.
 | Session | Verrouillage `ext-session-lock` (swaylock) : rien d'autre n'est affiché ni ne reçoit d'entrées, raccourcis inactifs, l'écran reste masqué si le verrouilleur meurt ; inactivité `ext-idle-notify` (swayidle) ; inhibition de la veille `idle-inhibit` ; captures `wlr-screencopy` (grim, y compris une zone ; refusées pendant le verrouillage) ; barres des tâches `wlr-foreign-toplevel-management` (waybar : activer, fermer, miniaturiser, maximiser, plein écran) et `ext-foreign-toplevel-list` ; réglage des écrans `wlr-output-management` (wlr-randr, kanshi : résolution propre à chaque écran, rotation paysage/portrait, échelle, position ; extinction d'un écran pas encore prise en charge) et mêmes réglages dans la configuration |
 | XWayland | Applications X11 gérées comme les autres (cadre, placement, focus clavier, maximisation, plein écran, bureaux, barres des tâches), menus X11 ; **dock-apps Window Maker d'origine** (wmclock…) rangées dans le dock comme les natives |
 | Préférences | **`waystep-prefs`** (l'équivalent de WPrefs.app, menu racine → Préférences) : écrans (résolution, orientation paysage/portrait, échelle, position — appliqués avec retour automatique sans confirmation sous 15 s), clavier (dispositions et variantes XKB, disposition secondaire, Compose, répétition), langue de Waystep et locale des applications (LANG, LC_*), imprimantes (CUPS : liste, imprimante par défaut, ouverture de l'outil du système), placement, bureaux, dock, terminal, thème d'icônes, XWayland. Tout est enregistré dans `waystep.kdl` (commentaires conservés) et appliqué à chaud ; aussi en ligne de commande (`waystep-prefs set keyboard.layout fr`) |
-| Dock-apps | Protocole `waystep-dockapp-v1`, SDK `waystep-dockapp`, dix dock-apps livrées (voir plus bas) |
+| Dock-apps | Protocole `waystep-dockapp-v1`, SDK `waystep-dockapp`, seize dock-apps livrées (voir plus bas) |
 | Clavier | Disposition XKB et répétition configurables |
 | HiDPI | Scale par sortie (entier ou fractionnaire), scale automatique selon la densité en TTY |
 | Backends | `winit` (imbriqué, testé), `tty` (DRM/KMS + libinput + libseat, non testé sur matériel) |
@@ -159,6 +159,12 @@ anglais selon la locale.
 | `waystep-net [interface]` | Débits descendant et montant | Interface suivante | wmnet, wmnd |
 | `waystep-battery` | Niveau et état de la batterie | | wmbattery |
 | `waystep-temp` | Température du processeur | | wmgtemp |
+| `waystep-moon` | Phase de la Lune (éclairement, âge) | Éclairement ↔ âge de la lunaison | wmMoonClock |
+| `waystep-sun [--lat D] [--lon D]` | Lever et coucher du Soleil sur un arc de ciel | | wmsun |
+| `waystep-mixer` | Volume audio | Sourdine ; +5 % (droite), −5 % (milieu) | wmix |
+| `waystep-weather [--lat D] [--lon D] [--city N]` | Météo du jour (open-meteo) | Rafraîchit les relevés | wmforecast |
+| `waystep-sysmon` | Uptime, mémoire, swap, interruptions, charge | | wmsysmon |
+| `waystep-top` | Trois processus les plus gourmands | Tri CPU ↔ mémoire | wmtop |
 
 La grille du mois de `waystep-date` est conçue pour le HiDPI : à 1× elle
 reste lisible mais petite. `waystep-battery` et `waystep-temp` n'ont été
@@ -210,7 +216,7 @@ Dépendances du test fumée : Xvfb, xdotool, foot, ImageMagick ; en plus pour fe
 | `waystep-render` | Dessin des cadres, tuiles, icônes (tiny-skia, cosmic-text, resvg) | GPL-3.0-or-later |
 | `waystep-protocols` | Liaisons du protocole `waystep-dockapp-v1` | MIT |
 | `waystep-dockapp` | SDK des dock-apps et widgets communs | GPL-3.0-or-later |
-| `waystep-dockapps` (`dockapps/`) | Les dix dock-apps livrées | GPL-3.0-or-later |
+| `waystep-dockapps` (`dockapps/`) | Les seize dock-apps livrées | GPL-3.0-or-later |
 
 ## Limites connues
 

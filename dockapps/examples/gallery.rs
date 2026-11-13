@@ -12,9 +12,15 @@ use waystep_dockapp::{
 };
 use waystep_dockapps::{
     binclock::BinClock,
+    mixer::{Mixer, Volume},
     monitors::{BatteryApp, Cpu, Disk, Load, Memory, Net, Temperature},
+    moon::MoonApp,
     sources::Sys,
+    sun::{Place, SunApp},
+    sysmon::SysMon,
     time::{Clock, Date},
+    top::Top,
+    weather::{Report, Weather},
     Lang,
 };
 use waystep_render::{tile, Theme, TileContent};
@@ -46,6 +52,17 @@ fn stat(step: u64) -> String {
     out
 }
 
+/// `/proc/<pid>/stat` factice : état, `utime` (champ 14), `stime` (15) et
+/// `rss` (24) aux bons indices.
+fn pid_stat(comm: &str, utime: u64, stime: u64, rss_pages: u64) -> String {
+    let mut fields: Vec<String> = vec!["0".into(); 22];
+    fields[0] = "S".into();
+    fields[11] = utime.to_string();
+    fields[12] = stime.to_string();
+    fields[21] = rss_pages.to_string();
+    format!("999 ({comm}) {}\n", fields.join(" "))
+}
+
 fn main() {
     let out = PathBuf::from(std::env::args().nth(1).unwrap_or_else(|| ".".into()));
     let root = std::env::temp_dir().join(format!("waystep-gallery-{}", std::process::id()));
@@ -66,6 +83,7 @@ fn main() {
     write(&root, "sys/class/hwmon/hwmon0/name", "k10temp\n");
     write(&root, "sys/class/hwmon/hwmon0/temp1_label", "Tctl\n");
     write(&root, "sys/class/hwmon/hwmon0/temp1_input", "45000\n");
+    write(&root, "proc/uptime", "189735.24 712304.55\n");
 
     let mut cpu = Cpu::new(sys.clone());
     let mut load = Load::new(sys.clone());
@@ -103,6 +121,47 @@ fn main() {
     let mut battery = BatteryApp::new(sys.clone(), lang);
     let mut no_battery = BatteryApp::new(Sys::at(root.join("vide")), lang);
     let mut no_temp = Temperature::new(Sys::at(root.join("vide")), lang);
+    let mut moon = MoonApp::new();
+    let mut sun = SunApp::new(Place::default());
+    let mut mixer = Mixer::preset(Volume {
+        percent: 64,
+        muted: false,
+    });
+    let mut weather = Weather::preset(
+        Report {
+            temp: 12.4,
+            code: 61,
+            max: 14.2,
+            min: 6.8,
+        },
+        "Paris",
+    );
+    let mut sysmon = SysMon::new(sys.clone());
+    sysmon.tick();
+    write(
+        &root,
+        "proc/1234/stat",
+        &pid_stat("firefox", 1_200, 300, 1_450_000),
+    );
+    write(
+        &root,
+        "proc/1235/stat",
+        &pid_stat("waystep", 400, 150, 900_000),
+    );
+    let mut top = Top::new(sys.clone());
+    top.tick();
+    write(&root, "proc/stat", &stat(62));
+    write(
+        &root,
+        "proc/1234/stat",
+        &pid_stat("firefox", 2_400, 600, 1_450_000),
+    );
+    write(
+        &root,
+        "proc/1235/stat",
+        &pid_stat("waystep", 440, 160, 900_000),
+    );
+    top.tick();
 
     let moment = NaiveDate::from_ymd_opt(2026, 11, 5)
         .unwrap()
@@ -151,6 +210,12 @@ fn main() {
         shot(&mut |p| no_battery.draw(p, scale));
         shot(&mut |p| temp.draw(p, scale));
         shot(&mut |p| no_temp.draw(p, scale));
+        shot(&mut |p| moon.draw_at(p, scale, moment));
+        shot(&mut |p| sun.draw_at(p, scale, moment));
+        shot(&mut |p| mixer.draw(p, scale));
+        shot(&mut |p| weather.draw(p, scale));
+        shot(&mut |p| sysmon.draw(p, scale));
+        shot(&mut |p| top.draw(p, scale));
 
         let per_row = 8;
         let rows = tiles.len().div_ceil(per_row) as u32;

@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! `waystep-sysmon` : moniteur système.
+
+use waystep_dockapps::{launch, sources::Sys, sysmon::SysMon};
+
+fn main() {
+    launch(
+        "waystep-sysmon",
+        "temps de fonctionnement, mémoire, swap, interruptions et charge moyenne.",
+        "waystep-sysmon",
+        |_, _| SysMon::new(Sys::default()),
+    );
+}

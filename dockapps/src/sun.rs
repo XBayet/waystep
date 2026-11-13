@@ -1,0 +1,262 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Soleil : levers et couchers, d'après wmsun. Calcul astronomique simplifié
+//! (équation du temps + déclinaison, réfraction de -0,833°), position sur un
+//! arc de journée. Position par défaut : Paris.
+
+use std::time::Duration;
+
+use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
+use waystep_dockapp::{
+    tiny_skia::Pixmap,
+    widgets::{color, Painter, INNER},
+    DockApp, Rgba, TextRenderer,
+};
+
+/// Position géographique (degrés ; nord et est positifs).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Place {
+    pub lat: f64,
+    pub lon: f64,
+}
+
+impl Default for Place {
+    fn default() -> Self {
+        Place {
+            lat: 48.8566,
+            lon: 2.3522,
+        }
+    }
+}
+
+/// Levers et couchers d'un jour (heure UTC), `None` aux latitudes polaires.
+pub fn rise_set(date: NaiveDate, place: Place) -> Option<(NaiveTime, NaiveTime)> {
+    const RAD: f64 = std::f64::consts::PI / 180.0;
+    // Jour julien du midi local, puis équation du temps (NOAA simplifiée).
+    let n = date.num_days_from_ce() as f64 - 730_120.0;
+    let j_star = n + 0.0008 - place.lon / 360.0;
+    let m = (357.5291 + 0.985_600_28 * j_star).rem_euclid(360.0) * RAD;
+    let c = 1.9148 * m.sin() + 0.020 * (2.0 * m).sin() + 0.0003 * (3.0 * m).sin();
+    let lambda = (m / RAD + c + 180.0 + 102.9372).rem_euclid(360.0) * RAD;
+    let j_transit = 2_451_545.0 + j_star + 0.0053 * m.sin() - 0.0069 * (2.0 * lambda).sin();
+    let decl = (lambda.sin() * 23.4397_f64.to_radians().sin()).asin();
+    let omega = ((-0.833_f64).to_radians().sin() - place.lat.to_radians().sin() * decl.sin())
+        / (place.lat.to_radians().cos() * decl.cos());
+    if !(-1.0..=1.0).contains(&omega) {
+        return None;
+    }
+    let omega = omega.acos() / RAD / 360.0;
+    Some((jd_time(j_transit - omega), jd_time(j_transit + omega)))
+}
+
+/// Heure UTC (partie fractionnaire) d'un jour julien.
+fn jd_time(jd: f64) -> NaiveTime {
+    let frac = (jd + 0.5).rem_euclid(1.0);
+    let secs = (frac * 86_400.0).round() as u32;
+    NaiveTime::from_num_seconds_from_midnight_opt(secs % 86_400, 0).unwrap_or(NaiveTime::MIN)
+}
+
+/// Couleurs du ciel de jour et de nuit.
+const SKY: Rgba = Rgba::rgb(52, 74, 110);
+const NIGHT: Rgba = Rgba::rgb(14, 16, 28);
+const SUN: Rgba = Rgba::rgb(255, 200, 80);
+const HORIZON: Rgba = Rgba::rgb(120, 130, 120);
+
+/// Lève/couche du jour et position du soleil sur son arc.
+pub struct SunApp {
+    text: TextRenderer,
+    place: Place,
+}
+
+impl SunApp {
+    pub fn new(place: Place) -> Self {
+        SunApp {
+            text: TextRenderer::new(),
+            place,
+        }
+    }
+
+    /// Dessin à un instant donné (tests, galerie).
+    pub fn draw_at(&mut self, canvas: &mut Pixmap, scale: f64, t: NaiveDateTime) {
+        let rise_set = rise_set(t.date(), self.place);
+        let mut g = Painter::new(canvas, scale, &mut self.text);
+        g.screen();
+        let now = t.time().num_seconds_from_midnight() as f64;
+
+        let (x0, x1) = (INNER.x + 2.0, INNER.x + INNER.w - 2.0);
+        let horizon = 44.0;
+        let top = 12.0;
+        let arc_y = |p: f32| horizon - (horizon - top) * (std::f32::consts::PI * p).sin();
+        // Arc théorique de la journée (lever à gauche, coucher à droite).
+        let arc = |g: &mut Painter, c: Rgba| {
+            let n = 12;
+            for i in 0..n {
+                let a = i as f32 / n as f32;
+                let b = (i + 1) as f32 / n as f32;
+                g.line(
+                    x0 + (x1 - x0) * a,
+                    arc_y(a),
+                    x0 + (x1 - x0) * b,
+                    arc_y(b),
+                    1.0,
+                    c,
+                );
+            }
+        };
+
+        match rise_set {
+            Some((rise, set)) => {
+                let (r, s) = (
+                    rise.num_seconds_from_midnight() as f64,
+                    set.num_seconds_from_midnight() as f64,
+                );
+                let day = s > r;
+                g.rect(
+                    INNER.x,
+                    INNER.y,
+                    INNER.w,
+                    INNER.h,
+                    if day { SKY } else { NIGHT },
+                );
+                arc(&mut g, if day { HORIZON } else { color::TRACK });
+                // Ligne d'horizon.
+                g.line(INNER.x, horizon, INNER.x + INNER.w, horizon, 1.0, HORIZON);
+                // Soleil sur son arc (sous l'horizon la nuit, en creux).
+                let p = if day && s > r {
+                    ((now - r) / (s - r)).clamp(0.0, 1.0)
+                } else {
+                    -0.35
+                };
+                let sun_y = arc_y(p as f32) - 3.0;
+                g.disc(
+                    x0 + (x1 - x0) * p as f32,
+                    sun_y,
+                    5.0,
+                    if day { SUN } else { color::DIM },
+                );
+                // Heures de lever et de coucher.
+                g.text(
+                    &format!("↑ {}", rise.format("%H:%M")),
+                    7.5,
+                    true,
+                    color::DIM,
+                    INNER.x,
+                    INNER.w,
+                    9.0,
+                    waystep_dockapp::Align::Left,
+                );
+                g.text(
+                    &format!("↓ {}", set.format("%H:%M")),
+                    7.5,
+                    true,
+                    color::DIM,
+                    INNER.x,
+                    INNER.w,
+                    57.0,
+                    waystep_dockapp::Align::Right,
+                );
+            }
+            None => {
+                // Nuit ou jour polaire : pas d'arc, juste la date.
+                g.rect(INNER.x, INNER.y, INNER.w, INNER.h, NIGHT);
+                g.text(
+                    "☀",
+                    16.0,
+                    false,
+                    SUN,
+                    INNER.x,
+                    INNER.w,
+                    30.0,
+                    waystep_dockapp::Align::Center,
+                );
+            }
+        }
+    }
+}
+
+impl DockApp for SunApp {
+    fn app_id(&self) -> String {
+        "waystep-sun".into()
+    }
+
+    fn interval(&self) -> Option<Duration> {
+        Some(Duration::from_secs(60))
+    }
+
+    fn draw(&mut self, canvas: &mut Pixmap, scale: f64) {
+        let now = chrono::Local::now().naive_local();
+        self.draw_at(canvas, scale, now);
+    }
+}
+
+/// Position d'après les arguments `--lat <v> --lon <v>`.
+pub fn place_from_args(args: &[String]) -> Place {
+    let value = |key: &str| {
+        args.iter()
+            .position(|a| a == key)
+            .and_then(|i| args.get(i + 1))
+            .and_then(|v| v.parse::<f64>().ok())
+    };
+    Place {
+        lat: value("--lat")
+            .unwrap_or(Place::default().lat)
+            .clamp(-89.9, 89.9),
+        lon: value("--lon")
+            .unwrap_or(Place::default().lon)
+            .clamp(-180.0, 180.0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn paris() -> Place {
+        Place::default()
+    }
+
+    #[test]
+    fn equinox_at_paris() {
+        // Équinoxe du 20 mars 2026 : lever ≈ 05 h 55 UTC, coucher ≈ 18 h 05 UTC.
+        let (rise, set) = rise_set(NaiveDate::from_ymd_opt(2026, 3, 20).unwrap(), paris()).unwrap();
+        let r = rise.num_seconds_from_midnight() as f64 / 3600.0;
+        let s = set.num_seconds_from_midnight() as f64 / 3600.0;
+        assert!((r - 5.9).abs() < 0.3, "lever {r} h");
+        assert!((s - 18.1).abs() < 0.3, "coucher {s} h");
+    }
+
+    #[test]
+    fn solstice_is_long_at_paris() {
+        let (rise, set) = rise_set(NaiveDate::from_ymd_opt(2026, 6, 21).unwrap(), paris()).unwrap();
+        let len = set.num_seconds_from_midnight() as f64 - rise.num_seconds_from_midnight() as f64;
+        assert!(len > 15.5 * 3600.0 && len < 16.5 * 3600.0, "{len} s");
+    }
+
+    #[test]
+    fn polar_night_has_no_sun() {
+        let tromso = Place {
+            lat: 69.65,
+            lon: 18.96,
+        };
+        // Solstice d'hiver à Tromsø : soleil de midi sous l'horizon.
+        assert_eq!(
+            rise_set(NaiveDate::from_ymd_opt(2026, 12, 21).unwrap(), tromso),
+            None
+        );
+    }
+
+    #[test]
+    fn arguments_are_read() {
+        let args: Vec<String> = ["--lat", "41.9", "--lon", "12.5"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(
+            place_from_args(&args),
+            Place {
+                lat: 41.9,
+                lon: 12.5
+            }
+        );
+        assert_eq!(place_from_args(&[]), Place::default());
+    }
+}

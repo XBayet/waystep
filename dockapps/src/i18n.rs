@@ -102,6 +102,14 @@ impl Lang {
         }
     }
 
+    /// Abréviation du jour pour les durées (« 2 j », « 2 d »).
+    pub fn days_short(self) -> &'static str {
+        match self {
+            Lang::Fr => "j",
+            Lang::En => "d",
+        }
+    }
+
     /// Initiales des jours pour la grille du mois, lundi en premier.
     pub fn weekday_initials(self) -> [&'static str; 7] {
         match self {
