@@ -14,7 +14,9 @@ sans autre session) est écrit mais **pas encore testé sur du vrai matériel**.
 | Menus | **Clic droit sur le bureau : menu racine** (configurable, sous-menus, applications installées par catégorie d'après les fichiers `.desktop`), **clic du milieu : liste des fenêtres**, clic droit sur une barre de titre : menu de fenêtre (maximiser, plein écran, miniaturiser, enrouler, fermer, tuer) ; souris ou clavier (flèches, Entrée, Échap) ; un menu plus haut que l'écran défile (flèches survolées, molette, clavier) |
 | Bureaux | Bureaux virtuels nommés, Clip (sous le logo du dock : numéro et nom du bureau, coins fléchés vers les bureaux voisins, clic droit : menu des bureaux), raccourcis `workspace N` / `move-to-workspace N` / `workspace-next` / `workspace-previous`, « Déplacer vers » dans le menu de fenêtre, liste des fenêtres de tous les bureaux |
 | Souris | Glisser la barre de titre, **double-clic = enrouler (shade)**, Alt + glisser n'importe où, redimensionner par les poignées |
-| Dock | Colonne au bord droit (nouvelle colonne quand l'écran est plein), tuile d'en-tête, lanceurs (double-clic), icônes du thème freedesktop et des fichiers `.desktop` |
+| Dock | Colonne au bord droit (nouvelle colonne quand l'écran est plein), tuile d'en-tête, lanceurs (double-clic), icônes du thème freedesktop et des fichiers `.desktop` ; **interactif** : glisser une appicon sur le dock (ou « Garder dans le dock » du menu de fenêtre) ancre l'application, glisser une tuile la déplace, hors du dock la retire, clic droit : Lancer / Retirer ; témoin « lancée » ; contenu et bureau courant retenus dans `state.kdl` |
+| Window Maker | **`waystep import-wmaker`** reprend `~/GNUstep/Defaults` (placement, raccourcis, menu racine, dock, noms des bureaux), automatiquement au premier lancement s'il n'y a pas encore de configuration ; les fichiers de Window Maker ne sont jamais modifiés |
+| Sécurité | `wp-security-context-v1` : les applications isolées (Flatpak) ne voient ni le verrouillage, ni les captures d'écran, ni le réglage des écrans, ni layer-shell, ni les barres des tâches, ni les dock-apps ; les programmes non isolés sont de confiance (même modèle que niri) |
 | Appicons | Fenêtres miniaturisées en bas à gauche, double-clic pour restaurer ; le bouton « réduire » des applications GTK y mène aussi |
 | Layer-shell | `wlr-layer-shell` : barres (waybar) dont la zone exclusive réduit la zone utile et décale le dock, fonds d'écran (swaybg), notifications, lanceurs (fuzzel, wofi) avec clavier exclusif, menus des barres |
 | Session | Verrouillage `ext-session-lock` (swaylock) : rien d'autre n'est affiché ni ne reçoit d'entrées, raccourcis inactifs, l'écran reste masqué si le verrouilleur meurt ; inactivité `ext-idle-notify` (swayidle) ; inhibition de la veille `idle-inhibit` ; captures `wlr-screencopy` (grim, y compris une zone ; refusées pendant le verrouillage) ; barres des tâches `wlr-foreign-toplevel-management` (waybar : activer, fermer, miniaturiser, maximiser, plein écran) et `ext-foreign-toplevel-list` ; réglage des écrans `wlr-output-management` (wlr-randr, kanshi : résolution propre à chaque écran, rotation paysage/portrait, échelle, position ; extinction d'un écran pas encore prise en charge) et mêmes réglages dans la configuration |
@@ -136,6 +138,17 @@ output "DP-1" { mode "2560x1440@144"; scale 1.25; position x=0 y=0; }
 output "HDMI-A-1" { mode "1920x1080"; transform "90"; position x=2048 y=0; }
 ```
 
+Le bloc `dock` de `waystep.kdl` ne sert qu'à remplir le dock la première
+fois : ensuite, c'est `state.kdl` (à côté de `waystep.kdl`, écrit par Waystep
+et par la page Dock de `waystep-prefs`) qui fait foi, comme le `WMState` de
+Window Maker. Un lanceur peut préciser `app-id="…"` (app_id Wayland ou classe
+X11) pour le témoin « lancée ».
+
+```sh
+waystep import-wmaker --dry-run   # affiche ce qui serait écrit
+waystep import-wmaker             # écrit waystep.kdl (ancien gardé en .avant-import) et state.kdl
+```
+
 Sans bloc `keyboard`, la disposition vient de `XKB_DEFAULT_LAYOUT` et
 `XKB_DEFAULT_VARIANT`, sinon c'est « us ». En mode imbriqué, la session hôte
 peut capter certains raccourcis `Super` : utilisez alors des combinaisons `Ctrl+Alt`.
@@ -196,7 +209,7 @@ licence MIT ([`protocols/waystep-dockapp-v1.xml`](protocols/waystep-dockapp-v1.x
 ```sh
 cargo test --workspace
 scripts/smoke.sh    # 44 vérifications de bout en bout sous Xvfb, scale 1 et 2
-scripts/features.sh # 208 vérifications : menus, placement, layer-shell, bureaux, session… (client de test, swayidle, grim, wlrctl, wlr-randr)
+scripts/features.sh # 239 vérifications : menus, placement, layer-shell, bureaux, session… (client de test, swayidle, grim, wlrctl, wlr-randr)
 ```
 
 Dépendances du test fumée : Xvfb, xdotool, foot, ImageMagick ; en plus pour features.sh : tesseract-ocr (repérage des libellés de waystep-prefs).
@@ -216,6 +229,11 @@ Dépendances du test fumée : Xvfb, xdotool, foot, ImageMagick ; en plus pour fe
 
 - Le Clip est intégré au dock (sous le logo) au lieu d'être une tuile isolée en
   haut à gauche comme dans Window Maker, et ne retient pas d'appicons.
+- Import Window Maker : ni thèmes (`.themed`, styles), ni ancien format de menu
+  (préprocesseur cpp), ni entrées de menu à saisie (`%a`, `%s`) ; le rapport
+  d'import liste ce qui n'est pas repris.
+- Seules les fenêtres miniaturisées ont une appicon : pour ancrer une
+  application ouverte, passer par « Garder dans le dock ».
 - Applications X11 : rendues à l'échelle 1 puis agrandies sur un écran HiDPI
   (floues) ; presse-papiers non partagé entre X11 et Wayland.
 - Dock-apps X11 : la forme (SHAPE) n'est pas appliquée, le fond de la fenêtre

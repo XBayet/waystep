@@ -154,6 +154,9 @@ impl Waystep {
             (BTN_RIGHT, Target::DockTile(i)) if self.dock.get(i).is_some_and(|t| t.clip) => {
                 self.workspaces_menu()
             }
+            (BTN_RIGHT, Target::DockTile(i)) if i >= crate::dock::FIRST_LAUNCHER => {
+                self.dock_tile_menu(i)
+            }
             (BTN_RIGHT, Target::Window(window, part)) if part != crate::shell::Part::Content => {
                 self.focus_window(Some(&window), SERIAL_COUNTER.next_serial());
                 self.window_menu(&window)

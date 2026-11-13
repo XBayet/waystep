@@ -183,10 +183,18 @@ impl Waystep {
         }
         self.binds = crate::binds::compile(&config.binds);
 
-        // Dock : lanceurs (les nouvelles dock-apps démarreront à la prochaine session).
-        if config.dock != self.config.dock {
-            self.dock = Waystep::build_dock(&config.dock);
+        // Dock : lanceurs de state.kdl (qui prime), sinon de la configuration ;
+        // les nouvelles dock-apps démarreront à la prochaine session.
+        let state = self
+            .state_path
+            .as_deref()
+            .and_then(|p| waystep_config::State::load(p).ok())
+            .unwrap_or_default();
+        let launchers = state.launchers(&config).to_vec();
+        if launchers != self.launchers() {
+            self.dock = Waystep::build_dock(&launchers);
         }
+        self.dockapp_commands = state.dockapps(&config).to_vec();
         if config.icon_theme != self.config.icon_theme {
             self.icons = waystep_render::icon::IconFinder::new(config.icon_theme.as_deref());
             for tile in &mut self.dock {

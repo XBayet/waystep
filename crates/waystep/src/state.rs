@@ -67,6 +67,12 @@ pub struct Waystep {
     pub miniaturized: Vec<Miniaturized>,
     pub last_click: Option<(std::time::Instant, ClickTarget)>,
     pub dockapps: Vec<crate::dockapp::DockApp>,
+    /// Commandes des dock-apps lancées au démarrage (state.kdl, sinon configuration).
+    pub dockapp_commands: Vec<Vec<String>>,
+    /// Tuile ou appicon qu'on fait glisser vers le dock.
+    pub dock_drag: Option<crate::dock::DockDrag>,
+    /// `state.kdl` de la session (à côté de la configuration).
+    pub state_path: Option<std::path::PathBuf>,
     /// PID des dock-apps lancées par Waystep → rang dans la configuration.
     pub dockapp_slots: std::collections::HashMap<u32, usize>,
     /// Image de curseur demandée par le client sous le pointeur.
@@ -146,7 +152,7 @@ impl Waystep {
                 for cmd in &self.config.autostart {
                     crate::spawn(cmd);
                 }
-                for (slot, cmd) in self.config.dockapps.clone().iter().enumerate() {
+                for (slot, cmd) in self.dockapp_commands.clone().iter().enumerate() {
                     if let Some(pid) = crate::spawn_dockapp(cmd) {
                         self.dockapp_slots.insert(pid, slot);
                     }
@@ -183,9 +189,13 @@ impl Waystep {
         let fractional_scale_state = FractionalScaleManagerState::new::<Self>(&dh);
         let viewporter_state = ViewporterState::new::<Self>(&dh);
         let layer_shell_state =
-            smithay::wayland::shell::wlr_layer::WlrLayerShellState::new::<Self>(&dh);
+            smithay::wayland::shell::wlr_layer::WlrLayerShellState::new_with_filter::<Self, _>(
+                &dh, trusted,
+            );
         let session_lock_state =
-            smithay::wayland::session_lock::SessionLockManagerState::new::<Self, _>(&dh, |_| true);
+            smithay::wayland::session_lock::SessionLockManagerState::new::<Self, _>(&dh, trusted);
+        // Les applications isolées ne créent pas de contexte à leur tour.
+        smithay::wayland::security_context::SecurityContextState::new::<Self, _>(&dh, trusted);
         let idle_notifier_state =
             smithay::wayland::idle_notify::IdleNotifierState::new(&dh, event_loop.handle());
         let idle_inhibit_state =
@@ -233,6 +243,7 @@ impl Waystep {
         let loop_signal = event_loop.get_signal();
 
         let dock = Waystep::build_dock(&config.dock);
+        let dockapp_commands = config.dockapps.clone();
         let icons = waystep_render::icon::IconFinder::new(config.icon_theme.as_deref());
 
         Self {
@@ -264,6 +275,9 @@ impl Waystep {
             miniaturized: Vec::new(),
             last_click: None,
             dockapps: Vec::new(),
+            dockapp_commands,
+            dock_drag: None,
+            state_path: None,
             dockapp_slots: std::collections::HashMap::new(),
             cursor_status: smithay::input::pointer::CursorImageStatus::default_named(),
             cursors: crate::cursor::CursorCache::default(),
@@ -356,6 +370,19 @@ impl Waystep {
 #[derive(Default)]
 pub struct ClientState {
     pub compositor_state: CompositorClientState,
+    /// Contexte de sécurité (`wp-security-context-v1`) des applications
+    /// isolées (Flatpak…) : `None` pour un programme de l'utilisateur.
+    pub security_context: Option<smithay::wayland::security_context::SecurityContext>,
+}
+
+/// Client de confiance : programme non isolé (ni Flatpak ni autre bac à
+/// sable déclaré par `wp-security-context-v1`). Seuls ces clients voient les
+/// protocoles sensibles : verrouillage, captures d'écran, réglage des écrans,
+/// barres layer-shell, barres des tâches, dock-apps.
+pub fn trusted(client: &smithay::reexports::wayland_server::Client) -> bool {
+    client
+        .get_data::<ClientState>()
+        .is_none_or(|d| d.security_context.is_none())
 }
 
 impl ClientData for ClientState {

@@ -238,6 +238,24 @@ where
         }
     }
 
+    // Tuile ou appicon qu'on fait glisser vers le dock, devant tout.
+    if let Some(drag) = state.dock_drag.clone() {
+        let dragged = match &drag.source {
+            crate::dock::DragSource::Tile(i) => state
+                .dock
+                .get(*i)
+                .and_then(|t| t.cache.as_ref())
+                .and_then(|c| element(renderer, c, drag.at, output_loc, (tile, tile), scale)),
+            crate::dock::DragSource::AppIcon(w) => state
+                .miniaturized
+                .iter()
+                .find(|m| &m.window == w)
+                .and_then(|m| m.cache.as_ref())
+                .and_then(|c| element(renderer, c, drag.at, output_loc, (tile, tile), scale)),
+        };
+        elements.extend(dragged);
+    }
+
     // Aperçu d'ancrage, devant les fenêtres.
     if state.snap_preview.rect.is_some_and(|r| r.overlaps(out_geo)) {
         for (buffer, at) in state.snap_preview.parts() {
@@ -281,11 +299,13 @@ where
 
     if primary {
         // Dock.
+        let running = state.running_ids();
         for i in 0..state.dock.len() {
-            let shown = if state.dock[i].clip {
-                state.current_workspace
-            } else {
-                0
+            let shown = match &state.dock[i].launcher {
+                _ if state.dock[i].clip => state.current_workspace,
+                // Témoin « lancée » : une fenêtre de l'application existe.
+                Some(l) => running.contains(&l.window_id().to_lowercase()) as usize,
+                None => 0,
             };
             let key = (scale, shown);
             let stale = state.dock[i].cache.as_ref().is_none_or(|c| c.key != key);
@@ -298,7 +318,10 @@ where
                         fallback: l.command.first().cloned().unwrap_or_default(),
                     },
                 };
-                let p = tile_pixmap(state, source, scale);
+                let mut p = tile_pixmap(state, source, scale);
+                if state.dock[i].launcher.is_some() && shown == 1 {
+                    waystep_render::running_mark(&mut p, scale);
+                }
                 state.dock[i].cache = Some(cached(key, &p));
             }
             if let (Some(rect), Some(c)) = (state.dock_tile_rect(i), state.dock[i].cache.as_ref()) {

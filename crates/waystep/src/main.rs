@@ -9,6 +9,7 @@
 mod apps;
 mod binds;
 mod cursor;
+mod dock;
 mod dockapp;
 mod focus;
 mod grabs;
@@ -139,6 +140,97 @@ pub fn spawn(cmd: &[String]) -> Option<u32> {
     }
 }
 
+const IMPORT_USAGE: &str = "\
+usage : waystep import-wmaker [--dry-run] [--config FICHIER] [DOSSIER]
+
+Reprend les réglages de Window Maker (DOSSIER, par défaut ~/GNUstep/Defaults :
+WindowMaker, WMRootMenu, WMState) dans waystep.kdl et state.kdl. La
+configuration existante est d'abord copiée en waystep.kdl.avant-import.
+--dry-run affiche le résultat sans rien écrire.";
+
+/// `waystep import-wmaker` : lit les réglages GNUstep et les écrit dans la
+/// configuration de Waystep (et `state.kdl` pour le dock).
+fn import_wmaker(args: &[String], reload: bool) -> Result<(), String> {
+    use waystep_config::{wmaker, ConfigEditor, State};
+    let (mut dry_run, mut config, mut dir) = (false, None, None);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--dry-run" | "-n" => dry_run = true,
+            "--config" | "-C" => {
+                config = Some(std::path::PathBuf::from(it.next().ok_or(IMPORT_USAGE)?))
+            }
+            "-h" | "--help" => {
+                println!("{IMPORT_USAGE}");
+                return Ok(());
+            }
+            d if !d.starts_with('-') && dir.is_none() => dir = Some(std::path::PathBuf::from(d)),
+            _ => return Err(IMPORT_USAGE.into()),
+        }
+    }
+    let dir = dir
+        .or_else(wmaker::defaults_dir)
+        .ok_or("dossier GNUstep introuvable (HOME non défini)")?;
+    if !wmaker::present(&dir) {
+        return Err(format!(
+            "aucun réglage Window Maker dans {} (WindowMaker, WMRootMenu, WMState)",
+            dir.display()
+        ));
+    }
+    let import = wmaker::import(&dir).map_err(|e| e.to_string())?;
+    let path = config
+        .or_else(Config::user_path)
+        .ok_or("chemin de la configuration introuvable")?;
+    let mut editor = ConfigEditor::open(&path).map_err(|e| e.to_string())?;
+    let state_path = State::path_for(&path);
+    let mut state = State::load(&state_path).map_err(|e| e.to_string())?;
+    import
+        .apply(&mut editor, &mut state)
+        .map_err(|e| e.to_string())?;
+    print!("{}", import.report());
+    if dry_run {
+        println!("\n--- {} ---\n{}", path.display(), editor.text());
+        println!("--- {} ---\n{}", state_path.display(), state.to_kdl());
+        return Ok(());
+    }
+    if path.exists() {
+        let backup = path.with_extension("kdl.avant-import");
+        std::fs::copy(&path, &backup).map_err(|e| format!("copie de sauvegarde : {e}"))?;
+        println!("sauvegarde : {}", backup.display());
+    }
+    editor.save().map_err(|e| e.to_string())?;
+    state.save(&state_path).map_err(|e| e.to_string())?;
+    println!(
+        "écrit : {}\nécrit : {}",
+        path.display(),
+        state_path.display()
+    );
+    // Session en cours : elle relit la configuration.
+    if reload && ipc::send("reload").is_ok_and(|r| r.starts_with("ok")) {
+        println!("appliqué à la session en cours");
+    }
+    Ok(())
+}
+
+/// Sans configuration Waystep mais avec des réglages Window Maker : import
+/// automatique, une seule fois (la configuration écrite l'empêche ensuite).
+fn first_launch_import() {
+    use waystep_config::wmaker;
+    let (Some(config), Some(dir)) = (Config::user_path(), wmaker::defaults_dir()) else {
+        return;
+    };
+    if config.exists() || !wmaker::present(&dir) {
+        return;
+    }
+    match import_wmaker(&[dir.to_string_lossy().into_owned()], false) {
+        Ok(()) => eprintln!(
+            "waystep : réglages de Window Maker repris de {}",
+            dir.display()
+        ),
+        Err(err) => eprintln!("waystep : import des réglages Window Maker impossible : {err}"),
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // `waystep msg reload` : client du canal de commande.
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -163,6 +255,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
+    // `waystep import-wmaker` : reprise des réglages de Window Maker.
+    if args.first().map(String::as_str) == Some("import-wmaker") {
+        match import_wmaker(&args[1..], true) {
+            Ok(()) => return Ok(()),
+            Err(err) => {
+                eprintln!("{err}");
+                std::process::exit(1);
+            }
+        }
+    }
     let cli = match parse_cli() {
         Ok(cli) => cli,
         Err(msg) => {
@@ -175,6 +277,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         tracing_subscriber::fmt().with_env_filter(env_filter).init();
     } else {
         tracing_subscriber::fmt().init();
+    }
+
+    // Premier lancement d'un ancien utilisateur de Window Maker : ses
+    // réglages sont repris (ses fichiers GNUstep restent intacts).
+    if cli.config.is_none() && !cli.check_config {
+        first_launch_import();
     }
 
     let loaded = match &cli.config {
@@ -235,6 +343,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     data.startup = Some(cli.command.clone());
     data.config_file = cli.config.clone();
+    data.load_persisted_state();
     ipc::listen(&mut event_loop, &mut data);
     let xwayland_available = std::env::var_os("PATH")
         .is_some_and(|path| std::env::split_paths(&path).any(|d| d.join("Xwayland").is_file()));

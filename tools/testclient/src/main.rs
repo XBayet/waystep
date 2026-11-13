@@ -251,7 +251,14 @@ impl App {
     }
 }
 
+mod sandbox;
+
 fn main() {
+    match std::env::args().nth(1).as_deref() {
+        Some("globals") => return sandbox::print_globals(),
+        Some("sandbox") => return sandbox::run_sandboxed(),
+        _ => {}
+    }
     let args = match parse_args() {
         Ok(a) => a,
         Err(e) => {

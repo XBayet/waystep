@@ -372,6 +372,31 @@ const TABLE: &[Row] = &[
         ["Unsnap", "Lösen", "Rilascia", "Soltar", "Soltar"],
     ),
     (
+        "Garder dans le dock",
+        [
+            "Keep in dock",
+            "Im Dock behalten",
+            "Mantieni nel dock",
+            "Mantener en el dock",
+            "Manter no dock",
+        ],
+    ),
+    (
+        "Lancer",
+        ["Launch", "Starten", "Avvia", "Iniciar", "Iniciar"],
+    ),
+    (
+        "Retirer du dock",
+        [
+            "Remove from dock",
+            "Aus dem Dock entfernen",
+            "Rimuovi dal dock",
+            "Quitar del dock",
+            "Remover do dock",
+        ],
+    ),
+    ("Dock", ["Dock", "Dock", "Dock", "Dock", "Dock"]),
+    (
         "Fermer",
         ["Close", "Schließen", "Chiudi", "Cerrar", "Fechar"],
     ),

@@ -142,6 +142,55 @@ impl ConfigEditor {
         }
     }
 
+    /// Remplace (ou ajoute) un nœud racine entier, écrit en KDL : `menu`
+    /// complet, `autostart "prog"`… `first_arg` distingue les nœuds répétés.
+    pub fn put_node(&mut self, first_arg: Option<&str>, snippet: &str) -> Result<(), ConfigError> {
+        let parsed: KdlDocument = snippet.parse()?;
+        let name = parsed
+            .nodes()
+            .first()
+            .map(|n| n.name().value().to_owned())
+            .ok_or_else(|| crate::invalid("fragment", "un nœud KDL est attendu"))?;
+        self.put(&name, first_arg, snippet)
+    }
+
+    /// Raccourci `combo` → `action` (KDL d'une action, `workspace 2`) dans
+    /// le bloc `binds`, remplaçant celui de même combinaison ; les autres
+    /// raccourcis et les commentaires restent.
+    pub fn set_bind(&mut self, combo: &str, action: &str) -> Result<(), ConfigError> {
+        let snippet = format!("{} {{ {action}; }}", quote(combo));
+        let parsed: KdlDocument = snippet.parse()?;
+        let mut bind = parsed.nodes()[0].clone();
+        if self.find("binds", None).is_none() {
+            self.put("binds", None, "binds {\n}")?;
+        }
+        let i = self.find("binds", None).expect("bloc binds présent");
+        let binds = &mut self.doc.nodes_mut()[i];
+        let children = binds.ensure_children();
+        let nodes = children.nodes_mut();
+        if let Some(f) = bind.format_mut() {
+            f.leading = "    ".into();
+            f.terminator = "\n".into();
+        }
+        // Le dernier raccourci existant passe à la ligne avant le nouveau.
+        if let Some(f) = nodes.last_mut().and_then(|n| n.format_mut()) {
+            if !f.terminator.contains('\n') {
+                f.terminator = "\n".into();
+            }
+        }
+        match nodes.iter().position(|n| n.name().value() == combo) {
+            Some(j) => {
+                if let (Some(old), Some(f)) = (nodes[j].format().cloned(), bind.format_mut()) {
+                    f.leading = old.leading;
+                    f.terminator = old.terminator;
+                }
+                nodes[j] = bind;
+            }
+            None => nodes.push(bind),
+        }
+        Ok(())
+    }
+
     /// Nœud racine à arguments chaînes : `terminal "foot" "-e"`, `icon-theme "Papirus"`.
     pub fn set_strings(&mut self, name: &str, args: &[String]) -> Result<(), ConfigError> {
         let args: Vec<String> = args.iter().map(|a| quote(a)).collect();
@@ -251,21 +300,7 @@ impl ConfigEditor {
         launchers: &[Launcher],
         dockapps: &[Vec<String>],
     ) -> Result<(), ConfigError> {
-        let mut body = String::new();
-        for l in launchers {
-            let args: Vec<String> = l.command.iter().map(|a| quote(a)).collect();
-            let icon = l
-                .icon
-                .as_deref()
-                .map(|i| format!(" icon={}", quote(i)))
-                .unwrap_or_default();
-            body += &format!("    launcher {}{icon}\n", args.join(" "));
-        }
-        for d in dockapps {
-            let args: Vec<String> = d.iter().map(|a| quote(a)).collect();
-            body += &format!("    dockapp {}\n", args.join(" "));
-        }
-        self.put("dock", None, &format!("dock {{\n{body}}}"))
+        self.put("dock", None, &dock_node(launchers, dockapps))
     }
 
     /// Vérifie puis écrit le fichier (remplacement atomique).
@@ -275,18 +310,63 @@ impl ConfigEditor {
         if !text.ends_with('\n') {
             text.push('\n');
         }
-        let io = |source| ConfigError::Io {
-            path: self.path.clone(),
-            source,
-        };
-        if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir).map_err(io)?;
-        }
-        let tmp = self.path.with_extension("kdl.tmp");
-        std::fs::write(&tmp, text).map_err(io)?;
-        std::fs::rename(&tmp, &self.path).map_err(io)?;
-        Ok(())
+        write_atomic(&self.path, &text)
     }
+}
+
+/// Remplace `path` par `text` sans jamais laisser un fichier à moitié écrit :
+/// fichier temporaire propre au processus, `fsync`, puis renommage. Un lien
+/// symbolique (dotfiles) est suivi, sa cible remplacée ; les droits du
+/// fichier existant sont conservés.
+pub(crate) fn write_atomic(path: &Path, text: &str) -> Result<(), ConfigError> {
+    use std::io::Write;
+    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let io = |source| ConfigError::Io {
+        path: target.clone(),
+        source,
+    };
+    if let Some(dir) = target.parent() {
+        std::fs::create_dir_all(dir).map_err(io)?;
+    }
+    let name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let tmp = target.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
+    let result = (|| {
+        let mut file = std::fs::File::create(&tmp)?;
+        if let Ok(meta) = std::fs::metadata(&target) {
+            file.set_permissions(meta.permissions())?;
+        }
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        std::fs::rename(&tmp, &target)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result.map_err(io)
+}
+
+/// Nœud `dock { launcher …; dockapp …; }` (configuration et state.kdl).
+pub(crate) fn dock_node(launchers: &[Launcher], dockapps: &[Vec<String>]) -> String {
+    let mut body = String::new();
+    for l in launchers {
+        let args: Vec<String> = l.command.iter().map(|a| quote(a)).collect();
+        let mut props = String::new();
+        if let Some(i) = &l.icon {
+            props += &format!(" icon={}", quote(i));
+        }
+        if let Some(a) = &l.app_id {
+            props += &format!(" app-id={}", quote(a));
+        }
+        body += &format!("    launcher {}{props}\n", args.join(" "));
+    }
+    for d in dockapps {
+        let args: Vec<String> = d.iter().map(|a| quote(a)).collect();
+        body += &format!("    dockapp {}\n", args.join(" "));
+    }
+    format!("dock {{\n{body}}}")
 }
 
 #[cfg(test)]
@@ -331,6 +411,55 @@ mod tests {
     }
 
     #[test]
+    fn atomic_write_keeps_symlink_and_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("waystep-atomic-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("dots")).unwrap();
+        let real = dir.join("dots/waystep.kdl");
+        std::fs::write(&real, "terminal \"a\"\n").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let link = dir.join("waystep.kdl");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        write_atomic(&link, "terminal \"b\"\n").unwrap();
+        assert!(std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "terminal \"b\"\n");
+        let mode = std::fs::metadata(&real).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        assert_eq!(std::fs::read_dir(dir.join("dots")).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn binds_are_merged() {
+        let mut e = editor("// mes raccourcis\nbinds {\n    \"Super+Q\" { close; }\n    \"Alt+1\" { workspace 3; }\n}\n");
+        e.set_bind("Alt+1", "workspace 1").unwrap();
+        e.set_bind("Alt+Ctrl+Right", "workspace-next").unwrap();
+        let c = e.config().unwrap();
+        assert_eq!(c.binds.len(), 3);
+        assert!(e.text().contains("// mes raccourcis"));
+        assert!(
+            e.text()
+                .contains("    Alt+Ctrl+Right { workspace-next; }\n}"),
+            "{}",
+            e.text()
+        );
+        assert!(c
+            .binds
+            .iter()
+            .any(|b| b.action == crate::Action::Workspace(0)));
+        let mut e = editor("terminal \"foot\"\n");
+        e.set_bind("Super+M", "miniaturize").unwrap();
+        assert_eq!(e.config().unwrap().binds.len(), 1);
+        e.put_node(None, "menu \"WM\" {\n    workspaces\n}")
+            .unwrap();
+        assert_eq!(e.config().unwrap().menu.title, "WM");
+    }
+
+    #[test]
     fn adjacent_nodes_stay_separate() {
         let mut e = editor("xwayland #false\nedge-snapping #true\nterminal \"foot\"\n");
         e.set_bool("xwayland", true).unwrap();
@@ -366,6 +495,7 @@ mod tests {
         e.set_placement(Placement::Center).unwrap();
         e.set_dock(
             &[Launcher {
+                app_id: None,
                 command: vec!["firefox".into(), "--new-window".into()],
                 icon: Some("firefox".into()),
             }],

@@ -575,8 +575,12 @@ impl Waystep {
             }
             Target::DockTile(i) => {
                 if self.is_double_click(ClickTarget::DockTile(i)) {
-                    if let Some(l) = self.dock.get(i).and_then(|t| t.launcher.clone()) {
-                        crate::spawn(&l.command);
+                    self.launch_tile(i);
+                } else if i >= crate::dock::FIRST_LAUNCHER {
+                    // Glisser : réordonner, ou retirer en lâchant hors du dock.
+                    if let Some(rect) = self.dock_tile_rect(i) {
+                        let source = crate::dock::DragSource::Tile(i);
+                        self.start_dock_drag(source, rect, pos, button, serial);
                     }
                 }
                 true
@@ -585,6 +589,12 @@ impl Waystep {
             Target::AppIcon(i) => {
                 if self.is_double_click(ClickTarget::AppIcon(i)) {
                     self.restore(i, serial);
+                } else if let (Some(rect), Some(m)) =
+                    (self.appicon_rect(i), self.miniaturized.get(i))
+                {
+                    // Glisser sur le dock : l'application y est ancrée.
+                    let source = crate::dock::DragSource::AppIcon(m.window.clone());
+                    self.start_dock_drag(source, rect, pos, button, serial);
                 }
                 true
             }
