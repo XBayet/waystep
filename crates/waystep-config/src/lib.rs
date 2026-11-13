@@ -8,7 +8,11 @@
 use std::path::{Path, PathBuf};
 
 pub mod edit;
+pub mod plist;
+pub mod state;
+pub mod wmaker;
 pub use edit::ConfigEditor;
+pub use state::State;
 
 use kdl::{KdlDocument, KdlNode, KdlValue};
 
@@ -60,6 +64,10 @@ pub enum Language {
     Auto,
     Fr,
     En,
+    De,
+    It,
+    Es,
+    Pt,
 }
 
 /// Locale de session : variables LANG et LC_* des programmes lancés.
@@ -226,6 +234,19 @@ pub struct Launcher {
     pub command: Vec<String>,
     /// Nom d'icône freedesktop ou chemin de fichier ; à défaut, le nom du programme.
     pub icon: Option<String>,
+    /// Identifiant des fenêtres de l'application (app_id Wayland, classe
+    /// X11), pour le témoin « lancée » ; à défaut, le nom du programme.
+    pub app_id: Option<String>,
+}
+
+impl Launcher {
+    /// Identifiant des fenêtres attendu pour ce lanceur.
+    pub fn window_id(&self) -> String {
+        self.app_id.clone().unwrap_or_else(|| {
+            let program = self.command.first().map(String::as_str).unwrap_or_default();
+            program.rsplit('/').next().unwrap_or(program).to_owned()
+        })
+    }
 }
 
 /// Réglages d'une sortie, identifiée par son nom (`eDP-1`, `DP-2`, `winit`…).
@@ -451,7 +472,7 @@ pub enum ConfigError {
     Invalid { node: String, message: String },
 }
 
-fn invalid(node: &str, message: impl Into<String>) -> ConfigError {
+pub(crate) fn invalid(node: &str, message: impl Into<String>) -> ConfigError {
     ConfigError::Invalid {
         node: node.to_owned(),
         message: message.into(),
@@ -557,10 +578,14 @@ impl Config {
                         "auto" => Language::Auto,
                         "fr" => Language::Fr,
                         "en" => Language::En,
+                        "de" => Language::De,
+                        "it" => Language::It,
+                        "es" => Language::Es,
+                        "pt" => Language::Pt,
                         other => {
                             return Err(invalid(
                                 name,
-                                format!("`{other}` : auto, fr ou en attendu"),
+                                format!("`{other}` : auto, fr, en, de, it, es ou pt attendu"),
                             ))
                         }
                     }
@@ -606,7 +631,7 @@ impl Config {
 }
 
 /// Arguments positionnels chaînes d'un nœud, au moins un.
-fn command_args(node: &KdlNode) -> Result<Vec<String>, ConfigError> {
+pub(crate) fn command_args(node: &KdlNode) -> Result<Vec<String>, ConfigError> {
     let name = node.name().value();
     let mut args = Vec::new();
     for entry in node.entries() {
@@ -673,7 +698,7 @@ fn parse_keyboard(node: &KdlNode) -> Result<Keyboard, ConfigError> {
     Ok(kb)
 }
 
-fn parse_launcher(node: &KdlNode) -> Result<Launcher, ConfigError> {
+pub(crate) fn parse_launcher(node: &KdlNode) -> Result<Launcher, ConfigError> {
     let name = node.name().value();
     if name != "launcher" {
         return Err(invalid(
@@ -683,10 +708,15 @@ fn parse_launcher(node: &KdlNode) -> Result<Launcher, ConfigError> {
     }
     let mut command = Vec::new();
     let mut icon = None;
+    let mut app_id = None;
     for entry in node.entries() {
         match (entry.name().map(|n| n.value()), entry.value()) {
+            (_, KdlValue::String(s)) if s.contains('\0') => {
+                return Err(invalid(name, "caractère nul interdit"))
+            }
             (None, KdlValue::String(s)) => command.push(s.clone()),
             (Some("icon"), KdlValue::String(s)) => icon = Some(s.clone()),
+            (Some("app-id"), KdlValue::String(s)) => app_id = Some(s.clone()),
             (Some(other), _) => return Err(invalid(name, format!("propriété inconnue `{other}`"))),
             _ => return Err(invalid(name, "chaque argument doit être une chaîne")),
         }
@@ -694,7 +724,14 @@ fn parse_launcher(node: &KdlNode) -> Result<Launcher, ConfigError> {
     if command.is_empty() {
         return Err(invalid(name, "une commande est attendue"));
     }
-    Ok(Launcher { command, icon })
+    if command[0].trim().is_empty() {
+        return Err(invalid(name, "une commande est attendue"));
+    }
+    Ok(Launcher {
+        command,
+        icon,
+        app_id,
+    })
 }
 
 fn parse_output(node: &KdlNode) -> Result<OutputConfig, ConfigError> {
@@ -1137,13 +1174,28 @@ mod tests {
             [("LANG", "en_US.UTF-8"), ("LC_TIME", "fr_FR.UTF-8")]
         );
         assert_eq!(Config::parse("").unwrap().language, Language::Auto);
+        for (code, expected) in [
+            ("fr", Language::Fr),
+            ("en", Language::En),
+            ("de", Language::De),
+            ("it", Language::It),
+            ("es", Language::Es),
+            ("pt", Language::Pt),
+        ] {
+            assert_eq!(
+                Config::parse(&format!("language \"{code}\""))
+                    .unwrap()
+                    .language,
+                expected
+            );
+        }
+        assert!(Config::parse(r#"language "zz""#).is_err());
         assert_eq!(
             Config::parse(r#"theme "brushed-metal""#).unwrap().theme,
             "brushed-metal"
         );
         assert_eq!(Config::parse("").unwrap().theme, "next");
         assert!(Config::parse(r#"theme "bogus""#).is_err());
-        assert!(Config::parse(r#"language "de""#).is_err());
         assert!(Config::parse(r#"locale { couleur "x"; }"#).is_err());
     }
 

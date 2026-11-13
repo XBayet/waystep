@@ -1,0 +1,480 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Dock interactif : ancrer une application (glisser son appicon sur le
+//! dock, ou « Garder dans le dock »), réordonner et retirer les tuiles,
+//! témoin « lancée », et mémoire du tout dans `state.kdl`.
+
+use smithay::{
+    desktop::Window,
+    input::pointer::{
+        AxisFrame, ButtonEvent, GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent,
+        GesturePinchEndEvent, GesturePinchUpdateEvent, GestureSwipeBeginEvent,
+        GestureSwipeEndEvent, GestureSwipeUpdateEvent, GrabStartData, MotionEvent, PointerGrab,
+        PointerInnerHandle, RelativeMotionEvent,
+    },
+    utils::{Logical, Point, Rectangle},
+};
+use waystep_config::{Launcher, State};
+
+use crate::{
+    shell::{title_and_app_id, window_data},
+    Waystep,
+};
+
+/// Rang du premier lanceur : avant lui, le logo et le Clip.
+pub const FIRST_LAUNCHER: usize = 2;
+
+/// Distance (points) au-delà de laquelle un appui devient un glisser.
+const DRAG_DISTANCE: f64 = 6.0;
+
+/// Ce qu'on fait glisser.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DragSource {
+    /// Tuile du dock `i` (un lanceur).
+    Tile(usize),
+    /// Appicon `i` (fenêtre miniaturisée).
+    AppIcon(Window),
+}
+
+/// Glisser en cours, pour l'affichage.
+#[derive(Debug, Clone)]
+pub struct DockDrag {
+    pub source: DragSource,
+    /// Coin haut gauche de la tuile qui suit le pointeur.
+    pub at: Point<i32, Logical>,
+    /// Rang d'insertion dans le dock (`None` : hors du dock).
+    pub slot: Option<usize>,
+}
+
+/// Où va une tuile lâchée au rang `slot` quand elle venait du rang `from`.
+pub fn move_index(from: usize, slot: usize) -> usize {
+    if slot > from {
+        slot - 1
+    } else {
+        slot
+    }
+}
+
+/// Identifiant de fenêtre (app_id Wayland, classe X11).
+pub fn window_id(window: &Window) -> String {
+    title_and_app_id(window).1
+}
+
+impl Waystep {
+    /// Lanceurs du dock, dans l'ordre.
+    pub fn launchers(&self) -> Vec<Launcher> {
+        self.dock
+            .iter()
+            .filter_map(|t| t.launcher.clone())
+            .collect()
+    }
+
+    /// Lit `state.kdl` (à côté de la configuration) : dock, dock-apps et
+    /// bureau de la dernière session.
+    pub fn load_persisted_state(&mut self) {
+        let Some(path) = self.config_path().map(|c| State::path_for(&c)) else {
+            return;
+        };
+        let state = match State::load(&path) {
+            Ok(state) => state,
+            Err(err) => {
+                tracing::warn!(%err, "state.kdl illisible : dock de la configuration");
+                State::default()
+            }
+        };
+        self.dock = Waystep::build_dock(state.launchers(&self.config));
+        self.dockapp_commands = state.dockapps(&self.config).to_vec();
+        if state.workspace < self.workspaces.len() {
+            self.switch_workspace(state.workspace);
+        }
+        self.state_path = Some(path);
+    }
+
+    /// Écrit `state.kdl`. Le dock y est retenu dès qu'il a été modifié.
+    pub fn persist_state(&self) {
+        let Some(path) = &self.state_path else {
+            return;
+        };
+        let previous = State::load(path).unwrap_or_default();
+        let launchers = self.launchers();
+        let edited = previous.dock.is_some() || launchers != self.config.dock;
+        let state = State {
+            dock: edited.then_some(launchers),
+            dockapps: (edited || previous.dockapps.is_some())
+                .then(|| self.dockapp_commands.clone()),
+            workspace: self.current_workspace,
+        };
+        if state != previous {
+            if let Err(err) = state.save(path) {
+                tracing::warn!(%err, "écriture de state.kdl");
+            }
+        }
+    }
+
+    /// Le dock a changé : tuiles et zone utile recalculées, état écrit.
+    fn dock_changed(&mut self, dock: Vec<Launcher>) {
+        self.dock = Waystep::build_dock(&dock);
+        self.persist_state();
+        self.refit_windows();
+        self.refresh_pointer_focus();
+    }
+
+    /// Lanceur pour l'application d'une fenêtre : d'après son fichier
+    /// `.desktop`, sinon d'après la ligne de commande de son processus.
+    pub fn launcher_for(&self, window: &Window) -> Option<Launcher> {
+        let id = window_id(window);
+        if let Some(app) = crate::apps::scan(
+            &crate::apps::application_dirs(),
+            crate::apps::locale().as_deref(),
+        )
+        .into_iter()
+        .find(|a| a.matches(&id))
+        {
+            let command = if app.terminal {
+                self.config
+                    .terminal
+                    .iter()
+                    .cloned()
+                    .chain(app.exec)
+                    .collect()
+            } else {
+                app.exec
+            };
+            return Some(Launcher {
+                command,
+                icon: app.icon.or_else(|| (!id.is_empty()).then(|| id.clone())),
+                app_id: (!id.is_empty()).then_some(id),
+            });
+        }
+        let pid = if let Some(x) = window.x11_surface() {
+            x.pid()
+        } else {
+            let surface = window.toplevel()?.wl_surface().clone();
+            let client = smithay::reexports::wayland_server::Resource::client(&surface)?;
+            client
+                .get_credentials(&self.display_handle)
+                .ok()
+                .map(|c| c.pid as u32)
+        }?;
+        let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+        let command: Vec<String> = cmdline
+            .split(|&b| b == 0)
+            .filter(|a| !a.is_empty())
+            .map(|a| String::from_utf8_lossy(a).into_owned())
+            .collect();
+        if command.is_empty() {
+            return None;
+        }
+        Some(Launcher {
+            command,
+            icon: (!id.is_empty()).then(|| id.clone()),
+            app_id: (!id.is_empty()).then_some(id),
+        })
+    }
+
+    /// L'application de cette fenêtre a-t-elle déjà une tuile ?
+    pub fn is_docked(&self, window: &Window) -> bool {
+        let id = window_id(window).to_lowercase();
+        !id.is_empty()
+            && self
+                .launchers()
+                .iter()
+                .any(|l| l.window_id().to_lowercase() == id)
+    }
+
+    /// Ancre l'application de `window` dans le dock, au rang `slot` (à la
+    /// fin si `None`).
+    pub fn keep_in_dock(&mut self, window: &Window, slot: Option<usize>) {
+        if self.is_docked(window) {
+            return;
+        }
+        let Some(launcher) = self.launcher_for(window) else {
+            tracing::warn!("commande de l'application introuvable : rien d'ancré");
+            return;
+        };
+        let mut dock = self.launchers();
+        let at = slot
+            .map(|s| s.saturating_sub(FIRST_LAUNCHER).min(dock.len()))
+            .unwrap_or(dock.len());
+        dock.insert(at, launcher);
+        self.dock_changed(dock);
+    }
+
+    /// Retire la tuile `i` du dock.
+    pub fn remove_from_dock(&mut self, i: usize) {
+        let Some(at) = i.checked_sub(FIRST_LAUNCHER) else {
+            return;
+        };
+        let mut dock = self.launchers();
+        if at < dock.len() {
+            dock.remove(at);
+            self.dock_changed(dock);
+        }
+    }
+
+    /// Déplace la tuile `from` au rang d'insertion `slot`.
+    pub fn move_in_dock(&mut self, from: usize, slot: usize) {
+        let mut dock = self.launchers();
+        let Some(from) = from.checked_sub(FIRST_LAUNCHER) else {
+            return;
+        };
+        if from >= dock.len() {
+            return;
+        }
+        let slot = slot.saturating_sub(FIRST_LAUNCHER).min(dock.len());
+        let to = move_index(from, slot);
+        if to == from {
+            return;
+        }
+        let l = dock.remove(from);
+        dock.insert(to, l);
+        self.dock_changed(dock);
+    }
+
+    /// Lance l'application de la tuile `i`.
+    pub fn launch_tile(&self, i: usize) {
+        if let Some(l) = self.dock.get(i).and_then(|t| t.launcher.as_ref()) {
+            crate::spawn(&l.command);
+        }
+    }
+
+    /// Identifiants (en minuscules) des applications qui ont une fenêtre,
+    /// sur n'importe quel bureau ou miniaturisée.
+    pub fn running_ids(&self) -> std::collections::HashSet<String> {
+        self.space
+            .elements()
+            .chain(
+                self.workspaces
+                    .iter()
+                    .flat_map(|w| w.windows.iter().map(|(w, _)| w)),
+            )
+            .chain(self.miniaturized.iter().map(|m| &m.window))
+            .filter(|w| !window_data(w).borrow().unmanaged)
+            .map(|w| window_id(w).to_lowercase())
+            .filter(|id| !id.is_empty())
+            .collect()
+    }
+
+    /// Rang d'insertion sous le pointeur pendant un glisser (`None` : hors
+    /// du dock). Les rangs vont de [`FIRST_LAUNCHER`] à la fin des lanceurs.
+    pub fn dock_slot_at(&self, pos: Point<f64, Logical>) -> Option<usize> {
+        let last = self.dock.len();
+        // Une case de plus que les tuiles : on peut lâcher après la dernière.
+        let total = self.dock.len() + self.dockapps.len() + 1;
+        (0..total).find_map(|i| {
+            let rect = self.dock_tile_rect(i)?;
+            if !rect.to_f64().contains(pos) {
+                return None;
+            }
+            // Moitié haute : avant la tuile ; moitié basse : après.
+            let after = pos.y >= rect.loc.y as f64 + rect.size.h as f64 / 2.0;
+            Some((i + after as usize).clamp(FIRST_LAUNCHER, last))
+        })
+    }
+
+    /// Commence un glisser depuis une tuile ou une appicon (le grab ne fait
+    /// rien tant que le pointeur n'a pas bougé de quelques points).
+    pub fn start_dock_drag(
+        &mut self,
+        source: DragSource,
+        rect: Rectangle<i32, Logical>,
+        pos: Point<f64, Logical>,
+        button: u32,
+        serial: smithay::utils::Serial,
+    ) {
+        let Some(pointer) = self.seat.get_pointer() else {
+            return;
+        };
+        let grab = DockDragGrab {
+            start_data: GrabStartData {
+                focus: None,
+                button,
+                location: pos,
+            },
+            source,
+            offset: pos - rect.loc.to_f64(),
+            moved: false,
+        };
+        pointer.set_grab(self, grab, serial, smithay::input::pointer::Focus::Clear);
+    }
+
+    /// Fin d'un glisser lâché en `pos`.
+    fn finish_dock_drag(&mut self, source: DragSource, pos: Point<f64, Logical>) {
+        let slot = self.dock_slot_at(pos);
+        match (source, slot) {
+            (DragSource::Tile(i), Some(slot)) => self.move_in_dock(i, slot),
+            // Tuile lâchée hors du dock : retirée, comme dans Window Maker.
+            (DragSource::Tile(i), None) => self.remove_from_dock(i),
+            (DragSource::AppIcon(window), Some(slot)) => self.keep_in_dock(&window, Some(slot)),
+            (DragSource::AppIcon(_), None) => {}
+        }
+    }
+}
+
+pub struct DockDragGrab {
+    start_data: GrabStartData<Waystep>,
+    source: DragSource,
+    /// Point saisi dans la tuile.
+    offset: Point<f64, Logical>,
+    moved: bool,
+}
+
+impl PointerGrab<Waystep> for DockDragGrab {
+    fn motion(
+        &mut self,
+        data: &mut Waystep,
+        handle: &mut PointerInnerHandle<'_, Waystep>,
+        _focus: Option<(crate::focus::FocusTarget, Point<f64, Logical>)>,
+        event: &MotionEvent,
+    ) {
+        handle.motion(data, None, event);
+        let delta = event.location - self.start_data.location;
+        if !self.moved && delta.x.hypot(delta.y) < DRAG_DISTANCE {
+            return;
+        }
+        self.moved = true;
+        let at = event.location - self.offset;
+        data.dock_drag = Some(DockDrag {
+            source: self.source.clone(),
+            at: (at.x.round() as i32, at.y.round() as i32).into(),
+            slot: data.dock_slot_at(event.location),
+        });
+    }
+
+    fn relative_motion(
+        &mut self,
+        data: &mut Waystep,
+        handle: &mut PointerInnerHandle<'_, Waystep>,
+        focus: Option<(crate::focus::FocusTarget, Point<f64, Logical>)>,
+        event: &RelativeMotionEvent,
+    ) {
+        handle.relative_motion(data, focus, event);
+    }
+
+    fn button(
+        &mut self,
+        data: &mut Waystep,
+        handle: &mut PointerInnerHandle<'_, Waystep>,
+        event: &ButtonEvent,
+    ) {
+        handle.button(data, event);
+        if handle.current_pressed().is_empty() {
+            let pos = handle.current_location();
+            if self.moved {
+                let source = self.source.clone();
+                // Après le grab : la modification du dock rafraîchit le focus
+                // du pointeur, dont le verrou est tenu ici.
+                data.loop_handle.insert_idle(move |state| {
+                    state.finish_dock_drag(source, pos);
+                });
+            }
+            handle.unset_grab(self, data, event.serial, event.time, true);
+        }
+    }
+
+    fn axis(
+        &mut self,
+        data: &mut Waystep,
+        handle: &mut PointerInnerHandle<'_, Waystep>,
+        details: AxisFrame,
+    ) {
+        handle.axis(data, details);
+    }
+
+    fn frame(&mut self, data: &mut Waystep, handle: &mut PointerInnerHandle<'_, Waystep>) {
+        handle.frame(data);
+    }
+
+    fn gesture_swipe_begin(
+        &mut self,
+        data: &mut Waystep,
+        handle: &mut PointerInnerHandle<'_, Waystep>,
+        event: &GestureSwipeBeginEvent,
+    ) {
+        handle.gesture_swipe_begin(data, event);
+    }
+
+    fn gesture_swipe_update(
+        &mut self,
+        data: &mut Waystep,
+        handle: &mut PointerInnerHandle<'_, Waystep>,
+        event: &GestureSwipeUpdateEvent,
+    ) {
+        handle.gesture_swipe_update(data, event);
+    }
+
+    fn gesture_swipe_end(
+        &mut self,
+        data: &mut Waystep,
+        handle: &mut PointerInnerHandle<'_, Waystep>,
+        event: &GestureSwipeEndEvent,
+    ) {
+        handle.gesture_swipe_end(data, event);
+    }
+
+    fn gesture_pinch_begin(
+        &mut self,
+        data: &mut Waystep,
+        handle: &mut PointerInnerHandle<'_, Waystep>,
+        event: &GesturePinchBeginEvent,
+    ) {
+        handle.gesture_pinch_begin(data, event);
+    }
+
+    fn gesture_pinch_update(
+        &mut self,
+        data: &mut Waystep,
+        handle: &mut PointerInnerHandle<'_, Waystep>,
+        event: &GesturePinchUpdateEvent,
+    ) {
+        handle.gesture_pinch_update(data, event);
+    }
+
+    fn gesture_pinch_end(
+        &mut self,
+        data: &mut Waystep,
+        handle: &mut PointerInnerHandle<'_, Waystep>,
+        event: &GesturePinchEndEvent,
+    ) {
+        handle.gesture_pinch_end(data, event);
+    }
+
+    fn gesture_hold_begin(
+        &mut self,
+        data: &mut Waystep,
+        handle: &mut PointerInnerHandle<'_, Waystep>,
+        event: &GestureHoldBeginEvent,
+    ) {
+        handle.gesture_hold_begin(data, event);
+    }
+
+    fn gesture_hold_end(
+        &mut self,
+        data: &mut Waystep,
+        handle: &mut PointerInnerHandle<'_, Waystep>,
+        event: &GestureHoldEndEvent,
+    ) {
+        handle.gesture_hold_end(data, event);
+    }
+
+    fn start_data(&self) -> &GrabStartData<Waystep> {
+        &self.start_data
+    }
+
+    fn unset(&mut self, data: &mut Waystep) {
+        data.dock_drag = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn move_index_accounts_for_removal() {
+        // Lanceurs a b c (rangs 2 3 4) : a lâché après c (rang 5) → fin.
+        assert_eq!(move_index(0, 3), 2);
+        assert_eq!(move_index(2, 0), 0);
+        assert_eq!(move_index(1, 1), 1);
+        assert_eq!(move_index(1, 2), 1);
+    }
+}

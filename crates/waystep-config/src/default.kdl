@@ -105,7 +105,8 @@ dock {
     dockapp "waystep-net"
 }
 
-// Langue de l'interface de Waystep : auto (d'après la locale), fr ou en.
+// Langue de l'interface de Waystep : auto (d'après la locale), fr, en, de,
+// it, es ou pt.
 // language "auto"
 
 // Locale transmise aux programmes lancés par Waystep (LANG et LC_*).

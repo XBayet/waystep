@@ -31,11 +31,43 @@ impl Prefs {
             .unwrap_or_else(|_| Config::default())
     }
 
+    /// `state.kdl` de la session, à côté de la configuration.
+    fn state_path(&self) -> std::path::PathBuf {
+        waystep_config::State::path_for(self.editor.borrow().path())
+    }
+
+    /// Contenu du dock en usage : celui de `state.kdl`, qui prime, sinon
+    /// celui de la configuration.
+    fn dock(&self) -> (Vec<Launcher>, Vec<Vec<String>>) {
+        let config = self.config();
+        let state = waystep_config::State::load(&self.state_path()).unwrap_or_default();
+        (
+            state.launchers(&config).to_vec(),
+            state.dockapps(&config).to_vec(),
+        )
+    }
+
+    /// Enregistre le dock dans `state.kdl` et le fait appliquer.
+    fn commit_dock(&self, launchers: Vec<Launcher>, dockapps: Vec<Vec<String>>) {
+        let path = self.state_path();
+        let mut state = waystep_config::State::load(&path).unwrap_or_default();
+        state.dock = Some(launchers);
+        state.dockapps = Some(dockapps);
+        if let Err(err) = state.save(&path) {
+            self.toast(&format!("Dock non enregistré : {err}"));
+            return;
+        }
+        if let Err(err) = session::reload() {
+            self.toast(&format!(
+                "Enregistré ; sera appliqué au prochain démarrage ({err})"
+            ));
+        }
+    }
+
     fn toast(&self, text: &str) {
         self.toasts.add_toast(adw::Toast::new(text));
     }
 
-    /// Modifie, enregistre et fait appliquer la configuration.
     /// Applique une modification au fichier (relu juste avant : une édition
     /// faite à la main entre-temps n'est pas écrasée), l'enregistre et la fait
     /// relire par la session. Rend `true` si elle est enregistrée.
@@ -668,11 +700,19 @@ fn language_page(p: &Rc<Prefs>) -> gtk::Widget {
             "Automatique (d'après la langue des applications)".into(),
             "Français".into(),
             "English".into(),
+            "Deutsch".into(),
+            "Italiano".into(),
+            "Español".into(),
+            "Português".into(),
         ],
         match config.language {
             Language::Auto => 0,
             Language::Fr => 1,
             Language::En => 2,
+            Language::De => 3,
+            Language::It => 4,
+            Language::Es => 5,
+            Language::Pt => 6,
         },
     );
     g.add(&ui);
@@ -682,6 +722,10 @@ fn language_page(p: &Rc<Prefs>) -> gtk::Widget {
         let l = match row.selected() {
             1 => Language::Fr,
             2 => Language::En,
+            3 => Language::De,
+            4 => Language::It,
+            5 => Language::Es,
+            6 => Language::Pt,
             _ => Language::Auto,
         };
         pc.commit(|e| e.set_language(l));
@@ -944,13 +988,13 @@ fn installed_dockapps() -> Vec<String> {
 
 fn dock_page(p: &Rc<Prefs>) -> gtk::Widget {
     let page = adw::PreferencesPage::new();
-    let config = p.config();
+    let (launchers, dockapps) = p.dock();
 
     let lg = group(
         "Lanceurs",
-        Some("Double-clic sur une tuile du dock pour lancer."),
+        Some("Double-clic sur une tuile pour lancer. Dans le dock même : glisser une tuile pour la déplacer, hors du dock pour la retirer, une appicon dessus pour l'ancrer."),
     );
-    for (i, l) in config.dock.iter().enumerate() {
+    for (i, l) in launchers.iter().enumerate() {
         let row = adw::ActionRow::builder()
             .title(l.command.join(" "))
             .subtitle(l.icon.clone().unwrap_or_default())
@@ -963,12 +1007,11 @@ fn dock_page(p: &Rc<Prefs>) -> gtk::Widget {
         lg.add(&row);
         let pc = p.clone();
         remove.connect_clicked(move |_| {
-            let c = pc.config();
-            let mut launchers = c.dock.clone();
+            let (mut launchers, apps) = pc.dock();
             if i < launchers.len() {
                 launchers.remove(i);
             }
-            pc.commit(|e| e.set_dock(&launchers, &c.dockapps));
+            pc.commit_dock(launchers, apps);
             rebuild(&pc, "dock");
         });
     }
@@ -984,13 +1027,13 @@ fn dock_page(p: &Rc<Prefs>) -> gtk::Widget {
         if command.is_empty() {
             return;
         }
-        let c = pc.config();
-        let mut launchers = c.dock.clone();
+        let (mut launchers, apps) = pc.dock();
         launchers.push(Launcher {
+            app_id: None,
             command,
             icon: None,
         });
-        pc.commit(|e| e.set_dock(&launchers, &c.dockapps));
+        pc.commit_dock(launchers, apps);
         rebuild(&pc, "dock");
     });
 
@@ -998,7 +1041,7 @@ fn dock_page(p: &Rc<Prefs>) -> gtk::Widget {
         "Dock-apps",
         Some("Petites applications dans les tuiles du dock. Ajouts et retraits prennent effet au prochain démarrage de Waystep."),
     );
-    for (i, d) in config.dockapps.iter().enumerate() {
+    for (i, d) in dockapps.iter().enumerate() {
         let row = adw::ActionRow::builder().title(d.join(" ")).build();
         let remove = gtk::Button::from_icon_name("user-trash-symbolic");
         remove.set_valign(gtk::Align::Center);
@@ -1008,12 +1051,11 @@ fn dock_page(p: &Rc<Prefs>) -> gtk::Widget {
         dg.add(&row);
         let pc = p.clone();
         remove.connect_clicked(move |_| {
-            let c = pc.config();
-            let mut apps = c.dockapps.clone();
+            let (launchers, mut apps) = pc.dock();
             if i < apps.len() {
                 apps.remove(i);
             }
-            pc.commit(|e| e.set_dock(&c.dock, &apps));
+            pc.commit_dock(launchers, apps);
             rebuild(&pc, "dock");
         });
     }
@@ -1031,10 +1073,9 @@ fn dock_page(p: &Rc<Prefs>) -> gtk::Widget {
             else {
                 return;
             };
-            let c = pc.config();
-            let mut apps = c.dockapps.clone();
+            let (launchers, mut apps) = pc.dock();
             apps.push(vec![name]);
-            pc.commit(|e| e.set_dock(&c.dock, &apps));
+            pc.commit_dock(launchers, apps);
             rebuild(&pc, "dock");
         });
     }
@@ -1050,10 +1091,9 @@ fn dock_page(p: &Rc<Prefs>) -> gtk::Widget {
         if command.is_empty() {
             return;
         }
-        let c = pc.config();
-        let mut apps = c.dockapps.clone();
+        let (launchers, mut apps) = pc.dock();
         apps.push(command);
-        pc.commit(|e| e.set_dock(&c.dock, &apps));
+        pc.commit_dock(launchers, apps);
         rebuild(&pc, "dock");
     });
     scrolled(page)

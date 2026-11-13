@@ -48,6 +48,9 @@ click() { xdotool mousemove "$1" "$2" click 1; sleep 1.5; }
 start() { # fichier de configuration [options de waystep…]
     local config=$1
     shift
+    # state.kdl (dock, bureau) d'une section précédente : effacé, sauf si
+    # KEEP_STATE=1 (test de la persistance).
+    [ "${KEEP_STATE:-0}" = 1 ] || rm -f "$(dirname "$config")/state.kdl"
     "$BIN" --config "$config" --check-config >/dev/null || { ko "configuration $config"; exit 1; }
     RUST_LOG=${RUST_LOG:-waystep=debug} "$BIN" --config "$config" "$@" >"$OUT/waystep-$(basename "$config" .kdl).log" 2>&1 &
     WS=$!

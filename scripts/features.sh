@@ -273,7 +273,8 @@ check "le menu se ferme" "$BG" "$(pixel 63-menu-ferme 600 395)"
 
 # Menu de fenêtre : la fenêtre (300×200) est en (0,22), titre y 0–22 ; le
 # menu, gardé dans l'écran, a son titre en y 0–22. Entrées : Maximiser (32), Plein écran (52), Miniaturiser (72), Enrouler (92),
-# Déplacer vers (112), Ancrer (132), Fermer (152), Tuer l'application (172).
+# Déplacer vers (112), Ancrer (132), Garder dans le dock (152), Fermer (172),
+# Tuer l'application (192).
 xdotool mousemove 150 11 click 3; sleep 1
 click 150 32
 expect_line "menu de fenêtre : Maximiser" app "^configure 1216 770 maximized=true"
@@ -315,7 +316,7 @@ check "Échap ferme les menus" "$BG" "$(pixel 69-echap 775 412)"
 expect_no_line "les touches du menu ne vont pas à la fenêtre" app "^key "
 
 xdotool mousemove 150 11 click 3; sleep 1
-click 150 172
+click 150 192
 expect_line "menu de fenêtre : Tuer l'application" app "^protocol-error"
 sleep 1
 shot 69b-tuee
@@ -690,6 +691,20 @@ if [ -x "$PREFS" ]; then
     sleep 1
 
     # Ligne de commande : enregistre dans le fichier et applique aussitôt.
+    # Canal de commande : des pairs muets ou lents ne figent pas Waystep.
+    SOCK="$XDG_RUNTIME_DIR/waystep-$(socket).sock"
+    MUTES=""
+    for _ in 1 2 3 4 5 6; do
+        python3 -c 'import socket,sys,time; s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.send(b"rel"); time.sleep(4)' "$SOCK" &
+        MUTES="$MUTES $!"
+    done
+    sleep 0.5
+    T0=$(date +%s%N)
+    VERSION=$(WAYLAND_DISPLAY=$(socket) "$BIN" msg version 2>&1)
+    T1=$(date +%s%N)
+    check "canal de commande : réponse malgré six pairs muets" ok "$(echo "$VERSION" | grep -q . && echo ok || echo "$VERSION")"
+    check "… sans attente (moins de 0,5 s)" ok "$([ $(( (T1 - T0) / 1000000 )) -lt 500 ] && echo ok || echo "$(( (T1 - T0) / 1000000 )) ms")"
+    kill $MUTES 2>/dev/null
     $P set keyboard.layout fr >/dev/null
     check "set keyboard.layout : écrit dans la configuration" 1 "$(grep -c 'layout fr' "$OUT/prefs.kdl")"
     : >"$OUT/client-a.log"
@@ -742,5 +757,131 @@ if [ -x "$PREFS" ]; then
 else
     echo "skip waystep-prefs absent"
 fi
+
+echo "== Dock interactif et state.kdl"
+cat >"$OUT/dock.kdl" <<'EOF'
+terminal "foot"
+workspaces "Un" "Deux"
+binds {
+    "Ctrl+Alt+Q" { quit; }
+    "Ctrl+Alt+N" { miniaturize; }
+    "Ctrl+Alt+2" { workspace 2; }
+}
+dock {
+    launcher "foot"
+}
+EOF
+STATE="$OUT/state.kdl"
+# Programmes des lanceurs de state.kdl, dans l'ordre, sans chemin.
+launchers() {
+    grep '^ *launcher ' "$STATE" 2>/dev/null | awk '{print $2}' | tr -d '"' | sed 's#.*/##' | tr '\n' ' ' | sed 's/ $//'
+}
+start "$OUT/dock.kdl" -c true
+# Tuiles du dock (x 1216–1280) : logo 0–64, Clip 64–128, foot 128–192.
+client a window --color 3060c8
+wait_line a "^configure" 5 >/dev/null; sleep 1
+xdotool key --clearmodifiers ctrl+alt+n; sleep 1.5
+shot 120-appicon
+expect_fg "dock : appicon de la fenêtre miniaturisée" 120-appicon 32 768
+# Appicon lâchée sous foot (moitié basse de la tuile foot) : ancrée en 3e.
+drag 32 768 1248 180
+check "appicon glissée sur le dock : ancrée dans state.kdl" 1 "$(grep -c 'launcher .*waystep-testclient.*app-id=.\?waystep-testclient' "$STATE" 2>/dev/null)"
+check "… après foot" "foot waystep-testclient" "$(launchers)"
+sleep 1
+shot 121-ancree
+expect_fg "… une tuile de plus dans le dock" 121-ancree 1248 224
+check "… avec le témoin « lancée »" "srgb(20,20,20)" "$(pixel 121-ancree 1222 250)"
+check "foot n'a pas de témoin (pas lancé)" autre "$( [ "$(pixel 121-ancree 1222 186)" = "srgb(20,20,20)" ] && echo témoin || echo autre)"
+# Réordonner : foot lâché sous la tuile du client de test.
+drag 1248 160 1248 245
+check "glisser une tuile : ordre changé" "waystep-testclient foot" "$(launchers)"
+# Bureau courant retenu.
+xdotool key --clearmodifiers ctrl+alt+2; sleep 1
+check "bureau courant retenu" 1 "$(grep -c '^workspace 1' "$STATE")"
+stop
+# Redémarrage : le dock et le bureau de state.kdl priment sur waystep.kdl.
+KEEP_STATE=1 start "$OUT/dock.kdl" -c true
+shot 122-redemarre
+expect_fg "redémarrage : deux lanceurs, d'après state.kdl" 122-redemarre 1248 224
+check "redémarrage : bureau « Deux » rétabli" 1 "$(sed 's/\x1b\[[0-9;]*m//g' "$OUT/waystep-dock.log" | grep -c 'bureau index=1 name=Deux')"
+# Tuile lâchée hors du dock : retirée.
+drag 1248 160 600 400
+check "tuile lâchée hors du dock : retirée" "foot" "$(launchers)"
+# Clic droit → « Retirer du dock » (2e entrée, 40 px sous le titre).
+xdotool mousemove 1248 160 click 3; sleep 1
+shot 124-menu-tuile
+click 1190 201
+check "menu de tuile : Retirer du dock" "" "$(launchers)"
+# Fenêtre : « Garder dans le dock » depuis le menu de fenêtre.
+client b window --color 3060c8
+wait_line b "^configure" 5 >/dev/null; sleep 1
+shot 125-fenetre
+read -r WX WY <<<"$(convert "$OUT/125-fenetre.png" -crop 1216x800+0+0 -fill black +opaque "$BLUE" -fill white -opaque "$BLUE" -trim -format "%X %Y" info: | tr -d '+')"
+xdotool mousemove $((WX + 60)) $((WY - 11)) click 3; sleep 1
+shot 126-menu-fenetre
+# « Garder dans le dock » : 7e entrée (20 px chacune sous le titre).
+click $((WX + 60)) $((WY - 11 + 141))
+check "menu de fenêtre : Garder dans le dock" 1 "$(grep -c 'waystep-testclient' "$STATE")"
+stop
+
+echo "== Import Window Maker (waystep import-wmaker)"
+GS="$OUT/GNUstep/Defaults"
+rm -rf "$OUT/GNUstep"; mkdir -p "$GS"
+cat >"$GS/WindowMaker" <<'EOF'
+{
+  WindowPlacement = center;
+  NextWorkspaceKey = "Mod1+Control+Right";
+  Workspace2Key = "Mod1+2";
+  RootMenuKey = F12;
+}
+EOF
+cat >"$GS/WMRootMenu" <<'EOF'
+("Mon menu",
+  ("Terminal X", EXEC, "foot -T 'mon terminal'"),
+  ("Bureaux", WORKSPACE_MENU),
+  ("Session", ("Quitter", EXIT)))
+EOF
+cat >"$GS/WMState" <<'EOF'
+{
+  Dock = {
+    Applications = (
+      { Command = "#wprefs#"; Name = Logo.WMDock; Position = "0,0"; Lock = Yes; },
+      { Command = foot; Name = foot.foot; Position = "0,2"; },
+      { Command = "waystep-testclient window --color 3060c8"; Name = waystep-testclient.waystep-testclient; Position = "0,1"; }
+    );
+  };
+  Workspaces = ( { Name = "Travail"; }, { Name = "Web"; } );
+}
+EOF
+printf 'terminal "foot"\n// à garder\nbinds {\n    "Ctrl+Alt+Q" { quit; }\n}\n' >"$OUT/import.kdl"
+rm -f "$OUT/state.kdl" "$OUT/import.kdl.avant-import"
+IMPORT=$("$BIN" import-wmaker --config "$OUT/import.kdl" "$GS" 2>&1)
+check "import-wmaker : réussi" 0 $?
+check "… configuration valide" ok "$("$BIN" --config "$OUT/import.kdl" --check-config >/dev/null 2>&1 && echo ok)"
+check "… sauvegarde de l'ancienne" 1 "$(ls "$OUT/import.kdl.avant-import" 2>/dev/null | wc -l)"
+check "… commentaires et raccourcis gardés" 2 "$(grep -c '// à garder\|Ctrl+Alt+Q' "$OUT/import.kdl")"
+check "… raccourcis repris" 2 "$(grep -c 'Alt+Ctrl+Right\|Alt+2' "$OUT/import.kdl")"
+check "… placement, bureaux, menu" 3 "$(grep -c '^placement center\|^workspaces Travail Web\|^menu "Mon menu"' "$OUT/import.kdl")"
+check "… dock dans state.kdl, dans l'ordre" "waystep-testclient foot" "$(STATE="$OUT/state.kdl"; grep '^ *launcher ' "$STATE" | awk '{print $2}' | tr -d '"' | tr '\n' ' ' | sed 's/ $//')"
+check "… ce qui manque est signalé" 1 "$(echo "$IMPORT" | grep -c 'RootMenuKey')"
+KEEP_STATE=1 start "$OUT/import.kdl" -c true
+shot 130-import
+expect_fg "session avec l'import : deux lanceurs au dock" 130-import 1248 224
+expect_bg "… pas de troisième" 130-import 1248 288
+xdotool mousemove 600 400 click 3; sleep 1
+shot 131-import-menu
+check "… menu racine importé" ok "$(find_word "$OUT/131-import-menu.png" Mon | grep -q . && echo ok)"
+xdotool key Escape; sleep 0.5
+stop
+
+echo "== Applications isolées (wp-security-context-v1)"
+start "$OUT/dock.kdl" -c true
+NORMAL=$(WAYLAND_DISPLAY=$(socket) "$TESTCLIENT" globals)
+SANDBOXED=$(WAYLAND_DISPLAY=$(socket) "$TESTCLIENT" sandbox)
+SENSITIVE='ext_session_lock_manager_v1|zwlr_screencopy_manager_v1|zwlr_output_manager_v1|zwlr_layer_shell_v1|zwlr_foreign_toplevel_manager_v1|ext_foreign_toplevel_list_v1|waystep_dockapp_manager_v1|wp_security_context_manager_v1'
+check "client ordinaire : protocoles sensibles visibles" 8 "$(echo "$NORMAL" | grep -cE "global ($SENSITIVE)$")"
+check "client isolé : connecté par le bac à sable" ok "$(echo "$SANDBOXED" | grep -q 'global xdg_wm_base' && echo ok || echo "$SANDBOXED" | head -3)"
+check "… aucun protocole sensible visible" 0 "$(echo "$SANDBOXED" | grep -cE "global ($SENSITIVE)$")"
+stop
 
 exit $fail

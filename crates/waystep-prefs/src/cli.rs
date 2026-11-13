@@ -18,7 +18,8 @@ Réglages :
   keyboard.repeat-delay 300  keyboard.repeat-rate 40
   output.<nom>.mode 1920x1080[@60]   output.<nom>.transform normal|90|180|270
   output.<nom>.scale 1.5             output.<nom>.position <x> <y>
-  language auto|fr|en       locale.lang|time|numeric|monetary|paper|measurement <locale>
+  language auto|fr|en|de|it|es|pt
+                            locale.lang|time|numeric|monetary|paper|measurement <locale>
   workspaces <nom…>         placement smart|cascade|center
   terminal <commande…>      icon-theme <thème>   theme next|brushed-metal
   xwayland true|false       edge-snapping true|false";
@@ -156,7 +157,15 @@ pub fn set(key: &str, values: &[String]) -> Result<(), String> {
                 "auto" => Language::Auto,
                 "fr" => Language::Fr,
                 "en" => Language::En,
-                v => return Err(format!("language : auto, fr ou en, pas « {v} »")),
+                "de" => Language::De,
+                "it" => Language::It,
+                "es" => Language::Es,
+                "pt" => Language::Pt,
+                v => {
+                    return Err(format!(
+                        "language : auto, fr, en, de, it, es ou pt, pas « {v} »"
+                    ))
+                }
             })
             .map_err(err)?,
         "theme" => {
