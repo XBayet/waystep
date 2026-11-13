@@ -233,11 +233,15 @@ impl Lang {
         }
     }
 
-    /// Abréviation du jour pour les durées (« 2 j », « 2 d »).
+    /// Abréviation du jour pour les durées (« 2 j », « 2 d », « 2 T »…).
     pub fn days_short(self) -> &'static str {
         match self {
             Lang::Fr => "j",
             Lang::En => "d",
+            Lang::De => "T",
+            Lang::It => "g",
+            Lang::Es => "d",
+            Lang::Pt => "d",
         }
     }
 
