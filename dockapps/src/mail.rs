@@ -61,13 +61,14 @@ pub enum Source {
 /// Source d'après les arguments, sinon `$MAIL`, sinon `/var/mail/$USER`.
 pub fn source_from_args(args: &[String]) -> Option<Source> {
     for (i, a) in args.iter().enumerate() {
-        let path = args.get(i + 1).filter(|p| !p.is_empty());
-        if a == "--mbox" {
-            return path.map(|p| Source::Mbox(p.clone()));
+        if a != "--mbox" && a != "--maildir" {
+            continue;
         }
-        if a == "--maildir" {
-            return path.map(|p| Source::Maildir(p.clone()));
-        }
+        return match args.get(i + 1).filter(|p| !p.is_empty()) {
+            Some(p) if a == "--mbox" => Some(Source::Mbox(p.clone())),
+            Some(p) => Some(Source::Maildir(p.clone())),
+            None => default_source(),
+        };
     }
     default_source()
 }
