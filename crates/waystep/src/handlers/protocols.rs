@@ -42,3 +42,34 @@ impl FractionalScaleHandler for Waystep {}
 delegate_fractional_scale!(Waystep);
 
 delegate_viewporter!(Waystep);
+
+// --- wp-security-context-v1 -------------------------------------------------
+
+impl smithay::wayland::security_context::SecurityContextHandler for Waystep {
+    /// Un bac à sable (Flatpak…) ouvre un socket pour ses applications : leurs
+    /// clients portent le contexte et ne voient pas les protocoles sensibles.
+    fn context_created(
+        &mut self,
+        source: smithay::wayland::security_context::SecurityContextListenerSource,
+        context: smithay::wayland::security_context::SecurityContext,
+    ) {
+        let inserted = self
+            .loop_handle
+            .insert_source(source, move |stream, _, state| {
+                let data = crate::state::ClientState {
+                    security_context: Some(context.clone()),
+                    ..Default::default()
+                };
+                if let Err(err) = state
+                    .display_handle
+                    .insert_client(stream, std::sync::Arc::new(data))
+                {
+                    tracing::warn!(%err, "client isolé refusé");
+                }
+            });
+        if let Err(err) = inserted {
+            tracing::warn!(%err, "contexte de sécurité");
+        }
+    }
+}
+smithay::delegate_security_context!(Waystep);

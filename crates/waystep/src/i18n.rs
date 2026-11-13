@@ -14,6 +14,10 @@ pub fn apply(config: &Config) {
     let lang = match config.language {
         Language::Fr => Lang::Fr,
         Language::En => Lang::En,
+        Language::De => Lang::De,
+        Language::It => Lang::It,
+        Language::Es => Lang::Es,
+        Language::Pt => Lang::Pt,
         Language::Auto => config
             .locale
             .lang

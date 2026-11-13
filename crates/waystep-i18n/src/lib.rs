@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Traductions de l'interface de Waystep. Le français est la langue source :
-//! `tr("Fenêtres")` rend « Windows » quand l'anglais est choisi, et le texte
-//! d'origine pour toute chaîne inconnue (libellés de l'utilisateur…).
+//! `tr("Fenêtres")` rend « Windows », « Fenster », « Finestre », « Ventanas »
+//! ou « Janelas » selon la langue choisie, et le texte d'origine pour toute
+//! chaîne inconnue (libellés de l'utilisateur…).
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -9,6 +10,25 @@ use std::sync::atomic::{AtomicU8, Ordering};
 pub enum Lang {
     Fr,
     En,
+    De,
+    It,
+    Es,
+    Pt,
+}
+
+impl Lang {
+    /// Colonne de traduction dans la table (0 : anglais…), `None` pour la
+    /// langue source.
+    fn column(self) -> Option<usize> {
+        match self {
+            Lang::Fr => None,
+            Lang::En => Some(0),
+            Lang::De => Some(1),
+            Lang::It => Some(2),
+            Lang::Es => Some(3),
+            Lang::Pt => Some(4),
+        }
+    }
 }
 
 static CURRENT: AtomicU8 = AtomicU8::new(0);
@@ -20,22 +40,33 @@ pub fn set(lang: Lang) {
 pub fn current() -> Lang {
     match CURRENT.load(Ordering::Relaxed) {
         1 => Lang::En,
+        2 => Lang::De,
+        3 => Lang::It,
+        4 => Lang::Es,
+        5 => Lang::Pt,
         _ => Lang::Fr,
     }
 }
 
-/// Langue d'après une locale (`fr_FR.UTF-8`, `en_GB`…) : français pour
-/// `fr*`, anglais pour toute autre langue ; `None` si la locale est vide
-/// ou neutre (C, POSIX).
+/// Langue d'après une locale (`fr_FR.UTF-8`, `de_DE`…) : préfixe à deux
+/// lettres, insensible à la casse ; anglais pour toute langue inconnue ;
+/// `None` si la locale est vide ou neutre (C, POSIX).
 pub fn from_locale(locale: &str) -> Option<Lang> {
     let l = locale.trim();
     if l.is_empty() || l == "C" || l.starts_with("C.") || l == "POSIX" {
         return None;
     }
-    Some(if l.starts_with("fr") {
-        Lang::Fr
-    } else {
-        Lang::En
+    let prefix = l
+        .get(..2)
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    Some(match prefix.as_str() {
+        "fr" => Lang::Fr,
+        "de" => Lang::De,
+        "it" => Lang::It,
+        "es" => Lang::Es,
+        "pt" => Lang::Pt,
+        _ => Lang::En,
     })
 }
 
@@ -48,128 +79,847 @@ pub fn from_env() -> Option<Lang> {
         .and_then(|v| from_locale(&v))
 }
 
-/// Traduction d'un texte français de l'interface.
+/// Traduction d'un texte français de l'interface. Une cellule vide retombe
+/// sur l'anglais.
 pub fn tr(fr: &str) -> &str {
     match current() {
         Lang::Fr => fr,
-        Lang::En => english(fr).unwrap_or(fr),
+        lang => translate(fr, lang).unwrap_or(fr),
+    }
+}
+
+fn translate(fr: &str, lang: Lang) -> Option<&'static str> {
+    let col = lang.column()?;
+    let row = TABLE.iter().find(|(f, _)| *f == fr)?.1;
+    let cell = row[col];
+    if cell.is_empty() {
+        Some(row[0])
+    } else {
+        Some(cell)
     }
 }
 
 /// Nom d'un bureau : les noms par défaut (« Bureau 3 ») suivent la langue.
 pub fn workspace_name(name: &str) -> String {
-    match (current(), name.strip_prefix("Bureau ")) {
-        (Lang::En, Some(n)) if n.chars().all(|c| c.is_ascii_digit()) && !n.is_empty() => {
-            format!("Desktop {n}")
-        }
-        _ => name.to_owned(),
+    let Some(n) = name.strip_prefix("Bureau ") else {
+        return name.to_owned();
+    };
+    if n.is_empty() || !n.chars().all(|c| c.is_ascii_digit()) {
+        return name.to_owned();
+    }
+    match current() {
+        Lang::Fr => name.to_owned(),
+        Lang::En => format!("Desktop {n}"),
+        Lang::De => format!("Arbeitsfläche {n}"),
+        Lang::It => format!("Scrivania {n}"),
+        Lang::Es => format!("Escritorio {n}"),
+        Lang::Pt => format!("Área de trabalho {n}"),
     }
 }
 
-/// Table français → anglais.
-const TABLE: &[(&str, &str)] = &[
-    // Menus du compositeur
-    ("Terminal", "Terminal"),
-    ("Applications", "Applications"),
-    ("Aucune application", "No applications"),
-    ("Fenêtres", "Windows"),
-    ("Fenêtre", "Window"),
-    ("Aucune fenêtre", "No windows"),
-    ("(sans titre)", "(untitled)"),
-    ("(miniaturisée)", "(miniaturized)"),
-    ("Bureaux", "Workspaces"),
-    ("Session", "Session"),
-    ("Quitter Waystep", "Exit Waystep"),
-    ("Maximiser", "Maximize"),
-    ("Restaurer", "Unmaximize"),
-    ("Plein écran", "Fullscreen"),
-    ("Quitter le plein écran", "Leave fullscreen"),
-    ("Miniaturiser", "Miniaturize"),
-    ("Enrouler", "Shade"),
-    ("Dérouler", "Unshade"),
-    ("Déplacer vers", "Move to"),
-    ("Ancrer", "Snap"),
-    ("Moitié gauche", "Left half"),
-    ("Moitié droite", "Right half"),
-    ("Moitié haute", "Top half"),
-    ("Moitié basse", "Bottom half"),
-    ("Quart haut gauche", "Top-left quarter"),
-    ("Quart haut droit", "Top-right quarter"),
-    ("Quart bas gauche", "Bottom-left quarter"),
-    ("Quart bas droit", "Bottom-right quarter"),
-    ("Libérer", "Unsnap"),
-    ("Fermer", "Close"),
-    ("Tuer l'application", "Kill application"),
-    ("Préférences", "Preferences"),
-    // Catégories d'applications
-    ("Multimédia", "Multimedia"),
-    ("Développement", "Development"),
-    ("Éducation", "Education"),
-    ("Jeux", "Games"),
-    ("Graphisme", "Graphics"),
-    ("Internet", "Internet"),
-    ("Bureautique", "Office"),
-    ("Sciences", "Science"),
-    ("Réglages", "Settings"),
-    ("Système", "System"),
-    ("Accessoires", "Accessories"),
-    ("Autres", "Other"),
-    // Outil de préférences
-    ("Préférences de Waystep", "Waystep Preferences"),
-    ("Écrans", "Displays"),
-    ("Clavier", "Keyboard"),
-    ("Langue et région", "Language & Region"),
-    ("Imprimantes", "Printers"),
-    ("Bureaux et fenêtres", "Workspaces & Windows"),
-    ("Appliquer", "Apply"),
-    ("Enregistrer", "Save"),
-    ("Annuler", "Revert"),
-    ("Résolution", "Resolution"),
-    ("Rotation", "Rotation"),
-    ("Échelle", "Scale"),
-    ("Position", "Position"),
-    ("Paysage", "Landscape"),
-    ("Portrait", "Portrait"),
-    ("Paysage retourné", "Landscape (flipped)"),
-    ("Portrait retourné", "Portrait (flipped)"),
-    ("Disposition", "Layout"),
-    ("Variante", "Variant"),
-    ("Options XKB", "XKB options"),
-    ("Délai de répétition (ms)", "Repeat delay (ms)"),
-    ("Vitesse de répétition (/s)", "Repeat rate (/s)"),
-    ("Zone d'essai", "Test area"),
-    ("Langue de Waystep", "Waystep language"),
-    ("Automatique (d'après la locale)", "Automatic (from locale)"),
-    ("Locale de session", "Session locale"),
-    ("Langue des applications", "Applications language"),
-    ("Dates et heures", "Dates and times"),
-    ("Nombres", "Numbers"),
-    ("Monnaie", "Currency"),
-    ("Papier", "Paper"),
-    ("Unités de mesure", "Measurement units"),
-    ("Identique à la langue", "Same as language"),
-    ("Imprimante par défaut", "Default printer"),
-    ("Définir par défaut", "Set as default"),
-    ("Page de test", "Test page"),
-    ("Ajouter ou gérer…", "Add or manage…"),
-    ("Actualiser", "Refresh"),
-    ("Aucune imprimante", "No printers"),
-    ("CUPS n'est pas installé", "CUPS is not installed"),
-    ("Noms des bureaux", "Workspace names"),
-    ("Ajouter un bureau", "Add workspace"),
-    ("Retirer le dernier", "Remove last"),
-    ("Placement des nouvelles fenêtres", "New window placement"),
-    ("Intelligent", "Smart"),
-    ("En cascade", "Cascade"),
-    ("Centré", "Centered"),
-    ("Enregistré et appliqué", "Saved and applied"),
-    ("Appliqué (non enregistré)", "Applied (not saved)"),
-    ("Waystep ne répond pas", "Waystep is not responding"),
-];
+/// Traductions d'un texte français : [anglais, allemand, italien, espagnol,
+/// portugais]. Le français, langue source, est la clé.
+type Row = (&'static str, [&'static str; 5]);
 
-fn english(fr: &str) -> Option<&'static str> {
-    TABLE.iter().find(|(f, _)| *f == fr).map(|(_, e)| *e)
-}
+const TABLE: &[Row] = &[
+    // Menus du compositeur
+    (
+        "Terminal",
+        ["Terminal", "Terminal", "Terminale", "Terminal", "Terminal"],
+    ),
+    (
+        "Applications",
+        [
+            "Applications",
+            "Anwendungen",
+            "Applicazioni",
+            "Aplicaciones",
+            "Aplicações",
+        ],
+    ),
+    (
+        "Aucune application",
+        [
+            "No applications",
+            "Keine Anwendungen",
+            "Nessuna applicazione",
+            "Ninguna aplicación",
+            "Nenhuma aplicação",
+        ],
+    ),
+    (
+        "Fenêtres",
+        ["Windows", "Fenster", "Finestre", "Ventanas", "Janelas"],
+    ),
+    (
+        "Fenêtre",
+        ["Window", "Fenster", "Finestra", "Ventana", "Janela"],
+    ),
+    (
+        "Aucune fenêtre",
+        [
+            "No windows",
+            "Keine Fenster",
+            "Nessuna finestra",
+            "Ninguna ventana",
+            "Nenhuma janela",
+        ],
+    ),
+    (
+        "(sans titre)",
+        [
+            "(untitled)",
+            "(unbenannt)",
+            "(senza titolo)",
+            "(sin título)",
+            "(sem título)",
+        ],
+    ),
+    (
+        "(miniaturisée)",
+        [
+            "(miniaturized)",
+            "(miniaturisiert)",
+            "(miniaturizzata)",
+            "(miniaturizada)",
+            "(miniaturizada)",
+        ],
+    ),
+    (
+        "Bureaux",
+        [
+            "Workspaces",
+            "Arbeitsflächen",
+            "Aree di lavoro",
+            "Escritorios",
+            "Áreas de trabalho",
+        ],
+    ),
+    (
+        "Session",
+        ["Session", "Sitzung", "Sessione", "Sesión", "Sessão"],
+    ),
+    (
+        "Quitter Waystep",
+        [
+            "Exit Waystep",
+            "Waystep beenden",
+            "Esci da Waystep",
+            "Salir de Waystep",
+            "Sair do Waystep",
+        ],
+    ),
+    (
+        "Maximiser",
+        [
+            "Maximize",
+            "Maximieren",
+            "Ingrandisci",
+            "Maximizar",
+            "Maximizar",
+        ],
+    ),
+    (
+        "Restaurer",
+        [
+            "Unmaximize",
+            "Wiederherstellen",
+            "Ripristina",
+            "Restaurar",
+            "Restaurar",
+        ],
+    ),
+    (
+        "Plein écran",
+        [
+            "Fullscreen",
+            "Vollbild",
+            "Schermo intero",
+            "Pantalla completa",
+            "Ecrã inteiro",
+        ],
+    ),
+    (
+        "Quitter le plein écran",
+        [
+            "Leave fullscreen",
+            "Vollbild verlassen",
+            "Esci da schermo intero",
+            "Salir de pantalla completa",
+            "Sair do ecrã inteiro",
+        ],
+    ),
+    (
+        "Miniaturiser",
+        [
+            "Miniaturize",
+            "Miniaturisieren",
+            "Miniaturizza",
+            "Miniaturizar",
+            "Miniaturizar",
+        ],
+    ),
+    (
+        "Enrouler",
+        ["Shade", "Einrollen", "Arrotola", "Enrollar", "Enrolar"],
+    ),
+    (
+        "Dérouler",
+        [
+            "Unshade",
+            "Ausrollen",
+            "Srotola",
+            "Desenrollar",
+            "Desenrolar",
+        ],
+    ),
+    (
+        "Déplacer vers",
+        [
+            "Move to",
+            "Verschieben nach",
+            "Sposta in",
+            "Mover a",
+            "Mover para",
+        ],
+    ),
+    (
+        "Ancrer",
+        ["Snap", "Einrasten", "Aggancia", "Anclar", "Ancorar"],
+    ),
+    (
+        "Moitié gauche",
+        [
+            "Left half",
+            "Linke Hälfte",
+            "Metà sinistra",
+            "Mitad izquierda",
+            "Metade esquerda",
+        ],
+    ),
+    (
+        "Moitié droite",
+        [
+            "Right half",
+            "Rechte Hälfte",
+            "Metà destra",
+            "Mitad derecha",
+            "Metade direita",
+        ],
+    ),
+    (
+        "Moitié haute",
+        [
+            "Top half",
+            "Obere Hälfte",
+            "Metà superiore",
+            "Mitad superior",
+            "Metade superior",
+        ],
+    ),
+    (
+        "Moitié basse",
+        [
+            "Bottom half",
+            "Untere Hälfte",
+            "Metà inferiore",
+            "Mitad inferior",
+            "Metade inferior",
+        ],
+    ),
+    (
+        "Quart haut gauche",
+        [
+            "Top-left quarter",
+            "Oben links",
+            "Quarto in alto a sinistra",
+            "Cuarto superior izquierdo",
+            "Quarto superior esquerdo",
+        ],
+    ),
+    (
+        "Quart haut droit",
+        [
+            "Top-right quarter",
+            "Oben rechts",
+            "Quarto in alto a destra",
+            "Cuarto superior derecho",
+            "Quarto superior direito",
+        ],
+    ),
+    (
+        "Quart bas gauche",
+        [
+            "Bottom-left quarter",
+            "Unten links",
+            "Quarto in basso a sinistra",
+            "Cuarto inferior izquierdo",
+            "Quarto inferior esquerdo",
+        ],
+    ),
+    (
+        "Quart bas droit",
+        [
+            "Bottom-right quarter",
+            "Unten rechts",
+            "Quarto in basso a destra",
+            "Cuarto inferior derecho",
+            "Quarto inferior direito",
+        ],
+    ),
+    (
+        "Libérer",
+        ["Unsnap", "Lösen", "Rilascia", "Soltar", "Soltar"],
+    ),
+    (
+        "Garder dans le dock",
+        [
+            "Keep in dock",
+            "Im Dock behalten",
+            "Mantieni nel dock",
+            "Mantener en el dock",
+            "Manter no dock",
+        ],
+    ),
+    (
+        "Lancer",
+        ["Launch", "Starten", "Avvia", "Iniciar", "Iniciar"],
+    ),
+    (
+        "Retirer du dock",
+        [
+            "Remove from dock",
+            "Aus dem Dock entfernen",
+            "Rimuovi dal dock",
+            "Quitar del dock",
+            "Remover do dock",
+        ],
+    ),
+    ("Dock", ["Dock", "Dock", "Dock", "Dock", "Dock"]),
+    (
+        "Fermer",
+        ["Close", "Schließen", "Chiudi", "Cerrar", "Fechar"],
+    ),
+    (
+        "Tuer l'application",
+        [
+            "Kill application",
+            "Anwendung beenden (erzwingen)",
+            "Termina applicazione",
+            "Forzar cierre",
+            "Forçar encerramento",
+        ],
+    ),
+    (
+        "Préférences",
+        [
+            "Preferences",
+            "Einstellungen",
+            "Preferenze",
+            "Preferencias",
+            "Preferências",
+        ],
+    ),
+    // Catégories d'applications
+    (
+        "Multimédia",
+        [
+            "Multimedia",
+            "Multimedia",
+            "Multimedia",
+            "Multimedia",
+            "Multimédia",
+        ],
+    ),
+    (
+        "Développement",
+        [
+            "Development",
+            "Entwicklung",
+            "Sviluppo",
+            "Desarrollo",
+            "Desenvolvimento",
+        ],
+    ),
+    (
+        "Éducation",
+        [
+            "Education",
+            "Bildung",
+            "Istruzione",
+            "Educación",
+            "Educação",
+        ],
+    ),
+    ("Jeux", ["Games", "Spiele", "Giochi", "Juegos", "Jogos"]),
+    (
+        "Graphisme",
+        ["Graphics", "Grafik", "Grafica", "Gráficos", "Gráficos"],
+    ),
+    (
+        "Internet",
+        ["Internet", "Internet", "Internet", "Internet", "Internet"],
+    ),
+    (
+        "Bureautique",
+        ["Office", "Büro", "Ufficio", "Oficina", "Escritório"],
+    ),
+    (
+        "Sciences",
+        ["Science", "Wissenschaft", "Scienze", "Ciencias", "Ciências"],
+    ),
+    (
+        "Réglages",
+        [
+            "Settings",
+            "Einstellungen",
+            "Impostazioni",
+            "Ajustes",
+            "Definições",
+        ],
+    ),
+    (
+        "Système",
+        ["System", "System", "Sistema", "Sistema", "Sistema"],
+    ),
+    (
+        "Accessoires",
+        [
+            "Accessories",
+            "Zubehör",
+            "Accessori",
+            "Accesorios",
+            "Acessórios",
+        ],
+    ),
+    ("Autres", ["Other", "Andere", "Altro", "Outras", "Outras"]),
+    // Outil de préférences
+    (
+        "Préférences de Waystep",
+        [
+            "Waystep Preferences",
+            "Waystep-Einstellungen",
+            "Preferenze di Waystep",
+            "Preferencias de Waystep",
+            "Preferências do Waystep",
+        ],
+    ),
+    (
+        "Écrans",
+        ["Displays", "Bildschirme", "Schermi", "Pantallas", "Ecrãs"],
+    ),
+    (
+        "Clavier",
+        ["Keyboard", "Tastatur", "Tastiera", "Teclado", "Teclado"],
+    ),
+    (
+        "Langue et région",
+        [
+            "Language & Region",
+            "Sprache & Region",
+            "Lingua e regione",
+            "Idioma y región",
+            "Idioma e região",
+        ],
+    ),
+    (
+        "Imprimantes",
+        [
+            "Printers",
+            "Drucker",
+            "Stampanti",
+            "Impresoras",
+            "Impressoras",
+        ],
+    ),
+    (
+        "Bureaux et fenêtres",
+        [
+            "Workspaces & Windows",
+            "Arbeitsflächen & Fenster",
+            "Aree di lavoro e finestre",
+            "Escritorios y ventanas",
+            "Áreas de trabalho e janelas",
+        ],
+    ),
+    (
+        "Appliquer",
+        ["Apply", "Anwenden", "Applica", "Aplicar", "Aplicar"],
+    ),
+    (
+        "Enregistrer",
+        ["Save", "Speichern", "Salva", "Guardar", "Guardar"],
+    ),
+    (
+        "Annuler",
+        [
+            "Revert",
+            "Zurücksetzen",
+            "Ripristina",
+            "Revertir",
+            "Reverter",
+        ],
+    ),
+    (
+        "Résolution",
+        [
+            "Resolution",
+            "Auflösung",
+            "Risoluzione",
+            "Resolución",
+            "Resolução",
+        ],
+    ),
+    (
+        "Rotation",
+        ["Rotation", "Drehung", "Rotazione", "Rotación", "Rotação"],
+    ),
+    (
+        "Échelle",
+        ["Scale", "Skalierung", "Scala", "Escala", "Escala"],
+    ),
+    (
+        "Position",
+        ["Position", "Position", "Posizione", "Posición", "Posição"],
+    ),
+    (
+        "Paysage",
+        [
+            "Landscape",
+            "Querformat",
+            "Orizzontale",
+            "Horizontal",
+            "Horizontal",
+        ],
+    ),
+    (
+        "Portrait",
+        [
+            "Portrait",
+            "Hochformat",
+            "Verticale",
+            "Vertical",
+            "Vertical",
+        ],
+    ),
+    (
+        "Paysage retourné",
+        [
+            "Landscape (flipped)",
+            "Querformat (gedreht)",
+            "Orizzontale (capovolto)",
+            "Horizontal (invertido)",
+            "Horizontal (invertido)",
+        ],
+    ),
+    (
+        "Portrait retourné",
+        [
+            "Portrait (flipped)",
+            "Hochformat (gedreht)",
+            "Verticale (capovolto)",
+            "Vertical (invertido)",
+            "Vertical (invertido)",
+        ],
+    ),
+    (
+        "Disposition",
+        [
+            "Layout",
+            "Belegung",
+            "Disposizione",
+            "Disposición",
+            "Disposição",
+        ],
+    ),
+    (
+        "Variante",
+        ["Variant", "Variante", "Variante", "Variante", "Variante"],
+    ),
+    (
+        "Options XKB",
+        [
+            "XKB options",
+            "XKB-Optionen",
+            "Opzioni XKB",
+            "Opciones XKB",
+            "Opções XKB",
+        ],
+    ),
+    (
+        "Délai de répétition (ms)",
+        [
+            "Repeat delay (ms)",
+            "Wiederholungsverzögerung (ms)",
+            "Ritardo di ripetizione (ms)",
+            "Retardo de repetición (ms)",
+            "Atraso de repetição (ms)",
+        ],
+    ),
+    (
+        "Vitesse de répétition (/s)",
+        [
+            "Repeat rate (/s)",
+            "Wiederholungsrate (/s)",
+            "Velocità di ripetizione (/s)",
+            "Velocidad de repetición (/s)",
+            "Velocidade de repetição (/s)",
+        ],
+    ),
+    (
+        "Zone d'essai",
+        [
+            "Test area",
+            "Testbereich",
+            "Area di prova",
+            "Área de prueba",
+            "Área de teste",
+        ],
+    ),
+    (
+        "Langue de Waystep",
+        [
+            "Waystep language",
+            "Waystep-Sprache",
+            "Lingua di Waystep",
+            "Idioma de Waystep",
+            "Idioma do Waystep",
+        ],
+    ),
+    (
+        "Automatique (d'après la locale)",
+        [
+            "Automatic (from locale)",
+            "Automatisch (nach Locale)",
+            "Automatico (dalla locale)",
+            "Automático (según la locale)",
+            "Automático (pela locale)",
+        ],
+    ),
+    (
+        "Locale de session",
+        [
+            "Session locale",
+            "Sitzungs-Locale",
+            "Locale di sessione",
+            "Locale de sesión",
+            "Locale da sessão",
+        ],
+    ),
+    (
+        "Langue des applications",
+        [
+            "Applications language",
+            "Sprache der Anwendungen",
+            "Lingua delle applicazioni",
+            "Idioma de las aplicaciones",
+            "Idioma das aplicações",
+        ],
+    ),
+    (
+        "Dates et heures",
+        [
+            "Dates and times",
+            "Datum und Uhrzeit",
+            "Date e ore",
+            "Fecha y hora",
+            "Data e hora",
+        ],
+    ),
+    (
+        "Nombres",
+        ["Numbers", "Zahlen", "Numeri", "Números", "Números"],
+    ),
+    (
+        "Monnaie",
+        ["Currency", "Währung", "Valuta", "Moneda", "Moeda"],
+    ),
+    ("Papier", ["Paper", "Papier", "Carta", "Papel", "Papel"]),
+    (
+        "Unités de mesure",
+        [
+            "Measurement units",
+            "Maßeinheiten",
+            "Unità di misura",
+            "Unidades de medida",
+            "Unidades de medida",
+        ],
+    ),
+    (
+        "Identique à la langue",
+        [
+            "Same as language",
+            "Wie Sprache",
+            "Come la lingua",
+            "Igual que el idioma",
+            "Igual ao idioma",
+        ],
+    ),
+    (
+        "Imprimante par défaut",
+        [
+            "Default printer",
+            "Standarddrucker",
+            "Stampante predefinita",
+            "Impresora predeterminada",
+            "Impressora predefinida",
+        ],
+    ),
+    (
+        "Définir par défaut",
+        [
+            "Set as default",
+            "Als Standard festlegen",
+            "Imposta come predefinita",
+            "Establecer como predeterminada",
+            "Definir como predefinida",
+        ],
+    ),
+    (
+        "Page de test",
+        [
+            "Test page",
+            "Testseite",
+            "Pagina di prova",
+            "Página de prueba",
+            "Página de teste",
+        ],
+    ),
+    (
+        "Ajouter ou gérer…",
+        [
+            "Add or manage…",
+            "Hinzufügen oder verwalten …",
+            "Aggiungi o gestisci…",
+            "Añadir o gestionar…",
+            "Adicionar ou gerir…",
+        ],
+    ),
+    (
+        "Actualiser",
+        [
+            "Refresh",
+            "Aktualisieren",
+            "Aggiorna",
+            "Actualizar",
+            "Atualizar",
+        ],
+    ),
+    (
+        "Aucune imprimante",
+        [
+            "No printers",
+            "Keine Drucker",
+            "Nessuna stampante",
+            "Ninguna impresora",
+            "Ninguna impresora",
+        ],
+    ),
+    (
+        "CUPS n'est pas installé",
+        [
+            "CUPS is not installed",
+            "CUPS ist nicht installiert",
+            "CUPS non è installato",
+            "CUPS no está instalado",
+            "O CUPS não está instalado",
+        ],
+    ),
+    (
+        "Noms des bureaux",
+        [
+            "Workspace names",
+            "Namen der Arbeitsflächen",
+            "Nomi delle aree di lavoro",
+            "Nombres de los escritorios",
+            "Nomes das áreas de trabalho",
+        ],
+    ),
+    (
+        "Ajouter un bureau",
+        [
+            "Add workspace",
+            "Arbeitsfläche hinzufügen",
+            "Aggiungi area di lavoro",
+            "Añadir escritorio",
+            "Adicionar área de trabalho",
+        ],
+    ),
+    (
+        "Retirer le dernier",
+        [
+            "Remove last",
+            "Letzten entfernen",
+            "Rimuovi l'ultimo",
+            "Quitar el último",
+            "Remover o último",
+        ],
+    ),
+    (
+        "Placement des nouvelles fenêtres",
+        [
+            "New window placement",
+            "Platzierung neuer Fenster",
+            "Posizionamento delle nuove finestre",
+            "Ubicación de las ventanas nuevas",
+            "Posicionamento das novas janelas",
+        ],
+    ),
+    (
+        "Intelligent",
+        [
+            "Smart",
+            "Intelligent",
+            "Intelligente",
+            "Inteligente",
+            "Inteligente",
+        ],
+    ),
+    (
+        "En cascade",
+        [
+            "Cascade",
+            "Kaskadiert",
+            "A cascata",
+            "En cascada",
+            "Em cascata",
+        ],
+    ),
+    (
+        "Centré",
+        ["Centered", "Zentriert", "Centrato", "Centrado", "Centrado"],
+    ),
+    (
+        "Enregistré et appliqué",
+        [
+            "Saved and applied",
+            "Gespeichert und angewendet",
+            "Salvato e applicato",
+            "Guardado y aplicado",
+            "Guardado e aplicado",
+        ],
+    ),
+    (
+        "Appliqué (non enregistré)",
+        [
+            "Applied (not saved)",
+            "Angewendet (nicht gespeichert)",
+            "Applicato (non salvato)",
+            "Aplicado (sin guardar)",
+            "Aplicado (não guardado)",
+        ],
+    ),
+    (
+        "Waystep ne répond pas",
+        [
+            "Waystep is not responding",
+            "Waystep antwortet nicht",
+            "Waystep non risponde",
+            "Waystep no responde",
+            "O Waystep não responde",
+        ],
+    ),
+];
 
 #[cfg(test)]
 mod tests {
@@ -185,14 +935,47 @@ mod tests {
     }
 
     #[test]
+    fn table_is_fully_translated() {
+        for (fr, row) in TABLE {
+            for (i, cell) in row.iter().enumerate() {
+                assert!(!cell.is_empty(), "« {fr} » : colonne {i} vide");
+            }
+        }
+    }
+
+    #[test]
     fn translate_and_fallback() {
         set(Lang::En);
         assert_eq!(tr("Fenêtres"), "Windows");
         assert_eq!(tr("Mon libellé"), "Mon libellé");
-        assert_eq!(workspace_name("Bureau 3"), "Desktop 3");
-        assert_eq!(workspace_name("Web"), "Web");
+        set(Lang::De);
+        assert_eq!(tr("Fenêtres"), "Fenster");
+        assert_eq!(tr("Fermer"), "Schließen");
+        set(Lang::It);
+        assert_eq!(tr("Fenêtres"), "Finestre");
+        set(Lang::Es);
+        assert_eq!(tr("Fenêtres"), "Ventanas");
+        set(Lang::Pt);
+        assert_eq!(tr("Fenêtres"), "Janelas");
+        assert_eq!(tr("Mon libellé"), "Mon libellé");
         set(Lang::Fr);
         assert_eq!(tr("Fenêtres"), "Fenêtres");
+    }
+
+    #[test]
+    fn workspace_names() {
+        set(Lang::En);
+        assert_eq!(workspace_name("Bureau 3"), "Desktop 3");
+        set(Lang::De);
+        assert_eq!(workspace_name("Bureau 3"), "Arbeitsfläche 3");
+        set(Lang::It);
+        assert_eq!(workspace_name("Bureau 3"), "Scrivania 3");
+        set(Lang::Es);
+        assert_eq!(workspace_name("Bureau 3"), "Escritorio 3");
+        set(Lang::Pt);
+        assert_eq!(workspace_name("Bureau 3"), "Área de trabalho 3");
+        assert_eq!(workspace_name("Web"), "Web");
+        set(Lang::Fr);
         assert_eq!(workspace_name("Bureau 3"), "Bureau 3");
     }
 
@@ -200,7 +983,12 @@ mod tests {
     fn locales() {
         assert_eq!(from_locale("fr_FR.UTF-8"), Some(Lang::Fr));
         assert_eq!(from_locale("en_US.UTF-8"), Some(Lang::En));
-        assert_eq!(from_locale("de_DE"), Some(Lang::En));
+        assert_eq!(from_locale("de_DE"), Some(Lang::De));
+        assert_eq!(from_locale("de_AT@euro"), Some(Lang::De));
+        assert_eq!(from_locale("it_IT.UTF-8"), Some(Lang::It));
+        assert_eq!(from_locale("es_MX"), Some(Lang::Es));
+        assert_eq!(from_locale("pt_BR.UTF-8"), Some(Lang::Pt));
+        assert_eq!(from_locale("nl_BE"), Some(Lang::En));
         assert_eq!(from_locale("C.UTF-8"), None);
         assert_eq!(from_locale(""), None);
     }

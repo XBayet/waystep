@@ -345,6 +345,11 @@ fn send_head_state(
 }
 
 impl GlobalDispatch<ZwlrOutputManagerV1, (), Waystep> for Waystep {
+    /// Invisible aux applications isolées (voir [`crate::state::trusted`]).
+    fn can_view(client: smithay::reexports::wayland_server::Client, _: &()) -> bool {
+        crate::state::trusted(&client)
+    }
+
     fn bind(
         state: &mut Waystep,
         _: &DisplayHandle,

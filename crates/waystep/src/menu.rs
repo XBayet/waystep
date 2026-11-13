@@ -48,6 +48,12 @@ pub enum Command {
     Snap(Window, Option<waystep_config::SnapZone>),
     Workspace(usize),
     MoveToWorkspace(Window, usize),
+    /// Lance l'application de la tuile du dock.
+    LaunchTile(usize),
+    /// Retire la tuile du dock.
+    RemoveTile(usize),
+    /// Ancre l'application de la fenêtre dans le dock.
+    KeepInDock(Window),
 }
 
 #[derive(Debug, Clone)]
@@ -428,6 +434,17 @@ impl Waystep {
                         entries: snap_entries(window, data.snap),
                     }),
                 },
+                if self.is_docked(window) {
+                    Entry {
+                        label: tr("Garder dans le dock").into(),
+                        kind: EntryKind::Disabled,
+                    }
+                } else {
+                    command(
+                        tr("Garder dans le dock"),
+                        Command::KeepInDock(window.clone()),
+                    )
+                },
                 op("Fermer", WindowOp::Close),
                 op("Tuer l'application", WindowOp::Kill),
             ],
@@ -436,6 +453,24 @@ impl Waystep {
 
     /// Ouvre un menu sous le pointeur : sa barre de titre centrée sur `pos`,
     /// le menu entier gardé dans la sortie.
+    /// Menu d'une tuile du dock (clic droit).
+    pub fn dock_tile_menu(&self, i: usize) -> Menu {
+        let title = self
+            .dock
+            .get(i)
+            .and_then(|t| t.launcher.as_ref())
+            .and_then(|l| l.command.first())
+            .map(|p| p.rsplit('/').next().unwrap_or(p).to_owned())
+            .unwrap_or_else(|| tr("Dock").into());
+        Menu {
+            title,
+            entries: vec![
+                command(tr("Lancer"), Command::LaunchTile(i)),
+                command(tr("Retirer du dock"), Command::RemoveTile(i)),
+            ],
+        }
+    }
+
     pub fn open_menu(&mut self, menu: Menu, pos: Point<f64, Logical>) {
         let (w, h, rows) = self.fitted_menu_size(&menu, pos);
         let th = self.theme.title_height.round() as i32;
@@ -590,6 +625,7 @@ impl Waystep {
             {
                 Some((depth, dir)) if state.menus.len() > depth => {
                     state.scroll_menu(depth, dir);
+                    crate::udev::wake(state);
                     TimeoutAction::ToDuration(period)
                 }
                 _ => {
@@ -688,6 +724,13 @@ impl Waystep {
             Command::MoveToWorkspace(window, i) => {
                 if window.alive() {
                     self.move_to_workspace(&window, i);
+                }
+            }
+            Command::LaunchTile(i) => self.launch_tile(i),
+            Command::RemoveTile(i) => self.remove_from_dock(i),
+            Command::KeepInDock(window) => {
+                if window.alive() {
+                    self.keep_in_dock(&window, None);
                 }
             }
             Command::Snap(window, zone) => {

@@ -67,6 +67,11 @@ pub fn create_global(dh: &DisplayHandle) {
 }
 
 impl GlobalDispatch<WaystepDockappManagerV1, ()> for Waystep {
+    /// Invisible aux applications isolées (voir [`crate::state::trusted`]).
+    fn can_view(client: smithay::reexports::wayland_server::Client, _: &()) -> bool {
+        crate::state::trusted(&client)
+    }
+
     fn bind(
         _state: &mut Self,
         _dh: &DisplayHandle,

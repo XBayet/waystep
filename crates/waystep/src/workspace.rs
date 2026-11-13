@@ -125,6 +125,7 @@ impl Waystep {
         self.focus_window(focus.as_ref(), serial);
         self.refresh_pointer_focus();
         tracing::debug!(index, name = %self.workspaces[index].name, "bureau");
+        self.persist_state();
     }
 
     pub fn switch_workspace_relative(&mut self, delta: isize) {

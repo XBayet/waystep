@@ -3330,6 +3330,7 @@ version = "0.1.0"
 dependencies = [
  "smithay-client-toolkit 0.21.1",
  "wayland-client",
+ "wayland-protocols",
 ]
 
 [[package]]

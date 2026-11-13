@@ -17,6 +17,29 @@ pub struct App {
     pub terminal: bool,
     /// Catégorie principale, libellé français.
     pub category: &'static str,
+    /// Identifiant du fichier (`org.gnome.Nautilus` pour
+    /// `org.gnome.Nautilus.desktop`).
+    pub id: String,
+    /// Icône (`Icon=`).
+    pub icon: Option<String>,
+    /// Classe des fenêtres (`StartupWMClass=`).
+    pub wm_class: Option<String>,
+}
+
+impl App {
+    /// Cette application ouvre-t-elle les fenêtres d'identifiant `window_id`
+    /// (app_id Wayland ou classe X11) ?
+    pub fn matches(&self, window_id: &str) -> bool {
+        let w = window_id.to_lowercase();
+        let id = self.id.to_lowercase();
+        !w.is_empty()
+            && (id == w
+                || self
+                    .wm_class
+                    .as_ref()
+                    .is_some_and(|c| c.to_lowercase() == w)
+                || id.rsplit('.').next() == Some(w.as_str()))
+    }
 }
 
 /// Catégories principales freedesktop → libellés du menu.
@@ -72,13 +95,14 @@ pub fn scan(dirs: &[PathBuf], locale: Option<&str>) -> Vec<App> {
         collect_desktop_files(dir, dir, &mut files);
         files.sort();
         for (id, path) in files {
-            if !seen.insert(id) {
+            if !seen.insert(id.clone()) {
                 continue;
             }
             let Ok(text) = std::fs::read_to_string(&path) else {
                 continue;
             };
-            if let Some(app) = parse_desktop(&text, locale) {
+            if let Some(mut app) = parse_desktop(&text, locale) {
+                app.id = id.strip_suffix(".desktop").unwrap_or(&id).to_owned();
                 apps.push(app);
             }
         }
@@ -134,6 +158,8 @@ pub fn parse_desktop(text: &str, locale: Option<&str>) -> Option<App> {
     let mut categories = String::new();
     let mut is_app = false;
     let mut try_exec = None;
+    let mut icon = None;
+    let mut wm_class = None;
 
     // Clés localisées acceptées, de la plus précise à la moins précise.
     let wanted: Vec<String> = locale
@@ -166,6 +192,8 @@ pub fn parse_desktop(text: &str, locale: Option<&str>) -> Option<App> {
             "TryExec" => try_exec = Some(value),
             "Terminal" => terminal = value == "true",
             "Categories" => categories = value,
+            "Icon" => icon = Some(value),
+            "StartupWMClass" => wm_class = Some(value),
             "NoDisplay" | "Hidden" if value == "true" => return None,
             // Réservées à d'autres environnements.
             "OnlyShowIn" => return None,
@@ -199,6 +227,9 @@ pub fn parse_desktop(text: &str, locale: Option<&str>) -> Option<App> {
         exec,
         terminal,
         category,
+        id: String::new(),
+        icon,
+        wm_class,
     })
 }
 

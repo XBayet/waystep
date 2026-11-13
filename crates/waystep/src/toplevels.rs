@@ -61,7 +61,10 @@ impl Toplevels {
     pub fn new(dh: &DisplayHandle) -> Self {
         dh.create_global::<Waystep, ZwlrForeignToplevelManagerV1, _>(WLR_VERSION, ());
         Toplevels {
-            ext_state: ForeignToplevelListState::new::<Waystep>(dh),
+            ext_state: ForeignToplevelListState::new_with_filter::<Waystep>(
+                dh,
+                crate::state::trusted,
+            ),
             managers: Vec::new(),
             tracked: Vec::new(),
         }
@@ -290,6 +293,11 @@ impl Waystep {
 }
 
 impl GlobalDispatch<ZwlrForeignToplevelManagerV1, (), Waystep> for Waystep {
+    /// Invisible aux applications isolées (voir [`crate::state::trusted`]).
+    fn can_view(client: smithay::reexports::wayland_server::Client, _: &()) -> bool {
+        crate::state::trusted(&client)
+    }
+
     fn bind(
         state: &mut Waystep,
         _: &DisplayHandle,

@@ -321,6 +321,38 @@ fn logo(p: &mut Pixmap, s: f32, theme: &Theme) {
     );
 }
 
+/// Témoin « application lancée » : un point en bas à gauche de la tuile.
+pub fn running_mark(p: &mut Pixmap, scale: f64) {
+    let r = (2.5 * scale) as f32;
+    let m = (6.0 * scale) as f32;
+    let (cx, cy) = (m, p.height() as f32 - m);
+    let Some(circle) = PathBuilder::from_circle(cx, cy, r) else {
+        return;
+    };
+    let mut paint = Paint {
+        anti_alias: true,
+        ..Paint::default()
+    };
+    paint.set_color(Color::from_rgba8(255, 255, 255, 230));
+    if let Some(halo) = PathBuilder::from_circle(cx, cy, r + scale as f32) {
+        p.fill_path(
+            &halo,
+            &paint,
+            resvg::tiny_skia::FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
+    }
+    paint.set_color(Color::from_rgba8(20, 20, 20, 255));
+    p.fill_path(
+        &circle,
+        &paint,
+        resvg::tiny_skia::FillRule::Winding,
+        Transform::identity(),
+        None,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

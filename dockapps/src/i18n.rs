@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Libellés des dock-apps, en français ou en anglais selon la locale.
+//! Libellés des dock-apps, dans la langue de la locale (français, anglais,
+//! allemand, italien, espagnol, portugais).
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lang {
     Fr,
     En,
+    De,
+    It,
+    Es,
+    Pt,
 }
 
 impl Lang {
@@ -17,10 +22,18 @@ impl Lang {
     }
 
     pub fn from_locale(locale: &str) -> Self {
-        if locale.to_ascii_lowercase().starts_with("fr") {
-            Lang::Fr
-        } else {
-            Lang::En
+        let prefix = locale
+            .trim()
+            .get(..2)
+            .map(|s| s.to_ascii_lowercase())
+            .unwrap_or_default();
+        match prefix.as_str() {
+            "fr" => Lang::Fr,
+            "de" => Lang::De,
+            "it" => Lang::It,
+            "es" => Lang::Es,
+            "pt" => Lang::Pt,
+            _ => Lang::En,
         }
     }
 
@@ -28,9 +41,17 @@ impl Lang {
     pub fn weekday_short(self, monday0: usize) -> &'static str {
         const FR: [&str; 7] = ["LUN", "MAR", "MER", "JEU", "VEN", "SAM", "DIM"];
         const EN: [&str; 7] = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"];
+        const DE: [&str; 7] = ["MON", "DIE", "MIT", "DON", "FRE", "SAM", "SON"];
+        const IT: [&str; 7] = ["LUN", "MAR", "MER", "GIO", "VEN", "SAB", "DOM"];
+        const ES: [&str; 7] = ["LUN", "MAR", "MIÉ", "JUE", "VIE", "SÁB", "DOM"];
+        const PT: [&str; 7] = ["SEG", "TER", "QUA", "QUI", "SEX", "SÁB", "DOM"];
         match self {
             Lang::Fr => FR[monday0 % 7],
             Lang::En => EN[monday0 % 7],
+            Lang::De => DE[monday0 % 7],
+            Lang::It => IT[monday0 % 7],
+            Lang::Es => ES[monday0 % 7],
+            Lang::Pt => PT[monday0 % 7],
         }
     }
 
@@ -47,9 +68,43 @@ impl Lang {
             "SATURDAY",
             "SUNDAY",
         ];
+        const DE: [&str; 7] = [
+            "MONTAG",
+            "DIENSTAG",
+            "MITTWOCH",
+            "DONNERSTAG",
+            "FREITAG",
+            "SAMSTAG",
+            "SONNTAG",
+        ];
+        const IT: [&str; 7] = [
+            "LUNEDÌ",
+            "MARTEDÌ",
+            "MERCOLEDÌ",
+            "GIOVEDÌ",
+            "VENERDÌ",
+            "SABATO",
+            "DOMENICA",
+        ];
+        const ES: [&str; 7] = [
+            "LUNES",
+            "MARTES",
+            "MIÉRCOLES",
+            "JUEVES",
+            "VIERNES",
+            "SÁBADO",
+            "DOMINGO",
+        ];
+        const PT: [&str; 7] = [
+            "SEGUNDA", "TERÇA", "QUARTA", "QUINTA", "SEXTA", "SÁBADO", "DOMINGO",
+        ];
         match self {
             Lang::Fr => FR[monday0 % 7],
             Lang::En => EN[monday0 % 7],
+            Lang::De => DE[monday0 % 7],
+            Lang::It => IT[monday0 % 7],
+            Lang::Es => ES[monday0 % 7],
+            Lang::Pt => PT[monday0 % 7],
         }
     }
 
@@ -61,9 +116,25 @@ impl Lang {
         const EN: [&str; 12] = [
             "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",
         ];
+        const DE: [&str; 12] = [
+            "JAN", "FEB", "MRZ", "APR", "MAI", "JUN", "JUL", "AUG", "SEP", "OKT", "NOV", "DEZ",
+        ];
+        const IT: [&str; 12] = [
+            "GEN", "FEB", "MAR", "APR", "MAG", "GIU", "LUG", "AGO", "SET", "OTT", "NOV", "DIC",
+        ];
+        const ES: [&str; 12] = [
+            "ENE", "FEB", "MAR", "ABR", "MAY", "JUN", "JUL", "AGO", "SEP", "OCT", "NOV", "DIC",
+        ];
+        const PT: [&str; 12] = [
+            "JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ",
+        ];
         match self {
             Lang::Fr => FR[month0 % 12],
             Lang::En => EN[month0 % 12],
+            Lang::De => DE[month0 % 12],
+            Lang::It => IT[month0 % 12],
+            Lang::Es => ES[month0 % 12],
+            Lang::Pt => PT[month0 % 12],
         }
     }
 
@@ -96,9 +167,69 @@ impl Lang {
             "NOVEMBER",
             "DECEMBER",
         ];
+        const DE: [&str; 12] = [
+            "JANUAR",
+            "FEBRUAR",
+            "MÄRZ",
+            "APRIL",
+            "MAI",
+            "JUNI",
+            "JULI",
+            "AUGUST",
+            "SEPTEMBER",
+            "OKTOBER",
+            "NOVEMBER",
+            "DEZEMBER",
+        ];
+        const IT: [&str; 12] = [
+            "GENNAIO",
+            "FEBBRAIO",
+            "MARZO",
+            "APRILE",
+            "MAGGIO",
+            "GIUGNO",
+            "LUGLIO",
+            "AGOSTO",
+            "SETTEMBRE",
+            "OTTOBRE",
+            "NOVEMBRE",
+            "DICEMBRE",
+        ];
+        const ES: [&str; 12] = [
+            "ENERO",
+            "FEBRERO",
+            "MARZO",
+            "ABRIL",
+            "MAYO",
+            "JUNIO",
+            "JULIO",
+            "AGOSTO",
+            "SEPTIEMBRE",
+            "OCTUBRE",
+            "NOVIEMBRE",
+            "DICIEMBRE",
+        ];
+        const PT: [&str; 12] = [
+            "JANEIRO",
+            "FEVEREIRO",
+            "MARÇO",
+            "ABRIL",
+            "MAIO",
+            "JUNHO",
+            "JULHO",
+            "AGOSTO",
+            "SETEMBRO",
+            "OUTUBRO",
+            "NOVEMBRO",
+            "DEZEMBRO",
+        ];
         match self {
             Lang::Fr => FR[month0 % 12],
             Lang::En => EN[month0 % 12],
+            Lang::De => DE[month0 % 12],
+            Lang::It => IT[month0 % 12],
+            Lang::Es => ES[month0 % 12],
+            Lang::Pt => PT[month0 % 12],
         }
     }
 
@@ -115,6 +246,10 @@ impl Lang {
         match self {
             Lang::Fr => ["L", "M", "M", "J", "V", "S", "D"],
             Lang::En => ["M", "T", "W", "T", "F", "S", "S"],
+            Lang::De => ["M", "D", "M", "D", "F", "S", "S"],
+            Lang::It => ["L", "M", "M", "G", "V", "S", "D"],
+            Lang::Es => ["L", "M", "X", "J", "V", "S", "D"],
+            Lang::Pt => ["S", "T", "Q", "Q", "S", "S", "D"],
         }
     }
 
@@ -122,6 +257,10 @@ impl Lang {
         match self {
             Lang::Fr => "libres",
             Lang::En => "free",
+            Lang::De => "frei",
+            Lang::It => "liberi",
+            Lang::Es => "libres",
+            Lang::Pt => "livres",
         }
     }
 
@@ -129,6 +268,10 @@ impl Lang {
         match self {
             Lang::Fr => "en charge",
             Lang::En => "charging",
+            Lang::De => "lädt",
+            Lang::It => "in carica",
+            Lang::Es => "cargando",
+            Lang::Pt => "a carregar",
         }
     }
 
@@ -136,6 +279,10 @@ impl Lang {
         match self {
             Lang::Fr => "sur batterie",
             Lang::En => "on battery",
+            Lang::De => "akku",
+            Lang::It => "a batteria",
+            Lang::Es => "en batería",
+            Lang::Pt => "na bateria",
         }
     }
 
@@ -143,6 +290,10 @@ impl Lang {
         match self {
             Lang::Fr => "pleine",
             Lang::En => "full",
+            Lang::De => "voll",
+            Lang::It => "carica",
+            Lang::Es => "llena",
+            Lang::Pt => "cheia",
         }
     }
 
@@ -150,6 +301,10 @@ impl Lang {
         match self {
             Lang::Fr => "branchée",
             Lang::En => "plugged in",
+            Lang::De => "angeschlossen",
+            Lang::It => "collegata",
+            Lang::Es => "enchufada",
+            Lang::Pt => "ligada",
         }
     }
 
@@ -157,6 +312,10 @@ impl Lang {
         match self {
             Lang::Fr => "secteur",
             Lang::En => "mains",
+            Lang::De => "netz",
+            Lang::It => "rete",
+            Lang::Es => "red",
+            Lang::Pt => "rede",
         }
     }
 
@@ -164,6 +323,10 @@ impl Lang {
         match self {
             Lang::Fr => "pas de sonde",
             Lang::En => "no sensor",
+            Lang::De => "kein Sensor",
+            Lang::It => "nessun sensore",
+            Lang::Es => "sin sensor",
+            Lang::Pt => "sem sensor",
         }
     }
 
@@ -171,6 +334,10 @@ impl Lang {
         match self {
             Lang::Fr => "pas de réseau",
             Lang::En => "no network",
+            Lang::De => "kein Netzwerk",
+            Lang::It => "nessuna rete",
+            Lang::Es => "sin red",
+            Lang::Pt => "sem rede",
         }
     }
 }
@@ -184,8 +351,17 @@ mod tests {
         assert_eq!(Lang::from_locale("fr_FR.UTF-8"), Lang::Fr);
         assert_eq!(Lang::from_locale("FR"), Lang::Fr);
         assert_eq!(Lang::from_locale("en_NZ.UTF-8"), Lang::En);
+        assert_eq!(Lang::from_locale("de_DE.UTF-8"), Lang::De);
+        assert_eq!(Lang::from_locale("it_IT"), Lang::It);
+        assert_eq!(Lang::from_locale("es_AR"), Lang::Es);
+        assert_eq!(Lang::from_locale("pt_BR.UTF-8"), Lang::Pt);
         assert_eq!(Lang::from_locale(""), Lang::En);
         assert_eq!(Lang::Fr.weekday_long(3), "JEUDI");
         assert_eq!(Lang::Fr.month_short(10), "NOV");
+        assert_eq!(Lang::De.weekday_long(2), "MITTWOCH");
+        assert_eq!(Lang::De.month_short(2), "MRZ");
+        assert_eq!(Lang::It.month_long(7), "AGOSTO");
+        assert_eq!(Lang::Es.weekday_short(2), "MIÉ");
+        assert_eq!(Lang::Pt.month_short(9), "OUT");
     }
 }
