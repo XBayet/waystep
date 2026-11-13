@@ -38,6 +38,8 @@ pub struct Config {
     pub keyboard: Keyboard,
     /// Thème d'icônes à essayer en premier (sinon Adwaita, breeze, hicolor).
     pub icon_theme: Option<String>,
+    /// Thème d'apparence intégré : `next` (défaut) ou `brushed-metal`.
+    pub theme: String,
     /// Placement des nouvelles fenêtres.
     pub placement: Placement,
     /// Menu racine (clic droit sur le bureau).
@@ -522,6 +524,7 @@ impl Config {
             outputs: Vec::new(),
             keyboard: Keyboard::default(),
             icon_theme: None,
+            theme: "next".to_owned(),
             placement: Placement::default(),
             menu: Menu::default(),
             workspaces: default_workspaces(4),
@@ -557,6 +560,18 @@ impl Config {
                 "output" => config.outputs.push(parse_output(node)?),
                 "keyboard" => config.keyboard = parse_keyboard(node)?,
                 "icon-theme" => config.icon_theme = Some(single_string(node)?),
+                "theme" => {
+                    let s = single_string(node)?;
+                    match s.as_str() {
+                        "next" | "brushed-metal" => config.theme = s,
+                        other => {
+                            return Err(invalid(
+                                name,
+                                format!("`{other}` : next ou brushed-metal attendu"),
+                            ))
+                        }
+                    }
+                }
                 "workspaces" => config.workspaces = parse_workspaces(node)?,
                 "language" => {
                     config.language = match single_string(node)?.as_str() {
@@ -1175,6 +1190,12 @@ mod tests {
             );
         }
         assert!(Config::parse(r#"language "zz""#).is_err());
+        assert_eq!(
+            Config::parse(r#"theme "brushed-metal""#).unwrap().theme,
+            "brushed-metal"
+        );
+        assert_eq!(Config::parse("").unwrap().theme, "next");
+        assert!(Config::parse(r#"theme "bogus""#).is_err());
         assert!(Config::parse(r#"locale { couleur "x"; }"#).is_err());
     }
 

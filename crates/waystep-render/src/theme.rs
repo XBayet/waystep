@@ -54,6 +54,8 @@ pub struct Theme {
     pub menu_highlight_text: Rgba,
     /// Entrée inactive (sous-menu vide…).
     pub menu_disabled_text: Rgba,
+    /// Texture « métal brossé » sur les barres et les tuiles.
+    pub brushed: bool,
 }
 
 impl Default for Theme {
@@ -82,6 +84,40 @@ impl Default for Theme {
             menu_highlight: Rgba::rgb(255, 255, 255),
             menu_highlight_text: Rgba::rgb(0, 0, 0),
             menu_disabled_text: Rgba::rgb(110, 110, 110),
+            brushed: false,
+        }
+    }
+}
+
+impl Theme {
+    /// Thèmes intégrés, d'après leur nom dans la configuration.
+    pub fn built_in(name: &str) -> Option<Self> {
+        match name {
+            "next" => Some(Theme::default()),
+            "brushed-metal" => Some(Theme::brushed_metal()),
+            _ => None,
+        }
+    }
+
+    /// Métal brossé, d'après le thème éponyme d'Enlightenment DR16 : acier
+    /// gris, barre de titre focalisée plus sombre, texture brossée horizontale.
+    pub fn brushed_metal() -> Self {
+        Theme {
+            title_focused: Rgba::rgb(72, 76, 86),
+            title_focused_text: Rgba::rgb(255, 255, 255),
+            title_unfocused: Rgba::rgb(146, 148, 154),
+            title_unfocused_text: Rgba::rgb(24, 24, 28),
+            widget: Rgba::rgb(152, 154, 160),
+            widget_light: Rgba::rgb(216, 218, 222),
+            widget_dark: Rgba::rgb(80, 82, 90),
+            widget_black: Rgba::rgb(24, 24, 28),
+            glyph: Rgba::rgb(24, 24, 28),
+            tile_top: Rgba::rgb(180, 182, 188),
+            tile_bottom: Rgba::rgb(112, 114, 122),
+            menu_highlight: Rgba::rgb(96, 104, 128),
+            menu_highlight_text: Rgba::rgb(255, 255, 255),
+            brushed: true,
+            ..Theme::default()
         }
     }
 }
@@ -121,5 +157,27 @@ impl Theme {
             middle: Rect::new(hw, 0.0, (width - 2.0 * hw).max(0.0), h),
             right: Rect::new((width - hw).max(0.0), 0.0, hw, h),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn built_in_themes() {
+        assert_eq!(Theme::built_in("next"), Some(Theme::default()));
+        let metal = Theme::built_in("brushed-metal").unwrap();
+        assert!(metal.brushed);
+        assert_eq!(metal.title_height, Theme::default().title_height);
+        assert_eq!(Theme::built_in("bogus"), None);
+    }
+
+    #[test]
+    fn brushed_metal_keeps_the_layouts() {
+        let metal = Theme::brushed_metal();
+        let l = metal.titlebar_layout(400.0);
+        assert_eq!(l.miniaturize.w, metal.title_height);
+        assert_eq!(l.close.x + l.close.w, 400.0);
     }
 }
