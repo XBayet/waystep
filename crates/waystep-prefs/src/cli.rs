@@ -173,7 +173,7 @@ pub fn set(key: &str, values: &[String]) -> Result<(), String> {
             if v != "next" && v != "brushed-metal" {
                 return Err(format!("theme : next ou brushed-metal, pas « {v} »"));
             }
-            editor.set_strings("theme", &[v]).map_err(err)?;
+            editor.set_strings("theme", &[v.to_owned()]).map_err(err)?;
         }
         "workspaces" => editor.set_workspaces(values).map_err(err)?,
         "placement" => editor
