@@ -233,6 +233,18 @@ impl Lang {
         }
     }
 
+    /// Abréviation du jour pour les durées (« 2 j », « 2 d », « 2 T »…).
+    pub fn days_short(self) -> &'static str {
+        match self {
+            Lang::Fr => "j",
+            Lang::En => "d",
+            Lang::De => "T",
+            Lang::It => "g",
+            Lang::Es => "d",
+            Lang::Pt => "d",
+        }
+    }
+
     /// Initiales des jours pour la grille du mois, lundi en premier.
     pub fn weekday_initials(self) -> [&'static str; 7] {
         match self {
@@ -330,6 +342,17 @@ impl Lang {
             Lang::It => "nessuna rete",
             Lang::Es => "sin red",
             Lang::Pt => "sem rede",
+        }
+    }
+
+    pub fn no_mailbox(self) -> &'static str {
+        match self {
+            Lang::Fr => "pas de boîte",
+            Lang::En => "no mailbox",
+            Lang::De => "kein Postfach",
+            Lang::It => "nessuna casella",
+            Lang::Es => "sin buzón",
+            Lang::Pt => "sem caixa",
         }
     }
 }
