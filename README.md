@@ -144,8 +144,8 @@ peut capter certains raccourcis `Super` : utilisez alors des combinaisons `Ctrl+
 
 Réécritures en Rust, dessinées en vectoriel, des dock-apps les plus utiles de
 [dockapps.net](https://www.dockapps.net/). Chacune occupe une tuile, dans
-l'ordre des lignes `dockapp` de la configuration. Libellés en français ou en
-anglais selon la locale.
+l'ordre des lignes `dockapp` de la configuration. Libellés en français,
+anglais, allemand, italien, espagnol ou portugais selon la locale.
 
 | Dock-app | Affiche | Clic | Inspirée de |
 | --- | --- | --- | --- |

@@ -224,6 +224,10 @@ impl ConfigEditor {
             Language::Auto => "auto",
             Language::Fr => "fr",
             Language::En => "en",
+            Language::De => "de",
+            Language::It => "it",
+            Language::Es => "es",
+            Language::Pt => "pt",
         };
         self.set_strings("language", &[v.to_owned()])
     }

@@ -58,6 +58,10 @@ pub enum Language {
     Auto,
     Fr,
     En,
+    De,
+    It,
+    Es,
+    Pt,
 }
 
 /// Locale de session : variables LANG et LC_* des programmes lancés.
@@ -542,10 +546,14 @@ impl Config {
                         "auto" => Language::Auto,
                         "fr" => Language::Fr,
                         "en" => Language::En,
+                        "de" => Language::De,
+                        "it" => Language::It,
+                        "es" => Language::Es,
+                        "pt" => Language::Pt,
                         other => {
                             return Err(invalid(
                                 name,
-                                format!("`{other}` : auto, fr ou en attendu"),
+                                format!("`{other}` : auto, fr, en, de, it, es ou pt attendu"),
                             ))
                         }
                     }
@@ -1122,7 +1130,22 @@ mod tests {
             [("LANG", "en_US.UTF-8"), ("LC_TIME", "fr_FR.UTF-8")]
         );
         assert_eq!(Config::parse("").unwrap().language, Language::Auto);
-        assert!(Config::parse(r#"language "de""#).is_err());
+        for (code, expected) in [
+            ("fr", Language::Fr),
+            ("en", Language::En),
+            ("de", Language::De),
+            ("it", Language::It),
+            ("es", Language::Es),
+            ("pt", Language::Pt),
+        ] {
+            assert_eq!(
+                Config::parse(&format!("language \"{code}\""))
+                    .unwrap()
+                    .language,
+                expected
+            );
+        }
+        assert!(Config::parse(r#"language "zz""#).is_err());
         assert!(Config::parse(r#"locale { couleur "x"; }"#).is_err());
     }
 
