@@ -16,6 +16,10 @@ terminal "foot"
 // Thème d'icônes essayé en premier pour le dock et les appicons.
 // icon-theme "Papirus"
 
+// Thème d'apparence : next (style NeXT, par défaut) ou brushed-metal
+// (métal brossé, d'après Enlightenment DR16).
+// theme "next"
+
 // Placement des nouvelles fenêtres : smart (première place libre), cascade ou center.
 // placement "smart"
 

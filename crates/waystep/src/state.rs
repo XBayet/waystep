@@ -257,7 +257,7 @@ impl Waystep {
             suppressed_keys: HashSet::new(),
             pending_focus: Vec::new(),
 
-            theme: Theme::default(),
+            theme: Theme::built_in(&config.theme).unwrap_or_default(),
             text: TextRenderer::new(),
             icons,
             dock,

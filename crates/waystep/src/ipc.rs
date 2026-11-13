@@ -190,6 +190,20 @@ impl Waystep {
             }
         }
 
+        if config.theme != self.config.theme {
+            if let Some(theme) = waystep_render::Theme::built_in(&config.theme) {
+                self.theme = theme;
+                for tile in &mut self.dock {
+                    tile.cache = None;
+                }
+                for window in self.space.elements() {
+                    let data = crate::shell::window_data(window).borrow_mut();
+                    data.title_cache.clear();
+                    data.resize_cache.clear();
+                }
+            }
+        }
+
         let language_changed = config.language != self.config.language;
         self.config = config;
         crate::i18n::apply(&self.config);
