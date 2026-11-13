@@ -22,12 +22,14 @@ pub struct MailCounts {
 }
 
 /// Compte les messages d'une boîte mbox : séparateurs `From `, lus d'après
-/// l'en-tête `Status:` (sans `R` = non lu, absent = non lu).
+/// l'en-tête `Status:` (sans `R` = non lu, absent = non lu). Seuls les
+/// en-têtes comptent : un « Status: » dans le corps d'un message est ignoré.
 pub fn parse_mbox(text: &str) -> MailCounts {
     let mut unread = 0u32;
     let mut total = 0u32;
     let mut read = false;
     let mut first = true;
+    let mut in_headers = false;
     for line in text.lines() {
         if line.starts_with("From ") {
             if !first && !read {
@@ -36,7 +38,10 @@ pub fn parse_mbox(text: &str) -> MailCounts {
             first = false;
             total += 1;
             read = false;
-        } else if let Some(status) = line.strip_prefix("Status:") {
+            in_headers = true;
+        } else if in_headers && line.is_empty() {
+            in_headers = false;
+        } else if let Some(status) = line.strip_prefix("Status:").filter(|_| in_headers) {
             read = status.contains('R');
         }
     }
@@ -91,6 +96,9 @@ pub struct Mail {
     sys: crate::sources::Sys,
     source: Option<Source>,
     counts: Option<MailCounts>,
+    /// Taille et date de la boîte mbox au dernier comptage : une boîte
+    /// inchangée n'est pas relue (elle peut peser des centaines de Mo).
+    seen: Option<(u64, std::time::SystemTime)>,
 }
 
 impl Mail {
@@ -100,6 +108,7 @@ impl Mail {
             sys: crate::sources::Sys::default(),
             source: source.or_else(default_source),
             counts: None,
+            seen: None,
         }
     }
 
@@ -110,13 +119,28 @@ impl Mail {
             sys: crate::sources::Sys::default(),
             source: None,
             counts: Some(counts),
+            seen: None,
         }
     }
 
     /// Relève la source ; renvoie `true` si le comptage a changé.
     pub fn sample(&mut self) -> bool {
         let counts = match &self.source {
-            Some(Source::Mbox(p)) => self.sys.read(p).as_deref().map(parse_mbox),
+            Some(Source::Mbox(p)) => {
+                let path = self.sys.path(p);
+                let stamp = std::fs::metadata(&path)
+                    .ok()
+                    .and_then(|m| Some((m.len(), m.modified().ok()?)));
+                if stamp.is_some() && stamp == self.seen {
+                    return false;
+                }
+                self.seen = stamp;
+                // Courriels en Latin-1 et pièces jointes brutes : lecture
+                // tolérante plutôt qu'un échec sur l'UTF-8.
+                std::fs::read(&path)
+                    .ok()
+                    .map(|b| parse_mbox(&String::from_utf8_lossy(&b)))
+            }
             Some(Source::Maildir(p)) => {
                 let unread = self.sys.list(&format!("{p}/new")).len() as u32;
                 let read = self.sys.list(&format!("{p}/cur")).len() as u32;
@@ -209,6 +233,18 @@ impl DockApp for Mail {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn status_in_a_body_is_not_a_header() {
+        let mbox = "From a@b Mon Jan 1 00:00:00 2026\nSubject: x\nStatus: RO\n\nStatus: rien\n\nFrom c@d Mon Jan 1 00:00:00 2026\nSubject: y\n\ncorps\nStatus: RO\n";
+        assert_eq!(
+            parse_mbox(mbox),
+            MailCounts {
+                unread: 1,
+                total: 2
+            }
+        );
+    }
     use crate::testutil::{fixture, rgb, SCALES};
 
     #[test]
@@ -260,6 +296,7 @@ mod tests {
             sys,
             source: Some(Source::Maildir("Maildir".into())),
             counts: None,
+            seen: None,
         };
         assert!(app.sample());
         assert_eq!(

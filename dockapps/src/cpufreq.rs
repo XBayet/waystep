@@ -29,6 +29,15 @@ pub fn format_freq(khz: u64) -> String {
     }
 }
 
+/// (« 3.65 », « GHz ») ou (« 812 », « MHz »).
+pub fn split_freq(khz: u64) -> (String, &'static str) {
+    if khz >= 1_000_000 {
+        (format!("{:.2}", khz as f64 / 1_000_000.0), "GHz")
+    } else {
+        (format!("{}", khz / 1000), "MHz")
+    }
+}
+
 /// Fréquences d'après un contenu `scaling_*_freq` (kHz).
 pub fn parse_freq(text: &str) -> Option<u64> {
     text.trim().parse().ok()
@@ -123,14 +132,26 @@ impl CpuFreq {
             );
             return;
         };
+        // Valeur et unité séparées : « 3.65 GHz » ne tient pas en grand.
+        let (value, unit) = split_freq(f.cur);
         g.text(
-            &format_freq(f.cur),
-            11.0,
+            &value,
+            12.0,
             true,
             color::INK,
             INNER.x,
             INNER.w,
-            22.0,
+            19.0,
+            Align::Center,
+        );
+        g.text(
+            unit,
+            6.5,
+            false,
+            color::DIM,
+            INNER.x,
+            INNER.w,
+            29.0,
             Align::Center,
         );
         let fraction = if f.max > 0 {
@@ -138,15 +159,19 @@ impl CpuFreq {
         } else {
             0.0
         };
-        g.bar(INNER.x, 30.0, INNER.w, 5.0, fraction, level_color(fraction));
+        g.bar(INNER.x, 35.0, INNER.w, 5.0, fraction, level_color(fraction));
         g.text(
-            &format!("{} – {}", format_freq(f.min), format_freq(f.max)),
+            &format!(
+                "{:.1} – {:.1}",
+                f.min as f64 / 1_000_000.0,
+                f.max as f64 / 1_000_000.0
+            ),
             6.5,
             false,
             color::DIM,
             INNER.x,
             INNER.w,
-            52.0,
+            50.0,
             Align::Center,
         );
     }
@@ -265,7 +290,7 @@ mod tests {
         });
         let mut p = waystep_dockapp::tiny_skia::Pixmap::new(64, 64).unwrap();
         app.draw(&mut p, 1.0);
-        assert_eq!(rgb(&p, 8, 32), rgb_of(level_color(1.0)));
+        assert_eq!(rgb(&p, 8, 37), rgb_of(level_color(1.0)));
     }
 
     fn rgb_of(c: Rgba) -> (u8, u8, u8) {
