@@ -9,6 +9,7 @@ use smithay::{
         renderer::{
             element::{
                 memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement},
+                solid::SolidColorRenderElement,
                 surface::{render_elements_from_surface_tree, WaylandSurfaceRenderElement},
                 AsRenderElements, Kind,
             },
@@ -33,6 +34,7 @@ render_elements! {
     pub WaystepElement<R> where R: ImportAll + ImportMem;
     Surface = WaylandSurfaceRenderElement<R>,
     Memory = MemoryRenderBufferRenderElement<R>,
+    Solid = SolidColorRenderElement,
 }
 
 /// Téléverse un pixmap tiny-skia (RGBA prémultiplié) dans un tampon mémoire.
@@ -233,6 +235,20 @@ where
                 (rect.size.w, rect.size.h),
                 scale,
             ));
+        }
+    }
+
+    // Aperçu d'ancrage, devant les fenêtres.
+    if state.snap_preview.rect.is_some_and(|r| r.overlaps(out_geo)) {
+        for (buffer, at) in state.snap_preview.parts() {
+            let loc: Point<i32, Physical> = (at - output_loc).to_physical_precise_round(scale);
+            elements.push(WaystepElement::Solid(SolidColorRenderElement::from_buffer(
+                buffer,
+                loc,
+                scale,
+                1.0,
+                Kind::Unspecified,
+            )));
         }
     }
 
@@ -662,7 +678,7 @@ pub fn post_render(state: &mut Waystep, output: &Output) {
             );
         }
         // Les écrans ne montrent plus rien d'autre : le client peut le savoir.
-        state.confirm_lock();
+        state.confirm_lock(output);
         return;
     }
     if primary {

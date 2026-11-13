@@ -20,7 +20,8 @@ Réglages :
   output.<nom>.scale 1.5             output.<nom>.position <x> <y>
   language auto|fr|en       locale.lang|time|numeric|monetary|paper|measurement <locale>
   workspaces <nom…>         placement smart|cascade|center
-  terminal <commande…>      icon-theme <thème>   xwayland true|false";
+  terminal <commande…>      icon-theme <thème>   xwayland true|false
+  edge-snapping true|false";
 
 pub fn run(args: &[String]) -> Result<(), String> {
     match args.first().map(String::as_str) {
@@ -169,8 +170,8 @@ pub fn set(key: &str, values: &[String]) -> Result<(), String> {
             .map_err(err)?,
         "terminal" => editor.set_strings("terminal", values).map_err(err)?,
         "icon-theme" => editor.set_strings("icon-theme", values).map_err(err)?,
-        "xwayland" => editor
-            .set_bool("xwayland", number::<bool>(one(values, key)?, key)?)
+        "xwayland" | "edge-snapping" => editor
+            .set_bool(key, number::<bool>(one(values, key)?, key)?)
             .map_err(err)?,
         _ => return Err(format!("réglage inconnu : {key}\n\n{USAGE}")),
     }

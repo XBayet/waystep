@@ -28,6 +28,8 @@ pub struct Lock {
     pub pending: Option<SessionLocker>,
     /// Surface de verrouillage de chaque sortie.
     pub surfaces: Vec<(Output, LockSurface)>,
+    /// Sorties redessinées depuis le verrouillage (bureau masqué).
+    pub blanked: Vec<Output>,
 }
 
 impl SessionLockHandler for Waystep {
@@ -39,6 +41,7 @@ impl SessionLockHandler for Waystep {
         tracing::info!("session verrouillée");
         self.lock.locked = true;
         self.lock.surfaces.clear();
+        self.lock.blanked.clear();
         // Le « locked » part après la prochaine trame, où plus rien n'est visible.
         self.lock.pending = Some(confirmation);
         self.close_menus();
@@ -112,10 +115,20 @@ impl Waystep {
         Some((surface.wl_surface().clone(), loc.to_f64()))
     }
 
-    /// Après une trame rendue verrouillée : confirmer le verrouillage.
-    pub fn confirm_lock(&mut self) {
-        if let Some(locker) = self.lock.pending.take() {
-            locker.lock();
+    /// Après une trame rendue verrouillée sur `output` : le verrouillage est
+    /// confirmé au client quand toutes les sorties ont masqué le bureau.
+    pub fn confirm_lock(&mut self, output: &Output) {
+        if self.lock.pending.is_none() {
+            return;
+        }
+        if !self.lock.blanked.contains(output) {
+            self.lock.blanked.push(output.clone());
+        }
+        let all = self.space.outputs().all(|o| self.lock.blanked.contains(o));
+        if all {
+            if let Some(locker) = self.lock.pending.take() {
+                locker.lock();
+            }
         }
     }
 

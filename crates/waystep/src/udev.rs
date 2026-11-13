@@ -79,6 +79,9 @@ pub struct UdevData {
     loop_handle: LoopHandle<'static, CalloopData>,
     /// Faux tant qu'une autre console virtuelle est affichée : on ne rend rien.
     active: bool,
+    /// Écrans dont un rendu est déjà programmé (un seul à la fois par écran :
+    /// sinon chaque changement de mode ou de console en ajouterait un).
+    scheduled: std::rc::Rc<std::cell::RefCell<std::collections::HashSet<crtc::Handle>>>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -214,7 +217,7 @@ pub fn init_udev(
                     }
                     let crtcs: Vec<_> = udev.surfaces.keys().copied().collect();
                     for crtc in crtcs {
-                        schedule_render(&udev.loop_handle, crtc, Duration::ZERO);
+                        schedule_render(udev, crtc, Duration::ZERO);
                     }
                 }
             }
@@ -245,6 +248,7 @@ pub fn init_udev(
         manager,
         scanner: DrmScanner::new(),
         surfaces: HashMap::new(),
+        scheduled: Default::default(),
         loop_handle: handle,
         active: true,
     });
@@ -432,7 +436,7 @@ fn connector_connected(data: &mut CalloopData, connector: connector::Info, crtc:
             modes: connector.modes().to_vec(),
         },
     );
-    schedule_render(&udev.loop_handle, crtc, Duration::ZERO);
+    schedule_render(udev, crtc, Duration::ZERO);
 }
 
 /// Mode de l'écran de cette taille ; à la fréquence demandée (mHz, à 0,5 Hz
@@ -475,7 +479,7 @@ pub fn use_mode(state: &mut Waystep, output: &Output, mode: WlMode) -> bool {
         return false;
     }
     output.change_current_state(Some(WlMode::from(drm_mode)), None, None, None);
-    schedule_render(&udev.loop_handle, crtc, Duration::ZERO);
+    schedule_render(udev, crtc, Duration::ZERO);
     true
 }
 
@@ -500,11 +504,18 @@ fn connector_disconnected(data: &mut CalloopData, _connector: connector::Info, c
     }
 }
 
-fn schedule_render(handle: &LoopHandle<'static, CalloopData>, crtc: crtc::Handle, delay: Duration) {
-    let _ = handle.insert_source(Timer::from_duration(delay), move |_, _, data| {
-        render_surface(data, crtc);
-        TimeoutAction::Drop
-    });
+fn schedule_render(udev: &UdevData, crtc: crtc::Handle, delay: Duration) {
+    if !udev.scheduled.borrow_mut().insert(crtc) {
+        return;
+    }
+    let scheduled = udev.scheduled.clone();
+    let _ = udev
+        .loop_handle
+        .insert_source(Timer::from_duration(delay), move |_, _, data| {
+            scheduled.borrow_mut().remove(&crtc);
+            render_surface(data, crtc);
+            TimeoutAction::Drop
+        });
 }
 
 fn frame_finish(data: &mut CalloopData, crtc: crtc::Handle) {
@@ -518,7 +529,7 @@ fn frame_finish(data: &mut CalloopData, crtc: crtc::Handle) {
         tracing::warn!(?err, "fin de trame");
     }
     if udev.active {
-        schedule_render(&udev.loop_handle, crtc, Duration::ZERO);
+        schedule_render(udev, crtc, Duration::ZERO);
     }
 }
 
@@ -576,7 +587,7 @@ fn render_surface(data: &mut CalloopData, crtc: crtc::Handle) {
     // Sans dommage (ou en cas d'échec), on réessaie à la trame suivante ; sinon
     // le vblank relancera le rendu.
     if !queued {
-        schedule_render(&udev.loop_handle, crtc, Duration::from_millis(refresh_ms));
+        schedule_render(&udev, crtc, Duration::from_millis(refresh_ms));
     }
     data.udev = Some(udev);
 }

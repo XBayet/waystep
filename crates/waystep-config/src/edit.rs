@@ -98,9 +98,19 @@ impl ConfigEditor {
         let nodes = self.doc.nodes_mut();
         match index {
             Some(i) => {
-                let leading = nodes[i].format().map(|f| f.leading.clone());
-                if let (Some(leading), Some(f)) = (leading, node.format_mut()) {
+                // Le nouveau nœud reprend ce qui entourait l'ancien : les
+                // commentaires qui le précèdent et sa fin de ligne (sinon le
+                // nœud suivant se collerait à lui).
+                let old = nodes[i]
+                    .format()
+                    .map(|f| (f.leading.clone(), f.terminator.clone()));
+                if let (Some((leading, terminator)), Some(f)) = (old, node.format_mut()) {
                     f.leading = leading;
+                    f.terminator = if terminator.is_empty() {
+                        "\n".into()
+                    } else {
+                        terminator
+                    };
                 }
                 nodes[i] = node;
             }
@@ -115,7 +125,8 @@ impl ConfigEditor {
     }
 
     fn find(&self, name: &str, first_arg: Option<&str>) -> Option<usize> {
-        self.doc.nodes().iter().position(|n| {
+        // Le dernier nœud du nom : c'est lui que la lecture retient.
+        self.doc.nodes().iter().rposition(|n| {
             n.name().value() == name
                 && first_arg.is_none_or(|a| {
                     matches!(n.entries().first().map(|e| e.value()), Some(KdlValue::String(s)) if s == a)
@@ -313,6 +324,21 @@ mod tests {
         assert_eq!(dp.scale, Some(1.5));
         assert_eq!(dp.transform, Some(OutputTransform::Rotate90));
         assert_eq!(dp.mode.unwrap().refresh_mhz, 59_950);
+    }
+
+    #[test]
+    fn adjacent_nodes_stay_separate() {
+        let mut e = editor("xwayland #false\nedge-snapping #true\nterminal \"foot\"\n");
+        e.set_bool("xwayland", true).unwrap();
+        e.set_bool("edge-snapping", false).unwrap();
+        let c = e.config().unwrap();
+        assert!(c.xwayland);
+        assert!(!c.edge_snapping);
+        assert_eq!(c.terminal, ["foot"]);
+        // Nœuds en double : la lecture retient le dernier, l'édition aussi.
+        let mut e = editor("terminal \"a\"\nterminal \"b\"\n");
+        e.set_strings("terminal", &["c".into()]).unwrap();
+        assert_eq!(e.config().unwrap().terminal, ["c"]);
     }
 
     #[test]

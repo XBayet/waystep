@@ -89,6 +89,8 @@ pub struct Waystep {
 
     /// Menus ouverts, du menu de départ au sous-menu le plus profond.
     pub menus: Vec<crate::menu::OpenMenu>,
+    /// Aperçu de la zone d'ancrage pendant un déplacement de fenêtre.
+    pub snap_preview: crate::layout::SnapPreview,
     /// Boutons dont l'appui a été pris par un menu : leur relâchement aussi.
     pub menu_buttons: HashSet<u32>,
     /// Menu en cours de défilement par une flèche : (profondeur, sens).
@@ -276,6 +278,7 @@ impl Waystep {
             viewporter_state,
             layer_shell_state,
             menus: Vec::new(),
+            snap_preview: Default::default(),
             workspaces,
             current_workspace: 0,
             session_lock_state,

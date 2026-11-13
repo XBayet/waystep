@@ -152,7 +152,13 @@ impl Waystep {
     /// Renvoie la fenêtre-icône à placer dans le dock.
     fn legacy_dockapp_icon(&self, window: &X11Surface) -> Option<X11Surface> {
         // État initial « withdrawn » avec une fenêtre-icône, comme le font
-        // les dock-apps de Window Maker (libdockapp).
+        // les dock-apps de Window Maker (libdockapp). x11rb ne sait pas lire
+        // cet état : des WM_HINTS lisibles par Smithay ne sont donc pas ceux
+        // d'une dock-app, et on évite la lecture brute, bloquante (un client
+        // qui tient le serveur X, XGrabServer, la ferait attendre).
+        if window.hints().is_some() {
+            return None;
+        }
         let (icon, withdrawn) = raw_wm_hints(self.xstate.conn.as_ref()?, window.window_id())?;
         let icon = icon?;
         if !withdrawn {
@@ -334,7 +340,7 @@ impl XwmHandler for Waystep {
             // reste celle choisie par Waystep (sauf maximisée / plein écran).
             Some(win) => {
                 let data = window_data(&win).borrow();
-                if data.maximized || data.fullscreen.is_some() {
+                if data.maximized || data.snap.is_some() || data.fullscreen.is_some() {
                     return;
                 }
                 drop(data);

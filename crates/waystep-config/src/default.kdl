@@ -24,6 +24,11 @@ terminal "foot"
 // soit prêt.
 // xwayland #false
 
+// Ancrage aux bords (edge tiling) : une fenêtre lâchée contre le bord gauche
+// ou droit occupe la moitié de l'écran, dans un coin le quart, en haut tout
+// l'écran. Désactivable :
+// edge-snapping #false
+
 // Programmes lancés au démarrage (un nœud par commande).
 // autostart "waybar"
 
@@ -45,6 +50,11 @@ binds {
     "Super+Shift+4" { move-to-workspace 4; }
     "Super+Right" { workspace-next; }
     "Super+Left" { workspace-previous; }
+    // Ancrage au clavier : zones left, right, top, bottom, top-left, top-right,
+    // bottom-left, bottom-right ; restore rend sa géométrie libre à la fenêtre.
+    "Super+Ctrl+Left" { snap "left"; }
+    "Super+Ctrl+Right" { snap "right"; }
+    "Super+Down" { restore; }
     // Lanceur layer-shell (fuzzel, wofi…).
     // "Super+D" { spawn "fuzzel"; }
 }

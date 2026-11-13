@@ -36,8 +36,14 @@ impl Prefs {
     }
 
     /// Modifie, enregistre et fait appliquer la configuration.
-    fn commit(&self, change: impl FnOnce(&mut ConfigEditor) -> Result<(), ConfigError>) {
+    /// Applique une modification au fichier (relu juste avant : une édition
+    /// faite à la main entre-temps n'est pas écrasée), l'enregistre et la fait
+    /// relire par la session. Rend `true` si elle est enregistrée.
+    fn commit(&self, change: impl FnOnce(&mut ConfigEditor) -> Result<(), ConfigError>) -> bool {
         let mut editor = self.editor.borrow_mut();
+        if let Ok(fresh) = ConfigEditor::open(editor.path()) {
+            *editor = fresh;
+        }
         let result = change(&mut editor).and_then(|()| editor.save());
         if let Err(err) = result {
             // Annule la modification refusée.
@@ -46,7 +52,7 @@ impl Prefs {
             }
             drop(editor);
             self.toast(&format!("Réglage refusé : {err}"));
-            return;
+            return false;
         }
         drop(editor);
         if let Err(err) = session::reload() {
@@ -54,6 +60,7 @@ impl Prefs {
                 "Enregistré ; sera appliqué au prochain démarrage ({err})"
             ));
         }
+        true
     }
 }
 
@@ -269,7 +276,8 @@ fn screens_page(p: &Rc<Prefs>) -> gtk::Widget {
                     .position(|r| r.1 == head.transform)
                     .unwrap_or(0);
                 let rotation = combo("Orientation", &rot_labels, rot_now);
-                let scale = spin("Échelle", 0.5, 4.0, 0.25, head.scale, 2);
+                // Mêmes bornes que la configuration (1 à 4).
+                let scale = spin("Échelle", 1.0, 4.0, 0.25, head.scale, 2);
                 let x = spin(
                     "Position horizontale",
                     -16384.0,
@@ -381,14 +389,16 @@ fn confirm_screens(p: &Rc<Prefs>, wanted: Vec<outputs::Setting>, previous: Vec<o
         );
         glib::idle_add_local_once(move || {
             if keep {
-                pc.commit(|e| {
+                let saved = pc.commit(|e| {
                     for s in &wanted {
                         let current = e.config().ok().and_then(|c| c.output(&s.name).cloned());
                         e.set_output(&output_config(s, current))?;
                     }
                     Ok(())
                 });
-                pc.toast("Réglages d'écran enregistrés");
+                if saved {
+                    pc.toast("Réglages d'écran enregistrés");
+                }
             } else {
                 match outputs::apply(&previous) {
                     Ok(()) => pc.toast("Réglages précédents rétablis"),
@@ -810,7 +820,18 @@ fn windows_page(p: &Rc<Prefs>) -> gtk::Widget {
         },
     );
     g.add(&placement);
+    let snapping = adw::SwitchRow::builder()
+        .title("Ancrage aux bords de l'écran")
+        .subtitle("Lâchée contre un bord, une fenêtre occupe la moitié de l'écran ; dans un coin, le quart ; en haut, tout l'écran.")
+        .active(config.edge_snapping)
+        .build();
+    g.add(&snapping);
     page.add(&g);
+    let pc = p.clone();
+    snapping.connect_active_notify(move |row| {
+        let on = row.is_active();
+        pc.commit(|e| e.set_bool("edge-snapping", on));
+    });
     let pc = p.clone();
     placement.connect_selected_notify(move |row| {
         let pl = match row.selected() {
@@ -1053,6 +1074,20 @@ fn describe_action(a: &waystep_config::Action) -> String {
         MoveToWorkspace(i) => format!("Envoyer la fenêtre au bureau {}", i + 1),
         WorkspaceNext => "Bureau suivant".into(),
         WorkspacePrevious => "Bureau précédent".into(),
+        Snap(zone) => format!(
+            "Ancrer la fenêtre : {}",
+            match zone {
+                waystep_config::SnapZone::Left => "moitié gauche",
+                waystep_config::SnapZone::Right => "moitié droite",
+                waystep_config::SnapZone::Top => "moitié haute",
+                waystep_config::SnapZone::Bottom => "moitié basse",
+                waystep_config::SnapZone::TopLeft => "quart haut gauche",
+                waystep_config::SnapZone::TopRight => "quart haut droit",
+                waystep_config::SnapZone::BottomLeft => "quart bas gauche",
+                waystep_config::SnapZone::BottomRight => "quart bas droit",
+            }
+        ),
+        Restore => "Rendre sa taille libre à la fenêtre".into(),
     }
 }
 
@@ -1096,7 +1131,7 @@ fn general_page(p: &Rc<Prefs>) -> gtk::Widget {
                     e.remove("icon-theme", None);
                     Ok(())
                 }),
-            }
+            };
         });
     }
     let xwayland = adw::SwitchRow::builder()

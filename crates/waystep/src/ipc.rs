@@ -49,7 +49,12 @@ pub fn listen(event_loop: &mut EventLoop<'static, CalloopData>, state: &mut Ways
     let inserted = event_loop.handle().insert_source(
         Generic::new(listener, Interest::READ, CMode::Level),
         |_, listener, state| {
-            while let Ok((stream, _)) = listener.accept() {
+            // Quelques connexions par réveil : la boucle reste aux mains de
+            // l'affichage même si un programme en ouvre à la chaîne.
+            for _ in 0..8 {
+                let Ok((stream, _)) = listener.accept() else {
+                    break;
+                };
                 state.serve(stream);
             }
             Ok(PostAction::Continue)
@@ -86,13 +91,9 @@ pub fn send(command: &str) -> Result<String, String> {
 
 impl Waystep {
     fn serve(&mut self, stream: UnixStream) {
-        let _ = stream.set_nonblocking(false);
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
-        let mut line = String::new();
-        let mut reader = BufReader::new(&stream);
-        if reader.read_line(&mut line).is_err() {
+        let Some(line) = read_command(&stream) else {
             return;
-        }
+        };
         let reply = match line.trim() {
             "reload" => match self.reload_config() {
                 Ok(()) => "ok configuration rechargée".to_owned(),
@@ -245,4 +246,31 @@ impl Waystep {
             }
         }
     }
+}
+
+/// Lit une ligne de commande, au plus 4 Kio en 500 ms en tout : un pair lent
+/// ou bavard ne peut pas figer le compositeur, qui le sert sur son fil.
+fn read_command(stream: &UnixStream) -> Option<String> {
+    use std::io::Read;
+    let deadline = std::time::Instant::now() + Duration::from_millis(500);
+    let _ = stream.set_nonblocking(false);
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 256];
+    let mut reader = stream;
+    while !buf.contains(&b'\n') {
+        let left = deadline.checked_duration_since(std::time::Instant::now())?;
+        stream
+            .set_read_timeout(Some(left.max(Duration::from_millis(1))))
+            .ok()?;
+        match reader.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            Err(_) => return None,
+        }
+        if buf.len() > 4096 {
+            return None;
+        }
+    }
+    let end = buf.iter().position(|&b| b == b'\n').unwrap_or(buf.len());
+    String::from_utf8(buf[..end].to_vec()).ok()
 }

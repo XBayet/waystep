@@ -11,7 +11,7 @@ use smithay::{
     reexports::wayland_server::Resource,
     utils::{IsAlive, Logical, Point, Rectangle, SERIAL_COUNTER},
 };
-use waystep_config::{Action, MenuItem};
+use waystep_config::{Action, MenuItem, SnapZone};
 use waystep_render::{MenuEntryView, MenuView, ScrollArrow};
 
 use crate::{
@@ -44,6 +44,8 @@ pub enum Command {
     /// Donne le focus à une fenêtre (la restaure si elle est miniaturisée).
     Focus(Window),
     Window(WindowOp, Window),
+    /// Ancre une fenêtre (`None` : la libère).
+    Snap(Window, Option<waystep_config::SnapZone>),
     Workspace(usize),
     MoveToWorkspace(Window, usize),
 }
@@ -225,6 +227,35 @@ fn command(label: impl Into<String>, command: Command) -> Entry {
     }
 }
 
+/// Entrées du sous-menu « Ancrer » d'une fenêtre (zone actuelle grisée).
+fn snap_entries(window: &Window, current: Option<SnapZone>) -> Vec<Entry> {
+    let zones = [
+        ("Moitié gauche", SnapZone::Left),
+        ("Moitié droite", SnapZone::Right),
+        ("Moitié haute", SnapZone::Top),
+        ("Moitié basse", SnapZone::Bottom),
+        ("Quart haut gauche", SnapZone::TopLeft),
+        ("Quart haut droit", SnapZone::TopRight),
+        ("Quart bas gauche", SnapZone::BottomLeft),
+        ("Quart bas droit", SnapZone::BottomRight),
+    ];
+    let mut entries: Vec<Entry> = zones
+        .into_iter()
+        .map(|(label, zone)| Entry {
+            label: tr(label).into(),
+            kind: if current == Some(zone) {
+                EntryKind::Disabled
+            } else {
+                EntryKind::Command(Command::Snap(window.clone(), Some(zone)))
+            },
+        })
+        .collect();
+    if current.is_some() {
+        entries.push(command(tr("Libérer"), Command::Snap(window.clone(), None)));
+    }
+    entries
+}
+
 impl Waystep {
     pub fn menu_open(&self) -> bool {
         !self.menus.is_empty()
@@ -388,6 +419,13 @@ impl Waystep {
                                 },
                             })
                             .collect(),
+                    }),
+                },
+                Entry {
+                    label: tr("Ancrer").into(),
+                    kind: EntryKind::Submenu(Menu {
+                        title: tr("Ancrer").into(),
+                        entries: snap_entries(window, data.snap),
                     }),
                 },
                 op("Fermer", WindowOp::Close),
@@ -652,6 +690,11 @@ impl Waystep {
                     self.move_to_workspace(&window, i);
                 }
             }
+            Command::Snap(window, zone) => {
+                if window.alive() && self.space.element_location(&window).is_some() {
+                    self.set_snap(&window, zone);
+                }
+            }
             Command::Window(op, window) => {
                 if !window.alive() || self.space.element_location(&window).is_none() {
                     return;
@@ -667,19 +710,19 @@ impl Waystep {
                     }
                     WindowOp::Miniaturize => self.miniaturize(&window, serial),
                     WindowOp::Shade => self.toggle_shade(&window),
-                    WindowOp::Close => {
-                        if let Some(t) = window.toplevel() {
-                            t.send_close();
-                        }
-                    }
+                    WindowOp::Close => crate::shell::close_window(&window),
                     WindowOp::Kill => {
                         // Comme XKillClient : la connexion du client est coupée.
                         // L'erreur protocolaire part aussitôt, ce qui fait
                         // quitter un client réactif ; un client bloqué est
                         // déconnecté au prochain passage de la boucle.
+                        // X11 : pas d'équivalent exposé ici, la fenêtre est
+                        // priée de se fermer.
                         if let Some(t) = window.toplevel() {
                             t.xdg_toplevel()
                                 .post_error(0u32, "connexion coupée depuis le menu de fenêtre");
+                        } else {
+                            crate::shell::close_window(&window);
                         }
                     }
                 }
@@ -713,14 +756,20 @@ impl Waystep {
                 self.menus[depth].reveal(next);
             }
             k::KEY_Right | k::KEY_Return | k::KEY_KP_Enter => {
-                let Some(i) = current else {
+                let Some(i) = current.filter(|&i| i < self.menus[depth].menu.entries.len()) else {
                     return;
                 };
                 match self.menus[depth].menu.entries[i].kind {
                     EntryKind::Submenu(_) => {
                         self.menus[depth].highlighted = None;
                         self.select(depth, Some(i));
-                        if let Some(sub) = self.menus.get_mut(depth + 1) {
+                        // Un sous-menu vide (accepté par la configuration)
+                        // n'a pas d'entrée à mettre en évidence.
+                        if let Some(sub) = self
+                            .menus
+                            .get_mut(depth + 1)
+                            .filter(|m| !m.menu.entries.is_empty())
+                        {
                             sub.highlighted = Some(0);
                         }
                     }

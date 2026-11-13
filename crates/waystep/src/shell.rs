@@ -61,7 +61,9 @@ pub struct WindowData {
     pub maximized: bool,
     /// En plein écran sur cette sortie (sans décorations, au-dessus du dock).
     pub fullscreen: Option<smithay::output::Output>,
-    /// Géométrie du contenu avant maximisation ou plein écran.
+    /// Ancrée sur une moitié ou un quart de la zone utile de sa sortie.
+    pub snap: Option<waystep_config::SnapZone>,
+    /// Géométrie du contenu avant maximisation, ancrage ou plein écran.
     pub restore: Option<Rectangle<i32, Logical>>,
 }
 
@@ -484,20 +486,26 @@ impl Waystep {
     }
 
     pub fn toggle_shade(&mut self, window: &Window) {
-        if !self.decorated(window) || window_data(window).borrow().maximized {
-            return;
+        {
+            let data = window_data(window).borrow();
+            if !self.decorated(window) || data.maximized || data.snap.is_some() {
+                return;
+            }
         }
         let mut data = window_data(window).borrow_mut();
         data.shaded = !data.shaded;
     }
 
-    /// Une fenêtre plein écran ne se déplace pas ; une fenêtre maximisée
-    /// qu'on déplace ou redimensionne quitte l'état maximisé.
-    pub fn can_move_or_resize(&mut self, window: &Window) -> bool {
+    /// Une fenêtre plein écran ne se déplace pas. Une fenêtre maximisée ou
+    /// ancrée qu'on redimensionne quitte cet état en gardant sa taille ; celle
+    /// qu'on déplace le quitte au premier mouvement (voir le grab).
+    pub fn can_move_or_resize(&mut self, window: &Window, moving: bool) -> bool {
         if window_data(window).borrow().fullscreen.is_some() {
             return false;
         }
-        self.drop_maximized(window);
+        if !moving {
+            self.drop_imposed(window);
+        }
         true
     }
 
@@ -634,21 +642,21 @@ impl Waystep {
         let Some(pointer) = self.seat.get_pointer() else {
             return;
         };
-        if !self.can_move_or_resize(&window) {
+        if !self.can_move_or_resize(&window, true) {
             return;
         }
         let Some(initial_window_location) = self.space.element_location(&window) else {
             return;
         };
-        let grab = MoveSurfaceGrab {
-            start_data: PointerGrabStartData {
+        let grab = MoveSurfaceGrab::new(
+            PointerGrabStartData {
                 focus: None,
                 button,
                 location: pos,
             },
             window,
             initial_window_location,
-        };
+        );
         pointer.set_grab(self, grab, serial, Focus::Clear);
     }
 
@@ -664,7 +672,7 @@ impl Waystep {
         else {
             return;
         };
-        if !self.can_move_or_resize(&window) {
+        if !self.can_move_or_resize(&window, false) {
             return;
         }
         let Some(loc) = self.space.element_location(&window) else {

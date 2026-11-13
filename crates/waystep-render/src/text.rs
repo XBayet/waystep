@@ -46,19 +46,28 @@ impl TextRenderer {
 
     /// Ajuste un texte à une largeur maximale (px) en le tronquant avec « … ».
     pub fn fit(&mut self, text: &str, size_px: f32, bold: bool, max_w: f32) -> String {
-        if self.measure(text, size_px, bold) <= max_w {
+        // Un titre démesuré (rien ne borne celui d'une fenêtre X11) est
+        // d'abord écourté : aucune barre de titre n'affiche 512 caractères.
+        let chars: Vec<char> = text.chars().take(512).collect();
+        let whole = chars.len() == text.chars().count();
+        if whole && self.measure(text, size_px, bold) <= max_w {
             return text.to_owned();
         }
-        let chars: Vec<char> = text.chars().collect();
-        let mut n = chars.len();
-        while n > 0 {
-            n -= 1;
-            let candidate: String = chars[..n].iter().collect::<String>() + "…";
-            if self.measure(&candidate, size_px, bold) <= max_w {
-                return candidate;
+        let candidate = |n: usize| chars[..n].iter().collect::<String>() + "…";
+        // Recherche dichotomique du plus long préfixe qui tient.
+        let (mut lo, mut hi) = (0usize, chars.len());
+        while lo < hi {
+            let mid = (lo + hi).div_ceil(2);
+            if self.measure(&candidate(mid), size_px, bold) <= max_w {
+                lo = mid;
+            } else {
+                hi = mid - 1;
             }
         }
-        String::new()
+        if lo == 0 && self.measure("…", size_px, bold) > max_w {
+            return String::new();
+        }
+        candidate(lo)
     }
 
     /// Dessine `text` centré horizontalement dans `[x, x+w]` et verticalement

@@ -74,6 +74,8 @@ binds {
     "Ctrl+Alt+Q" { quit; }
     "Ctrl+Alt+M" { maximize; }
     "Ctrl+Alt+F" { fullscreen; }
+    "Ctrl+Alt+Right" { snap "right"; }
+    "Ctrl+Alt+R" { restore; }
 }
 EOF
 # Zone utile : 1280 − une colonne de dock (64) = 1216 × 800 ; titre 22, barre 8.
@@ -120,6 +122,47 @@ sleep 1
 shot 44-fenetre
 check "le dock réapparaît au premier plan" autre "$(not_blue 44-fenetre 1248 32)"
 check "B revient à sa place" "$BLUE" "$(pixel 44-fenetre 310 40)"
+
+# Ancrage aux bords : B (titre en y 0–22, x 300–600) tirée contre le bord
+# gauche occupe la moitié gauche de la zone utile (608 × 800, cadre compris).
+: >"$OUT/client-b.log"
+drag 450 11 0 400
+expect_line "bord gauche : moitié gauche, bords tuilés" b "^configure 608 770 maximized=false .* tiled=L-TB"
+sleep 1
+shot 45-ancree-gauche
+check "… la fenêtre couvre la moitié gauche" "$BLUE" "$(pixel 45-ancree-gauche 5 790)"
+check "… et pas au-delà" autre "$(not_blue 45-ancree-gauche 700 400)"
+: >"$OUT/client-b.log"
+xdotool key --clearmodifiers ctrl+alt+Right
+expect_line "raccourci snap right : moitié droite" b "^configure 608 770 maximized=false .* tiled=-RTB"
+sleep 1
+shot 46-ancree-droite
+check "… la fenêtre couvre la moitié droite" "$BLUE" "$(pixel 46-ancree-droite 1210 790)"
+check "… le dock n'est pas recouvert" autre "$(not_blue 46-ancree-droite 1248 32)"
+# Saisie à 48 % de la largeur : la fenêtre (300 px) reprend sa taille sous le
+# pointeur, contenu en (556,311) après le déplacement.
+: >"$OUT/client-b.log"
+drag 900 11 700 300
+expect_line "déplacer une fenêtre ancrée : taille libre rendue" b "^configure 300 200 maximized=false .* tiled=----"
+sleep 1
+shot 47-detachee
+check "… sous le pointeur" "$BLUE" "$(pixel 47-detachee 700 400)"
+: >"$OUT/client-b.log"
+drag 700 300 1279 5
+expect_line "coin haut droit : quart d'écran" b "^configure 608 370 maximized=false .* tiled=-RT-"
+: >"$OUT/client-b.log"
+xdotool key --clearmodifiers ctrl+alt+r
+expect_line "restore : taille libre" b "^configure 300 200 maximized=false .* tiled=----"
+sleep 1
+shot 48-restauree
+check "… à sa place d'avant l'ancrage" "$BLUE" "$(pixel 48-restauree 700 400)"
+: >"$OUT/client-b.log"
+drag 700 300 600 0
+expect_line "bord haut : maximisée" b "^configure 1216 770 maximized=true"
+: >"$OUT/client-b.log"
+xdotool key --clearmodifiers ctrl+alt+m
+expect_line "… et restaurée" b "^configure 300 200 maximized=false"
+sleep 1
 
 client c window --maximize --color d04040
 expect_line "maximisée dès l'ouverture" c "^configure 1216 770 maximized=true"
@@ -230,7 +273,7 @@ check "le menu se ferme" "$BG" "$(pixel 63-menu-ferme 600 395)"
 
 # Menu de fenêtre : la fenêtre (300×200) est en (0,22), titre y 0–22 ; le
 # menu, gardé dans l'écran, a son titre en y 0–22. Entrées : Maximiser (32), Plein écran (52), Miniaturiser (72), Enrouler (92),
-# Fermer (112), Tuer l'application (132).
+# Déplacer vers (112), Ancrer (132), Fermer (152), Tuer l'application (172).
 xdotool mousemove 150 11 click 3; sleep 1
 click 150 32
 expect_line "menu de fenêtre : Maximiser" app "^configure 1216 770 maximized=true"
@@ -272,7 +315,7 @@ check "Échap ferme les menus" "$BG" "$(pixel 69-echap 775 412)"
 expect_no_line "les touches du menu ne vont pas à la fenêtre" app "^key "
 
 xdotool mousemove 150 11 click 3; sleep 1
-click 150 152
+click 150 172
 expect_line "menu de fenêtre : Tuer l'application" app "^protocol-error"
 sleep 1
 shot 69b-tuee

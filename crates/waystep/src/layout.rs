@@ -4,6 +4,7 @@
 //! placement des nouvelles fenêtres, maximisation et plein écran.
 
 use smithay::{
+    backend::renderer::element::solid::SolidColorBuffer,
     desktop::Window,
     output::Output,
     reexports::wayland_protocols::xdg::{
@@ -12,7 +13,7 @@ use smithay::{
     },
     utils::{Logical, Point, Rectangle, Size},
 };
-use waystep_config::Placement;
+use waystep_config::{Placement, SnapZone};
 
 use crate::{
     shell::{has_ssd, window_data},
@@ -60,6 +61,115 @@ pub fn smart_place(
         }
     }
     None
+}
+
+const TILED_OR_MAXIMIZED: [xdg_toplevel::State; 5] = [
+    xdg_toplevel::State::Maximized,
+    xdg_toplevel::State::TiledLeft,
+    xdg_toplevel::State::TiledRight,
+    xdg_toplevel::State::TiledTop,
+    xdg_toplevel::State::TiledBottom,
+];
+
+/// Rectangle d'une zone d'ancrage dans la zone utile `area`.
+pub fn snap_rect(area: Rectangle<i32, Logical>, zone: SnapZone) -> Rectangle<i32, Logical> {
+    let (left, right, top, bottom) = zone.edges();
+    let half_w = area.size.w / 2;
+    let half_h = area.size.h / 2;
+    let (x, w) = match (left, right) {
+        (true, false) => (area.loc.x, half_w),
+        (false, true) => (area.loc.x + half_w, area.size.w - half_w),
+        _ => (area.loc.x, area.size.w),
+    };
+    let (y, h) = match (top, bottom) {
+        (true, false) => (area.loc.y, half_h),
+        (false, true) => (area.loc.y + half_h, area.size.h - half_h),
+        _ => (area.loc.y, area.size.h),
+    };
+    Rectangle::new((x, y).into(), (w, h).into())
+}
+
+/// Ce que devient une fenêtre lâchée contre un bord de l'écran.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DropZone {
+    Maximize,
+    Snap(SnapZone),
+}
+
+/// Distance (points) au bord de l'écran qui déclenche l'ancrage.
+const EDGE: f64 = 4.0;
+
+/// Zone d'ancrage désignée par le pointeur `pos` sur une sortie de
+/// géométrie `out` ; `outer(p)` dit si `p` est hors de toute sortie (les
+/// bords partagés entre deux écrans n'ancrent pas : le pointeur les franchit).
+pub fn drop_zone(
+    out: Rectangle<i32, Logical>,
+    pos: Point<f64, Logical>,
+    outer: impl Fn(Point<i32, Logical>) -> bool,
+) -> Option<DropZone> {
+    let (x0, y0) = (out.loc.x as f64, out.loc.y as f64);
+    let (x1, y1) = (x0 + out.size.w as f64, y0 + out.size.h as f64);
+    let (px, py) = (pos.x as i32, pos.y as i32);
+    let left = pos.x - x0 < EDGE && outer((out.loc.x - 1, py).into());
+    let right = x1 - pos.x <= EDGE && outer((out.loc.x + out.size.w, py).into());
+    let top = pos.y - y0 < EDGE && outer((px, out.loc.y - 1).into());
+    // Coins : le long d'un bord latéral, près du haut ou du bas.
+    let corner = (out.size.h as f64 / 8.0).max(48.0);
+    let near_top = pos.y - y0 < corner;
+    let near_bottom = y1 - pos.y <= corner;
+    Some(match (left, right) {
+        (true, _) if near_top => DropZone::Snap(SnapZone::TopLeft),
+        (true, _) if near_bottom => DropZone::Snap(SnapZone::BottomLeft),
+        (true, _) => DropZone::Snap(SnapZone::Left),
+        (_, true) if near_top => DropZone::Snap(SnapZone::TopRight),
+        (_, true) if near_bottom => DropZone::Snap(SnapZone::BottomRight),
+        (_, true) => DropZone::Snap(SnapZone::Right),
+        _ if top => DropZone::Maximize,
+        _ => return None,
+    })
+}
+
+/// Aperçu de la zone d'ancrage pendant un déplacement : un voile et un
+/// liseré aux couleurs d'accent.
+#[derive(Debug, Default)]
+pub struct SnapPreview {
+    pub rect: Option<Rectangle<i32, Logical>>,
+    /// Voile, puis les liserés haut, bas, gauche et droit.
+    pub buffers: [SolidColorBuffer; 5],
+}
+
+impl SnapPreview {
+    const BORDER: i32 = 2;
+    /// Couleurs prémultipliées (accent bleu, voile à 25 %, liseré à 80 %).
+    const FILL: [f32; 4] = [0.052, 0.13, 0.224, 0.25];
+    const LINE: [f32; 4] = [0.166, 0.414, 0.715, 0.8];
+
+    pub fn set(&mut self, rect: Option<Rectangle<i32, Logical>>) {
+        self.rect = rect;
+        let Some(r) = rect else { return };
+        let b = Self::BORDER;
+        self.buffers[0].update(r.size, Self::FILL);
+        self.buffers[1].update((r.size.w, b), Self::LINE);
+        self.buffers[2].update((r.size.w, b), Self::LINE);
+        self.buffers[3].update((b, r.size.h), Self::LINE);
+        self.buffers[4].update((b, r.size.h), Self::LINE);
+    }
+
+    /// Position (logique) de chaque tampon, dans l'ordre de `buffers`.
+    pub fn parts(&self) -> Vec<(&SolidColorBuffer, Point<i32, Logical>)> {
+        let Some(r) = self.rect else {
+            return Vec::new();
+        };
+        let b = Self::BORDER;
+        let (x, y, w, h) = (r.loc.x, r.loc.y, r.size.w, r.size.h);
+        vec![
+            (&self.buffers[1], (x, y).into()),
+            (&self.buffers[2], (x, y + h - b).into()),
+            (&self.buffers[3], (x, y).into()),
+            (&self.buffers[4], (x + w - b, y).into()),
+            (&self.buffers[0], (x, y).into()),
+        ]
+    }
 }
 
 /// Position en cascade de la `n`-ième fenêtre (coin du cadre).
@@ -221,10 +331,14 @@ impl Waystep {
                 .output_geometry(&output)
                 .or_else(|| self.space.output_geometry(&self.output_of(window)?));
         }
-        if !maximized {
+        let snap = window_data(window).borrow().snap;
+        if !maximized && snap.is_none() {
             return None;
         }
-        let area = self.usable_area(&self.output_of(window)?)?;
+        let mut area = self.usable_area(&self.output_of(window)?)?;
+        if let (false, Some(zone)) = (maximized, snap) {
+            area = snap_rect(area, zone);
+        }
         let (th, rh) = if self.will_be_decorated(window) {
             (
                 self.theme.title_height.round() as i32,
@@ -264,10 +378,21 @@ impl Waystep {
             (data.fullscreen.is_some(), data.maximized)
         };
         let imposed = self.imposed_geometry(window);
+        // Fenêtre ancrée : les bords collés à l'écran sont « tuilés » (le
+        // client y retire ombres et coins arrondis).
+        let (tl, tr, tt, tb) = window_data(window)
+            .borrow()
+            .snap
+            .filter(|_| !maximized && !fullscreen)
+            .map_or((false, false, false, false), SnapZone::edges);
         toplevel.with_pending_state(|s| {
             for (state, on) in [
                 (xdg_toplevel::State::Fullscreen, fullscreen),
                 (xdg_toplevel::State::Maximized, maximized && !fullscreen),
+                (xdg_toplevel::State::TiledLeft, tl),
+                (xdg_toplevel::State::TiledRight, tr),
+                (xdg_toplevel::State::TiledTop, tt),
+                (xdg_toplevel::State::TiledBottom, tb),
             ] {
                 if on {
                     s.states.set(state);
@@ -290,7 +415,7 @@ impl Waystep {
     /// Mémorise la géométrie « normale » avant de la quitter.
     fn save_restore_geometry(&self, window: &Window) {
         let mut data = window_data(window).borrow_mut();
-        if data.maximized || data.fullscreen.is_some() {
+        if data.maximized || data.fullscreen.is_some() || data.snap.is_some() {
             return;
         }
         data.restore = self
@@ -332,6 +457,9 @@ impl Waystep {
             data.maximized = on;
             if on {
                 data.shaded = false;
+                // Maximiser une fenêtre ancrée : la restaurer ensuite rend sa
+                // géométrie libre, pas l'ancrage.
+                data.snap = None;
             }
         }
         if on || window_data(window).borrow().fullscreen.is_some() {
@@ -356,7 +484,10 @@ impl Waystep {
                 data.shaded = false;
             }
         }
-        if on || window_data(window).borrow().maximized {
+        if on || {
+            let data = window_data(window).borrow();
+            data.maximized || data.snap.is_some()
+        } {
             self.apply_geometry(window);
         } else {
             self.restore_geometry(window);
@@ -364,14 +495,168 @@ impl Waystep {
         self.refresh_pointer_focus();
     }
 
-    /// Quitte l'état maximisé quand l'utilisateur déplace ou redimensionne la
+    /// Ancre la fenêtre sur une zone de l'écran (`None` : la libère, elle
+    /// reprend sa géométrie d'avant).
+    pub fn set_snap(&mut self, window: &Window, zone: Option<SnapZone>) {
+        let current = {
+            let data = window_data(window).borrow();
+            if data.fullscreen.is_some() {
+                return;
+            }
+            data.snap
+        };
+        if current == zone && !window_data(window).borrow().maximized {
+            return;
+        }
+        match zone {
+            Some(zone) => {
+                self.save_restore_geometry(window);
+                {
+                    let mut data = window_data(window).borrow_mut();
+                    data.maximized = false;
+                    data.shaded = false;
+                    data.snap = Some(zone);
+                }
+                if let Some(x) = window.x11_surface() {
+                    let _ = x.set_maximized(false);
+                }
+                self.apply_geometry(window);
+            }
+            None => {
+                window_data(window).borrow_mut().snap = None;
+                if window_data(window).borrow().maximized {
+                    self.apply_geometry(window);
+                } else {
+                    self.restore_geometry(window);
+                }
+            }
+        }
+        self.refresh_pointer_focus();
+    }
+
+    /// Rend sa géométrie libre à une fenêtre maximisée ou ancrée.
+    pub fn restore_window(&mut self, window: &Window) {
+        if window_data(window).borrow().maximized {
+            self.set_maximized(window, false);
+        } else {
+            self.set_snap(window, None);
+        }
+    }
+
+    /// Zone d'ancrage sous le pointeur pendant un déplacement, avec le
+    /// rectangle que la fenêtre (cadre compris) occuperait.
+    pub fn drop_zone_at(
+        &self,
+        pos: Point<f64, Logical>,
+    ) -> Option<(DropZone, Rectangle<i32, Logical>)> {
+        if !self.config.edge_snapping {
+            return None;
+        }
+        let output = self.space.output_under(pos).next()?.clone();
+        let geo = self.space.output_geometry(&output)?;
+        let outer = |p: Point<i32, Logical>| {
+            !self
+                .space
+                .outputs()
+                .any(|o| self.space.output_geometry(o).is_some_and(|g| g.contains(p)))
+        };
+        let zone = drop_zone(geo, pos, outer)?;
+        let area = self.usable_area(&output)?;
+        Some((
+            zone,
+            match zone {
+                DropZone::Maximize => area,
+                DropZone::Snap(z) => snap_rect(area, z),
+            },
+        ))
+    }
+
+    /// Fenêtre lâchée sur une zone d'ancrage (`rect` : la zone, sur la
+    /// sortie visée). `origin` : position d'avant le déplacement, où la
+    /// fenêtre revient quand on la restaure.
+    pub fn drop_window(
+        &mut self,
+        window: &Window,
+        (zone, rect): (DropZone, Rectangle<i32, Logical>),
+        origin: Rectangle<i32, Logical>,
+    ) {
+        // La fenêtre est d'abord centrée sur la zone visée : maximisation et
+        // ancrage suivent la sortie qui contient son centre.
+        let size = window.geometry().size;
+        self.relocate(
+            window,
+            (
+                rect.loc.x + (rect.size.w - size.w) / 2,
+                rect.loc.y + (rect.size.h - size.h) / 2,
+            )
+                .into(),
+        );
+        match zone {
+            DropZone::Maximize => self.set_maximized(window, true),
+            DropZone::Snap(z) => self.set_snap(window, Some(z)),
+        }
+        window_data(window).borrow_mut().restore = Some(origin);
+    }
+
+    /// Fenêtre maximisée ou ancrée qu'on commence à déplacer : elle reprend
+    /// sa taille libre, sous le pointeur (`grab` : point saisi, gardé à la
+    /// même proportion de la largeur). Renvoie sa nouvelle position et sa
+    /// géométrie libre (position d'avant l'ancrage, taille rendue).
+    pub fn detach_for_move(
+        &mut self,
+        window: &Window,
+        grab: Point<f64, Logical>,
+    ) -> Option<(Point<i32, Logical>, Rectangle<i32, Logical>)> {
+        let loc = self.space.element_location(window)?;
+        let size = window.geometry().size;
+        let restore = {
+            let mut data = window_data(window).borrow_mut();
+            data.maximized = false;
+            data.snap = None;
+            data.restore.take()
+        };
+        // Taille libre inconnue (maximisée dès l'ouverture) : le client la
+        // choisit ; en attendant, la moitié de la taille actuelle sert de repère.
+        let known = restore.map(|r| r.size).filter(|s| s.w > 0 && s.h > 0);
+        let free = known.unwrap_or((size.w / 2, size.h / 2).into());
+        let ratio = if size.w > 0 {
+            ((grab.x - loc.x as f64) / size.w as f64).clamp(0.0, 1.0)
+        } else {
+            0.5
+        };
+        let new_loc: Point<i32, Logical> =
+            ((grab.x - ratio * free.w as f64).round() as i32, loc.y).into();
+        if let Some(x) = window.x11_surface() {
+            let _ = x.set_maximized(false);
+            let _ = x.configure(Rectangle::new(new_loc, free));
+        }
+        if let Some(t) = window.toplevel() {
+            t.with_pending_state(|s| {
+                for state in TILED_OR_MAXIMIZED {
+                    s.states.unset(state);
+                }
+                s.size = known;
+            });
+            if t.is_initial_configure_sent() {
+                t.send_pending_configure();
+            }
+        }
+        self.relocate(window, new_loc);
+        Some((
+            new_loc,
+            Rectangle::new(restore.map_or(new_loc, |r| r.loc), free),
+        ))
+    }
+
+    /// Quitte l'état maximisé ou ancré quand l'utilisateur redimensionne la
     /// fenêtre : elle garde sa taille courante.
-    pub fn drop_maximized(&mut self, window: &Window) {
+    pub fn drop_imposed(&mut self, window: &Window) {
         let mut data = window_data(window).borrow_mut();
-        if !data.maximized {
+        if !data.maximized && data.snap.is_none() {
             return;
         }
         data.maximized = false;
+        data.snap = None;
         data.restore = None;
         drop(data);
         if let Some(x) = window.x11_surface() {
@@ -379,7 +664,9 @@ impl Waystep {
         }
         if let Some(t) = window.toplevel() {
             t.with_pending_state(|s| {
-                s.states.unset(xdg_toplevel::State::Maximized);
+                for state in TILED_OR_MAXIMIZED {
+                    s.states.unset(state);
+                }
             });
             if t.is_initial_configure_sent() {
                 t.send_pending_configure();
@@ -398,7 +685,7 @@ impl Waystep {
             .elements()
             .filter(|w| {
                 let d = window_data(w).borrow();
-                d.maximized || d.fullscreen.is_some()
+                d.maximized || d.snap.is_some() || d.fullscreen.is_some()
             })
             .cloned()
             .collect();
@@ -462,6 +749,57 @@ mod tests {
         let third = rect(0, 400, 1216, 400);
         assert_eq!(smart_place(area, size, &[first, second, third]), None);
         assert_eq!(smart_place(area, (2000, 10).into(), &[]), None);
+    }
+
+    #[test]
+    fn snap_rects_split_area() {
+        let area = rect(10, 20, 1001, 801);
+        assert_eq!(snap_rect(area, SnapZone::Left), rect(10, 20, 500, 801));
+        assert_eq!(snap_rect(area, SnapZone::Right), rect(510, 20, 501, 801));
+        assert_eq!(snap_rect(area, SnapZone::Top), rect(10, 20, 1001, 400));
+        assert_eq!(
+            snap_rect(area, SnapZone::BottomRight),
+            rect(510, 420, 501, 401)
+        );
+        assert_eq!(snap_rect(area, SnapZone::TopLeft), rect(10, 20, 500, 400));
+    }
+
+    #[test]
+    fn drop_zones_on_outer_edges_only() {
+        let out = rect(0, 0, 1280, 800);
+        let single = |p: Point<i32, Logical>| !out.contains(p);
+        let at = |x: f64, y: f64| Point::<f64, Logical>::from((x, y));
+        assert_eq!(
+            drop_zone(out, at(0.0, 400.0), single),
+            Some(DropZone::Snap(SnapZone::Left))
+        );
+        assert_eq!(
+            drop_zone(out, at(1279.0, 400.0), single),
+            Some(DropZone::Snap(SnapZone::Right))
+        );
+        assert_eq!(
+            drop_zone(out, at(600.0, 0.0), single),
+            Some(DropZone::Maximize)
+        );
+        assert_eq!(
+            drop_zone(out, at(0.0, 10.0), single),
+            Some(DropZone::Snap(SnapZone::TopLeft))
+        );
+        assert_eq!(
+            drop_zone(out, at(1279.0, 790.0), single),
+            Some(DropZone::Snap(SnapZone::BottomRight))
+        );
+        assert_eq!(drop_zone(out, at(600.0, 400.0), single), None);
+        assert_eq!(drop_zone(out, at(600.0, 799.0), single), None);
+        // Un second écran à droite : le bord commun n'ancre pas.
+        let right = rect(1280, 0, 1280, 800);
+        let dual = |p: Point<i32, Logical>| !out.contains(p) && !right.contains(p);
+        assert_eq!(drop_zone(out, at(1279.0, 400.0), dual), None);
+        assert_eq!(drop_zone(right, at(1280.0, 400.0), dual), None);
+        assert_eq!(
+            drop_zone(right, at(2559.0, 400.0), dual),
+            Some(DropZone::Snap(SnapZone::Right))
+        );
     }
 
     #[test]

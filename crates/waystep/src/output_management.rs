@@ -212,6 +212,12 @@ impl Waystep {
             return;
         }
         pending.used = true;
+        // Configuration périmée (écran branché entre-temps) : annulée, avant
+        // tout contrôle ; le client recommence avec les nouvelles sorties.
+        if pending.serial != self.output_management.serial {
+            config.cancelled();
+            return;
+        }
         let outputs: Vec<Output> = self.space.outputs().cloned().collect();
         if outputs
             .iter()
@@ -221,10 +227,6 @@ impl Waystep {
                 zwlr_output_configuration_v1::Error::UnconfiguredHead,
                 "toutes les sorties doivent être activées ou désactivées",
             );
-            return;
-        }
-        if pending.serial != self.output_management.serial {
-            config.cancelled();
             return;
         }
         // Vérification : modes connus de l'écran (ou personnalisés en mode

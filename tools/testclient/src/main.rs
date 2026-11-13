@@ -371,8 +371,18 @@ impl WindowHandler for App {
         if let (Some(w), Some(h)) = c.new_size {
             self.size = (w.get(), h.get());
         }
+        use smithay_client_toolkit::reexports::csd_frame::WindowState as S;
+        let tiled: String = [
+            (S::TILED_LEFT, 'L'),
+            (S::TILED_RIGHT, 'R'),
+            (S::TILED_TOP, 'T'),
+            (S::TILED_BOTTOM, 'B'),
+        ]
+        .iter()
+        .map(|(f, l)| if c.state.contains(*f) { *l } else { '-' })
+        .collect();
         emit(&format!(
-            "configure {} {} maximized={} fullscreen={} activated={} ssd={}",
+            "configure {} {} maximized={} fullscreen={} activated={} ssd={} tiled={}",
             self.size.0,
             self.size.1,
             c.is_maximized(),
@@ -381,7 +391,8 @@ impl WindowHandler for App {
             matches!(
                 c.decoration_mode,
                 smithay_client_toolkit::shell::xdg::window::DecorationMode::Server
-            )
+            ),
+            tiled
         ));
         self.configured = true;
         let surface = window.wl_surface().clone();

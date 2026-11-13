@@ -93,6 +93,18 @@ impl Waystep {
             }
             Action::WorkspaceNext => self.switch_workspace_relative(1),
             Action::WorkspacePrevious => self.switch_workspace_relative(-1),
+            Action::Snap(zone) => {
+                if let Some(w) = self.focused_window() {
+                    // La même zone une seconde fois : la fenêtre est libérée.
+                    let again = crate::shell::window_data(&w).borrow().snap == Some(zone);
+                    self.set_snap(&w, (!again).then_some(zone));
+                }
+            }
+            Action::Restore => {
+                if let Some(w) = self.focused_window() {
+                    self.restore_window(&w);
+                }
+            }
         }
     }
 

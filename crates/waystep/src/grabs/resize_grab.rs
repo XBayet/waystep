@@ -1,4 +1,5 @@
 use crate::Waystep;
+use smithay::utils::IsAlive;
 use smithay::{
     desktop::{Space, Window},
     input::pointer::{
@@ -87,6 +88,11 @@ impl PointerGrab<Waystep> for ResizeSurfaceGrab {
     ) {
         // While the grab is active, no client has pointer focus
         handle.motion(data, None, event);
+        // Fenêtre fermée ou retirée de l'écran pendant le redimensionnement.
+        if !self.window.alive() || data.space.element_location(&self.window).is_none() {
+            handle.unset_grab(self, data, event.serial, event.time, true);
+            return;
+        }
 
         let mut delta = event.location - self.start_data.location;
 
@@ -190,25 +196,8 @@ impl PointerGrab<Waystep> for ResizeSurfaceGrab {
         const BTN_LEFT: u32 = 0x110;
 
         if !handle.current_pressed().contains(&BTN_LEFT) {
-            // No more buttons are pressed, release the grab.
+            // No more buttons are pressed, release the grab (voir `unset`).
             handle.unset_grab(self, data, event.serial, event.time, true);
-
-            let Some(xdg) = self.window.toplevel() else {
-                return;
-            };
-            xdg.with_pending_state(|state| {
-                state.states.unset(xdg_toplevel::State::Resizing);
-                state.size = Some(self.last_window_size);
-            });
-
-            xdg.send_pending_configure();
-
-            ResizeSurfaceState::with(xdg.wl_surface(), |state| {
-                *state = ResizeSurfaceState::WaitingForLastCommit {
-                    edges: self.edges,
-                    initial_rect: self.initial_rect,
-                };
-            });
         }
     }
 
@@ -301,7 +290,27 @@ impl PointerGrab<Waystep> for ResizeSurfaceGrab {
         &self.start_data
     }
 
-    fn unset(&mut self, _data: &mut Waystep) {}
+    /// Fin du redimensionnement, bouton relâché ou grab annulé (verrouillage,
+    /// autre grab) : l'état « Resizing » ne doit pas rester posé.
+    fn unset(&mut self, _data: &mut Waystep) {
+        let Some(xdg) = self.window.toplevel() else {
+            return;
+        };
+        if !self.window.alive() {
+            return;
+        }
+        xdg.with_pending_state(|state| {
+            state.states.unset(xdg_toplevel::State::Resizing);
+            state.size = Some(self.last_window_size);
+        });
+        xdg.send_pending_configure();
+        ResizeSurfaceState::with(xdg.wl_surface(), |state| {
+            *state = ResizeSurfaceState::WaitingForLastCommit {
+                edges: self.edges,
+                initial_rect: self.initial_rect,
+            };
+        });
+    }
 }
 
 /// State of the resize operation.

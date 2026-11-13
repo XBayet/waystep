@@ -61,7 +61,11 @@ pub fn clip_part(x: f64, y: f64, size: f64) -> ClipPart {
 }
 
 pub(crate) fn new_pixmap(w: u32, h: u32) -> Pixmap {
-    Pixmap::new(w.max(1), h.max(1)).expect("taille de pixmap valide")
+    // Les tailles viennent en partie des clients (largeur d'une fenêtre) :
+    // bornées pour qu'un client ne puisse ni faire paniquer tiny-skia ni
+    // réclamer des gigaoctets (16384 : taille de texture usuelle maximale).
+    const MAX: u32 = 16384;
+    Pixmap::new(w.clamp(1, MAX), h.clamp(1, MAX)).expect("taille de pixmap valide")
 }
 
 /// Épaisseur d'un trait de 1 pt en pixels physiques.

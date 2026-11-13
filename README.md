@@ -10,7 +10,7 @@ sans autre session) est écrit mais **pas encore testé sur du vrai matériel**.
 
 | Domaine | Ce qui marche |
 | --- | --- |
-| Fenêtres | Barre de titre Window Maker (miniaturiser, titre, fermer), barre de redimensionnement à poignées, placement intelligent hors du dock (ou cascade, centré), maximisation dans la zone utile, plein écran par-dessus le dock, menus des applications (popup grabs), focus à l'ouverture |
+| Fenêtres | Barre de titre Window Maker (miniaturiser, titre, fermer), barre de redimensionnement à poignées, placement intelligent hors du dock (ou cascade, centré), maximisation dans la zone utile, **ancrage aux bords (edge tiling)** : une fenêtre lâchée contre le bord gauche ou droit prend la moitié de l'écran, dans un coin le quart, en haut tout l'écran (aperçu pendant le glisser, bords « tuilés » signalés au client, taille d'origine rendue dès qu'on la redéplace ; aussi au clavier `snap "left"`… et dans le menu de fenêtre « Ancrer » ; désactivable : `edge-snapping #false`), plein écran par-dessus le dock, menus des applications (popup grabs), focus à l'ouverture |
 | Menus | **Clic droit sur le bureau : menu racine** (configurable, sous-menus, applications installées par catégorie d'après les fichiers `.desktop`), **clic du milieu : liste des fenêtres**, clic droit sur une barre de titre : menu de fenêtre (maximiser, plein écran, miniaturiser, enrouler, fermer, tuer) ; souris ou clavier (flèches, Entrée, Échap) ; un menu plus haut que l'écran défile (flèches survolées, molette, clavier) |
 | Bureaux | Bureaux virtuels nommés, Clip (sous le logo du dock : numéro et nom du bureau, coins fléchés vers les bureaux voisins, clic droit : menu des bureaux), raccourcis `workspace N` / `move-to-workspace N` / `workspace-next` / `workspace-previous`, « Déplacer vers » dans le menu de fenêtre, liste des fenêtres de tous les bureaux |
 | Souris | Glisser la barre de titre, **double-clic = enrouler (shade)**, Alt + glisser n'importe où, redimensionner par les poignées |
@@ -196,10 +196,10 @@ licence MIT ([`protocols/waystep-dockapp-v1.xml`](protocols/waystep-dockapp-v1.x
 ```sh
 cargo test --workspace
 scripts/smoke.sh    # 44 vérifications de bout en bout sous Xvfb, scale 1 et 2
-scripts/features.sh # 195 vérifications : menus, placement, layer-shell, bureaux, session… (client de test, swayidle, grim, wlrctl, wlr-randr)
+scripts/features.sh # 206 vérifications : menus, placement, layer-shell, bureaux, session… (client de test, swayidle, grim, wlrctl, wlr-randr)
 ```
 
-Dépendances du test fumée : Xvfb, xdotool, foot, ImageMagick.
+Dépendances du test fumée : Xvfb, xdotool, foot, ImageMagick ; en plus pour features.sh : tesseract-ocr (repérage des libellés de waystep-prefs).
 
 ## Structure
 

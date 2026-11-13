@@ -104,7 +104,13 @@ fn collect_desktop_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.is_dir() {
+        // Sous-dossiers réels seulement, sur 4 niveaux : un lien symbolique
+        // vers un dossier parent ferait boucler le parcours.
+        let is_real_dir = entry.file_type().is_ok_and(|t| t.is_dir());
+        let depth = path
+            .strip_prefix(root)
+            .map_or(0, |p| p.components().count());
+        if is_real_dir && depth <= 4 {
             collect_desktop_files(root, &path, out);
         } else if path.extension().is_some_and(|e| e == "desktop") {
             // Identifiant : chemin relatif, « / » remplacés par « - ».

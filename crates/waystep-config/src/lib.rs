@@ -42,6 +42,8 @@ pub struct Config {
     pub workspaces: Vec<String>,
     /// Lancer XWayland pour les applications X11 et les dock-apps wm*.
     pub xwayland: bool,
+    /// Ancrage des fenêtres aux bords de l'écran pendant un déplacement.
+    pub edge_snapping: bool,
     /// Langue de l'interface de Waystep.
     pub language: Language,
     /// Locale transmise aux programmes lancés par Waystep.
@@ -364,6 +366,73 @@ pub enum Action {
     WorkspaceNext,
     /// Bureau précédent.
     WorkspacePrevious,
+    /// Ancre la fenêtre qui a le focus sur une moitié ou un quart de l'écran.
+    Snap(SnapZone),
+    /// Rend sa géométrie libre à la fenêtre qui a le focus (maximisée ou ancrée).
+    Restore,
+}
+
+/// Zone d'ancrage d'une fenêtre dans la zone utile de son écran.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnapZone {
+    Left,
+    Right,
+    Top,
+    Bottom,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+impl SnapZone {
+    pub const ALL: [SnapZone; 8] = [
+        SnapZone::Left,
+        SnapZone::Right,
+        SnapZone::Top,
+        SnapZone::Bottom,
+        SnapZone::TopLeft,
+        SnapZone::TopRight,
+        SnapZone::BottomLeft,
+        SnapZone::BottomRight,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            SnapZone::Left => "left",
+            SnapZone::Right => "right",
+            SnapZone::Top => "top",
+            SnapZone::Bottom => "bottom",
+            SnapZone::TopLeft => "top-left",
+            SnapZone::TopRight => "top-right",
+            SnapZone::BottomLeft => "bottom-left",
+            SnapZone::BottomRight => "bottom-right",
+        }
+    }
+
+    /// Bords de la zone utile touchés : (gauche, droite, haut, bas).
+    pub fn edges(self) -> (bool, bool, bool, bool) {
+        use SnapZone::*;
+        (
+            matches!(self, Left | Top | Bottom | TopLeft | BottomLeft),
+            matches!(self, Right | Top | Bottom | TopRight | BottomRight),
+            matches!(self, Left | Right | Top | TopLeft | TopRight),
+            matches!(self, Left | Right | Bottom | BottomLeft | BottomRight),
+        )
+    }
+}
+
+impl std::str::FromStr for SnapZone {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, String> {
+        SnapZone::ALL
+            .into_iter()
+            .find(|z| z.name() == s)
+            .ok_or_else(|| {
+                format!("zone d'ancrage inconnue « {s} » (left, right, top, bottom, top-left…)")
+            })
+    }
 }
 
 /// Erreur de chargement ou d'interprétation de la configuration.
@@ -436,6 +505,7 @@ impl Config {
             menu: Menu::default(),
             workspaces: default_workspaces(4),
             xwayland: true,
+            edge_snapping: true,
             language: Language::default(),
             locale: Locale::default(),
         };
@@ -492,15 +562,8 @@ impl Config {
                         config.locale.set(key, Some(single_string(child)?));
                     }
                 }
-                "xwayland" => {
-                    config.xwayland = match node.entries() {
-                        [e] if e.name().is_none() => match e.value() {
-                            KdlValue::Bool(b) => *b,
-                            _ => return Err(invalid(name, "#true ou #false attendu")),
-                        },
-                        _ => return Err(invalid(name, "#true ou #false attendu")),
-                    }
-                }
+                "xwayland" => config.xwayland = single_bool(node)?,
+                "edge-snapping" => config.edge_snapping = single_bool(node)?,
                 "menu" => {
                     config.menu = Menu {
                         title: single_string(node)?,
@@ -539,11 +602,14 @@ fn command_args(node: &KdlNode) -> Result<Vec<String>, ConfigError> {
             ));
         }
         match entry.value() {
+            KdlValue::String(s) if s.contains('\0') => {
+                return Err(invalid(name, "caractère nul interdit"))
+            }
             KdlValue::String(s) => args.push(s.clone()),
             _ => return Err(invalid(name, "chaque argument doit être une chaîne")),
         }
     }
-    if args.is_empty() {
+    if args.first().is_none_or(|a| a.trim().is_empty()) {
         return Err(invalid(name, "une commande est attendue"));
     }
     Ok(args)
@@ -554,6 +620,7 @@ fn single_string(node: &KdlNode) -> Result<String, ConfigError> {
     let name = node.name().value();
     match node.entries() {
         [entry] if entry.name().is_none() => match entry.value() {
+            KdlValue::String(s) if s.contains('\0') => Err(invalid(name, "caractère nul interdit")),
             KdlValue::String(s) => Ok(s.clone()),
             _ => Err(invalid(name, "une chaîne est attendue")),
         },
@@ -698,6 +765,16 @@ fn parse_bind(node: &KdlNode) -> Result<Bind, ConfigError> {
     Ok(Bind { mods, key, action })
 }
 
+fn single_bool(node: &KdlNode) -> Result<bool, ConfigError> {
+    match node.entries() {
+        [e] if e.name().is_none() => match e.value() {
+            KdlValue::Bool(b) => Ok(*b),
+            _ => Err(invalid(node.name().value(), "#true ou #false attendu")),
+        },
+        _ => Err(invalid(node.name().value(), "#true ou #false attendu")),
+    }
+}
+
 /// Action décrite par un nœud (`terminal`, `spawn "cmd"`…) ; `context`
 /// nomme le nœud parent dans les messages d'erreur.
 fn parse_action(action: &KdlNode, context: &str) -> Result<Action, ConfigError> {
@@ -713,6 +790,11 @@ fn parse_action(action: &KdlNode, context: &str) -> Result<Action, ConfigError> 
         "move-to-workspace" => Action::MoveToWorkspace(single_int(action, 1, 32)? as usize - 1),
         "workspace-next" => Action::WorkspaceNext,
         "workspace-previous" => Action::WorkspacePrevious,
+        "snap" => {
+            let zone = single_string(action)?;
+            Action::Snap(zone.parse().map_err(|e: String| invalid(context, e))?)
+        }
+        "restore" => Action::Restore,
         other => return Err(invalid(context, format!("action inconnue `{other}`"))),
     })
 }
@@ -923,6 +1005,12 @@ mod tests {
             [Action::Maximize, Action::Fullscreen, Action::Miniaturize]
         );
         assert!(Config::parse(r#"placement "random""#).is_err());
+        let c =
+            Config::parse(r#"binds { "Super+H" { snap "top-left"; }; "Super+J" { restore; }; }"#)
+                .unwrap();
+        assert_eq!(c.binds[0].action, Action::Snap(SnapZone::TopLeft));
+        assert_eq!(c.binds[1].action, Action::Restore);
+        assert!(Config::parse(r#"binds { "Super+H" { snap "middle"; }; }"#).is_err());
     }
 
     #[test]
@@ -1010,6 +1098,10 @@ mod tests {
         assert!(Config::parse("").unwrap().xwayland);
         assert!(!Config::parse("xwayland #false").unwrap().xwayland);
         assert!(Config::parse("xwayland 1").is_err());
+        assert!(Config::parse(r#"terminal """#).is_err());
+        assert!(Config::parse(r#"locale { lang "a\u{0}"; }"#).is_err());
+        assert!(Config::parse("").unwrap().edge_snapping);
+        assert!(!Config::parse("edge-snapping #false").unwrap().edge_snapping);
     }
 
     #[test]

@@ -138,18 +138,14 @@ impl XdgShellHandler for Waystep {
             else {
                 return;
             };
-            if !self.can_move_or_resize(&window) {
+            if !self.can_move_or_resize(&window, true) {
                 return;
             }
             let Some(initial_window_location) = self.space.element_location(&window) else {
                 return;
             };
 
-            let grab = MoveSurfaceGrab {
-                start_data,
-                window,
-                initial_window_location,
-            };
+            let grab = MoveSurfaceGrab::new(start_data, window, initial_window_location);
 
             pointer.set_grab(self, grab, serial, Focus::Clear);
         }
@@ -173,7 +169,7 @@ impl XdgShellHandler for Waystep {
             else {
                 return;
             };
-            if !self.can_move_or_resize(&window) {
+            if !self.can_move_or_resize(&window, false) {
                 return;
             }
             let Some(initial_window_location) = self.space.element_location(&window) else {
@@ -210,7 +206,9 @@ impl XdgShellHandler for Waystep {
         };
         // Seules les fenêtres affichées (et plus tard les surfaces layer-shell)
         // peuvent ouvrir un menu avec grab.
-        if !self.can_grab_popup(&root) {
+        // Session verrouillée : aucun menu ne doit prendre le clavier (la
+        // saisie du mot de passe irait au client).
+        if self.is_locked() || !self.can_grab_popup(&root) {
             let _ = PopupManager::dismiss_popup(&root, &kind);
             return;
         }

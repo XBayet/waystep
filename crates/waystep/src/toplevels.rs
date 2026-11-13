@@ -74,9 +74,14 @@ fn state_bytes(states: &[u32]) -> Vec<u8> {
 
 impl Waystep {
     /// Toutes les fenêtres affichables : bureau courant, autres bureaux,
-    /// miniaturisées.
+    /// miniaturisées (sans les menus et bulles X11, non gérés).
     fn all_windows(&self) -> Vec<Window> {
-        let mut all: Vec<Window> = self.space.elements().cloned().collect();
+        let mut all: Vec<Window> = self
+            .space
+            .elements()
+            .filter(|w| !crate::shell::window_data(w).borrow().unmanaged)
+            .cloned()
+            .collect();
         for ws in &self.workspaces {
             all.extend(ws.windows.iter().map(|(w, _)| w.clone()));
         }
@@ -261,11 +266,7 @@ impl Waystep {
         let serial = SERIAL_COUNTER.next_serial();
         match request {
             Request::Activate { .. } => self.show_window(&window),
-            Request::Close => {
-                if let Some(t) = window.toplevel() {
-                    t.send_close();
-                }
-            }
+            Request::Close => crate::shell::close_window(&window),
             Request::SetMinimized => {
                 if self.space.elements().any(|w| *w == window) {
                     self.miniaturize(&window, serial);
