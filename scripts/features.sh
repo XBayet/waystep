@@ -690,6 +690,20 @@ if [ -x "$PREFS" ]; then
     sleep 1
 
     # Ligne de commande : enregistre dans le fichier et applique aussitôt.
+    # Canal de commande : des pairs muets ou lents ne figent pas Waystep.
+    SOCK="$XDG_RUNTIME_DIR/waystep-$(socket).sock"
+    MUTES=""
+    for _ in 1 2 3 4 5 6; do
+        python3 -c 'import socket,sys,time; s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.send(b"rel"); time.sleep(4)' "$SOCK" &
+        MUTES="$MUTES $!"
+    done
+    sleep 0.5
+    T0=$(date +%s%N)
+    VERSION=$(WAYLAND_DISPLAY=$(socket) "$BIN" msg version 2>&1)
+    T1=$(date +%s%N)
+    check "canal de commande : réponse malgré six pairs muets" ok "$(echo "$VERSION" | grep -q . && echo ok || echo "$VERSION")"
+    check "… sans attente (moins de 0,5 s)" ok "$([ $(( (T1 - T0) / 1000000 )) -lt 500 ] && echo ok || echo "$(( (T1 - T0) / 1000000 )) ms")"
+    kill $MUTES 2>/dev/null
     $P set keyboard.layout fr >/dev/null
     check "set keyboard.layout : écrit dans la configuration" 1 "$(grep -c 'layout fr' "$OUT/prefs.kdl")"
     : >"$OUT/client-a.log"

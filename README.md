@@ -196,7 +196,7 @@ licence MIT ([`protocols/waystep-dockapp-v1.xml`](protocols/waystep-dockapp-v1.x
 ```sh
 cargo test --workspace
 scripts/smoke.sh    # 44 vérifications de bout en bout sous Xvfb, scale 1 et 2
-scripts/features.sh # 206 vérifications : menus, placement, layer-shell, bureaux, session… (client de test, swayidle, grim, wlrctl, wlr-randr)
+scripts/features.sh # 208 vérifications : menus, placement, layer-shell, bureaux, session… (client de test, swayidle, grim, wlrctl, wlr-randr)
 ```
 
 Dépendances du test fumée : Xvfb, xdotool, foot, ImageMagick ; en plus pour features.sh : tesseract-ocr (repérage des libellés de waystep-prefs).

@@ -590,6 +590,7 @@ impl Waystep {
             {
                 Some((depth, dir)) if state.menus.len() > depth => {
                     state.scroll_menu(depth, dir);
+                    crate::udev::wake(state);
                     TimeoutAction::ToDuration(period)
                 }
                 _ => {

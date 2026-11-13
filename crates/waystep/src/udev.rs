@@ -6,7 +6,13 @@
 //! GPU principal), toutes ses sorties, branchement à chaud des écrans,
 //! changement de console virtuelle, dmabuf pour les clients accélérés.
 
-use std::{collections::HashMap, path::PathBuf, time::Duration};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use smithay::{
     backend::{
@@ -33,7 +39,7 @@ use smithay::{
     reexports::{
         calloop::{
             timer::{TimeoutAction, Timer},
-            EventLoop, LoopHandle,
+            EventLoop, LoopHandle, RegistrationToken,
         },
         drm::{
             control::{connector, crtc, ModeTypeFlags},
@@ -79,10 +85,17 @@ pub struct UdevData {
     loop_handle: LoopHandle<'static, CalloopData>,
     /// Faux tant qu'une autre console virtuelle est affichée : on ne rend rien.
     active: bool,
-    /// Écrans dont un rendu est déjà programmé (un seul à la fois par écran :
-    /// sinon chaque changement de mode ou de console en ajouterait un).
-    scheduled: std::rc::Rc<std::cell::RefCell<std::collections::HashSet<crtc::Handle>>>,
+    /// Rendu programmé de chaque écran (un seul à la fois : sinon chaque
+    /// changement de mode ou de console en ajouterait un) et son échéance.
+    scheduled: Rc<RefCell<HashMap<crtc::Handle, (RegistrationToken, Instant)>>>,
+    /// Écrans au repos : rien n'avait changé à leur dernier rendu. Ils ne
+    /// sont redessinés qu'à un événement (voir [`wake`]) ou au sondage lent.
+    idle: HashSet<crtc::Handle>,
 }
+
+/// Sondage d'un écran au repos, filet de sécurité si un changement visible
+/// n'est pas passé par [`wake`].
+const IDLE_POLL: Duration = Duration::from_secs(1);
 
 #[derive(Debug, thiserror::Error)]
 pub enum UdevError {
@@ -181,6 +194,7 @@ pub fn init_udev(
                     configure_device(device);
                 }
                 data.process_input_event(event);
+                wake(data);
             },
         )
         .map_err(init_err)?;
@@ -249,6 +263,7 @@ pub fn init_udev(
         scanner: DrmScanner::new(),
         surfaces: HashMap::new(),
         scheduled: Default::default(),
+        idle: HashSet::new(),
         loop_handle: handle,
         active: true,
     });
@@ -505,17 +520,43 @@ fn connector_disconnected(data: &mut CalloopData, _connector: connector::Info, c
 }
 
 fn schedule_render(udev: &UdevData, crtc: crtc::Handle, delay: Duration) {
-    if !udev.scheduled.borrow_mut().insert(crtc) {
-        return;
+    let due = Instant::now() + delay;
+    if let Some((token, at)) = udev.scheduled.borrow().get(&crtc).copied() {
+        if at <= due {
+            return;
+        }
+        // Un rendu plus proche est demandé : il remplace le sondage lent.
+        udev.loop_handle.remove(token);
     }
     let scheduled = udev.scheduled.clone();
-    let _ = udev
-        .loop_handle
-        .insert_source(Timer::from_duration(delay), move |_, _, data| {
-            scheduled.borrow_mut().remove(&crtc);
-            render_surface(data, crtc);
-            TimeoutAction::Drop
-        });
+    let inserted =
+        udev.loop_handle
+            .insert_source(Timer::from_duration(delay), move |_, _, data| {
+                scheduled.borrow_mut().remove(&crtc);
+                render_surface(data, crtc);
+                TimeoutAction::Drop
+            });
+    match inserted {
+        Ok(token) => {
+            udev.scheduled.borrow_mut().insert(crtc, (token, due));
+        }
+        Err(err) => tracing::warn!(?err, "programmation du rendu"),
+    }
+}
+
+/// Quelque chose a pu changer à l'écran (client, entrée, menu…) : les
+/// écrans au repos sont redessinés aussitôt. Sans effet en mode imbriqué.
+pub fn wake(state: &mut Waystep) {
+    let Some(udev) = state.udev.as_mut() else {
+        return;
+    };
+    if !udev.active || udev.idle.is_empty() {
+        return;
+    }
+    let idle: Vec<_> = udev.idle.drain().collect();
+    for crtc in idle {
+        schedule_render(udev, crtc, Duration::ZERO);
+    }
 }
 
 fn frame_finish(data: &mut CalloopData, crtc: crtc::Handle) {
@@ -561,6 +602,7 @@ fn render_surface(data: &mut CalloopData, crtc: crtc::Handle) {
         .current_mode()
         .map(|m| 1_000_000 / m.refresh.max(1) as u64)
         .unwrap_or(16);
+    let mut failed = false;
     let queued = match surface.drm_output.render_frame(
         &mut udev.renderer,
         &elements,
@@ -571,12 +613,14 @@ fn render_surface(data: &mut CalloopData, crtc: crtc::Handle) {
             Ok(()) => true,
             Err(err) => {
                 tracing::warn!(?err, "envoi de la trame");
+                failed = true;
                 false
             }
         },
         Ok(_) => false,
         Err(err) => {
             tracing::warn!(?err, "rendu de la trame");
+            failed = true;
             false
         }
     };
@@ -584,10 +628,16 @@ fn render_surface(data: &mut CalloopData, crtc: crtc::Handle) {
     crate::screencopy::process(state, &mut udev.renderer, &output);
 
     render::post_render(state, &output);
-    // Sans dommage (ou en cas d'échec), on réessaie à la trame suivante ; sinon
-    // le vblank relancera le rendu.
-    if !queued {
+    // Trame envoyée : le vblank relancera le rendu. Sinon l'écran est au
+    // repos jusqu'au prochain événement (ou au sondage lent) ; après un échec,
+    // on réessaie à la trame suivante.
+    if queued {
+        udev.idle.remove(&crtc);
+    } else if failed {
         schedule_render(&udev, crtc, Duration::from_millis(refresh_ms));
+    } else {
+        udev.idle.insert(crtc);
+        schedule_render(&udev, crtc, IDLE_POLL);
     }
     data.udev = Some(udev);
 }

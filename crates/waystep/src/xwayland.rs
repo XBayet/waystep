@@ -265,6 +265,7 @@ impl XwmHandler for Waystep {
     }
 
     fn map_window_request(&mut self, _: XwmId, window: X11Surface) {
+        crate::udev::wake(self);
         tracing::debug!(id = window.window_id(), class = %window.class(), "fenêtre X11 à afficher");
         if let Some(icon) = self.legacy_dockapp_icon(&window) {
             self.add_legacy_dockapp(window, icon);
@@ -290,6 +291,7 @@ impl XwmHandler for Waystep {
     }
 
     fn mapped_override_redirect_window(&mut self, _: XwmId, window: X11Surface) {
+        crate::udev::wake(self);
         // Menus, bulles d'aide… : à leur place, au-dessus, sans cadre ni focus.
         let w = Window::new_x11_window(window.clone());
         window_data(&w).borrow_mut().unmanaged = true;
@@ -298,6 +300,7 @@ impl XwmHandler for Waystep {
     }
 
     fn unmapped_window(&mut self, _: XwmId, window: X11Surface) {
+        crate::udev::wake(self);
         self.forget_x11(&window);
         if !window.is_override_redirect() {
             let _ = window.set_mapped(false);
@@ -305,6 +308,7 @@ impl XwmHandler for Waystep {
     }
 
     fn destroyed_window(&mut self, _: XwmId, window: X11Surface) {
+        crate::udev::wake(self);
         self.forget_x11(&window);
         self.xstate.surfaces.retain(|s| *s != window);
     }
@@ -319,6 +323,7 @@ impl XwmHandler for Waystep {
         h: Option<u32>,
         _: Option<Reorder>,
     ) {
+        crate::udev::wake(self);
         // Fenêtre-icône d'une dock-app : sa taille est celle de la tuile.
         if self
             .dockapps
@@ -368,6 +373,7 @@ impl XwmHandler for Waystep {
         geometry: Rectangle<i32, Logical>,
         _: Option<u32>,
     ) {
+        crate::udev::wake(self);
         if !window.is_override_redirect() {
             return;
         }
@@ -379,30 +385,35 @@ impl XwmHandler for Waystep {
     fn property_notify(&mut self, _: XwmId, _: X11Surface, _: WmWindowProperty) {}
 
     fn maximize_request(&mut self, _: XwmId, window: X11Surface) {
+        crate::udev::wake(self);
         if let Some(w) = self.window_for_x11(&window) {
             self.set_maximized(&w, true);
         }
     }
 
     fn unmaximize_request(&mut self, _: XwmId, window: X11Surface) {
+        crate::udev::wake(self);
         if let Some(w) = self.window_for_x11(&window) {
             self.set_maximized(&w, false);
         }
     }
 
     fn fullscreen_request(&mut self, _: XwmId, window: X11Surface) {
+        crate::udev::wake(self);
         if let Some(w) = self.window_for_x11(&window) {
             self.set_fullscreen(&w, true, None);
         }
     }
 
     fn unfullscreen_request(&mut self, _: XwmId, window: X11Surface) {
+        crate::udev::wake(self);
         if let Some(w) = self.window_for_x11(&window) {
             self.set_fullscreen(&w, false, None);
         }
     }
 
     fn minimize_request(&mut self, _: XwmId, window: X11Surface) {
+        crate::udev::wake(self);
         if let Some(w) = self.window_for_x11(&window) {
             self.miniaturize(&w, SERIAL_COUNTER.next_serial());
         }
@@ -437,8 +448,36 @@ impl XwmHandler for Waystep {
     }
 
     fn disconnected(&mut self, _: XwmId) {
+        crate::udev::wake(self);
         tracing::warn!("XWayland déconnecté");
         self.xstate = XState::default();
+        // Fenêtres et dock-apps X11 : mortes avec le serveur, retirées tout de
+        // suite (sinon leurs tuiles et cadres resteraient affichés).
+        let dead: Vec<Window> = self
+            .space
+            .elements()
+            .filter(|w| w.x11_surface().is_some())
+            .cloned()
+            .collect();
+        for w in &dead {
+            self.space.unmap_elem(w);
+        }
+        for ws in &mut self.workspaces {
+            ws.windows.retain(|(w, _)| w.x11_surface().is_none());
+        }
+        self.miniaturized
+            .retain(|m| m.window.x11_surface().is_none());
+        self.dockapps
+            .retain(|d| !matches!(d.source, DockAppSource::X11 { .. }));
+        let top = self
+            .space
+            .elements()
+            .rev()
+            .find(|w| !window_data(w).borrow().unmanaged)
+            .cloned();
+        self.focus_window(top.as_ref(), SERIAL_COUNTER.next_serial());
+        self.refresh_pointer_focus();
+        self.refit_windows();
     }
 }
 

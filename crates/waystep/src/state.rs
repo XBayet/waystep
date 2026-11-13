@@ -321,10 +321,13 @@ impl Waystep {
                 // Inside the callback, you should insert the client into the display.
                 //
                 // You may also associate some data with the client when inserting the client.
-                state
+                // Client parti entre-temps (ou plus de descripteurs) : on l'ignore.
+                if let Err(err) = state
                     .display_handle
                     .insert_client(client_stream, Arc::new(ClientState::default()))
-                    .unwrap();
+                {
+                    tracing::warn!(%err, "client Wayland refusé");
+                }
             })
             .expect("Failed to init the wayland event source.");
 
@@ -335,8 +338,12 @@ impl Waystep {
                 |_, display, state| {
                     // Safety: we don't drop the display
                     unsafe {
-                        display.get_mut().dispatch_clients(state).unwrap();
+                        if let Err(err) = display.get_mut().dispatch_clients(state) {
+                            tracing::warn!(%err, "lecture des requêtes des clients");
+                        }
                     }
+                    // Une requête de client a pu changer l'affichage.
+                    crate::udev::wake(state);
                     Ok(PostAction::Continue)
                 },
             )

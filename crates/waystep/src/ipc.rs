@@ -43,19 +43,19 @@ pub fn listen(event_loop: &mut EventLoop<'static, CalloopData>, state: &mut Ways
             return;
         }
     };
+    // Réservé à l'utilisateur, quels que soient l'umask et le dossier.
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
     let _ = listener.set_nonblocking(true);
     std::env::set_var("WAYSTEP_SOCKET", &path);
     state.ipc_path = Some(path.clone());
     let inserted = event_loop.handle().insert_source(
         Generic::new(listener, Interest::READ, CMode::Level),
         |_, listener, state| {
-            // Quelques connexions par réveil : la boucle reste aux mains de
-            // l'affichage même si un programme en ouvre à la chaîne.
-            for _ in 0..8 {
-                let Ok((stream, _)) = listener.accept() else {
-                    break;
-                };
-                state.serve(stream);
+            while let Ok((stream, _)) = listener.accept() {
+                state.watch_connection(stream);
             }
             Ok(PostAction::Continue)
         },
@@ -90,10 +90,50 @@ pub fn send(command: &str) -> Result<String, String> {
 }
 
 impl Waystep {
-    fn serve(&mut self, stream: UnixStream) {
-        let Some(line) = read_command(&stream) else {
+    /// Nouvelle connexion : surveillée sans bloquer la boucle ; la commande
+    /// est lue au fil des réveils, et le pair abandonné s'il traîne.
+    fn watch_connection(&mut self, stream: UnixStream) {
+        if stream.set_nonblocking(true).is_err() {
             return;
-        };
+        }
+        let deadline = std::time::Instant::now() + COMMAND_TIMEOUT;
+        let mut buf = Vec::new();
+        let inserted = self.loop_handle.insert_source(
+            Generic::new(stream, Interest::READ, CMode::Level),
+            move |_, stream, state| {
+                // SAFETY : le flux n'est pas fermé ici, seulement lu.
+                let stream = unsafe { stream.get_mut() };
+                if std::time::Instant::now() > deadline {
+                    return Ok(PostAction::Remove);
+                }
+                match read_available(stream, &mut buf) {
+                    Ok(None) => Ok(PostAction::Continue),
+                    Ok(Some(line)) => {
+                        state.serve(stream, &line);
+                        crate::udev::wake(state);
+                        Ok(PostAction::Remove)
+                    }
+                    Err(()) => Ok(PostAction::Remove),
+                }
+            },
+        );
+        match inserted {
+            // Pair muet : la source est retirée à l'échéance.
+            Ok(token) => {
+                let handle = self.loop_handle.clone();
+                let _ = self.loop_handle.insert_source(
+                    smithay::reexports::calloop::timer::Timer::from_duration(COMMAND_TIMEOUT),
+                    move |_, _, _| {
+                        handle.remove(token);
+                        smithay::reexports::calloop::timer::TimeoutAction::Drop
+                    },
+                );
+            }
+            Err(err) => tracing::warn!(%err, "connexion au canal de commande"),
+        }
+    }
+
+    fn serve(&mut self, stream: &mut UnixStream, line: &str) {
         let reply = match line.trim() {
             "reload" => match self.reload_config() {
                 Ok(()) => "ok configuration rechargée".to_owned(),
@@ -106,7 +146,6 @@ impl Waystep {
             "version" => format!("ok {}", env!("CARGO_PKG_VERSION")),
             other => format!("erreur commande inconnue « {other} »"),
         };
-        let mut stream = stream;
         let _ = writeln!(stream, "{reply}");
     }
 
@@ -248,29 +287,55 @@ impl Waystep {
     }
 }
 
-/// Lit une ligne de commande, au plus 4 Kio en 500 ms en tout : un pair lent
-/// ou bavard ne peut pas figer le compositeur, qui le sert sur son fil.
-fn read_command(stream: &UnixStream) -> Option<String> {
+/// Délai laissé à un pair pour envoyer sa commande.
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(2);
+/// Taille maximale d'une commande.
+const COMMAND_MAX: usize = 4096;
+
+/// Ajoute à `buf` ce qui est lisible sans attendre. Rend la commande dès
+/// qu'une ligne est complète (ou la connexion fermée), `Err` si le pair
+/// est à abandonner (erreur, trop long).
+fn read_available(stream: &mut UnixStream, buf: &mut Vec<u8>) -> Result<Option<String>, ()> {
     use std::io::Read;
-    let deadline = std::time::Instant::now() + Duration::from_millis(500);
-    let _ = stream.set_nonblocking(false);
-    let mut buf = Vec::new();
-    let mut chunk = [0u8; 256];
-    let mut reader = stream;
-    while !buf.contains(&b'\n') {
-        let left = deadline.checked_duration_since(std::time::Instant::now())?;
-        stream
-            .set_read_timeout(Some(left.max(Duration::from_millis(1))))
-            .ok()?;
-        match reader.read(&mut chunk) {
+    let mut chunk = [0u8; 512];
+    loop {
+        match stream.read(&mut chunk) {
             Ok(0) => break,
-            Ok(n) => buf.extend_from_slice(&chunk[..n]),
-            Err(_) => return None,
-        }
-        if buf.len() > 4096 {
-            return None;
+            Ok(n) => {
+                buf.extend_from_slice(&chunk[..n]);
+                if buf.len() > COMMAND_MAX {
+                    return Err(());
+                }
+                if buf.contains(&b'\n') {
+                    break;
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return Ok(None),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return Err(()),
         }
     }
     let end = buf.iter().position(|&b| b == b'\n').unwrap_or(buf.len());
-    String::from_utf8(buf[..end].to_vec()).ok()
+    String::from_utf8(buf[..end].to_vec())
+        .map(Some)
+        .map_err(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn partial_then_complete_command() {
+        let (mut a, mut b) = UnixStream::pair().unwrap();
+        b.set_nonblocking(true).unwrap();
+        let mut buf = Vec::new();
+        a.write_all(b"rel").unwrap();
+        assert_eq!(read_available(&mut b, &mut buf), Ok(None));
+        a.write_all(b"oad\nreste").unwrap();
+        assert_eq!(read_available(&mut b, &mut buf), Ok(Some("reload".into())));
+        let mut buf = Vec::new();
+        a.write_all(&vec![b'x'; COMMAND_MAX + 1]).unwrap();
+        assert_eq!(read_available(&mut b, &mut buf), Err(()));
+    }
 }
