@@ -352,6 +352,12 @@ fn logo(p: &mut Pixmap, s: f32, theme: &Theme) {
     );
 }
 
+/// Voile sur une tuile : application cachée (Window Maker l'affiche estompée).
+pub fn dim(p: &mut Pixmap) {
+    let (w, h) = (p.width() as f32, p.height() as f32);
+    fill(p, 0.0, 0.0, w, h, Rgba(60, 60, 60, 130));
+}
+
 /// Témoin « application lancée » : un point en bas à gauche de la tuile.
 pub fn running_mark(p: &mut Pixmap, scale: f64) {
     let r = (2.5 * scale) as f32;

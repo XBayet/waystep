@@ -103,9 +103,15 @@ sleep 1
 shot 09-redimensionne
 expect_fg "redimensionner par la poignée d'angle" 09-redimensionne 900 720
 
+# Double-clic sur le lanceur d'une application lancée : elle passe devant
+# (comme dans Window Maker), pas de deuxième instance ; « Lancer » en ouvre une.
 dclick 1248 160
-sleep 3
-check "double-clic sur un lanceur du dock" 2 "$(count_foot)"
+sleep 2
+check "double-clic sur un lanceur dont l'application tourne : pas de 2e instance" 1 "$(count_foot)"
+xdotool mousemove 1248 160 click 3; sleep 1
+click 1190 181
+sleep 2
+check "menu de tuile : Lancer ouvre une autre instance" 2 "$(count_foot)"
 shot 10-lanceur
 # Nouvelle fenêtre en cascade : titre (80,80)–(780,102), bouton fermer x 758–780.
 click 769 91

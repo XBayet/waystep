@@ -10,7 +10,7 @@ use smithay::{
 };
 
 use crate::{
-    shell::{set_activated, toplevel_surface},
+    shell::{set_activated, toplevel_surface, window_data},
     Waystep,
 };
 
@@ -21,6 +21,8 @@ pub struct Workspace {
     pub windows: Vec<(Window, Point<i32, Logical>)>,
     /// Fenêtre qui avait le focus quand on a quitté ce bureau.
     pub focus: Option<Window>,
+    /// Lanceurs retenus par le Clip sur ce bureau.
+    pub clip: Vec<waystep_config::Launcher>,
 }
 
 impl Workspace {
@@ -29,6 +31,7 @@ impl Workspace {
             name,
             windows: Vec::new(),
             focus: None,
+            clip: Vec::new(),
         }
     }
 }
@@ -94,7 +97,13 @@ impl Waystep {
         let serial = SERIAL_COUNTER.next_serial();
         // Mettre de côté les fenêtres du bureau courant.
         let focus = self.focused_window();
-        let windows: Vec<Window> = self.space.elements().cloned().collect();
+        // Les fenêtres présentes sur tous les bureaux restent affichées.
+        let windows: Vec<Window> = self
+            .space
+            .elements()
+            .filter(|w| !window_data(w).borrow().omnipresent)
+            .cloned()
+            .collect();
         let mut saved = Vec::with_capacity(windows.len());
         for window in windows {
             let Some(loc) = self.space.element_location(&window) else {
@@ -119,6 +128,17 @@ impl Waystep {
                 self.space.map_element(window, loc, false);
             }
         }
+        // Omniprésentes devant les fenêtres du bureau, puis couches.
+        let omni: Vec<Window> = self
+            .space
+            .elements()
+            .filter(|w| window_data(w).borrow().omnipresent)
+            .cloned()
+            .collect();
+        for w in &omni {
+            self.space.raise_element(w, false);
+        }
+        self.restack();
         let focus = focus
             .filter(|w| w.alive() && self.space.elements().any(|e| e == w))
             .or_else(|| self.space.elements().next_back().cloned());
@@ -134,8 +154,28 @@ impl Waystep {
         self.switch_workspace(next as usize);
     }
 
+    /// Fenêtre sur tous les bureaux, ou seulement sur le courant.
+    pub fn toggle_omnipresent(&mut self, window: &Window) {
+        let mut data = window_data(window).borrow_mut();
+        data.omnipresent = !data.omnipresent;
+    }
+
+    /// Toujours au-dessus (1), normale (0), toujours en dessous (-1) :
+    /// demander la couche actuelle la remet à normale.
+    pub fn set_stacking(&mut self, window: &Window, layer: i8) {
+        {
+            let mut data = window_data(window).borrow_mut();
+            data.stacking = if data.stacking == layer { 0 } else { layer };
+        }
+        if self.space.element_location(window).is_some() {
+            self.space.raise_element(window, false);
+            self.restack();
+        }
+    }
+
     /// Envoie une fenêtre affichée sur le bureau `index` (au premier plan).
     pub fn move_to_workspace(&mut self, window: &Window, index: usize) {
+        window_data(window).borrow_mut().omnipresent = false;
         if index == self.current_workspace || index >= self.workspaces.len() {
             return;
         }
@@ -161,6 +201,8 @@ impl Waystep {
             return;
         }
         let serial = SERIAL_COUNTER.next_serial();
+        // Application cachée : elle revient d'abord.
+        self.unhide_window(window);
         if let Some(i) = self.miniaturized.iter().position(|m| m.window == *window) {
             self.restore(i, serial);
             return;

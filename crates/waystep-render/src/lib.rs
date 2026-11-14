@@ -14,13 +14,17 @@ pub use resvg::tiny_skia;
 mod draw;
 pub mod icon;
 mod menu;
+mod panel;
 mod text;
 pub mod theme;
 
 pub use draw::{
-    clip_part, resizebar, running_mark, tile, titlebar, ClipPart, TileContent, TitlebarState,
+    clip_part, dim, resizebar, running_mark, tile, titlebar, ClipPart, TileContent, TitlebarState,
 };
 pub use menu::{menu, menu_size, MenuEntryView, MenuView, ScrollArrow};
+pub use panel::{
+    balloon, balloon_width, switch_panel, switch_panel_capacity, switch_panel_size, BALLOON_HEIGHT,
+};
 pub use text::{Align, TextRenderer};
 pub use theme::Theme;
 pub use tiny_skia::Pixmap;

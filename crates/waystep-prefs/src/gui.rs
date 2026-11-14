@@ -906,6 +906,9 @@ fn windows_page(p: &Rc<Prefs>) -> gtk::Widget {
         pc.commit(|e| e.set_placement(pl));
     });
 
+    focus_group(p, &page, &config);
+    hot_corners_group(p, &page, &config);
+
     let wg = group(
         "Bureaux virtuels",
         Some("Un nom par bureau. Les fenêtres d'un bureau retiré passent sur le dernier."),
@@ -932,6 +935,161 @@ fn windows_page(p: &Rc<Prefs>) -> gtk::Widget {
         pc.commit(|e| e.set_workspaces(&list));
     });
     scrolled(page)
+}
+
+/// Focus, déplacement des fenêtres, bulles, Clip.
+fn focus_group(p: &Rc<Prefs>, page: &adw::PreferencesPage, config: &waystep_config::Config) {
+    let g = group("Focus et déplacement", None);
+    let focus = combo(
+        "Focus",
+        &["Au clic".into(), "Au survol".into()],
+        (config.focus_mode == waystep_config::FocusMode::Sloppy) as usize,
+    );
+    g.add(&focus);
+    let raise = spin(
+        "Premier plan au survol après (ms)",
+        0.0,
+        10_000.0,
+        50.0,
+        config.raise_delay as f64,
+        0,
+    );
+    raise.set_subtitle("0 : la fenêtre survolée prend le focus sans passer devant.");
+    g.add(&raise);
+    let resistance = spin(
+        "Attraction des bords (pt)",
+        0.0,
+        64.0,
+        1.0,
+        config.edge_resistance as f64,
+        0,
+    );
+    resistance
+        .set_subtitle("Une fenêtre déplacée se colle aux bords de l'écran et des autres fenêtres.");
+    g.add(&resistance);
+    let push = spin(
+        "Changer de bureau en poussant une fenêtre au bord (ms)",
+        0.0,
+        5_000.0,
+        50.0,
+        config.edge_workspace_delay as f64,
+        0,
+    );
+    push.set_subtitle("Délai contre le bord gauche ou droit ; 0 : jamais.");
+    g.add(&push);
+    let balloons = adw::SwitchRow::builder()
+        .title("Bulles d'aide")
+        .subtitle("Nom des icônes du dock et titres tronqués, au survol.")
+        .active(config.balloons)
+        .build();
+    g.add(&balloons);
+    let attract = adw::SwitchRow::builder()
+        .title("Le Clip attire les icônes")
+        .subtitle("Les applications ouvertes sur un bureau s'affichent à côté de son Clip.")
+        .active(config.clip_attract)
+        .build();
+    g.add(&attract);
+    page.add(&g);
+
+    let pc = p.clone();
+    focus.connect_selected_notify(move |row| {
+        let v = if row.selected() == 1 {
+            "sloppy"
+        } else {
+            "click"
+        };
+        pc.commit(|e| e.set_strings("focus-mode", &[v.into()]));
+    });
+    for (row, key) in [
+        (raise, "raise-delay"),
+        (resistance, "edge-resistance"),
+        (push, "edge-workspace-delay"),
+    ] {
+        let pc = p.clone();
+        row.connect_value_notify(move |r| {
+            let v = r.value().round() as i64;
+            pc.commit(|e| e.set_int(key, v));
+        });
+    }
+    for (row, key) in [(balloons, "balloons"), (attract, "clip-attract")] {
+        let pc = p.clone();
+        row.connect_active_notify(move |r| {
+            let on = r.is_active();
+            pc.commit(|e| e.set_bool(key, on));
+        });
+    }
+}
+
+/// Coins actifs : une action par coin, parmi les plus courantes.
+fn hot_corners_group(p: &Rc<Prefs>, page: &adw::PreferencesPage, config: &waystep_config::Config) {
+    use waystep_config::{Action, HotCorners};
+    let g = group(
+        "Coins actifs",
+        Some("Le pointeur poussé dans un coin de l'écran déclenche une action."),
+    );
+    let presets: [(&str, Option<Action>); 6] = [
+        ("Aucune action", None),
+        ("Bureau suivant", Some(Action::WorkspaceNext)),
+        ("Bureau précédent", Some(Action::WorkspacePrevious)),
+        ("Fenêtre suivante", Some(Action::FocusNext)),
+        ("Ouvrir un terminal", Some(Action::Terminal)),
+        ("Miniaturiser la fenêtre", Some(Action::Miniaturize)),
+    ];
+    let kdl = |a: &Option<Action>| -> Option<&'static str> {
+        match a {
+            Some(Action::WorkspaceNext) => Some("workspace-next"),
+            Some(Action::WorkspacePrevious) => Some("workspace-previous"),
+            Some(Action::FocusNext) => Some("focus-next"),
+            Some(Action::Terminal) => Some("terminal"),
+            Some(Action::Miniaturize) => Some("miniaturize"),
+            _ => None,
+        }
+    };
+    let titles = [
+        "En haut à gauche",
+        "En haut à droite",
+        "En bas à gauche",
+        "En bas à droite",
+    ];
+    for (c, title) in titles.into_iter().enumerate() {
+        let current = &config.hot_corners.actions[c];
+        let mut items: Vec<String> = presets.iter().map(|(l, _)| (*l).to_owned()).collect();
+        let selected = match presets.iter().position(|(_, a)| a == current) {
+            Some(i) => i,
+            None => {
+                // Action réglée à la main : affichée, gardée tant qu'on n'en change pas.
+                items.push(describe_action(current.as_ref().expect("action présente")));
+                items.len() - 1
+            }
+        };
+        let row = combo(title, &items, selected);
+        g.add(&row);
+        let pc = p.clone();
+        let actions: Vec<Option<&'static str>> = presets.iter().map(|(_, a)| kdl(a)).collect();
+        row.connect_selected_notify(move |r| {
+            let i = r.selected() as usize;
+            if i >= actions.len() {
+                return;
+            }
+            let action = actions[i];
+            pc.commit(|e| e.set_hot_corner(HotCorners::NAMES[c], action));
+        });
+    }
+    let delay = spin(
+        "Délai (ms)",
+        0.0,
+        5_000.0,
+        50.0,
+        config.hot_corners.delay as f64,
+        0,
+    );
+    g.add(&delay);
+    let pc = p.clone();
+    delay.connect_value_notify(move |r| {
+        let v = r.value().round() as u32;
+        pc.commit(|e| e.set_hot_corner_delay(v));
+    });
+    page.add(&g);
 }
 
 // ── Dock ──────────────────────────────────────────────────────────────────
@@ -1032,6 +1190,7 @@ fn dock_page(p: &Rc<Prefs>) -> gtk::Widget {
             app_id: None,
             command,
             icon: None,
+            drawer: None,
         });
         pc.commit_dock(launchers, apps);
         rebuild(&pc, "dock");
@@ -1148,6 +1307,11 @@ fn describe_action(a: &waystep_config::Action) -> String {
             }
         ),
         Restore => "Rendre sa taille libre à la fenêtre".into(),
+        FocusNext => "Fenêtre suivante (sélecteur)".into(),
+        KeepOnTop => "Fenêtre toujours au-dessus".into(),
+        KeepAtBottom => "Fenêtre toujours en dessous".into(),
+        Omnipresent => "Fenêtre sur tous les bureaux".into(),
+        FocusPrevious => "Fenêtre précédente (sélecteur)".into(),
     }
 }
 

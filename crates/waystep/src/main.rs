@@ -6,14 +6,17 @@
 
 #![allow(irrefutable_let_patterns)]
 
+mod appicons;
 mod apps;
 mod binds;
 mod cursor;
 mod dock;
 mod dockapp;
+mod edges;
 mod focus;
 mod grabs;
 mod handlers;
+mod hover;
 mod i18n;
 mod input;
 mod ipc;
@@ -22,9 +25,11 @@ mod menu;
 mod output_management;
 mod outputs;
 mod render;
+mod rows;
 mod screencopy;
 mod shell;
 mod state;
+mod switcher;
 mod toplevels;
 mod udev;
 mod winit;

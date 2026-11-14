@@ -20,7 +20,10 @@ const BTN_MIDDLE: u32 = 0x112;
 
 /// Ce que le filtre clavier a intercepté.
 enum KeyOutcome {
-    Action(Action),
+    Action(Action, waystep_config::Modifiers),
+    /// Sélecteur de fenêtres : valider, annuler, ou avancer.
+    SwitcherCommit,
+    SwitcherCancel,
     /// Touche destinée au menu ouvert (keysym).
     Menu(u32),
 }
@@ -100,6 +103,18 @@ impl Waystep {
                     self.set_snap(&w, (!again).then_some(zone));
                 }
             }
+            // Sans modificateur (IPC, coin actif) : choix immédiat.
+            Action::FocusNext => self.switch_window(true, Default::default()),
+            Action::KeepOnTop | Action::KeepAtBottom | Action::Omnipresent => {
+                if let Some(w) = self.focused_window() {
+                    match action {
+                        Action::KeepOnTop => self.set_stacking(&w, 1),
+                        Action::KeepAtBottom => self.set_stacking(&w, -1),
+                        _ => self.toggle_omnipresent(&w),
+                    }
+                }
+            }
+            Action::FocusPrevious => self.switch_window(false, Default::default()),
             Action::Restore => {
                 if let Some(w) = self.focused_window() {
                     self.restore_window(&w);
@@ -157,6 +172,14 @@ impl Waystep {
             (BTN_RIGHT, Target::DockTile(i)) if i >= crate::dock::FIRST_LAUNCHER => {
                 self.dock_tile_menu(i)
             }
+            (BTN_RIGHT, Target::Row(row, k)) => match self.row_item_menu(row, k) {
+                Some(menu) => menu,
+                None => return false,
+            },
+            (BTN_RIGHT, Target::App(j)) => match self.app_icon_menu(j) {
+                Some(menu) => menu,
+                None => return false,
+            },
             (BTN_RIGHT, Target::Window(window, part)) if part != crate::shell::Part::Content => {
                 self.focus_window(Some(&window), SERIAL_COUNTER.next_serial());
                 self.window_menu(&window)
@@ -198,6 +221,16 @@ impl Waystep {
                     time,
                     |state, mods, handle| {
                         if key_state == KeyState::Released {
+                            // Sélecteur ouvert : relâcher ses modificateurs valide le choix.
+                            let commit = state.switcher.as_ref().is_some_and(|s| {
+                                !((s.mods.alt && mods.alt)
+                                    || (s.mods.ctrl && mods.ctrl)
+                                    || (s.mods.logo && mods.logo))
+                            });
+                            if commit {
+                                state.suppressed_keys.remove(&keycode);
+                                return FilterResult::Intercept(Some(KeyOutcome::SwitcherCommit));
+                            }
                             // Le relâchement d'une touche interceptée ne doit pas atteindre le client.
                             if state.suppressed_keys.remove(&keycode) {
                                 return FilterResult::Intercept(None);
@@ -224,21 +257,51 @@ impl Waystep {
                             state.suppressed_keys.insert(keycode);
                             return FilterResult::Intercept(None);
                         }
-                        match binds::find(
+                        let found = binds::find(
                             &state.binds,
                             mods,
                             handle.raw_latin_sym_or_raw_current_sym(),
-                        ) {
+                        );
+                        let held = waystep_config::Modifiers {
+                            logo: mods.logo,
+                            ctrl: mods.ctrl,
+                            alt: mods.alt,
+                            shift: false,
+                        };
+                        // Sélecteur ouvert : il prend toutes les touches.
+                        if state.switcher.is_some() {
+                            state.suppressed_keys.insert(keycode);
+                            let outcome = match (found, sym) {
+                                (Some(a @ (Action::FocusNext | Action::FocusPrevious)), _) => {
+                                    KeyOutcome::Action(a, held)
+                                }
+                                (_, keysyms::KEY_Escape) => KeyOutcome::SwitcherCancel,
+                                (_, keysyms::KEY_Return | keysyms::KEY_KP_Enter) => {
+                                    KeyOutcome::SwitcherCommit
+                                }
+                                _ => return FilterResult::Intercept(None),
+                            };
+                            return FilterResult::Intercept(Some(outcome));
+                        }
+                        match found {
                             Some(action) => {
                                 state.suppressed_keys.insert(keycode);
-                                FilterResult::Intercept(Some(KeyOutcome::Action(action)))
+                                FilterResult::Intercept(Some(KeyOutcome::Action(action, held)))
                             }
                             None => FilterResult::Forward,
                         }
                     },
                 );
                 match action {
-                    Some(Some(KeyOutcome::Action(action))) => self.run_action(action),
+                    Some(Some(KeyOutcome::Action(Action::FocusNext, mods))) => {
+                        self.switch_window(true, mods)
+                    }
+                    Some(Some(KeyOutcome::Action(Action::FocusPrevious, mods))) => {
+                        self.switch_window(false, mods)
+                    }
+                    Some(Some(KeyOutcome::Action(action, _))) => self.run_action(action),
+                    Some(Some(KeyOutcome::SwitcherCommit)) => self.switcher_commit(),
+                    Some(Some(KeyOutcome::SwitcherCancel)) => self.switcher_cancel(),
                     Some(Some(KeyOutcome::Menu(sym))) => self.menu_key(sym),
                     _ => {}
                 }
@@ -273,6 +336,7 @@ impl Waystep {
                 if self.menu_open() {
                     self.menu_hover(pos);
                 }
+                self.pointer_moved(pos);
             }
             InputEvent::PointerMotionAbsolute { event, .. } => {
                 // Sans écran (tous débranchés), il n'y a rien à pointer.
@@ -309,8 +373,11 @@ impl Waystep {
                 if self.menu_open() {
                     self.menu_hover(pos);
                 }
+                self.pointer_moved(pos);
             }
             InputEvent::PointerButton { event, .. } => {
+                // Un clic efface la bulle d'aide (elle reviendra au survol).
+                self.hide_balloon();
                 let (Some(pointer), Some(keyboard)) =
                     (self.seat.get_pointer(), self.seat.get_keyboard())
                 else {

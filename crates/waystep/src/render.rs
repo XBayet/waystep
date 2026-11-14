@@ -162,6 +162,38 @@ fn tile_pixmap(state: &mut Waystep, content: TileSource, scale: f64) -> Pixmap {
     }
 }
 
+/// Tuile d'un lanceur (un tiroir sans icône montre ses initiales).
+fn launcher_source(l: &waystep_config::Launcher) -> TileSource {
+    TileSource::App {
+        icon: l.icon.clone(),
+        fallback: l
+            .command
+            .first()
+            .cloned()
+            .or_else(|| l.drawer.as_ref().map(|d| d.name.clone()))
+            .unwrap_or_default(),
+    }
+}
+
+/// Clé de cache d'une icône de rangée : (identité, lancée, cachée).
+fn row_key(state: &Waystep, item: &crate::rows::RowItem) -> (String, bool, bool) {
+    let id = item.window_id().to_lowercase();
+    let ident = match item {
+        crate::rows::RowItem::Launcher(l) => format!(
+            "{}|{}|{}",
+            l.icon.as_deref().unwrap_or_default(),
+            l.command.join(" "),
+            l.drawer
+                .as_ref()
+                .map(|d| d.name.as_str())
+                .unwrap_or_default()
+        ),
+        crate::rows::RowItem::Attracted(id) => format!("@{id}"),
+    };
+    let running = !id.is_empty() && !state.app_windows(&id).is_empty();
+    (ident, running, running && state.is_hidden(&id))
+}
+
 enum TileSource {
     Logo,
     Clip,
@@ -189,6 +221,11 @@ where
     let tile = state.theme.tile_size.round() as i32;
     let mut elements = Vec::new();
 
+    // Applications lancées sans tuile : leur rangée d'appicons.
+    if primary {
+        state.refresh_app_icons();
+    }
+
     // Session verrouillée : seulement la surface de verrouillage (ou rien).
     if state.is_locked() {
         if let Some(lock) = state.lock_surface_for(output) {
@@ -206,6 +243,101 @@ where
             );
         }
         return elements;
+    }
+
+    // Bulle d'aide, devant tout.
+    let balloon_rect = state.hover.balloon.as_ref().map(|b| {
+        Rectangle::<i32, Logical>::new(
+            b.at,
+            (b.width, waystep_render::BALLOON_HEIGHT as i32).into(),
+        )
+    });
+    if let Some(rect) = balloon_rect.filter(|r| r.overlaps(out_geo)) {
+        let stale = state
+            .hover
+            .balloon
+            .as_ref()
+            .is_some_and(|b| b.cache.as_ref().is_none_or(|c| c.key != scale));
+        if stale {
+            let label = state
+                .hover
+                .balloon
+                .as_ref()
+                .map(|b| b.text.clone())
+                .unwrap_or_default();
+            let p = waystep_render::balloon(
+                &state.theme,
+                &mut state.text,
+                scale,
+                rect.size.w as f64,
+                &label,
+            );
+            if let Some(b) = state.hover.balloon.as_mut() {
+                b.cache = Some(cached(scale, &p));
+            }
+        }
+        if let Some(c) = state.hover.balloon.as_ref().and_then(|b| b.cache.as_ref()) {
+            elements.extend(element(
+                renderer,
+                c,
+                rect.loc,
+                output_loc,
+                (rect.size.w, rect.size.h),
+                scale,
+            ));
+        }
+    }
+
+    // Sélecteur de fenêtres (Alt-Tab), devant tout.
+    if state.switcher.as_ref().and_then(|s| s.output.as_ref()) == Some(output) {
+        if let Some((rect, range)) = state.switcher_layout() {
+            let index = state.switcher.as_ref().map_or(0, |s| s.index);
+            let key = (index, scale);
+            let stale = state
+                .switcher
+                .as_ref()
+                .is_none_or(|s| s.cache.as_ref().is_none_or(|c| c.key != key));
+            if stale {
+                let windows: Vec<smithay::desktop::Window> = state
+                    .switcher
+                    .as_ref()
+                    .map(|s| s.windows[range.clone()].to_vec())
+                    .unwrap_or_default();
+                let tiles: Vec<Pixmap> = windows
+                    .iter()
+                    .map(|w| {
+                        let (title, app_id) = title_and_app_id(w);
+                        let source = TileSource::App {
+                            icon: None,
+                            fallback: if app_id.is_empty() { title } else { app_id },
+                        };
+                        tile_pixmap(state, source, scale)
+                    })
+                    .collect();
+                let title = state.switcher_title();
+                let p = waystep_render::switch_panel(
+                    &state.theme,
+                    &mut state.text,
+                    scale,
+                    &tiles,
+                    index - range.start,
+                    &title,
+                );
+                if let Some(s) = state.switcher.as_mut() {
+                    s.cache = Some(cached(key, &p));
+                }
+            }
+            if let Some(c) = state.switcher.as_ref().and_then(|s| s.cache.as_ref()) {
+                elements.extend(element(
+                    renderer,
+                    c,
+                    rect.loc,
+                    output_loc,
+                    (rect.size.w, rect.size.h),
+                    scale,
+                ));
+            }
+        }
     }
 
     // Menus de Waystep, devant tout le reste (le plus profond d'abord).
@@ -245,6 +377,12 @@ where
                 .dock
                 .get(*i)
                 .and_then(|t| t.cache.as_ref())
+                .and_then(|c| element(renderer, c, drag.at, output_loc, (tile, tile), scale)),
+            crate::dock::DragSource::Row(row, k) => state
+                .row_items(*row)
+                .get(*k)
+                .map(|item| row_key(state, item))
+                .and_then(|key| state.row_cache.get(&key))
                 .and_then(|c| element(renderer, c, drag.at, output_loc, (tile, tile), scale)),
             crate::dock::DragSource::AppIcon(w) => state
                 .miniaturized
@@ -313,10 +451,7 @@ where
                 let source = match &state.dock[i].launcher {
                     None if state.dock[i].clip => TileSource::Clip,
                     None => TileSource::Logo,
-                    Some(l) => TileSource::App {
-                        icon: l.icon.clone(),
-                        fallback: l.command.first().cloned().unwrap_or_default(),
-                    },
+                    Some(l) => launcher_source(l),
                 };
                 let mut p = tile_pixmap(state, source, scale);
                 if state.dock[i].launcher.is_some() && shown == 1 {
@@ -363,6 +498,82 @@ where
                 .map(WaystepElement::Surface),
             );
             if let Some(c) = state.empty_tile.as_ref() {
+                elements.extend(element(
+                    renderer,
+                    c,
+                    rect.loc,
+                    output_loc,
+                    (tile, tile),
+                    scale,
+                ));
+            }
+        }
+
+        // Rangées ouvertes à gauche du dock (Clip, tiroir).
+        for row in state.open_rows() {
+            let items = state.row_items(row);
+            for (k, item) in items.iter().enumerate() {
+                let Some(rect) = state.row_rect(row, k) else {
+                    continue;
+                };
+                let key = row_key(state, item);
+                let stale = state.row_cache.get(&key).is_none_or(|c| c.key != scale);
+                if stale {
+                    let source = match item {
+                        crate::rows::RowItem::Launcher(l) => launcher_source(l),
+                        crate::rows::RowItem::Attracted(id) => TileSource::App {
+                            icon: None,
+                            fallback: id.clone(),
+                        },
+                    };
+                    let mut p = tile_pixmap(state, source, scale);
+                    if key.1 {
+                        waystep_render::running_mark(&mut p, scale);
+                    }
+                    if key.2 {
+                        waystep_render::dim(&mut p);
+                    }
+                    state.row_cache.insert(key.clone(), cached(scale, &p));
+                }
+                if let Some(c) = state.row_cache.get(&key) {
+                    elements.extend(element(
+                        renderer,
+                        c,
+                        rect.loc,
+                        output_loc,
+                        (tile, tile),
+                        scale,
+                    ));
+                }
+            }
+        }
+
+        // Appicons des applications lancées sans tuile.
+        for j in 0..state.app_icons.len() {
+            let id = state.app_icons[j].id.clone();
+            let hidden = state.is_hidden(&id);
+            let key = (scale, hidden);
+            if state.app_icons[j]
+                .cache
+                .as_ref()
+                .is_none_or(|c| c.key != key)
+            {
+                let mut p = tile_pixmap(
+                    state,
+                    TileSource::App {
+                        icon: None,
+                        fallback: id.clone(),
+                    },
+                    scale,
+                );
+                if hidden {
+                    waystep_render::dim(&mut p);
+                }
+                state.app_icons[j].cache = Some(cached(key, &p));
+            }
+            if let (Some(rect), Some(c)) =
+                (state.app_icon_rect(j), state.app_icons[j].cache.as_ref())
+            {
                 elements.extend(element(
                     renderer,
                     c,

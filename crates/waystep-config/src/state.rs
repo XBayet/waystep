@@ -25,6 +25,10 @@ pub struct State {
     pub dockapps: Option<Vec<Vec<String>>>,
     /// Bureau affiché à la fermeture (à partir de 0).
     pub workspace: usize,
+    /// Lanceurs retenus par le Clip, par bureau.
+    pub clip: Vec<Vec<Launcher>>,
+    /// Clip replié (ses icônes masquées).
+    pub clip_collapsed: bool,
 }
 
 impl State {
@@ -60,6 +64,19 @@ impl State {
                     },
                     _ => return Err(invalid("workspace", "un entier positif est attendu")),
                 },
+                "clip" => {
+                    state.clip_collapsed = node
+                        .get("collapsed")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    for ws in node.children().map(|c| c.nodes()).unwrap_or_default() {
+                        let mut items = Vec::new();
+                        for item in ws.children().map(|c| c.nodes()).unwrap_or_default() {
+                            items.push(parse_launcher(item)?);
+                        }
+                        state.clip.push(items);
+                    }
+                }
                 // Clés d'une version plus récente : ignorées.
                 _ => {}
             }
@@ -102,6 +119,17 @@ impl State {
             );
             text.push('\n');
         }
+        if self.clip.iter().any(|c| !c.is_empty()) || self.clip_collapsed {
+            text += &format!("clip collapsed=#{} {{\n", self.clip_collapsed);
+            for ws in &self.clip {
+                text += "    workspace {\n";
+                for l in ws {
+                    text += &crate::edit::launcher_line(l, "        ");
+                }
+                text += "    }\n";
+            }
+            text += "}\n";
+        }
         text += &format!("workspace {}\n", self.workspace);
         text
     }
@@ -124,9 +152,25 @@ mod tests {
                 command: vec!["foot".into(), "-e".into(), "htop \"x\"".into()],
                 icon: Some("utilities-terminal".into()),
                 app_id: Some("foot".into()),
+                drawer: None,
             }]),
             dockapps: Some(vec![vec!["waystep-clock".into()]]),
             workspace: 2,
+            clip: vec![
+                vec![],
+                vec![Launcher {
+                    icon: Some("folder".into()),
+                    drawer: Some(crate::Drawer {
+                        name: "Outils".into(),
+                        items: vec![Launcher {
+                            command: vec!["gimp".into()],
+                            ..Default::default()
+                        }],
+                    }),
+                    ..Default::default()
+                }],
+            ],
+            clip_collapsed: true,
         };
         assert_eq!(State::parse(&state.to_kdl()).unwrap(), state);
         let empty = State::default();
@@ -148,7 +192,8 @@ mod tests {
             Launcher {
                 command: vec!["/usr/bin/foot".into()],
                 icon: None,
-                app_id: None
+                app_id: None,
+                drawer: None
             }
             .window_id(),
             "foot"
