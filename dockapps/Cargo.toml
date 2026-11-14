@@ -1,6 +1,6 @@
 [package]
 name = "waystep-dockapps"
-description = "Dock-apps natives de Waystep : horloge, date, CPU, mémoire, charge, disques, réseau, batterie, température, Lune, Soleil, volume, météo, moniteur système, processus, minuteur, messagerie, fréquence processeur"
+description = "Dock-apps natives de Waystep : horloge, date, CPU, mémoire, charge, disques, réseau, batterie, température, Lune, Soleil, volume, météo, moniteur système, processus, minuteur, messagerie, fréquence processeur, fuseaux horaires, taquin, calculatrice"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

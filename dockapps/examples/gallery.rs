@@ -13,17 +13,20 @@ use waystep_dockapp::{
 };
 use waystep_dockapps::{
     binclock::BinClock,
+    calc::Calc,
     cpufreq::{CpuFreq, Freqs},
     mail::{Mail, MailCounts},
     mixer::{Mixer, Volume},
     monitors::{BatteryApp, Cpu, Disk, Load, Memory, Net, Temperature},
     moon::MoonApp,
+    puzzle::Puzzle,
     sources::Sys,
     sun::{Place, SunApp},
     sysmon::SysMon,
     time::{Clock, Date},
     timer::Timer,
     top::Top,
+    tz::Tz,
     weather::{Report, Weather},
     Lang,
 };
@@ -176,6 +179,17 @@ fn main() {
         min: 2_200_000,
         max: 4_600_000,
     });
+    let mut tz = Tz::new(waystep_dockapps::tz::default_zones());
+    let mut puzzle =
+        Puzzle::from_grid([7, 4, 11, 2, 1, 9, 14, 8, 5, 13, 3, 6, 12, 10, 15, 0]).unwrap();
+    let mut calc = Calc::new();
+    for key in [
+        waystep_dockapps::calc::Button::D(1),
+        waystep_dockapps::calc::Button::D(2),
+        waystep_dockapps::calc::Button::Plus,
+    ] {
+        calc.press(key);
+    }
 
     let moment = NaiveDate::from_ymd_opt(2026, 11, 5)
         .unwrap()
@@ -233,6 +247,9 @@ fn main() {
         shot(&mut |p| timer.draw_at(p, scale, Duration::from_secs(205)));
         shot(&mut |p| mail.draw(p, scale));
         shot(&mut |p| cpufreq.draw(p, scale));
+        shot(&mut |p| tz.draw_at(p, scale, moment));
+        shot(&mut |p| puzzle.draw(p, scale));
+        shot(&mut |p| calc.draw(p, scale));
 
         let per_row = 8;
         let rows = tiles.len().div_ceil(per_row) as u32;

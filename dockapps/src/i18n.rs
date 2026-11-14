@@ -355,6 +355,17 @@ impl Lang {
             Lang::Pt => "sem caixa",
         }
     }
+
+    pub fn error(self) -> &'static str {
+        match self {
+            Lang::Fr => "erreur",
+            Lang::En => "error",
+            Lang::De => "Fehler",
+            Lang::It => "errore",
+            Lang::Es => "error",
+            Lang::Pt => "erro",
+        }
+    }
 }
 
 #[cfg(test)]
