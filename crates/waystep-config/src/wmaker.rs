@@ -29,6 +29,10 @@ pub struct Import {
     pub dockapps: Option<Vec<Vec<String>>>,
     /// Lancés au démarrage (`AutoLaunch = Yes`).
     pub autostart: Vec<Vec<String>>,
+    /// Icônes retenues par le Clip, par bureau.
+    pub clip: Option<Vec<Vec<Launcher>>>,
+    /// Réglages simples (nœud KDL racine complet : `focus-mode "sloppy"`).
+    pub settings: Vec<String>,
     /// Fichiers lus.
     pub read: Vec<PathBuf>,
     /// Ce qui n'a pas été repris, et pourquoi.
@@ -88,6 +92,11 @@ fn bind_action(key: &str) -> Option<String> {
         "CloseKey" => "close".into(),
         "MaximizeKey" => "maximize".into(),
         "NextWorkspaceKey" => "workspace-next".into(),
+        "FocusNextKey" => "focus-next".into(),
+        "KeepOnTopKey" => "keep-on-top".into(),
+        "KeepAtBottomKey" => "keep-at-bottom".into(),
+        "OmnipresentKey" => "omnipresent".into(),
+        "FocusPrevKey" => "focus-previous".into(),
         "PrevWorkspaceKey" => "workspace-previous".into(),
         "LHMaximizeKey" => "snap \"left\"".into(),
         "RHMaximizeKey" => "snap \"right\"".into(),
@@ -148,6 +157,7 @@ fn import_defaults(d: &Plist, im: &mut Import) {
             }
         };
     }
+    import_settings(d, im);
     let Plist::Dict(pairs) = d else {
         return;
     };
@@ -167,6 +177,43 @@ fn import_defaults(d: &Plist, im: &mut Import) {
                 .skipped
                 .push(format!("{key} = {combo} : action sans équivalent")),
         }
+    }
+}
+
+/// Focus, bords, bureaux liés, coins actifs.
+fn import_settings(d: &Plist, im: &mut Import) {
+    if let Some(f) = d.str_of("FocusMode") {
+        match f.to_ascii_lowercase().as_str() {
+            "manual" | "clicktofocus" => im.settings.push("focus-mode \"click\"".into()),
+            "sloppy" | "semiauto" | "auto" => im.settings.push("focus-mode \"sloppy\"".into()),
+            other => im
+                .skipped
+                .push(format!("FocusMode = {other} : valeur inconnue")),
+        }
+    }
+    let int = |key: &str| d.str_of(key).and_then(|v| v.trim().parse::<i64>().ok());
+    if let Some(ms) = int("RaiseDelay") {
+        im.settings
+            .push(format!("raise-delay {}", ms.clamp(0, 10_000)));
+    }
+    if let Some(px) = int("EdgeResistance") {
+        im.settings
+            .push(format!("edge-resistance {}", px.clamp(0, 64)));
+    }
+    // Bureaux liés : pousser une fenêtre au bord change de bureau.
+    if let Some(v) = d.str_of("DontLinkWorkspaces") {
+        let linked = matches!(v.to_ascii_lowercase().as_str(), "no" | "n" | "false" | "0");
+        im.settings.push(format!(
+            "edge-workspace-delay {}",
+            if linked { 300 } else { 0 }
+        ));
+    }
+    if d.str_of("HotCorners").is_some() || d.get("HotCornerActions").is_some() {
+        im.skipped.push(
+            "coins actifs : leurs actions (commandes) ne sont pas reprises, à régler dans \
+             hot-corners"
+                .into(),
+        );
     }
 }
 
@@ -349,40 +396,54 @@ fn import_state(state: &Plist, im: &mut Import) {
             })
             .collect();
         placed.sort_by_key(|(row, _)| *row);
-        let (mut launchers, mut dockapps) = (Vec::new(), Vec::new());
-        for (_, app) in placed {
-            let name = app.str_of("Name").unwrap_or_default();
-            let Some(cmd) = app.str_of("Command").map(str::trim) else {
-                continue;
-            };
-            // Logo du dock (WPrefs) et entrées sans commande.
-            if cmd.is_empty() || cmd == "-" || cmd.starts_with('#') || name.starts_with("Logo.") {
-                continue;
-            }
-            let args = command(cmd, false);
-            if args.is_empty() {
-                continue;
-            }
-            if is_dockapp(name) {
-                dockapps.push(args);
-                continue;
-            }
-            if app.bool_of("AutoLaunch") {
-                im.autostart.push(args.clone());
-            }
-            let (instance, class) = split_name(name);
-            launchers.push(Launcher {
-                command: args,
-                icon: None,
-                app_id: [class, instance]
-                    .into_iter()
-                    .find(|s| !s.is_empty())
-                    .map(str::to_owned),
-            });
-        }
+        let (launchers, dockapps) = parse_apps(placed.into_iter().map(|(_, a)| a), im);
         im.launchers = Some(launchers);
         im.dockapps = Some(dockapps);
     }
+    import_workspaces(state, im);
+}
+
+/// Lanceurs et dock-apps d'une liste `Applications` (dock, Clip).
+fn parse_apps<'a>(
+    apps: impl Iterator<Item = &'a Plist>,
+    im: &mut Import,
+) -> (Vec<Launcher>, Vec<Vec<String>>) {
+    let (mut launchers, mut dockapps) = (Vec::new(), Vec::new());
+    for app in apps {
+        let name = app.str_of("Name").unwrap_or_default();
+        let Some(cmd) = app.str_of("Command").map(str::trim) else {
+            continue;
+        };
+        // Logo du dock (WPrefs) et entrées sans commande.
+        if cmd.is_empty() || cmd == "-" || cmd.starts_with('#') || name.starts_with("Logo.") {
+            continue;
+        }
+        let args = command(cmd, false);
+        if args.is_empty() {
+            continue;
+        }
+        if is_dockapp(name) {
+            dockapps.push(args);
+            continue;
+        }
+        if app.bool_of("AutoLaunch") {
+            im.autostart.push(args.clone());
+        }
+        let (instance, class) = split_name(name);
+        launchers.push(Launcher {
+            command: args,
+            icon: None,
+            app_id: [class, instance]
+                .into_iter()
+                .find(|s| !s.is_empty())
+                .map(str::to_owned),
+            drawer: None,
+        });
+    }
+    (launchers, dockapps)
+}
+
+fn import_workspaces(state: &Plist, im: &mut Import) {
     if let Some(ws) = state.get("Workspaces").and_then(Plist::as_array) {
         let names: Vec<String> = ws
             .iter()
@@ -391,15 +452,20 @@ fn import_state(state: &Plist, im: &mut Import) {
         if !names.is_empty() {
             im.workspaces = Some(names);
         }
-        let clipped = ws.iter().any(|w| {
-            w.get("Clip")
-                .and_then(|c| c.get("Applications"))
-                .and_then(Plist::as_array)
-                .is_some_and(|a| !a.is_empty())
-        });
-        if clipped {
-            im.skipped
-                .push("icônes retenues par le Clip : le Clip de Waystep n'en retient pas".into());
+        let clip: Vec<Vec<Launcher>> = ws
+            .iter()
+            .map(|w| {
+                let apps = w
+                    .get("Clip")
+                    .and_then(|c| c.get("Applications"))
+                    .and_then(Plist::as_array)
+                    .unwrap_or_default();
+                // Pas de dock-app dans le Clip de Waystep.
+                parse_apps(apps.iter(), im).0
+            })
+            .collect();
+        if clip.iter().any(|c| !c.is_empty()) {
+            im.clip = Some(clip);
         }
     }
 }
@@ -412,6 +478,8 @@ impl Import {
             && self.menu.is_none()
             && self.workspaces.is_none()
             && self.launchers.is_none()
+            && self.clip.is_none()
+            && self.settings.is_empty()
     }
 
     /// Écrit l'import dans la configuration (`editor`) et l'état (`state`).
@@ -421,6 +489,12 @@ impl Import {
         }
         for (combo, action) in &self.binds {
             editor.set_bind(combo, action)?;
+        }
+        for s in &self.settings {
+            editor.put_node(None, s)?;
+        }
+        if let Some(c) = &self.clip {
+            state.clip = c.clone();
         }
         if let Some(menu) = &self.menu {
             editor.put_node(None, menu)?;
@@ -452,6 +526,15 @@ impl Import {
         }
         if !self.binds.is_empty() {
             r += &format!("{} raccourci(s) repris\n", self.binds.len());
+        }
+        for s in &self.settings {
+            r += &format!("réglage : {s}\n");
+        }
+        if let Some(c) = &self.clip {
+            r += &format!(
+                "Clip : {} icône(s) retenue(s)\n",
+                c.iter().map(Vec::len).sum::<usize>()
+            );
         }
         if self.menu.is_some() {
             r += "menu racine repris\n";
@@ -531,7 +614,8 @@ mod tests {
         let dir = dir_with(&[
             (
                 "WindowMaker",
-                r###"{ WindowPlacement = cascade; ModifierKey = Mod1;
+                r###"{ WindowPlacement = cascade; ModifierKey = Mod1; FocusMode = Sloppy;
+                     RaiseDelay = 200; EdgeResistance = 30; DontLinkWorkspaces = NO;
                      NextWorkspaceKey = "Mod1+Control+Right"; Workspace1Key = "Mod1+1";
                      RootMenuKey = F12; CloseKey = None; }"###,
             ),
@@ -575,7 +659,9 @@ mod tests {
         assert_eq!(im.workspaces.clone().unwrap(), ["Main", "Web"]);
         assert!(im.skipped.iter().any(|s| s.contains("INFO_PANEL")));
         assert!(im.skipped.iter().any(|s| s.contains("%")));
-        assert!(im.skipped.iter().any(|s| s.contains("Clip")));
+        let clip = im.clip.clone().unwrap();
+        assert!(clip[0].is_empty());
+        assert_eq!(clip[1][0].command, ["x"]);
 
         // Écrit dans une configuration existante : le résultat se relit.
         let mut editor = ConfigEditor::open(&dir.join("waystep.kdl")).unwrap();
@@ -583,6 +669,11 @@ mod tests {
         im.apply(&mut editor, &mut state).unwrap();
         let config = editor.config().unwrap();
         assert_eq!(config.placement, Placement::Cascade);
+        assert_eq!(config.focus_mode, crate::FocusMode::Sloppy);
+        assert_eq!(config.raise_delay, 200);
+        assert_eq!(config.edge_resistance, 30);
+        assert_eq!(config.edge_workspace_delay, 300);
+        assert_eq!(state.clip[1].len(), 1);
         assert_eq!(config.menu.title, "Applications");
         assert_eq!(config.workspaces.len(), 2);
         assert_eq!(config.autostart, [vec!["firefox".to_owned()]]);

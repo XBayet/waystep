@@ -33,6 +33,8 @@ pub enum DragSource {
     Tile(usize),
     /// Appicon `i` (fenêtre miniaturisée).
     AppIcon(Window),
+    /// Icône `k` d'une rangée (Clip, tiroir).
+    Row(crate::rows::Row, usize),
 }
 
 /// Glisser en cours, pour l'affichage.
@@ -83,6 +85,10 @@ impl Waystep {
         };
         self.dock = Waystep::build_dock(state.launchers(&self.config));
         self.dockapp_commands = state.dockapps(&self.config).to_vec();
+        for (ws, clip) in self.workspaces.iter_mut().zip(state.clip.iter()) {
+            ws.clip = clip.clone();
+        }
+        self.clip_collapsed = state.clip_collapsed;
         if state.workspace < self.workspaces.len() {
             self.switch_workspace(state.workspace);
         }
@@ -102,6 +108,15 @@ impl Waystep {
             dockapps: (edited || previous.dockapps.is_some())
                 .then(|| self.dockapp_commands.clone()),
             workspace: self.current_workspace,
+            clip: {
+                let mut clip: Vec<Vec<Launcher>> =
+                    self.workspaces.iter().map(|w| w.clip.clone()).collect();
+                while clip.last().is_some_and(|c| c.is_empty()) {
+                    clip.pop();
+                }
+                clip
+            },
+            clip_collapsed: self.clip_collapsed,
         };
         if state != previous {
             if let Err(err) = state.save(path) {
@@ -110,8 +125,14 @@ impl Waystep {
         }
     }
 
+    /// Remplace le contenu du dock.
+    pub fn set_dock(&mut self, dock: Vec<Launcher>) {
+        self.dock_changed(dock);
+    }
+
     /// Le dock a changé : tuiles et zone utile recalculées, état écrit.
     fn dock_changed(&mut self, dock: Vec<Launcher>) {
+        self.open_drawer = None;
         self.dock = Waystep::build_dock(&dock);
         self.persist_state();
         self.refit_windows();
@@ -143,6 +164,7 @@ impl Waystep {
                 command,
                 icon: app.icon.or_else(|| (!id.is_empty()).then(|| id.clone())),
                 app_id: (!id.is_empty()).then_some(id),
+                drawer: None,
             });
         }
         let pid = if let Some(x) = window.x11_surface() {
@@ -168,6 +190,7 @@ impl Waystep {
             command,
             icon: (!id.is_empty()).then(|| id.clone()),
             app_id: (!id.is_empty()).then_some(id),
+            drawer: None,
         })
     }
 
@@ -237,6 +260,31 @@ impl Waystep {
         }
     }
 
+    /// Double-clic sur une tuile : l'application revient au premier plan si
+    /// elle tourne (comme dans Window Maker), sinon elle est lancée.
+    pub fn activate_tile(&mut self, i: usize) {
+        let Some(l) = self.dock.get(i).and_then(|t| t.launcher.clone()) else {
+            return;
+        };
+        if l.drawer.is_some() {
+            return;
+        }
+        let id = l.window_id();
+        if self.app_windows(&id).is_empty() {
+            crate::spawn(&l.command);
+        } else {
+            self.raise_app(&id);
+        }
+    }
+
+    /// Lanceurs retenus par le Clip du bureau courant.
+    pub fn clip_launchers(&self) -> &[Launcher] {
+        self.workspaces
+            .get(self.current_workspace)
+            .map(|w| w.clip.as_slice())
+            .unwrap_or_default()
+    }
+
     /// Identifiants (en minuscules) des applications qui ont une fenêtre,
     /// sur n'importe quel bureau ou miniaturisée.
     pub fn running_ids(&self) -> std::collections::HashSet<String> {
@@ -248,6 +296,7 @@ impl Waystep {
                     .flat_map(|w| w.windows.iter().map(|(w, _)| w)),
             )
             .chain(self.miniaturized.iter().map(|m| &m.window))
+            .chain(self.hidden.iter().map(|h| &h.window))
             .filter(|w| !window_data(w).borrow().unmanaged)
             .map(|w| window_id(w).to_lowercase())
             .filter(|id| !id.is_empty())
@@ -299,13 +348,73 @@ impl Waystep {
 
     /// Fin d'un glisser lâché en `pos`.
     fn finish_dock_drag(&mut self, source: DragSource, pos: Point<f64, Logical>) {
+        use crate::rows::Row;
+        let row_slot = self.row_slot_at(pos);
         let slot = self.dock_slot_at(pos);
-        match (source, slot) {
-            (DragSource::Tile(i), Some(slot)) => self.move_in_dock(i, slot),
-            // Tuile lâchée hors du dock : retirée, comme dans Window Maker.
-            (DragSource::Tile(i), None) => self.remove_from_dock(i),
-            (DragSource::AppIcon(window), Some(slot)) => self.keep_in_dock(&window, Some(slot)),
-            (DragSource::AppIcon(_), None) => {}
+        match (source, row_slot, slot) {
+            // Vers une rangée (Clip, tiroir ouvert).
+            (DragSource::Row(from, k), Some((to, s)), _) if from == to => {
+                self.move_in_row(from, k, s)
+            }
+            (DragSource::Row(from, k), Some((to, s)), _) => {
+                if let Some(l) = self.row_item_launcher(from, k) {
+                    self.remove_from_row(from, k);
+                    self.insert_in_row(to, s, l);
+                }
+            }
+            (DragSource::Tile(i), Some((to, s)), _) => {
+                // Un tiroir ne va pas dans un tiroir, ni le sien.
+                let tile = self.dock.get(i).and_then(|t| t.launcher.clone());
+                if let Some(l) = tile.filter(|l| l.drawer.is_none() || to == Row::Clip) {
+                    if to != Row::Drawer(i) {
+                        self.remove_from_dock(i);
+                        let to = match to {
+                            Row::Drawer(d) if d > i => Row::Drawer(d - 1),
+                            other => other,
+                        };
+                        self.insert_in_row(to, s, l);
+                    }
+                }
+            }
+            (DragSource::AppIcon(window), Some((to, s)), _) => {
+                if let Some(l) = self.launcher_for(&window) {
+                    self.insert_in_row(to, s, l);
+                }
+            }
+            // Vers le dock.
+            (DragSource::Tile(i), None, Some(slot)) => self.move_in_dock(i, slot),
+            (DragSource::Row(from, k), None, Some(slot)) => {
+                if let Some(l) = self.row_item_launcher(from, k) {
+                    self.remove_from_row(from, k);
+                    let mut dock = self.launchers();
+                    if !dock
+                        .iter()
+                        .any(|d| d.drawer.is_none() && d.window_id() == l.window_id())
+                    {
+                        let at = slot.saturating_sub(FIRST_LAUNCHER).min(dock.len());
+                        dock.insert(at, l);
+                        self.set_dock(dock);
+                    }
+                }
+            }
+            (DragSource::AppIcon(window), None, Some(slot)) => {
+                self.keep_in_dock(&window, Some(slot))
+            }
+            // Lâchée hors de tout : retirée, comme dans Window Maker.
+            (DragSource::Tile(i), None, None) => self.remove_from_dock(i),
+            (DragSource::Row(from, k), None, None) => {
+                self.remove_from_row(from, k);
+            }
+            (DragSource::AppIcon(_), None, None) => {}
+        }
+    }
+
+    /// Clic sans glisser sur une tuile ou une icône saisie.
+    fn click_dock_source(&mut self, source: DragSource) {
+        if let DragSource::Tile(i) = source {
+            if self.drawer_of(i).is_some() {
+                self.toggle_drawer(i);
+            }
         }
     }
 }
@@ -359,14 +468,17 @@ impl PointerGrab<Waystep> for DockDragGrab {
         handle.button(data, event);
         if handle.current_pressed().is_empty() {
             let pos = handle.current_location();
-            if self.moved {
-                let source = self.source.clone();
-                // Après le grab : la modification du dock rafraîchit le focus
-                // du pointeur, dont le verrou est tenu ici.
-                data.loop_handle.insert_idle(move |state| {
+            let source = self.source.clone();
+            let moved = self.moved;
+            // Après le grab : la modification du dock rafraîchit le focus
+            // du pointeur, dont le verrou est tenu ici.
+            data.loop_handle.insert_idle(move |state| {
+                if moved {
                     state.finish_dock_drag(source, pos);
-                });
-            }
+                } else {
+                    state.click_dock_source(source);
+                }
+            });
             handle.unset_grab(self, data, event.serial, event.time, true);
         }
     }

@@ -61,6 +61,10 @@ pub struct WindowData {
     pub maximized: bool,
     /// En plein écran sur cette sortie (sans décorations, au-dessus du dock).
     pub fullscreen: Option<smithay::output::Output>,
+    /// Toujours au-dessus (1), normale (0) ou toujours en dessous (-1).
+    pub stacking: i8,
+    /// Visible sur tous les bureaux.
+    pub omnipresent: bool,
     /// Ancrée sur une moitié ou un quart de la zone utile de sa sortie.
     pub snap: Option<waystep_config::SnapZone>,
     /// Géométrie du contenu avant maximisation, ancrage ou plein écran.
@@ -160,6 +164,10 @@ pub enum Target {
     /// Dock-app `j` (tuile `dock.len() + j`).
     DockApp(usize),
     AppIcon(usize),
+    /// Appicon de l'application lancée `j`.
+    App(usize),
+    /// Icône `k` d'une rangée (Clip, tiroir ouvert).
+    Row(crate::rows::Row, usize),
     Window(Window, Part),
     /// Surface layer-shell (barre, fond d'écran, lanceur…).
     Layer(crate::handlers::layer_shell::PlacedLayer),
@@ -172,6 +180,9 @@ pub enum ClickTarget {
     Title(WlSurface),
     DockTile(usize),
     AppIcon(usize),
+    App(String),
+    Row(crate::rows::Row, usize),
+    Clip,
 }
 
 /// Tuile du dock : l'en-tête (logo), le Clip, puis les lanceurs.
@@ -296,11 +307,18 @@ impl Waystep {
     }
 
     /// Rectangle de l'appicon `i` (rangée en bas à gauche).
+    /// Rectangle de l'icône de la fenêtre miniaturisée `i` (après les
+    /// appicons d'application).
     pub fn appicon_rect(&self, i: usize) -> Option<Rectangle<i32, Logical>> {
+        self.icon_slot_rect(self.app_icons.len() + i)
+    }
+
+    /// Case `k` de la rangée d'icônes en bas à gauche.
+    pub fn icon_slot_rect(&self, k: usize) -> Option<Rectangle<i32, Logical>> {
         let out = self.dock_zone()?;
         let s = self.tile_size();
         Some(Rectangle::new(
-            (out.loc.x + s * i as i32, out.loc.y + out.size.h - s).into(),
+            (out.loc.x + s * k as i32, out.loc.y + out.size.h - s).into(),
             (s, s).into(),
         ))
     }
@@ -353,6 +371,14 @@ impl Waystep {
                 .is_some_and(contains)
             {
                 return Target::DockApp(j);
+            }
+        }
+        if let Some((row, k)) = self.row_item_at(pos) {
+            return Target::Row(row, k);
+        }
+        for j in 0..self.app_icons.len() {
+            if self.app_icon_rect(j).is_some_and(contains) {
+                return Target::App(j);
             }
         }
         for i in 0..self.miniaturized.len() {
@@ -454,8 +480,15 @@ impl Waystep {
     /// Donne le focus à une fenêtre (ou à personne), la passe au premier plan
     /// et met à jour l'état « activée » de toutes les fenêtres.
     pub fn focus_window(&mut self, window: Option<&Window>, serial: Serial) {
-        if let Some(w) = window {
+        self.set_focus(window, serial, true);
+    }
+
+    /// Donne le focus, en passant la fenêtre au premier plan si `raise`
+    /// (le focus au survol la laisse à sa place).
+    pub fn set_focus(&mut self, window: Option<&Window>, serial: Serial, raise: bool) {
+        if let (Some(w), true) = (window, raise) {
             self.space.raise_element(w, true);
+            self.restack();
         }
         for w in self.space.elements() {
             set_activated(w, Some(w) == window);
@@ -473,6 +506,22 @@ impl Waystep {
         };
         if let Some(keyboard) = self.seat.get_keyboard() {
             keyboard.set_focus(self, keyboard_target, serial);
+        }
+    }
+
+    /// Remet l'empilement en ordre : fenêtres « toujours en dessous », puis
+    /// normales, puis « toujours au-dessus », l'ordre étant gardé à
+    /// l'intérieur de chaque couche.
+    pub fn restack(&mut self) {
+        let order: Vec<Window> = self.space.elements().cloned().collect();
+        let layer = |w: &Window| window_data(w).borrow().stacking;
+        if order.windows(2).all(|p| layer(&p[0]) <= layer(&p[1])) {
+            return;
+        }
+        let mut sorted = order;
+        sorted.sort_by_key(|w| layer(w));
+        for w in &sorted {
+            self.space.raise_element(w, false);
         }
     }
 
@@ -541,6 +590,7 @@ impl Waystep {
     /// surface a disparu.
     pub fn prune_miniaturized(&mut self) {
         self.miniaturized.retain(|m| m.window.alive());
+        self.hidden.retain(|h| h.window.alive());
         self.dockapps.retain(|d| d.alive());
     }
 
@@ -568,14 +618,19 @@ impl Waystep {
                     match waystep_render::clip_part(local.x, local.y, rect.size.w as f64) {
                         waystep_render::ClipPart::Next => self.switch_workspace_relative(1),
                         waystep_render::ClipPart::Previous => self.switch_workspace_relative(-1),
-                        waystep_render::ClipPart::Body => {}
+                        // Double-clic : le Clip replie ou déplie ses icônes.
+                        waystep_render::ClipPart::Body => {
+                            if self.is_double_click(ClickTarget::Clip) {
+                                self.toggle_clip_collapsed();
+                            }
+                        }
                     }
                 }
                 true
             }
             Target::DockTile(i) => {
                 if self.is_double_click(ClickTarget::DockTile(i)) {
-                    self.launch_tile(i);
+                    self.activate_tile(i);
                 } else if i >= crate::dock::FIRST_LAUNCHER {
                     // Glisser : réordonner, ou retirer en lâchant hors du dock.
                     if let Some(rect) = self.dock_tile_rect(i) {
@@ -586,6 +641,31 @@ impl Waystep {
                 true
             }
             Target::DockApp(_) | Target::Menu(_) => false,
+            Target::Row(row, k) => {
+                if self.is_double_click(ClickTarget::Row(row, k)) {
+                    self.activate_row_item(row, k);
+                } else if let Some(rect) = self.row_rect(row, k) {
+                    let source = crate::dock::DragSource::Row(row, k);
+                    self.start_dock_drag(source, rect, pos, button, serial);
+                }
+                true
+            }
+            Target::App(j) => {
+                let Some(id) = self.app_icons.get(j).map(|a| a.id.clone()) else {
+                    return true;
+                };
+                if self.is_double_click(ClickTarget::App(id.clone())) {
+                    self.raise_app(&id);
+                } else if let (Some(rect), Some(w)) = (
+                    self.app_icon_rect(j),
+                    self.app_windows(&id).first().cloned(),
+                ) {
+                    // Glisser sur le dock : l'application y est ancrée.
+                    let source = crate::dock::DragSource::AppIcon(w);
+                    self.start_dock_drag(source, rect, pos, button, serial);
+                }
+                true
+            }
             Target::AppIcon(i) => {
                 if self.is_double_click(ClickTarget::AppIcon(i)) {
                     self.restore(i, serial);

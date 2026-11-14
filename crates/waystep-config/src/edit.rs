@@ -159,15 +159,58 @@ impl ConfigEditor {
     /// raccourcis et les commentaires restent.
     pub fn set_bind(&mut self, combo: &str, action: &str) -> Result<(), ConfigError> {
         let snippet = format!("{} {{ {action}; }}", quote(combo));
-        let parsed: KdlDocument = snippet.parse()?;
-        let mut bind = parsed.nodes()[0].clone();
-        if self.find("binds", None).is_none() {
-            self.put("binds", None, "binds {\n}")?;
+        self.set_child("binds", combo, Some(&snippet))
+    }
+
+    /// Entier racine : `raise-delay 300`.
+    pub fn set_int(&mut self, name: &str, value: i64) -> Result<(), ConfigError> {
+        self.put(name, None, &format!("{name} {value}"))
+    }
+
+    /// Coin actif `corner` (`top-left`…) → action KDL, ou aucun.
+    pub fn set_hot_corner(
+        &mut self,
+        corner: &str,
+        action: Option<&str>,
+    ) -> Result<(), ConfigError> {
+        let snippet = action.map(|a| format!("{corner} {{ {a}; }}"));
+        self.set_child("hot-corners", corner, snippet.as_deref())
+    }
+
+    /// Délai des coins actifs (ms).
+    pub fn set_hot_corner_delay(&mut self, ms: u32) -> Result<(), ConfigError> {
+        self.set_child("hot-corners", "delay", Some(&format!("delay {ms}")))
+    }
+
+    /// Enfant `child` du bloc racine `block` remplacé par `snippet` (ou
+    /// retiré) ; les autres enfants et les commentaires restent.
+    fn set_child(
+        &mut self,
+        block: &str,
+        child: &str,
+        snippet: Option<&str>,
+    ) -> Result<(), ConfigError> {
+        let mut bind = match snippet {
+            Some(s) => {
+                let parsed: KdlDocument = s.parse()?;
+                Some(parsed.nodes()[0].clone())
+            }
+            None => None,
+        };
+        if self.find(block, None).is_none() {
+            if bind.is_none() {
+                return Ok(());
+            }
+            self.put(block, None, &format!("{block} {{\n}}"))?;
         }
-        let i = self.find("binds", None).expect("bloc binds présent");
+        let i = self.find(block, None).expect("bloc présent");
         let binds = &mut self.doc.nodes_mut()[i];
         let children = binds.ensure_children();
         let nodes = children.nodes_mut();
+        let Some(mut bind) = bind.take() else {
+            nodes.retain(|n| n.name().value() != child);
+            return Ok(());
+        };
         if let Some(f) = bind.format_mut() {
             f.leading = "    ".into();
             f.terminator = "\n".into();
@@ -178,7 +221,7 @@ impl ConfigEditor {
                 f.terminator = "\n".into();
             }
         }
-        match nodes.iter().position(|n| n.name().value() == combo) {
+        match nodes.iter().position(|n| n.name().value() == child) {
             Some(j) => {
                 if let (Some(old), Some(f)) = (nodes[j].format().cloned(), bind.format_mut()) {
                     f.leading = old.leading;
@@ -352,21 +395,36 @@ pub(crate) fn write_atomic(path: &Path, text: &str) -> Result<(), ConfigError> {
 pub(crate) fn dock_node(launchers: &[Launcher], dockapps: &[Vec<String>]) -> String {
     let mut body = String::new();
     for l in launchers {
-        let args: Vec<String> = l.command.iter().map(|a| quote(a)).collect();
-        let mut props = String::new();
-        if let Some(i) = &l.icon {
-            props += &format!(" icon={}", quote(i));
-        }
-        if let Some(a) = &l.app_id {
-            props += &format!(" app-id={}", quote(a));
-        }
-        body += &format!("    launcher {}{props}\n", args.join(" "));
+        body += &launcher_line(l, "    ");
     }
     for d in dockapps {
         let args: Vec<String> = d.iter().map(|a| quote(a)).collect();
         body += &format!("    dockapp {}\n", args.join(" "));
     }
     format!("dock {{\n{body}}}")
+}
+
+/// `launcher …` ou `drawer "nom" { … }`, indenté par `indent`.
+pub(crate) fn launcher_line(l: &Launcher, indent: &str) -> String {
+    let mut props = String::new();
+    if let Some(i) = &l.icon {
+        props += &format!(" icon={}", quote(i));
+    }
+    if let Some(a) = &l.app_id {
+        props += &format!(" app-id={}", quote(a));
+    }
+    if let Some(d) = &l.drawer {
+        let mut inner = String::new();
+        for item in &d.items {
+            inner += &launcher_line(item, &format!("{indent}    "));
+        }
+        return format!(
+            "{indent}drawer {}{props} {{\n{inner}{indent}}}\n",
+            quote(&d.name)
+        );
+    }
+    let args: Vec<String> = l.command.iter().map(|a| quote(a)).collect();
+    format!("{indent}launcher {}{props}\n", args.join(" "))
 }
 
 #[cfg(test)]
@@ -434,6 +492,28 @@ mod tests {
     }
 
     #[test]
+    fn hot_corners_and_ints() {
+        let mut e = editor("terminal \"foot\"\n");
+        e.set_hot_corner("top-left", Some("workspace-next"))
+            .unwrap();
+        e.set_hot_corner("bottom-right", Some("spawn \"foot\""))
+            .unwrap();
+        e.set_hot_corner_delay(400).unwrap();
+        e.set_int("raise-delay", 250).unwrap();
+        let c = e.config().unwrap();
+        assert_eq!(c.hot_corners.delay, 400);
+        assert_eq!(c.hot_corners.actions[0], Some(crate::Action::WorkspaceNext));
+        assert!(c.hot_corners.actions[3].is_some());
+        assert_eq!(c.raise_delay, 250);
+        e.set_hot_corner("top-left", None).unwrap();
+        assert!(e.config().unwrap().hot_corners.actions[0].is_none());
+        // Retirer d'un bloc absent : rien à faire.
+        let mut e = editor("");
+        e.set_hot_corner("top-left", None).unwrap();
+        assert!(!e.text().contains("hot-corners"));
+    }
+
+    #[test]
     fn binds_are_merged() {
         let mut e = editor("// mes raccourcis\nbinds {\n    \"Super+Q\" { close; }\n    \"Alt+1\" { workspace 3; }\n}\n");
         e.set_bind("Alt+1", "workspace 1").unwrap();
@@ -498,6 +578,7 @@ mod tests {
                 app_id: None,
                 command: vec!["firefox".into(), "--new-window".into()],
                 icon: Some("firefox".into()),
+                drawer: None,
             }],
             &[vec!["waystep-clock".into()]],
         )

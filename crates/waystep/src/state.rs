@@ -69,6 +69,24 @@ pub struct Waystep {
     pub dockapps: Vec<crate::dockapp::DockApp>,
     /// Commandes des dock-apps lancées au démarrage (state.kdl, sinon configuration).
     pub dockapp_commands: Vec<Vec<String>>,
+    /// Changement de bureau en poussant une fenêtre au bord : direction, minuteur.
+    pub edge_switch: Option<(isize, smithay::reexports::calloop::RegistrationToken)>,
+    /// Clip replié (icônes masquées).
+    pub clip_collapsed: bool,
+    /// Applications attirées par le Clip (bureau courant).
+    pub clip_attracted: Vec<String>,
+    /// Tuile du dock dont le tiroir est ouvert.
+    pub open_drawer: Option<usize>,
+    /// Icônes rendues des rangées (Clip, tiroirs).
+    pub row_cache: crate::rows::RowCache,
+    /// Appicons des applications lancées sans tuile.
+    pub app_icons: Vec<crate::appicons::AppIcon>,
+    /// Fenêtres des applications cachées.
+    pub hidden: Vec<crate::appicons::HiddenWindow>,
+    /// Focus au survol, coins actifs, bulles.
+    pub hover: crate::hover::Hover,
+    /// Sélecteur de fenêtres (Alt-Tab) ouvert.
+    pub switcher: Option<crate::switcher::Switcher>,
     /// Tuile ou appicon qu'on fait glisser vers le dock.
     pub dock_drag: Option<crate::dock::DockDrag>,
     /// `state.kdl` de la session (à côté de la configuration).
@@ -278,6 +296,15 @@ impl Waystep {
             dockapps: Vec::new(),
             dockapp_commands,
             dock_drag: None,
+            switcher: None,
+            hover: Default::default(),
+            app_icons: Vec::new(),
+            clip_collapsed: false,
+            edge_switch: None,
+            clip_attracted: Vec::new(),
+            open_drawer: None,
+            row_cache: Default::default(),
+            hidden: Vec::new(),
             state_path: None,
             dockapp_slots: std::collections::HashMap::new(),
             cursor_status: smithay::input::pointer::CursorImageStatus::default_named(),

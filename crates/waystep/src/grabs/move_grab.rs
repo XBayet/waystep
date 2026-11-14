@@ -84,8 +84,13 @@ impl PointerGrab<Waystep> for MoveSurfaceGrab {
             self.zone = zone;
             data.snap_preview.set(zone.map(|(_, rect)| rect));
         }
+        data.edge_push(&self.window, event.location);
         let mut new_location: Point<i32, Logical> =
             (self.initial_window_location.to_f64() + delta).to_i32_round();
+        // Attraction des bords (sauf pendant un aperçu d'ancrage).
+        if self.zone.is_none() {
+            new_location = data.attract_edges(&self.window, new_location, event.location);
+        }
         // La barre de titre ne sort pas par le haut de l'écran : la fenêtre
         // resterait sinon impossible à rattraper à la souris.
         let top = data
@@ -231,5 +236,6 @@ impl PointerGrab<Waystep> for MoveSurfaceGrab {
 
     fn unset(&mut self, data: &mut Waystep) {
         data.snap_preview.set(None);
+        data.stop_edge_push();
     }
 }

@@ -50,6 +50,23 @@ pub struct Config {
     pub xwayland: bool,
     /// Ancrage des fenêtres aux bords de l'écran pendant un déplacement.
     pub edge_snapping: bool,
+    /// Focus au clic, ou au survol (« sloppy » de Window Maker).
+    pub focus_mode: FocusMode,
+    /// Focus au survol : délai (ms) avant de passer la fenêtre au premier
+    /// plan ; 0 = elle reste où elle est.
+    pub raise_delay: u32,
+    /// Distance (pt) à laquelle une fenêtre déplacée se colle aux bords de
+    /// la zone utile et des autres fenêtres ; 0 = jamais.
+    pub edge_resistance: u32,
+    /// Pousser une fenêtre (ou le pointeur) contre le bord gauche ou droit
+    /// change de bureau, après ce délai (ms) ; 0 = jamais.
+    pub edge_workspace_delay: u32,
+    /// Coins actifs : action quand le pointeur reste dans un coin.
+    pub hot_corners: HotCorners,
+    /// Bulles d'aide (titres tronqués, tuiles du dock, appicons).
+    pub balloons: bool,
+    /// Le Clip attire les appicons des applications lancées sur son bureau.
+    pub clip_attract: bool,
     /// Langue de l'interface de Waystep.
     pub language: Language,
     /// Locale transmise aux programmes lancés par Waystep.
@@ -227,8 +244,8 @@ impl Default for Keyboard {
     }
 }
 
-/// Lanceur du dock.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Lanceur du dock (ou tiroir : `drawer` rempli, commande vide).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Launcher {
     /// Commande (programme puis arguments).
     pub command: Vec<String>,
@@ -237,6 +254,16 @@ pub struct Launcher {
     /// Identifiant des fenêtres de l'application (app_id Wayland, classe
     /// X11), pour le témoin « lancée » ; à défaut, le nom du programme.
     pub app_id: Option<String>,
+    /// Tiroir (Window Maker 0.95 : « drawer ») : une tuile qui ouvre une
+    /// rangée de lanceurs.
+    pub drawer: Option<Drawer>,
+}
+
+/// Contenu d'un tiroir du dock.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Drawer {
+    pub name: String,
+    pub items: Vec<Launcher>,
 }
 
 impl Launcher {
@@ -391,8 +418,55 @@ pub enum Action {
     WorkspacePrevious,
     /// Ancre la fenêtre qui a le focus sur une moitié ou un quart de l'écran.
     Snap(SnapZone),
+    /// Sélecteur de fenêtres (Alt-Tab) : fenêtre suivante.
+    FocusNext,
+    /// Sélecteur de fenêtres : fenêtre précédente.
+    FocusPrevious,
+    /// Fenêtre qui a le focus toujours au-dessus (ou à nouveau normale).
+    KeepOnTop,
+    /// Fenêtre qui a le focus toujours en dessous (ou à nouveau normale).
+    KeepAtBottom,
+    /// Fenêtre qui a le focus sur tous les bureaux (ou seulement le courant).
+    Omnipresent,
     /// Rend sa géométrie libre à la fenêtre qui a le focus (maximisée ou ancrée).
     Restore,
+}
+
+/// Politique de focus.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FocusMode {
+    /// Le focus suit le clic (Window Maker : « Manual »).
+    #[default]
+    Click,
+    /// Le focus suit le pointeur, et reste sur la dernière fenêtre survolée
+    /// quand le pointeur passe sur le bureau (Window Maker : « Sloppy »).
+    Sloppy,
+}
+
+/// Coins actifs de l'écran.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HotCorners {
+    /// Temps (ms) que le pointeur doit rester dans le coin.
+    pub delay: u32,
+    /// Action par coin, dans l'ordre de [`HotCorners::NAMES`].
+    pub actions: [Option<Action>; 4],
+}
+
+impl Default for HotCorners {
+    fn default() -> Self {
+        HotCorners {
+            delay: 250,
+            actions: [None, None, None, None],
+        }
+    }
+}
+
+impl HotCorners {
+    pub const NAMES: [&'static str; 4] = ["top-left", "top-right", "bottom-left", "bottom-right"];
+
+    pub fn any(&self) -> bool {
+        self.actions.iter().any(Option::is_some)
+    }
 }
 
 /// Zone d'ancrage d'une fenêtre dans la zone utile de son écran.
@@ -530,6 +604,13 @@ impl Config {
             workspaces: default_workspaces(4),
             xwayland: true,
             edge_snapping: true,
+            focus_mode: FocusMode::Click,
+            raise_delay: 0,
+            edge_resistance: 10,
+            edge_workspace_delay: 0,
+            hot_corners: HotCorners::default(),
+            balloons: true,
+            clip_attract: false,
             language: Language::default(),
             locale: Locale::default(),
         };
@@ -604,6 +685,26 @@ impl Config {
                 }
                 "xwayland" => config.xwayland = single_bool(node)?,
                 "edge-snapping" => config.edge_snapping = single_bool(node)?,
+                "focus-mode" => {
+                    config.focus_mode = match single_string(node)?.as_str() {
+                        "click" => FocusMode::Click,
+                        "sloppy" => FocusMode::Sloppy,
+                        other => {
+                            return Err(invalid(
+                                name,
+                                format!("`{other}` : click ou sloppy attendu"),
+                            ))
+                        }
+                    }
+                }
+                "raise-delay" => config.raise_delay = single_int(node, 0, 10_000)? as u32,
+                "edge-resistance" => config.edge_resistance = single_int(node, 0, 64)? as u32,
+                "edge-workspace-delay" => {
+                    config.edge_workspace_delay = single_int(node, 0, 10_000)? as u32
+                }
+                "balloons" => config.balloons = single_bool(node)?,
+                "clip-attract" => config.clip_attract = single_bool(node)?,
+                "hot-corners" => config.hot_corners = parse_hot_corners(node)?,
                 "menu" => {
                     config.menu = Menu {
                         title: single_string(node)?,
@@ -698,12 +799,49 @@ fn parse_keyboard(node: &KdlNode) -> Result<Keyboard, ConfigError> {
     Ok(kb)
 }
 
+/// `drawer "Internet" icon="folder" { launcher "firefox"; … }`
+fn parse_drawer(node: &KdlNode) -> Result<Launcher, ConfigError> {
+    let mut name = None;
+    let mut icon = None;
+    for entry in node.entries() {
+        match (entry.name().map(|n| n.value()), entry.value()) {
+            (None, KdlValue::String(s)) if name.is_none() => name = Some(s.clone()),
+            (Some("icon"), KdlValue::String(s)) => icon = Some(s.clone()),
+            _ => {
+                return Err(invalid(
+                    "drawer",
+                    "drawer \"nom\" [icon=\"…\"] { launcher … } attendu",
+                ))
+            }
+        }
+    }
+    let name = name.ok_or_else(|| invalid("drawer", "un nom est attendu"))?;
+    let mut items = Vec::new();
+    for item in node.children().map(|c| c.nodes()).unwrap_or_default() {
+        if item.name().value() != "launcher" {
+            return Err(invalid(
+                "drawer",
+                "seuls des `launcher` vont dans un tiroir",
+            ));
+        }
+        items.push(parse_launcher(item)?);
+    }
+    Ok(Launcher {
+        icon,
+        drawer: Some(Drawer { name, items }),
+        ..Default::default()
+    })
+}
+
 pub(crate) fn parse_launcher(node: &KdlNode) -> Result<Launcher, ConfigError> {
     let name = node.name().value();
+    if name == "drawer" {
+        return parse_drawer(node);
+    }
     if name != "launcher" {
         return Err(invalid(
             name,
-            "seuls `launcher` et `dockapp` sont permis dans `dock`",
+            "seuls `launcher`, `drawer` et `dockapp` sont permis dans `dock`",
         ));
     }
     let mut command = Vec::new();
@@ -731,6 +869,7 @@ pub(crate) fn parse_launcher(node: &KdlNode) -> Result<Launcher, ConfigError> {
         command,
         icon,
         app_id,
+        drawer: None,
     })
 }
 
@@ -817,6 +956,30 @@ fn parse_bind(node: &KdlNode) -> Result<Bind, ConfigError> {
     Ok(Bind { mods, key, action })
 }
 
+/// `hot-corners { delay 250; top-left { workspace-previous; } … }`
+fn parse_hot_corners(node: &KdlNode) -> Result<HotCorners, ConfigError> {
+    let mut hc = HotCorners::default();
+    for child in node.children().map(|c| c.nodes()).unwrap_or_default() {
+        let name = child.name().value();
+        if name == "delay" {
+            hc.delay = single_int(child, 0, 10_000)? as u32;
+            continue;
+        }
+        let Some(corner) = HotCorners::NAMES.iter().position(|n| *n == name) else {
+            return Err(invalid(
+                name,
+                "coin inconnu : top-left, top-right, bottom-left, bottom-right ou delay",
+            ));
+        };
+        let actions = child.children().map(|c| c.nodes()).unwrap_or_default();
+        let [action] = actions else {
+            return Err(invalid(name, "exactement une action est attendue"));
+        };
+        hc.actions[corner] = Some(parse_action(action, name)?);
+    }
+    Ok(hc)
+}
+
 fn single_bool(node: &KdlNode) -> Result<bool, ConfigError> {
     match node.entries() {
         [e] if e.name().is_none() => match e.value() {
@@ -841,6 +1004,11 @@ fn parse_action(action: &KdlNode, context: &str) -> Result<Action, ConfigError> 
         "workspace" => Action::Workspace(single_int(action, 1, 32)? as usize - 1),
         "move-to-workspace" => Action::MoveToWorkspace(single_int(action, 1, 32)? as usize - 1),
         "workspace-next" => Action::WorkspaceNext,
+        "focus-next" => Action::FocusNext,
+        "keep-on-top" => Action::KeepOnTop,
+        "keep-at-bottom" => Action::KeepAtBottom,
+        "omnipresent" => Action::Omnipresent,
+        "focus-previous" => Action::FocusPrevious,
         "workspace-previous" => Action::WorkspacePrevious,
         "snap" => {
             let zone = single_string(action)?;
@@ -1153,6 +1321,23 @@ mod tests {
         assert!(Config::parse(r#"terminal """#).is_err());
         assert!(Config::parse(r#"locale { lang "a\u{0}"; }"#).is_err());
         assert!(Config::parse("").unwrap().edge_snapping);
+        let c = Config::parse(
+            r#"focus-mode "sloppy"; raise-delay 300; edge-resistance 0; edge-workspace-delay 800
+               balloons #false; clip-attract #true
+               hot-corners { delay 100; top-left { focus-next; }; bottom-right { spawn "foot"; }; }"#,
+        )
+        .unwrap();
+        assert_eq!(c.focus_mode, FocusMode::Sloppy);
+        assert_eq!(
+            (c.raise_delay, c.edge_resistance, c.edge_workspace_delay),
+            (300, 0, 800)
+        );
+        assert!(!c.balloons && c.clip_attract);
+        assert_eq!(c.hot_corners.delay, 100);
+        assert_eq!(c.hot_corners.actions[0], Some(Action::FocusNext));
+        assert!(c.hot_corners.actions[1].is_none());
+        assert!(Config::parse("hot-corners { middle { quit; }; }").is_err());
+        assert!(Config::parse(r#"focus-mode "auto""#).is_err());
         assert!(!Config::parse("edge-snapping #false").unwrap().edge_snapping);
     }
 

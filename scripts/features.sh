@@ -130,7 +130,8 @@ drag 450 11 0 400
 expect_line "bord gauche : moitié gauche, bords tuilés" b "^configure 608 770 maximized=false .* tiled=L-TB"
 sleep 1
 shot 45-ancree-gauche
-check "… la fenêtre couvre la moitié gauche" "$BLUE" "$(pixel 45-ancree-gauche 5 790)"
+# (y 700 : le bas gauche est occupé par l'appicon de l'application.)
+check "… la fenêtre couvre la moitié gauche" "$BLUE" "$(pixel 45-ancree-gauche 5 700)"
 check "… et pas au-delà" autre "$(not_blue 45-ancree-gauche 700 400)"
 : >"$OUT/client-b.log"
 xdotool key --clearmodifiers ctrl+alt+Right
@@ -273,8 +274,8 @@ check "le menu se ferme" "$BG" "$(pixel 63-menu-ferme 600 395)"
 
 # Menu de fenêtre : la fenêtre (300×200) est en (0,22), titre y 0–22 ; le
 # menu, gardé dans l'écran, a son titre en y 0–22. Entrées : Maximiser (32), Plein écran (52), Miniaturiser (72), Enrouler (92),
-# Déplacer vers (112), Ancrer (132), Garder dans le dock (152), Fermer (172),
-# Tuer l'application (192).
+# Déplacer vers (112), Ancrer (132), Options (152), Garder dans le dock (172),
+# Fermer (192), Tuer l'application (212).
 xdotool mousemove 150 11 click 3; sleep 1
 click 150 32
 expect_line "menu de fenêtre : Maximiser" app "^configure 1216 770 maximized=true"
@@ -316,7 +317,7 @@ check "Échap ferme les menus" "$BG" "$(pixel 69-echap 775 412)"
 expect_no_line "les touches du menu ne vont pas à la fenêtre" app "^key "
 
 xdotool mousemove 150 11 click 3; sleep 1
-click 150 192
+click 150 212
 expect_line "menu de fenêtre : Tuer l'application" app "^protocol-error"
 sleep 1
 shot 69b-tuee
@@ -807,10 +808,10 @@ check "redémarrage : bureau « Deux » rétabli" 1 "$(sed 's/\x1b\[[0-9;]*m//g'
 # Tuile lâchée hors du dock : retirée.
 drag 1248 160 600 400
 check "tuile lâchée hors du dock : retirée" "foot" "$(launchers)"
-# Clic droit → « Retirer du dock » (2e entrée, 40 px sous le titre).
+# Clic droit → « Retirer du dock » (3e entrée, après Lancer et Nouveau tiroir).
 xdotool mousemove 1248 160 click 3; sleep 1
 shot 124-menu-tuile
-click 1190 201
+click 1190 221
 check "menu de tuile : Retirer du dock" "" "$(launchers)"
 # Fenêtre : « Garder dans le dock » depuis le menu de fenêtre.
 client b window --color 3060c8
@@ -819,9 +820,143 @@ shot 125-fenetre
 read -r WX WY <<<"$(convert "$OUT/125-fenetre.png" -crop 1216x800+0+0 -fill black +opaque "$BLUE" -fill white -opaque "$BLUE" -trim -format "%X %Y" info: | tr -d '+')"
 xdotool mousemove $((WX + 60)) $((WY - 11)) click 3; sleep 1
 shot 126-menu-fenetre
-# « Garder dans le dock » : 7e entrée (20 px chacune sous le titre).
-click $((WX + 60)) $((WY - 11 + 141))
+# « Garder dans le dock » : 8e entrée (20 px chacune sous le titre).
+click $((WX + 60)) $((WY - 11 + 161))
 check "menu de fenêtre : Garder dans le dock" 1 "$(grep -c 'waystep-testclient' "$STATE")"
+stop
+
+echo "== Focus : Alt-Tab, survol, coins actifs, appicons d'application"
+cat >"$OUT/focus.kdl" <<'KDL'
+terminal "foot"
+placement "cascade"
+workspaces "Un" "Deux"
+balloons #false
+focus-mode "sloppy"
+hot-corners {
+    delay 200
+    bottom-left { workspace-next; }
+}
+binds {
+    "Ctrl+Alt+Q" { quit; }
+    "Alt+Tab" { focus-next; }
+}
+KDL
+start "$OUT/focus.kdl" -c true
+client fa window --color 3a7d44
+wait_line fa "^configure" 5 >/dev/null; sleep 1
+client fb window --color 3060c8
+wait_line fb "^keyboard-enter" 5 >/dev/null; sleep 1
+# Pointeur hors des fenêtres, puis Alt-Tab : la précédente reprend le focus.
+xdotool mousemove 900 600; sleep 0.5
+: >"$OUT/client-fa.log"
+xdotool keydown alt key Tab; sleep 0.8
+shot 150-selecteur
+expect_fg "Alt-Tab : sélecteur affiché au centre" 150-selecteur 608 400
+xdotool keyup alt; sleep 1
+expect_line "relâcher Alt : la fenêtre choisie prend le focus" fa "^keyboard-enter"
+# Focus au survol : B (contenu 80–380 × 102–302, A passée devant jusqu’à 348,270) survolée.
+: >"$OUT/client-fb.log"
+xdotool mousemove 370 290; sleep 1
+expect_line "survol : la fenêtre sous le pointeur prend le focus" fb "^keyboard-enter"
+# Appicon d'application (une seule application : waystep-testclient).
+xdotool mousemove 32 700; sleep 0.3
+xdotool mousemove 32 768 click 3; sleep 1
+shot 151-menu-appli
+# Menu gardé dans l’écran (y 678–800) : Lancer (710), Cacher (730).
+click 32 728
+shot 152-cachee
+check "« Cacher » : les fenêtres de l'application disparaissent" "$BG" "$(pixel 152-cachee 370 290)"
+dclick 32 768
+shot 153-montree
+check "double-clic sur l'appicon : l'application revient" "$BLUE" "$(pixel 153-montree 370 290)"
+# Coin actif en bas à gauche : bureau suivant.
+xdotool mousemove 0 799; sleep 1
+check "coin actif : bureau suivant" 1 "$(sed 's/\x1b\[[0-9;]*m//g' "$OUT/waystep-focus.log" | grep -c 'bureau index=1 name=Deux')"
+xdotool mousemove 600 400; sleep 0.5
+stop
+
+echo "== Clip et tiroirs"
+cat >"$OUT/rows.kdl" <<'KDL'
+terminal "foot"
+workspaces "Un" "Deux"
+balloons #false
+binds {
+    "Ctrl+Alt+Q" { quit; }
+    "Ctrl+Alt+1" { workspace 1; }
+    "Ctrl+Alt+2" { workspace 2; }
+}
+dock {
+    launcher "foot"
+}
+KDL
+STATE="$OUT/state.kdl"
+start "$OUT/rows.kdl" -c true
+client r window --color 3060c8
+wait_line r "^configure" 5 >/dev/null; sleep 1
+shot 130-appli
+expect_fg "appicon d'application lancée sans tuile" 130-appli 32 768
+# Appicon d'application lâchée sur le Clip : retenue par le Clip du bureau.
+drag 32 768 1248 96
+check "appicon glissée sur le Clip : retenue dans state.kdl" 1 "$(sed -n '/^clip/,/^}/p' "$STATE" | grep -c 'waystep-testclient')"
+shot 131-clip
+expect_fg "… icône à gauche du Clip" 131-clip 1184 96
+expect_bg "… plus d'appicon en bas de l'écran" 131-clip 32 768
+xdotool key --clearmodifiers ctrl+alt+2; sleep 1
+shot 132-bureau2
+expect_bg "Clip d'un autre bureau : vide" 132-bureau2 1184 96
+xdotool key --clearmodifiers ctrl+alt+1; sleep 1
+dclick 1248 96
+shot 133-replie
+expect_bg "double-clic sur le Clip : icônes repliées" 133-replie 1184 96
+check "… retenu dans state.kdl" 1 "$(grep -c '^clip collapsed=#true' "$STATE")"
+dclick 1248 96
+shot 134-deplie
+expect_fg "… et dépliées" 134-deplie 1184 96
+drag 1184 96 600 400
+check "icône lâchée hors du Clip : retirée" 0 "$(sed -n '/^clip/,/^}/p' "$STATE" | grep -c 'waystep-testclient')"
+# Tiroir : menu de la tuile foot → « Nouveau tiroir » (2e entrée).
+xdotool mousemove 1248 160 click 3; sleep 1
+click 1190 201
+check "nouveau tiroir dans state.kdl" 1 "$(grep -c 'drawer ' "$STATE")"
+shot 135-tiroir
+expect_fg "… tuile du tiroir après foot" 135-tiroir 1248 224
+drag 32 768 1248 224
+check "appicon glissée dans le tiroir ouvert" 1 "$(sed -n '/drawer /,/}/p' "$STATE" | grep -c 'waystep-testclient')"
+shot 136-tiroir-plein
+expect_fg "… icône dans le tiroir" 136-tiroir-plein 1184 224
+click 1248 224
+shot 137-ferme
+expect_bg "clic sur le tiroir : refermé" 137-ferme 1184 224
+click 1248 224
+shot 138-ouvert
+expect_fg "… et rouvert" 138-ouvert 1184 224
+stop
+
+echo "== Bords : attraction et changement de bureau"
+cat >"$OUT/edges.kdl" <<'KDL'
+terminal "foot"
+placement "cascade"
+workspaces "Un" "Deux"
+balloons #false
+edge-workspace-delay 300
+binds {
+    "Ctrl+Alt+Q" { quit; }
+}
+KDL
+start "$OUT/edges.kdl" -c true
+client e window --color 3060c8
+wait_line e "^configure" 5 >/dev/null; sleep 1
+# Contenu en (48,70) : glissé de 43 pt vers la gauche, bord à 5 pt de
+# l'écran → collé au bord (attraction de 10 pt par défaut).
+xdotool keydown alt; drag 200 200 157 200; xdotool keyup alt
+shot 140-attraction
+check "attraction : la fenêtre se colle au bord gauche" "$BLUE" "$(pixel 140-attraction 1 200)"
+# Poussée contre le bord droit : bureau suivant, la fenêtre suit.
+xdotool keydown alt mousemove 200 200 mousedown 1 mousemove 700 200 mousemove 1279 200; sleep 1.2
+xdotool mouseup 1 keyup alt; sleep 1
+check "fenêtre poussée au bord droit : bureau « Deux »" 1 "$(sed 's/\x1b\[[0-9;]*m//g' "$OUT/waystep-edges.log" | grep -c 'bureau index=1 name=Deux')"
+shot 141-bureau2
+check "… la fenêtre suit sur le nouveau bureau" "$BLUE" "$(pixel 141-bureau2 900 400)"
 stop
 
 echo "== Import Window Maker (waystep import-wmaker)"

@@ -30,6 +30,9 @@ pub enum WindowOp {
     Shade,
     Close,
     Kill,
+    KeepOnTop,
+    KeepAtBottom,
+    Omnipresent,
 }
 
 /// Ce que fait une entrée.
@@ -54,6 +57,18 @@ pub enum Command {
     RemoveTile(usize),
     /// Ancre l'application de la fenêtre dans le dock.
     KeepInDock(Window),
+    /// Action sur une application lancée (identifiant de ses fenêtres).
+    App(crate::appicons::AppOp, String),
+    /// Icônes des rangées (Clip, tiroirs).
+    RowLaunch(crate::rows::Row, usize),
+    RowRemove(crate::rows::Row, usize),
+    /// Application attirée par le Clip : y est retenue.
+    RowKeep(usize),
+    /// Nouveau tiroir après la tuile du dock.
+    NewDrawer(usize),
+    ToggleDrawer(usize),
+    ToggleClipCollapsed,
+    ToggleClipAttract,
 }
 
 #[derive(Debug, Clone)]
@@ -233,6 +248,11 @@ fn command(label: impl Into<String>, command: Command) -> Entry {
     }
 }
 
+/// Entrée à cocher : « ✓ » devant quand l'option est active.
+fn toggle(label: &str, on: bool, cmd: Command) -> Entry {
+    command(format!("{}{label}", if on { "✓ " } else { "" }), cmd)
+}
+
 /// Entrées du sous-menu « Ancrer » d'une fenêtre (zone actuelle grisée).
 fn snap_entries(window: &Window, current: Option<SnapZone>) -> Vec<Entry> {
     let zones = [
@@ -354,24 +374,39 @@ impl Waystep {
 
     /// Bureaux : le courant est marqué d'une puce.
     pub fn workspaces_menu(&self) -> Menu {
+        let mut entries: Vec<Entry> = self
+            .workspaces
+            .iter()
+            .enumerate()
+            .map(|(i, ws)| {
+                let mark = if i == self.current_workspace {
+                    "• "
+                } else {
+                    ""
+                };
+                command(
+                    format!("{mark}{}", workspace_name(&ws.name)),
+                    Command::Workspace(i),
+                )
+            })
+            .collect();
+        // Options du Clip, après les bureaux.
+        entries.push(command(
+            tr(if self.clip_collapsed {
+                "Déplier les icônes"
+            } else {
+                "Replier les icônes"
+            }),
+            Command::ToggleClipCollapsed,
+        ));
+        entries.push(toggle(
+            tr("Attirer les icônes"),
+            self.config.clip_attract,
+            Command::ToggleClipAttract,
+        ));
         Menu {
             title: tr("Bureaux").into(),
-            entries: self
-                .workspaces
-                .iter()
-                .enumerate()
-                .map(|(i, ws)| {
-                    let mark = if i == self.current_workspace {
-                        "• "
-                    } else {
-                        ""
-                    };
-                    command(
-                        format!("{mark}{}", workspace_name(&ws.name)),
-                        Command::Workspace(i),
-                    )
-                })
-                .collect(),
+            entries,
         }
     }
 
@@ -434,6 +469,29 @@ impl Waystep {
                         entries: snap_entries(window, data.snap),
                     }),
                 },
+                Entry {
+                    label: tr("Options").into(),
+                    kind: EntryKind::Submenu(Menu {
+                        title: tr("Options").into(),
+                        entries: vec![
+                            toggle(
+                                tr("Toujours au-dessus"),
+                                data.stacking > 0,
+                                Command::Window(WindowOp::KeepOnTop, window.clone()),
+                            ),
+                            toggle(
+                                tr("Toujours en dessous"),
+                                data.stacking < 0,
+                                Command::Window(WindowOp::KeepAtBottom, window.clone()),
+                            ),
+                            toggle(
+                                tr("Sur tous les bureaux"),
+                                data.omnipresent,
+                                Command::Window(WindowOp::Omnipresent, window.clone()),
+                            ),
+                        ],
+                    }),
+                },
                 if self.is_docked(window) {
                     Entry {
                         label: tr("Garder dans le dock").into(),
@@ -455,6 +513,21 @@ impl Waystep {
     /// le menu entier gardé dans la sortie.
     /// Menu d'une tuile du dock (clic droit).
     pub fn dock_tile_menu(&self, i: usize) -> Menu {
+        if let Some(d) = self.drawer_of(i) {
+            let label = if self.open_drawer == Some(i) {
+                "Fermer le tiroir"
+            } else {
+                "Ouvrir le tiroir"
+            };
+            return Menu {
+                title: d.name.clone(),
+                entries: vec![
+                    command(tr(label), Command::ToggleDrawer(i)),
+                    command(tr("Nouveau tiroir"), Command::NewDrawer(i)),
+                    command(tr("Retirer du dock"), Command::RemoveTile(i)),
+                ],
+            };
+        }
         let title = self
             .dock
             .get(i)
@@ -462,16 +535,24 @@ impl Waystep {
             .and_then(|l| l.command.first())
             .map(|p| p.rsplit('/').next().unwrap_or(p).to_owned())
             .unwrap_or_else(|| tr("Dock").into());
-        Menu {
-            title,
-            entries: vec![
-                command(tr("Lancer"), Command::LaunchTile(i)),
-                command(tr("Retirer du dock"), Command::RemoveTile(i)),
-            ],
+        let mut entries = vec![command(tr("Lancer"), Command::LaunchTile(i))];
+        // Application lancée : ses entrées (Cacher, Cacher les autres…).
+        if let Some(id) = self
+            .dock
+            .get(i)
+            .and_then(|t| t.launcher.as_ref())
+            .map(|l| l.window_id())
+            .filter(|id| !self.app_windows(id).is_empty())
+        {
+            entries.extend(self.app_entries(&id, true));
         }
+        entries.push(command(tr("Nouveau tiroir"), Command::NewDrawer(i)));
+        entries.push(command(tr("Retirer du dock"), Command::RemoveTile(i)));
+        Menu { title, entries }
     }
 
     pub fn open_menu(&mut self, menu: Menu, pos: Point<f64, Logical>) {
+        self.hide_balloon();
         let (w, h, rows) = self.fitted_menu_size(&menu, pos);
         let th = self.theme.title_height.round() as i32;
         let loc = Point::<i32, Logical>::from((pos.x as i32 - w / 2, pos.y as i32 - th / 2));
@@ -727,6 +808,35 @@ impl Waystep {
                 }
             }
             Command::LaunchTile(i) => self.launch_tile(i),
+            Command::App(op, id) => self.app_op(op, &id),
+            Command::RowLaunch(row, k) => {
+                if let Some(crate::rows::RowItem::Launcher(l)) = self.row_items(row).get(k) {
+                    crate::spawn(&l.command);
+                }
+            }
+            Command::RowRemove(row, k) => {
+                self.remove_from_row(row, k);
+            }
+            Command::RowKeep(k) => {
+                if let Some(l) = self.row_item_launcher(crate::rows::Row::Clip, k) {
+                    let n = self.clip_launchers().len();
+                    self.insert_in_row(crate::rows::Row::Clip, n, l);
+                }
+            }
+            Command::NewDrawer(i) => self.new_drawer(i),
+            Command::ToggleDrawer(i) => self.toggle_drawer(i),
+            Command::ToggleClipCollapsed => self.toggle_clip_collapsed(),
+            Command::ToggleClipAttract => {
+                self.config.clip_attract = !self.config.clip_attract;
+                // Retenu dans la configuration (sans gêner si elle est absente).
+                if let Some(path) = self.config_path() {
+                    if let Ok(mut e) = waystep_config::ConfigEditor::open(&path) {
+                        let _ = e
+                            .set_bool("clip-attract", self.config.clip_attract)
+                            .and_then(|()| e.save());
+                    }
+                }
+            }
             Command::RemoveTile(i) => self.remove_from_dock(i),
             Command::KeepInDock(window) => {
                 if window.alive() {
@@ -753,6 +863,9 @@ impl Waystep {
                     }
                     WindowOp::Miniaturize => self.miniaturize(&window, serial),
                     WindowOp::Shade => self.toggle_shade(&window),
+                    WindowOp::KeepOnTop => self.set_stacking(&window, 1),
+                    WindowOp::KeepAtBottom => self.set_stacking(&window, -1),
+                    WindowOp::Omnipresent => self.toggle_omnipresent(&window),
                     WindowOp::Close => crate::shell::close_window(&window),
                     WindowOp::Kill => {
                         // Comme XKillClient : la connexion du client est coupée.

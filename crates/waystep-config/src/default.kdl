@@ -53,6 +53,9 @@ binds {
     "Super+Shift+3" { move-to-workspace 3; }
     "Super+Shift+4" { move-to-workspace 4; }
     "Super+Right" { workspace-next; }
+    // Sélecteur de fenêtres : Tab tant qu'Alt est enfoncé, relâcher pour choisir.
+    "Alt+Tab" { focus-next; }
+    "Alt+Shift+Tab" { focus-previous; }
     "Super+Left" { workspace-previous; }
     // Ancrage au clavier : zones left, right, top, bottom, top-left, top-right,
     // bottom-left, bottom-right ; restore rend sa géométrie libre à la fenêtre.

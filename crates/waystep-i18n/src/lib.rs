@@ -397,6 +397,162 @@ const TABLE: &[Row] = &[
     ),
     ("Dock", ["Dock", "Dock", "Dock", "Dock", "Dock"]),
     (
+        "Options",
+        ["Options", "Optionen", "Opzioni", "Opciones", "Opções"],
+    ),
+    (
+        "Toujours au-dessus",
+        [
+            "Always on top",
+            "Immer im Vordergrund",
+            "Sempre in primo piano",
+            "Siempre encima",
+            "Sempre por cima",
+        ],
+    ),
+    (
+        "Toujours en dessous",
+        [
+            "Always at bottom",
+            "Immer im Hintergrund",
+            "Sempre sotto",
+            "Siempre debajo",
+            "Sempre por baixo",
+        ],
+    ),
+    (
+        "Sur tous les bureaux",
+        [
+            "On all workspaces",
+            "Auf allen Arbeitsflächen",
+            "Su tutti i desktop",
+            "En todos los escritorios",
+            "Em todas as áreas de trabalho",
+        ],
+    ),
+    (
+        "Montrer",
+        ["Unhide", "Zeigen", "Mostra", "Mostrar", "Mostrar"],
+    ),
+    (
+        "Cacher",
+        ["Hide", "Verbergen", "Nascondi", "Ocultar", "Ocultar"],
+    ),
+    (
+        "Cacher les autres",
+        [
+            "Hide others",
+            "Andere verbergen",
+            "Nascondi le altre",
+            "Ocultar las demás",
+            "Ocultar as outras",
+        ],
+    ),
+    (
+        "Fermer les fenêtres",
+        [
+            "Close windows",
+            "Fenster schließen",
+            "Chiudi le finestre",
+            "Cerrar las ventanas",
+            "Fechar as janelas",
+        ],
+    ),
+    (
+        "Retirer du Clip",
+        [
+            "Remove from Clip",
+            "Aus dem Clip entfernen",
+            "Rimuovi dal Clip",
+            "Quitar del Clip",
+            "Remover do Clip",
+        ],
+    ),
+    (
+        "Garder dans le Clip",
+        [
+            "Keep in Clip",
+            "Im Clip behalten",
+            "Mantieni nel Clip",
+            "Mantener en el Clip",
+            "Manter no Clip",
+        ],
+    ),
+    (
+        "Retirer du tiroir",
+        [
+            "Remove from drawer",
+            "Aus der Schublade entfernen",
+            "Rimuovi dal cassetto",
+            "Quitar del cajón",
+            "Remover da gaveta",
+        ],
+    ),
+    (
+        "Tiroir",
+        ["Drawer", "Schublade", "Cassetto", "Cajón", "Gaveta"],
+    ),
+    (
+        "Nouveau tiroir",
+        [
+            "New drawer",
+            "Neue Schublade",
+            "Nuovo cassetto",
+            "Nuevo cajón",
+            "Nova gaveta",
+        ],
+    ),
+    (
+        "Ouvrir le tiroir",
+        [
+            "Open drawer",
+            "Schublade öffnen",
+            "Apri il cassetto",
+            "Abrir el cajón",
+            "Abrir a gaveta",
+        ],
+    ),
+    (
+        "Fermer le tiroir",
+        [
+            "Close drawer",
+            "Schublade schließen",
+            "Chiudi il cassetto",
+            "Cerrar el cajón",
+            "Fechar a gaveta",
+        ],
+    ),
+    (
+        "Replier les icônes",
+        [
+            "Collapse icons",
+            "Symbole einklappen",
+            "Comprimi le icone",
+            "Plegar los iconos",
+            "Recolher os ícones",
+        ],
+    ),
+    (
+        "Déplier les icônes",
+        [
+            "Expand icons",
+            "Symbole ausklappen",
+            "Espandi le icone",
+            "Desplegar los iconos",
+            "Expandir os ícones",
+        ],
+    ),
+    (
+        "Attirer les icônes",
+        [
+            "Autoattract icons",
+            "Symbole anziehen",
+            "Attira le icone",
+            "Atraer los iconos",
+            "Atrair os ícones",
+        ],
+    ),
+    (
         "Fermer",
         ["Close", "Schließen", "Chiudi", "Cerrar", "Fechar"],
     ),

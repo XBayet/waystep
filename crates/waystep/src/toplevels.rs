@@ -89,6 +89,7 @@ impl Waystep {
             all.extend(ws.windows.iter().map(|(w, _)| w.clone()));
         }
         all.extend(self.miniaturized.iter().map(|m| m.window.clone()));
+        all.extend(self.hidden.iter().map(|h| h.window.clone()));
         all
     }
 

@@ -22,7 +22,11 @@ Réglages :
                             locale.lang|time|numeric|monetary|paper|measurement <locale>
   workspaces <nom…>         placement smart|cascade|center
   terminal <commande…>      icon-theme <thème>   theme next|brushed-metal
-  xwayland true|false       edge-snapping true|false";
+  xwayland true|false       edge-snapping true|false
+  focus-mode click|sloppy   raise-delay <ms>     balloons true|false
+  edge-resistance <pt>      edge-workspace-delay <ms>   clip-attract true|false
+  hot-corner.top-left|top-right|bottom-left|bottom-right <action KDL>|none
+  hot-corner.delay <ms>";
 
 pub fn run(args: &[String]) -> Result<(), String> {
     match args.first().map(String::as_str) {
@@ -186,11 +190,38 @@ pub fn set(key: &str, values: &[String]) -> Result<(), String> {
             .map_err(err)?,
         "terminal" => editor.set_strings("terminal", values).map_err(err)?,
         "icon-theme" => editor.set_strings("icon-theme", values).map_err(err)?,
-        "xwayland" | "edge-snapping" => editor
+        "focus-mode" => {
+            let v = one(values, key)?;
+            if v != "click" && v != "sloppy" {
+                return Err(format!("focus-mode : click ou sloppy, pas « {v} »"));
+            }
+            editor.set_strings(key, &[v.to_owned()]).map_err(err)?;
+        }
+        "raise-delay" | "edge-resistance" | "edge-workspace-delay" => {
+            let v: u32 = number(one(values, key)?, key)?;
+            editor.set_int(key, v.into()).map_err(err)?;
+        }
+        "hot-corner.delay" => editor
+            .set_hot_corner_delay(number(one(values, key)?, key)?)
+            .map_err(err)?,
+        k if k.starts_with("hot-corner.") => {
+            let corner = &k["hot-corner.".len()..];
+            if !waystep_config::HotCorners::NAMES.contains(&corner) {
+                return Err(format!("coin inconnu : {corner}\n\n{USAGE}"));
+            }
+            let action = values.join(" ");
+            let action = (action != "none").then_some(action);
+            editor
+                .set_hot_corner(corner, action.as_deref())
+                .map_err(err)?;
+        }
+        "xwayland" | "edge-snapping" | "balloons" | "clip-attract" => editor
             .set_bool(key, number::<bool>(one(values, key)?, key)?)
             .map_err(err)?,
         _ => return Err(format!("réglage inconnu : {key}\n\n{USAGE}")),
     }
+    // Rien d'invalide n'est écrit (action inconnue, valeur hors bornes).
+    editor.config().map_err(err)?;
     editor.save().map_err(err)?;
     match session::reload() {
         Ok(()) => println!("{key} enregistré et appliqué"),
