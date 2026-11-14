@@ -8,6 +8,9 @@
 pub mod binclock;
 pub mod calc;
 pub mod cpufreq;
+pub mod fire;
+pub mod fishtime;
+pub mod fortune;
 pub mod i18n;
 pub mod mail;
 pub mod mixer;

@@ -15,6 +15,9 @@ use waystep_dockapps::{
     binclock::BinClock,
     calc::Calc,
     cpufreq::{CpuFreq, Freqs},
+    fire::Fire,
+    fishtime::FishTime,
+    fortune::Fortune,
     mail::{Mail, MailCounts},
     mixer::{Mixer, Volume},
     monitors::{BatteryApp, Cpu, Disk, Load, Memory, Net, Temperature},
@@ -183,6 +186,18 @@ fn main() {
     let mut puzzle =
         Puzzle::from_grid([7, 4, 11, 2, 1, 9, 14, 8, 5, 13, 3, 6, 12, 10, 15, 0]).unwrap();
     let mut calc = Calc::new();
+    let mut fire = Fire::new();
+    for _ in 0..30 {
+        fire.tick();
+    }
+    let mut fishtime = FishTime::new();
+    let mut fortune = Fortune::preset(
+        vec![
+            "Un programme ne se corrige pas, il se réécrit.".into(),
+            "Toute technologie suffisamment avancée se confond avec la magie.".into(),
+        ],
+        lang,
+    );
     for key in [
         waystep_dockapps::calc::Button::D(1),
         waystep_dockapps::calc::Button::D(2),
@@ -250,6 +265,9 @@ fn main() {
         shot(&mut |p| tz.draw_at(p, scale, moment));
         shot(&mut |p| puzzle.draw(p, scale));
         shot(&mut |p| calc.draw(p, scale));
+        shot(&mut |p| fire.draw(p, scale));
+        shot(&mut |p| fishtime.draw_at(p, scale, moment));
+        shot(&mut |p| fortune.draw(p, scale));
 
         let per_row = 8;
         let rows = tiles.len().div_ceil(per_row) as u32;

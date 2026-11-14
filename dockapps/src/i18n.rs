@@ -356,6 +356,17 @@ impl Lang {
         }
     }
 
+    pub fn no_fortune(self) -> &'static str {
+        match self {
+            Lang::Fr => "pas de fortune",
+            Lang::En => "no fortune",
+            Lang::De => "kein Fortune",
+            Lang::It => "nessuna frase",
+            Lang::Es => "sin frase",
+            Lang::Pt => "sem frase",
+        }
+    }
+
     pub fn error(self) -> &'static str {
         match self {
             Lang::Fr => "erreur",

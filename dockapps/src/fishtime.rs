@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Horloge analogique entourée de poissons, d'après wmfishtime : deux
+//! poissons nagent en ping-pong derrière un cadran posé sur l'eau.
+
+use std::time::Duration;
+
+use chrono::{NaiveDateTime, Timelike};
+use waystep_dockapp::{
+    tiny_skia::Pixmap,
+    widgets::{color, Painter, INNER},
+    DockApp, Rgba, TextRenderer,
+};
+
+/// Eau et poissons (la palette commune n'a pas de bleu).
+const WATER: Rgba = Rgba::rgb(36, 72, 140);
+const FISH: Rgba = Rgba::rgb(255, 176, 48);
+
+/// Bornes horizontales de la nage, en pt.
+const LEFT: f32 = 8.0;
+const RIGHT: f32 = 56.0;
+
+/// Position et direction d'un poisson : aller-retour horizontal entre `LEFT`
+/// et `RIGHT`, période de `9000 + lane * 4000` ms, demi-tour à mi-phase.
+pub fn fish_position(millis: i64, lane: u32) -> (f32, bool) {
+    let period = 9000 + i64::from(lane) * 4000;
+    let phase = millis.rem_euclid(period) as f32 / period as f32;
+    let going_right = phase < 0.5;
+    let t = if going_right {
+        phase * 2.0
+    } else {
+        (phase - 0.5) * 2.0
+    };
+    let x = if going_right {
+        LEFT + t * (RIGHT - LEFT)
+    } else {
+        RIGHT - t * (RIGHT - LEFT)
+    };
+    (x, going_right)
+}
+
+/// Horloge aux poissons.
+pub struct FishTime {
+    text: TextRenderer,
+}
+
+impl FishTime {
+    pub fn new() -> Self {
+        FishTime {
+            text: TextRenderer::new(),
+        }
+    }
+
+    pub fn draw_at(&mut self, canvas: &mut Pixmap, scale: f64, t: NaiveDateTime) {
+        let mut g = Painter::new(canvas, scale, &mut self.text);
+        g.screen();
+        g.rect(INNER.x, INNER.y, INNER.w, INNER.h, WATER);
+
+        let millis = t.and_utc().timestamp_millis();
+        for lane in 0..2u32 {
+            let (x, going_right) = fish_position(millis, lane);
+            let y = 50.0 + lane as f32 * 5.0;
+            let head = if going_right { x + 3.0 } else { x - 3.0 };
+            let tail = if going_right { x - 3.0 } else { x + 3.0 };
+            g.disc(head, y, 3.0, FISH);
+            g.polygon(
+                &[
+                    (tail, y),
+                    (tail - (head - tail), y - 2.5),
+                    (tail - (head - tail), y + 2.5),
+                ],
+                FISH,
+            );
+        }
+
+        let (cx, cy, r) = (32.0_f32, 32.0_f32, 15.0_f32);
+        g.disc(cx, cy, r, color::DIM);
+        let polar = |turns: f32, radius: f32| {
+            let a = turns * std::f32::consts::TAU;
+            (cx + radius * a.sin(), cy - radius * a.cos())
+        };
+        for h in 0..12 {
+            let quarter = h % 3 == 0;
+            let (x0, y0) = polar(h as f32 / 12.0, if quarter { r - 3.0 } else { r - 1.5 });
+            let (x1, y1) = polar(h as f32 / 12.0, r - 0.5);
+            let c = if quarter { color::INK } else { color::TRACK };
+            g.line(x0, y0, x1, y1, if quarter { 1.4 } else { 1.0 }, c);
+        }
+        let seconds = t.second() as f32;
+        let minutes = t.minute() as f32 + seconds / 60.0;
+        let hours = (t.hour() % 12) as f32 + minutes / 60.0;
+        let hand = |g: &mut Painter, turns: f32, length: f32, width: f32, c: Rgba| {
+            let (x, y) = polar(turns, length);
+            g.line(cx, cy, x, y, width, c);
+        };
+        hand(&mut g, hours / 12.0, 7.5, 2.2, color::INK);
+        hand(&mut g, minutes / 60.0, 11.5, 1.6, color::INK);
+        hand(&mut g, seconds / 60.0, 12.5, 0.8, color::RED);
+    }
+}
+
+impl Default for FishTime {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DockApp for FishTime {
+    fn app_id(&self) -> String {
+        "waystep-fishtime".into()
+    }
+
+    fn interval(&self) -> Option<Duration> {
+        Some(Duration::from_secs(1))
+    }
+
+    fn draw(&mut self, canvas: &mut Pixmap, scale: f64) {
+        let t = chrono::Local::now().naive_local();
+        self.draw_at(canvas, scale, t);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil::{rgb, SCALES};
+
+    /// Accès aux canaux d'une couleur pour les comparaisons de pixels.
+    fn rgb_of(c: Rgba) -> (u8, u8, u8) {
+        (c.0, c.1, c.2)
+    }
+
+    #[test]
+    fn fish_position_stays_in_bounds_and_turns_around() {
+        for lane in 0..3u32 {
+            let mut prev = fish_position(0, lane);
+            for ms in (100..20_000).step_by(100) {
+                let (x, right) = fish_position(ms, lane);
+                assert!((LEFT..=RIGHT).contains(&x), "lane {lane} ms {ms} : {x}");
+                let (px, pright) = prev;
+                if pright == right {
+                    if right {
+                        assert!(x >= px, "recul en allant à droite, ms {ms}");
+                    } else {
+                        assert!(x <= px, "avance en revenant, ms {ms}");
+                    }
+                }
+                prev = (x, right);
+            }
+        }
+    }
+
+    #[test]
+    fn the_water_fills_the_tile() {
+        let mut app = FishTime::new();
+        let t = chrono::NaiveDate::from_ymd_opt(2025, 6, 15)
+            .unwrap()
+            .and_hms_opt(10, 30, 0)
+            .unwrap();
+        for scale in SCALES {
+            let px = (64.0 * scale).round() as u32;
+            let mut p = Pixmap::new(px, px).unwrap();
+            app.draw_at(&mut p, scale, t);
+            let (x, y) = ((8.0 * scale) as u32, (7.0 * scale) as u32);
+            assert_eq!(rgb(&p, x, y), rgb_of(WATER), "scale {scale}");
+        }
+    }
+
+    #[test]
+    fn the_dial_is_centered_over_the_water() {
+        let mut app = FishTime::new();
+        let t = chrono::NaiveDate::from_ymd_opt(2025, 6, 15)
+            .unwrap()
+            .and_hms_opt(10, 30, 0)
+            .unwrap();
+        for scale in SCALES {
+            let px = (64.0 * scale).round() as u32;
+            let mut p = Pixmap::new(px, px).unwrap();
+            app.draw_at(&mut p, scale, t);
+            let (x, y) = ((40.0 * scale) as u32, (26.0 * scale) as u32);
+            assert_eq!(rgb(&p, x, y), rgb_of(color::DIM), "scale {scale}");
+        }
+    }
+}
