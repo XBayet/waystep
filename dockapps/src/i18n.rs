@@ -410,6 +410,18 @@ impl Lang {
     }
 
     /// Aucune boîte aux lettres trouvée ou lisible.
+    /// Pas de système de son (mixeur).
+    pub fn no_audio(self) -> &'static str {
+        match self {
+            Lang::Fr => "pas de son",
+            Lang::En => "no audio",
+            Lang::De => "kein Ton",
+            Lang::It => "nessun audio",
+            Lang::Es => "sin sonido",
+            Lang::Pt => "sem som",
+        }
+    }
+
     pub fn no_mailbox(self) -> &'static str {
         match self {
             Lang::Fr => "pas de boîte",

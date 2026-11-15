@@ -111,6 +111,22 @@ pub fn rise_set(date: NaiveDate, place: Place) -> Option<(NaiveTime, NaiveTime)>
     Some((jd_time(j_transit - omega), jd_time(j_transit + omega)))
 }
 
+/// Levers et couchers en heure locale (secondes depuis minuit), d'après un
+/// décalage UTC en secondes — l'affichage et la comparaison à « maintenant »
+/// se font dans le fuseau du poste, sinon à Nouméa la tuile resterait en
+/// mode nuit.
+pub fn local_rise_set_secs(
+    date: NaiveDate,
+    place: Place,
+    utc_offset_secs: i64,
+) -> Option<(i64, i64)> {
+    let (rise, set) = rise_set(date, place)?;
+    Some((
+        (rise.num_seconds_from_midnight() as i64 + utc_offset_secs).rem_euclid(86_400),
+        (set.num_seconds_from_midnight() as i64 + utc_offset_secs).rem_euclid(86_400),
+    ))
+}
+
 /// Heure UTC (partie fractionnaire) d'un jour julien.
 ///
 /// Les jours juliens commencent à midi, d'où le décalage d'une demi-journée
@@ -185,11 +201,10 @@ impl SunApp {
 
         // Étape 2 : dessin selon qu'il y a un lever et un coucher ce jour-là.
         match rise_set {
-            Some((rise, set)) => {
-                let (r, s) = (
-                    rise.num_seconds_from_midnight() as f64,
-                    set.num_seconds_from_midnight() as f64,
-                );
+            Some(_) => {
+                let offset = chrono::Local::now().offset().local_minus_utc() as i64;
+                let (lr, ls) = local_rise_set_secs(t.date(), self.place, offset).unwrap_or((0, 0));
+                let (r, s) = (lr as f64, ls as f64);
                 // Jour : le Soleil est levé à cette heure-ci.
                 let day = s > r && (r..=s).contains(&now);
                 g.rect(
@@ -217,8 +232,15 @@ impl SunApp {
                 );
                 // Heures de lever et de coucher.
                 let labels = if day { color::INK } else { color::DIM };
+                let hhmm = |secs: f64| {
+                    format!(
+                        "{:02}:{:02}",
+                        (secs / 3600.0) as u32,
+                        ((secs % 3600.0) / 60.0) as u32
+                    )
+                };
                 g.text(
-                    &format!("↑{}", rise.format("%H:%M")),
+                    &format!("↑{}", hhmm(r)),
                     6.0,
                     true,
                     labels,
@@ -228,7 +250,7 @@ impl SunApp {
                     waystep_dockapp::Align::Left,
                 );
                 g.text(
-                    &format!("↓{}", set.format("%H:%M")),
+                    &format!("↓{}", hhmm(s)),
                     6.0,
                     true,
                     labels,
@@ -317,6 +339,25 @@ mod tests {
     }
 
     /// Au solstice d'été, la journée parisienne dure environ 16 heures.
+    #[test]
+    fn noumea_is_in_daylight_at_local_morning() {
+        // À Nouméa (UTC+11), le lever est vers 19 h UTC : comparé à l'heure
+        // locale sans conversion, le matin tombait en « nuit ».
+        let noumea = Place {
+            lat: -22.27,
+            lon: 166.44,
+        };
+        let (rise, set) = local_rise_set_secs(
+            NaiveDate::from_ymd_opt(2026, 3, 20).unwrap(),
+            noumea,
+            11 * 3600,
+        )
+        .unwrap();
+        assert!(set > rise, "lever {rise} s avant coucher {set} s en local");
+        assert!((rise..=set).contains(&(10 * 3600)), "10 h locales : jour");
+        assert!(!(rise..=set).contains(&(23 * 3600)), "23 h locales : nuit");
+    }
+
     #[test]
     fn solstice_is_long_at_paris() {
         let (rise, set) = rise_set(NaiveDate::from_ymd_opt(2026, 6, 21).unwrap(), paris()).unwrap();

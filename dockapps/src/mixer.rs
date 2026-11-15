@@ -144,9 +144,9 @@ impl Mixer {
     /// Avec `pactl`, il faut deux commandes (volume et sourdine) ; si l'une
     /// échoue, on tente `amixer`. Le backend n'est mémorisé qu'après un
     /// relevé réussi. Renvoie `true` si l'état a changé.
-    pub fn sample(&mut self) -> bool {
-        let backend = self.backend.unwrap_or(Backend::Pactl);
-        let volume = match backend {
+    /// Lit le volume du backend donné.
+    fn read(backend: Backend) -> Option<Volume> {
+        match backend {
             Backend::Pactl => {
                 let percent = Self::run(Backend::Pactl, &["get-sink-volume", "@DEFAULT_SINK@"])
                     .as_deref()
@@ -156,15 +156,25 @@ impl Mixer {
                     .and_then(parse_pactl_mute);
                 match (percent, muted) {
                     (Some(percent), Some(muted)) => Some(Volume { percent, muted }),
-                    // pactl absent ou sans serveur de son : essayer ALSA.
-                    _ => Self::run(Backend::Amixer, &["-M", "get", "Master"])
-                        .map(|out| parse_amixer(&out)),
+                    _ => None,
                 }
             }
             Backend::Amixer => {
                 Self::run(Backend::Amixer, &["-M", "get", "Master"]).map(|out| parse_amixer(&out))
             }
-        };
+        }
+    }
+
+    pub fn sample(&mut self) -> bool {
+        let mut backend = self.backend.unwrap_or(Backend::Pactl);
+        let mut volume = Self::read(backend);
+        if volume.is_none() && backend == Backend::Pactl {
+            // pactl absent ou sans serveur de son : essayer ALSA, et adopter
+            // ce backend — y compris pour les réglages, sinon le repli ne
+            // saurait jamais régler le volume.
+            backend = Backend::Amixer;
+            volume = Self::read(backend);
+        }
         if volume.is_some() {
             self.backend = Some(backend);
         }
@@ -281,7 +291,7 @@ impl DockApp for Mixer {
 
     /// Dessine le haut-parleur, une barre de volume (verte, rouge en
     /// sourdine) et le pourcentage. Sans relevé réussi, seul le haut-parleur
-    /// est dessiné, avec le libellé `no_network` de la langue courante.
+    /// est dessiné, avec le libellé `no_audio` de la langue courante.
     fn draw(&mut self, canvas: &mut Pixmap, scale: f64) {
         let mut g = Painter::new(canvas, scale, &mut self.text);
         g.screen();
@@ -289,7 +299,7 @@ impl DockApp for Mixer {
             speaker(&mut g, 32.0, 26.0, false);
             let label = crate::i18n::Lang::from_env();
             g.text(
-                label.no_network(),
+                label.no_audio(),
                 7.0,
                 false,
                 color::DIM,
