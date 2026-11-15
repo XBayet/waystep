@@ -57,7 +57,9 @@ pub fn sky_from_code(code: u32) -> Sky {
     match code {
         0 => Sky::Clear,
         1 | 2 => Sky::Partly,
-        3 | 45..=48 => Sky::Cloudy,
+        3 => Sky::Cloudy,
+        // Brouillard et givre (codes WMO 45 à 48).
+        45..=48 => Sky::Fog,
         51..=67 | 80..=82 => Sky::Rain,
         71..=77 | 85 | 86 => Sky::Snow,
         95..=99 => Sky::Storm,
@@ -202,9 +204,16 @@ impl Weather {
             .map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
         self.fetched = Some(Instant::now());
         let report = out.as_deref().and_then(parse_report);
-        let changed = report != self.report;
-        self.report = report;
-        changed
+        match report {
+            // Un échec de relevé (réseau coupé…) garde la dernière météo
+            // affichée : elle reviendra au prochain succès.
+            Some(report) => {
+                let changed = Some(report) != self.report;
+                self.report = Some(report);
+                changed
+            }
+            None => false,
+        }
     }
 
     /// Vrai si aucune requête n'a encore eu lieu, ou si la dernière date
@@ -425,7 +434,8 @@ mod tests {
         assert_eq!(sky_from_code(0), Sky::Clear);
         assert_eq!(sky_from_code(2), Sky::Partly);
         assert_eq!(sky_from_code(3), Sky::Cloudy);
-        assert_eq!(sky_from_code(45), Sky::Cloudy);
+        assert_eq!(sky_from_code(45), Sky::Fog, "brouillard");
+        assert_eq!(sky_from_code(48), Sky::Fog, "givre en brouillard");
         assert_eq!(sky_from_code(63), Sky::Rain);
         assert_eq!(sky_from_code(73), Sky::Snow);
         assert_eq!(sky_from_code(95), Sky::Storm);

@@ -229,7 +229,7 @@ impl DockApp for Timer {
                 }
                 true
             }
-            0x112 => {
+            0x111 => {
                 self.running = false;
                 self.base = None;
                 self.elapsed = Duration::ZERO;
@@ -292,8 +292,8 @@ mod tests {
         t.on_click(0.0, 0.0, 0x110);
         assert!(!t.running());
         assert_eq!(t.measured().as_secs(), 5);
-        t.on_click(0.0, 0.0, 0x112);
-        assert_eq!(t.measured(), Duration::ZERO);
+        t.on_click(0.0, 0.0, 0x111);
+        assert_eq!(t.measured(), Duration::ZERO, "remise à zéro au clic droit");
     }
 
     /// Garantit qu'un compte à rebours dépassé s'arrête pile sur la limite,
