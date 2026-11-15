@@ -731,19 +731,37 @@ impl std::str::FromStr for SnapZone {
 }
 
 /// Erreur de chargement ou d'interprétation de la configuration.
+///
+/// `thiserror::Error` est une macro `derive` fournie par la bibliothèque
+/// `thiserror` : elle écrit les implémentations de `Display` et de `Error`
+/// à partir des attributs `#[error("…")]`, qui donnent le message de chaque
+/// variante (`{path}`, `{0}` renvoient aux champs). `#[from]` génère en
+/// plus une conversion automatique : c'est elle qui permet d'écrire
+/// `text.parse()?` sur du KDL, l'erreur `KdlError` devenant
+/// `ConfigError::Syntax` au passage du `?`.
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
+    /// Fichier illisible (droits, disque…), avec son chemin.
     #[error("lecture de {path} impossible : {source}")]
     Io {
         path: PathBuf,
         source: std::io::Error,
     },
+    /// Texte qui n'est pas du KDL valide (accolade manquante…).
     #[error("syntaxe KDL invalide : {0}")]
     Syntax(#[from] kdl::KdlError),
+    /// KDL valide mais sens incorrect : nœud inconnu, mauvais type, valeur
+    /// hors bornes. `node` nomme le nœud en cause.
     #[error("nœud `{node}` : {message}")]
     Invalid { node: String, message: String },
 }
 
+/// Raccourci pour fabriquer un [`ConfigError::Invalid`].
+///
+/// `impl Into<String>` accepte un `&str` comme une `String` (convertis
+/// par `into()`), ce qui évite des `.to_owned()` chez les appelants.
+/// `pub(crate)` : partagé avec `state.rs` et `edit.rs`, invisible hors de
+/// la bibliothèque.
 pub(crate) fn invalid(node: &str, message: impl Into<String>) -> ConfigError {
     ConfigError::Invalid {
         node: node.to_owned(),
@@ -751,14 +769,25 @@ pub(crate) fn invalid(node: &str, message: impl Into<String>) -> ConfigError {
     }
 }
 
+// La configuration par défaut est la configuration embarquée, lue comme
+// n'importe quel fichier : il n'y a qu'une seule source de vérité.
+// `expect` arrête le programme (panique) avec ce message si la lecture
+// échoue ; c'est acceptable car le texte est fixé à la compilation, et le
+// test `default_config_parses` garantit qu'il est valide.
 impl Default for Config {
     fn default() -> Self {
         Config::parse(DEFAULT_CONFIG).expect("la configuration embarquée doit être valide")
     }
 }
 
+// Chargement et lecture de la configuration.
 impl Config {
     /// Chemin attendu du fichier utilisateur, s'il peut être déterminé.
+    ///
+    /// Suit la spécification XDG : `$XDG_CONFIG_HOME` s'il est défini et
+    /// absolu (la spécification demande d'ignorer un chemin relatif), sinon
+    /// `$HOME/.config`. `None` si aucune des deux variables n'est
+    /// utilisable. Le `?` final sort de la fonction avec `None` dans ce cas.
     pub fn user_path() -> Option<PathBuf> {
         let base = std::env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)

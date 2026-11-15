@@ -386,6 +386,12 @@ impl Waystep {
 
     /// Identifiants (en minuscules) des applications qui ont une fenêtre,
     /// sur n'importe quel bureau ou miniaturisée.
+    ///
+    /// Sert au témoin « lancée » des tuiles. Les quatre sources de fenêtres
+    /// (bureau affiché, autres bureaux, miniaturisées, applications
+    /// cachées) sont enchaînées par `chain` en un seul itérateur ; les
+    /// fenêtres non gérées (`unmanaged`, menus X11 et autres) sont exclues.
+    /// Un `HashSet` est un ensemble sans doublons, à recherche rapide.
     pub fn running_ids(&self) -> std::collections::HashSet<String> {
         self.space
             .elements()
@@ -421,6 +427,11 @@ impl Waystep {
 
     /// Commence un glisser depuis une tuile ou une appicon (le grab ne fait
     /// rien tant que le pointeur n'a pas bougé de quelques points).
+    ///
+    /// Appelé par `handle_left_press` (`shell.rs`) à l'appui du bouton.
+    /// `rect` est le rectangle de l'élément saisi : on retient l'écart entre
+    /// le pointeur et son coin, pour que la tuile suive la souris sans
+    /// sauter.
     pub fn start_dock_drag(
         &mut self,
         source: DragSource,
@@ -446,6 +457,12 @@ impl Waystep {
     }
 
     /// Fin d'un glisser lâché en `pos`.
+    ///
+    /// Le résultat dépend de l'origine (tuile, appicon, icône de rangée) et
+    /// de la destination (rangée ouverte, dock, ou nulle part). Une rangée
+    /// ouverte est prioritaire sur le dock. Le `match` sur le triplet
+    /// énumère toutes les combinaisons ; `_` accepte n'importe quelle valeur
+    /// et une garde `if …` ajoute une condition à un cas.
     fn finish_dock_drag(&mut self, source: DragSource, pos: Point<f64, Logical>) {
         use crate::rows::Row;
         let row_slot = self.row_slot_at(pos);
