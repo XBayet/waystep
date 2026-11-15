@@ -76,7 +76,7 @@ pub fn unescape(s: &str) -> String {
 
 /// Un fstype ou un périphérique est un montage interne à exclure.
 fn internal(fstype: &str, device: &str) -> bool {
-    PSEUDO.iter().any(|p| fstype == *p)
+    PSEUDO.contains(&fstype)
         || fstype.starts_with("cgroup")
         || fstype.starts_with("fuse")
         || device.starts_with("/dev/loop")
