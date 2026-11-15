@@ -7,6 +7,30 @@
 //!
 //! Lecture seule : les fichiers de Window Maker ne sont jamais modifiés. Ce
 //! qui n'a pas d'équivalent dans Waystep est listé dans le rapport.
+//!
+//! Déroulé, en deux temps séparés :
+//! 1. [`import`] lit les fichiers (via [`crate::plist`]) et remplit une
+//!    structure [`Import`] : réglages traduits en KDL, lanceurs, liste de
+//!    ce qui a été écarté. Rien n'est écrit.
+//! 2. [`Import::apply`] écrit ce résultat dans la configuration (par
+//!    [`ConfigEditor`], qui garde les commentaires) et dans l'état
+//!    ([`State`] : dock et Clip). L'appelant enregistre ensuite les deux.
+//!
+//! Cette séparation permet à `waystep import-wmaker` de proposer un essai à
+//! blanc (afficher sans écrire) et au compositeur de faire l'import
+//! automatiquement au premier lancement, quand aucune configuration Waystep
+//! n'existe encore (voir `crates/waystep/src/main.rs`).
+//!
+//! Les réglages sont traduits en fragments de texte KDL (`"focus-mode
+//! \"sloppy\""`) plutôt qu'en valeurs typées : ils passent tels quels à
+//! `ConfigEditor::put_node`, et la relecture finale par `Config::parse`
+//! (dans `ConfigEditor::save`) les valide.
+//!
+//! Notions Rust rencontrées ici : `Option` et l'opérateur `?` dans une
+//! fonction qui renvoie `Option` (il sort avec `None`), `let … else`,
+//! fermetures locales, motifs de `match` sur des couples, itérateurs
+//! (`map`, `filter_map`, `collect`), paramètre générique
+//! `impl Iterator<Item = &'a Plist>`.
 
 use std::path::{Path, PathBuf};
 
@@ -17,15 +41,24 @@ use crate::{
 };
 
 /// Ce que l'import a trouvé, prêt à écrire.
+///
+/// Les champs en `Option` valent `None` quand le fichier source ne disait
+/// rien : la configuration existante est alors laissée telle quelle sur ce
+/// point. `#[derive(Default)]` donne un `Import` vide, rempli au fil de la
+/// lecture.
 #[derive(Debug, Default)]
 pub struct Import {
+    /// Placement des fenêtres (`WindowPlacement` de `WindowMaker`).
     pub placement: Option<Placement>,
     /// (combinaison, action KDL).
     pub binds: Vec<(String, String)>,
     /// Nœud `menu` complet.
     pub menu: Option<String>,
+    /// Noms des bureaux (`Workspaces` de `WMState`).
     pub workspaces: Option<Vec<String>>,
+    /// Lanceurs du dock, de haut en bas ; destinés à `state.kdl`.
     pub launchers: Option<Vec<Launcher>>,
+    /// Dock-apps du dock (commande et arguments) ; destinées à `state.kdl`.
     pub dockapps: Option<Vec<Vec<String>>>,
     /// Lancés au démarrage (`AutoLaunch = Yes`).
     pub autostart: Vec<Vec<String>>,
@@ -41,6 +74,10 @@ pub struct Import {
 
 /// Dossier des réglages GNUstep : `$GNUSTEP_USER_ROOT/Defaults`, sinon
 /// `~/GNUstep/Defaults`.
+///
+/// `None` seulement si `HOME` n'est pas défini. `var_os` renvoie la
+/// variable d'environnement sans exiger qu'elle soit de l'UTF-8 valide
+/// (un chemin Unix peut contenir n'importe quels octets).
 pub fn defaults_dir() -> Option<PathBuf> {
     if let Some(root) = std::env::var_os("GNUSTEP_USER_ROOT").filter(|r| !r.is_empty()) {
         return Some(PathBuf::from(root).join("Defaults"));
@@ -49,12 +86,22 @@ pub fn defaults_dir() -> Option<PathBuf> {
 }
 
 /// Y a-t-il des réglages Window Maker à importer dans `dir` ?
+///
+/// Utilisée au premier lancement pour décider d'un import automatique :
+/// il suffit qu'un des trois fichiers existe.
 pub fn present(dir: &Path) -> bool {
     ["WindowMaker", "WMRootMenu", "WMState"]
         .iter()
         .any(|f| dir.join(f).is_file())
 }
 
+/// Lit et analyse le fichier `name` de `dir`.
+///
+/// Le type de retour `Result<Option<Plist>, _>` distingue trois cas :
+/// fichier illisible ou absent (`Ok(None)`, on passe simplement au
+/// suivant), fichier présent mais mal formé (`Err`, l'import s'arrête car
+/// le résultat serait incomplet sans que l'utilisateur le sache), fichier
+/// lu (`Ok(Some(…))`, ajouté à la liste des fichiers lus du rapport).
 fn read(dir: &Path, name: &str, import: &mut Import) -> Result<Option<Plist>, ConfigError> {
     let path = dir.join(name);
     let Ok(text) = std::fs::read_to_string(&path) else {
@@ -69,6 +116,11 @@ fn read(dir: &Path, name: &str, import: &mut Import) -> Result<Option<Plist>, Co
 }
 
 /// Lit les réglages de Window Maker de `dir`.
+///
+/// Point d'entrée de l'import : chaque fichier présent est confié à sa
+/// fonction de traduction. `&mut im` prête l'`Import` en écriture à
+/// chaque fonction, qui y ajoute ce qu'elle trouve ; `im` reste la
+/// propriété de cette fonction, qui le renvoie à la fin.
 pub fn import(dir: &Path) -> Result<Import, ConfigError> {
     let mut im = Import::default();
     if let Some(defaults) = read(dir, "WindowMaker", &mut im)? {
@@ -86,6 +138,13 @@ pub fn import(dir: &Path) -> Result<Import, ConfigError> {
 // --- WindowMaker -------------------------------------------------------------
 
 /// Raccourcis de Window Maker ayant un équivalent.
+///
+/// Reçoit le nom d'un réglage (`CloseKey`) et renvoie l'action KDL de
+/// Waystep (`close`), ou `None` s'il n'y a pas d'équivalent. Les noms
+/// fixes sont listés un par un ; les raccourcis numérotés
+/// (`Workspace3Key`, `MoveToWorkspace3Key`) sont reconnus dans la dernière
+/// branche. Le `match` entier est enveloppé dans `Some(…)` ; une branche
+/// peut quand même renvoyer `None` grâce à `?`.
 fn bind_action(key: &str) -> Option<String> {
     Some(match key {
         "MiniaturizeKey" => "miniaturize".into(),
@@ -106,6 +165,12 @@ fn bind_action(key: &str) -> Option<String> {
         "TRCMaximizeKey" => "snap \"top-right\"".into(),
         "BLCMaximizeKey" => "snap \"bottom-left\"".into(),
         "BRCMaximizeKey" => "snap \"bottom-right\"".into(),
+        // Raccourcis numérotés. La fermeture `n` extrait le numéro entre un
+        // préfixe et le suffixe `Key`, s'il est compris entre 1 et 32
+        // (nombre maximal de bureaux de Waystep). Elle capture `k` depuis
+        // la fonction englobante. `n("MoveToWorkspace")?` : si ce n'est pas
+        // non plus un raccourci de déplacement, toute la fonction renvoie
+        // `None`.
         k => {
             let n = |prefix: &str| {
                 k.strip_prefix(prefix)
@@ -123,7 +188,13 @@ fn bind_action(key: &str) -> Option<String> {
 
 /// `Mod1+Control+Right` → `Alt+Ctrl+Right` ; `None` si un modificateur n'a
 /// pas d'équivalent (Mod2, Mod3, Mod5).
+///
+/// Le résultat suit la syntaxe des raccourcis de Waystep (voir
+/// `parse_combo` dans `lib.rs`) ; la touche finale est gardée telle quelle,
+/// les noms de touches X11 et XKB étant les mêmes.
 pub fn convert_combo(wm: &str) -> Option<String> {
+    // `split_last` sépare le dernier élément (la touche) des précédents
+    // (les modificateurs) ; `?` renvoie `None` pour une chaîne vide.
     let parts: Vec<&str> = wm.split('+').map(str::trim).collect();
     let (key, mods) = parts.split_last()?;
     if key.is_empty() {
@@ -143,7 +214,14 @@ pub fn convert_combo(wm: &str) -> Option<String> {
     Some(out.join("+"))
 }
 
+/// Traduit le fichier `WindowMaker` (dictionnaire de réglages généraux).
+///
+/// Trois étapes : le placement des fenêtres, les réglages simples
+/// (`import_settings`), puis tous les raccourcis clavier, reconnus à leur
+/// nom en `…Key`.
 fn import_defaults(d: &Plist, im: &mut Import) {
+    // Étape 1 : placement. Les politiques de Window Maker sans équivalent
+    // (`random`, `manual`…) sont signalées et le placement par défaut reste.
     if let Some(p) = d.str_of("WindowPlacement") {
         im.placement = match p.to_ascii_lowercase().as_str() {
             "auto" | "smart" => Some(Placement::Smart),
@@ -158,6 +236,12 @@ fn import_defaults(d: &Plist, im: &mut Import) {
         };
     }
     import_settings(d, im);
+    // Étape 3 : raccourcis. `let Plist::Dict(pairs) = d else { … }` exige
+    // que le fichier soit un dictionnaire ; sinon on s'arrête là.
+    // `ModifierKey` porte le nom `…Key` mais désigne le modificateur des
+    // actions à la souris, pas un raccourci. `None` désactive un raccourci.
+    // Le `match` sur le couple (action, combinaison) explique pourquoi un
+    // raccourci est écarté.
     let Plist::Dict(pairs) = d else {
         return;
     };
@@ -181,6 +265,11 @@ fn import_defaults(d: &Plist, im: &mut Import) {
 }
 
 /// Focus, bords, bureaux liés, coins actifs.
+///
+/// Chaque réglage reconnu devient un nœud KDL racine complet dans
+/// `im.settings`. Les valeurs numériques sont ramenées dans les bornes que
+/// `Config::parse` accepte (`clamp`), pour que la configuration écrite
+/// reste valide.
 fn import_settings(d: &Plist, im: &mut Import) {
     if let Some(f) = d.str_of("FocusMode") {
         match f.to_ascii_lowercase().as_str() {
@@ -191,6 +280,9 @@ fn import_settings(d: &Plist, im: &mut Import) {
                 .push(format!("FocusMode = {other} : valeur inconnue")),
         }
     }
+    // Entier d'une clé (les plists n'ont que des chaînes). `parse::<i64>()`
+    // précise le type visé ; `.ok()` convertit l'échec de conversion en
+    // `None` : une valeur illisible est ignorée.
     let int = |key: &str| d.str_of(key).and_then(|v| v.trim().parse::<i64>().ok());
     if let Some(ms) = int("RaiseDelay") {
         im.settings
@@ -201,6 +293,8 @@ fn import_settings(d: &Plist, im: &mut Import) {
             .push(format!("edge-resistance {}", px.clamp(0, 64)));
     }
     // Bureaux liés : pousser une fenêtre au bord change de bureau.
+    // Réglage formulé en négatif chez Window Maker : `DontLinkWorkspaces =
+    // NO` veut dire « bureaux liés », traduit par un délai de 300 ms.
     if let Some(v) = d.str_of("DontLinkWorkspaces") {
         let linked = matches!(v.to_ascii_lowercase().as_str(), "no" | "n" | "false" | "0");
         im.settings.push(format!(
@@ -220,6 +314,12 @@ fn import_settings(d: &Plist, im: &mut Import) {
 // --- WMRootMenu --------------------------------------------------------------
 
 /// Découpe une commande à la manière de Window Maker (guillemets, `\`).
+///
+/// Petit automate : `quote` mémorise le guillemet ouvert (`"` ou `'`), et
+/// `started` indique qu'un argument est en cours, ce qui permet de garder
+/// un argument vide écrit `""`. Les blancs hors guillemets séparent les
+/// arguments ; `\` protège le caractère suivant, y compris entre
+/// guillemets.
 pub fn split_command(cmd: &str) -> Vec<String> {
     let mut args = Vec::new();
     let mut cur = String::new();
@@ -239,6 +339,9 @@ pub fn split_command(cmd: &str) -> Vec<String> {
                     started = true;
                 }
             }
+            // Fin d'argument. `std::mem::take` sort la chaîne de `cur` en
+            // y laissant une chaîne vide : pas de copie, et `cur` reste
+            // utilisable pour l'argument suivant.
             (None, c) if c.is_whitespace() => {
                 if started {
                     args.push(std::mem::take(&mut cur));
@@ -259,6 +362,11 @@ pub fn split_command(cmd: &str) -> Vec<String> {
 
 /// Commande à lancer : découpée, ou confiée à `sh -c` si elle utilise le
 /// shell (tubes, redirections, `||`…).
+///
+/// Waystep lance ses programmes directement, sans shell : une commande
+/// comme `xosview || xload` ne fonctionnerait pas découpée en mots. Dès
+/// qu'un caractère spécial du shell apparaît (ou pour un `SHEXEC`), on la
+/// confie donc entière à `sh -c`.
 fn command(cmd: &str, shell: bool) -> Vec<String> {
     let needs_shell = shell || cmd.contains(['|', '>', '<', '&', ';', '$', '`', '*', '~']);
     if needs_shell {
@@ -269,6 +377,12 @@ fn command(cmd: &str, shell: bool) -> Vec<String> {
 }
 
 /// Une entrée du menu racine en KDL, `None` si elle n'a pas d'équivalent.
+///
+/// Dans `WMRootMenu`, une entrée est un tableau `("Titre", COMMANDE,
+/// paramètre)`, éventuellement avec `SHORTCUT, "touche"` intercalé après le
+/// titre ; un sous-menu est un tableau `("Titre", (entrée), (entrée)…)`.
+/// `depth` règle l'indentation du KDL produit (quatre espaces par niveau).
+/// La fonction est récursive pour les sous-menus.
 fn menu_entry(item: &[Plist], depth: usize, im: &mut Import) -> Option<String> {
     let indent = "    ".repeat(depth);
     let title = item.first()?.as_str()?;
@@ -287,13 +401,21 @@ fn menu_entry(item: &[Plist], depth: usize, im: &mut Import) -> Option<String> {
             quote(title)
         ));
     }
+    // Entrée simple. Le raccourci clavier propre à l'entrée n'est pas
+    // repris : on saute `SHORTCUT` et sa touche (`get(2..)` donne une
+    // tranche vide plutôt que de paniquer si l'entrée est tronquée).
     let mut rest = &item[1..];
     if rest.first().and_then(Plist::as_str) == Some("SHORTCUT") {
         rest = rest.get(2..).unwrap_or_default();
     }
     let kind = rest.first().and_then(Plist::as_str).unwrap_or_default();
     let param = rest.get(1).and_then(Plist::as_str);
+    // Fermeture qui fabrique la ligne `item "Titre" { action; }`. Elle
+    // masque volontairement le paramètre `item`, devenu inutile ici.
     let item = |action: String| Some(format!("{indent}item {} {{ {action}; }}\n", quote(title)));
+    // Traduction selon la commande Window Maker. L'ordre des branches
+    // compte : les commandes contenant `%` (saisie demandée à
+    // l'utilisateur, sélection X11) sont écartées avant le cas général.
     match (kind, param) {
         ("EXEC" | "SHEXEC", Some(cmd)) if cmd.contains('%') => {
             im.skipped.push(format!(
@@ -320,7 +442,16 @@ fn menu_entry(item: &[Plist], depth: usize, im: &mut Import) -> Option<String> {
     }
 }
 
+/// Traduit `WMRootMenu` en un nœud `menu` complet.
+///
+/// Le fichier contient soit le menu lui-même (un tableau dont le premier
+/// élément est le titre), soit le chemin d'un autre fichier de menu. Un
+/// menu au format historique (préprocesseur cpp) n'est pas lu : c'est
+/// signalé dans le rapport, sans erreur.
 fn import_menu(menu: &Plist, dir: &Path, im: &mut Import) -> Result<(), ConfigError> {
+    // Étape 1 : obtenir la liste des entrées. `items.clone()` copie le
+    // tableau pour que les deux branches du `match` donnent le même type
+    // (un `Vec` possédé).
     let items = match menu {
         Plist::Array(items) => items.clone(),
         // Chemin vers un menu : liste de propriétés, ou ancien format (cpp).
@@ -350,6 +481,8 @@ fn import_menu(menu: &Plist, dir: &Path, im: &mut Import) -> Result<(), ConfigEr
         }
         _ => return Ok(()),
     };
+    // Étape 2 : titre puis entrées ; une entrée sans équivalent donne
+    // `None`, remplacé par une chaîne vide (`unwrap_or_default`).
     let title = items
         .first()
         .and_then(Plist::as_str)
@@ -367,17 +500,32 @@ fn import_menu(menu: &Plist, dir: &Path, im: &mut Import) -> Result<(), ConfigEr
 // --- WMState -----------------------------------------------------------------
 
 /// `xterm.XTerm` → (`xterm`, `XTerm`).
+///
+/// Window Maker identifie une application par « instance.classe » (les
+/// deux parties de la propriété X11 `WM_CLASS`). Sans point, la classe est
+/// vide.
 fn split_name(name: &str) -> (&str, &str) {
     name.split_once('.').unwrap_or((name, ""))
 }
 
 /// Dock-app Window Maker (wmclock, wmcpuload…) plutôt qu'application ?
+///
+/// Heuristique : classe `DockApp`, ou instance et classe commençant toutes
+/// deux par « wm ». Une dock-app occupe une tuile du dock où elle dessine
+/// elle-même ; Waystep la lance au démarrage au lieu d'en faire un lanceur.
 fn is_dockapp(name: &str) -> bool {
     let (instance, class) = split_name(name);
     class == "DockApp"
         || (instance.starts_with("wm") && class.to_ascii_lowercase().starts_with("wm"))
 }
 
+/// Traduit `WMState` : contenu du dock, puis bureaux et Clip.
+///
+/// Dans `WMState`, chaque icône du dock a une `Position` « colonne,ligne »
+/// et la liste n'est pas forcément triée. On trie donc par ligne pour
+/// retrouver l'ordre de haut en bas ; une icône sans position lisible va
+/// en dernier (`i32::MAX`). Le tri (`sort_by_key`) est stable : à ligne
+/// égale, l'ordre du fichier est conservé.
 fn import_state(state: &Plist, im: &mut Import) {
     if let Some(apps) = state
         .get("Dock")
@@ -404,6 +552,13 @@ fn import_state(state: &Plist, im: &mut Import) {
 }
 
 /// Lanceurs et dock-apps d'une liste `Applications` (dock, Clip).
+///
+/// Générique sur la source : `impl Iterator<Item = &'a Plist>` accepte
+/// tout itérateur d'emprunts de `Plist` (la liste triée du dock comme la
+/// liste brute d'un Clip), sans imposer un type de collection. `'a` relie
+/// la durée de vie de ces emprunts à leur source. Le résultat est un
+/// couple (lanceurs, dock-apps). Effet de bord : les applications marquées
+/// `AutoLaunch` sont ajoutées à `im.autostart`.
 fn parse_apps<'a>(
     apps: impl Iterator<Item = &'a Plist>,
     im: &mut Import,
@@ -429,6 +584,8 @@ fn parse_apps<'a>(
         if app.bool_of("AutoLaunch") {
             im.autostart.push(args.clone());
         }
+        // Identifiant des fenêtres : la classe X11 de préférence, sinon
+        // l'instance, sinon rien (Waystep prendra le nom du programme).
         let (instance, class) = split_name(name);
         launchers.push(Launcher {
             command: args,
@@ -443,6 +600,13 @@ fn parse_apps<'a>(
     (launchers, dockapps)
 }
 
+/// Noms des bureaux et contenu du Clip de chacun (`Workspaces` de
+/// `WMState`).
+///
+/// Le Clip est l'icône à trombone de Window Maker qui retient des appicons
+/// propres à chaque bureau. On garde une liste par bureau, même vide, pour
+/// conserver la correspondance indice ↔ bureau ; rien n'est retenu si
+/// tous les Clips sont vides.
 fn import_workspaces(state: &Plist, im: &mut Import) {
     if let Some(ws) = state.get("Workspaces").and_then(Plist::as_array) {
         let names: Vec<String> = ws
@@ -472,6 +636,9 @@ fn import_workspaces(state: &Plist, im: &mut Import) {
 
 impl Import {
     /// Rien à écrire ?
+    ///
+    /// `dockapps` et `autostart` ne sont pas testés : ils ne sont remplis
+    /// qu'en même temps que `launchers` ou `clip`.
     pub fn is_empty(&self) -> bool {
         self.placement.is_none()
             && self.binds.is_empty()
@@ -483,6 +650,16 @@ impl Import {
     }
 
     /// Écrit l'import dans la configuration (`editor`) et l'état (`state`).
+    ///
+    /// Tout se passe en mémoire : l'appelant décide ensuite d'enregistrer
+    /// (`editor.save()`, `state.save(…)`) ou seulement d'afficher le
+    /// résultat. Chaque réglage remplace son équivalent dans la
+    /// configuration ; ce que Window Maker ne fournissait pas reste
+    /// intact. Le dock et le Clip vont dans l'état, qui prime sur la
+    /// configuration pour ces deux éléments. Les programmes lancés au
+    /// démarrage sont repérés par leur programme (`cmd[0]`) : relancer
+    /// l'import remplace le nœud `autostart` correspondant au lieu d'en
+    /// ajouter un second.
     pub fn apply(&self, editor: &mut ConfigEditor, state: &mut State) -> Result<(), ConfigError> {
         if let Some(p) = self.placement {
             editor.set_placement(p)?;
@@ -516,6 +693,9 @@ impl Import {
     }
 
     /// Rapport lisible.
+    ///
+    /// Affiché par `waystep import-wmaker` : fichiers lus, ce qui a été
+    /// repris, puis ce qui ne l'a pas été et pourquoi (ligne « non repris »).
     pub fn report(&self) -> String {
         let mut r = String::new();
         for p in &self.read {
@@ -563,10 +743,15 @@ impl Import {
     }
 }
 
+// Tests de l'import : conversions élémentaires, puis import complet d'un
+// dossier GNUstep factice, appliqué à une configuration et relu.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Crée un dossier temporaire contenant les fichiers donnés (nom,
+    /// contenu). Le nom inclut le numéro de processus pour ne pas entrer en
+    /// collision avec une autre exécution des tests.
     fn dir_with(files: &[(&str, &str)]) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
             "waystep-wmaker-{}-{}",
@@ -581,6 +766,9 @@ mod tests {
         dir
     }
 
+    /// Conversion des combinaisons (modificateur sans équivalent refusé),
+    /// découpage d'une commande avec guillemets simples et doubles, passage
+    /// par `sh -c` pour `||`, raccourcis numérotés reconnus au-delà de 9.
     #[test]
     fn combos_and_commands() {
         assert_eq!(
@@ -609,6 +797,12 @@ mod tests {
         assert_eq!(bind_action("RootMenuKey"), None);
     }
 
+    /// Import de bout en bout. Le dossier contient les trois fichiers, avec
+    /// des cas à écarter (raccourci `None`, action sans équivalent, saisie
+    /// `%a`, `INFO_PANEL`), un dock non trié avec logo, dock-app et
+    /// `AutoLaunch`, et un Clip sur le second bureau seulement. On vérifie
+    /// l'`Import` obtenu, puis la configuration et l'état après `apply`,
+    /// et enfin que `save` accepte le résultat.
     #[test]
     fn full_import() {
         let dir = dir_with(&[

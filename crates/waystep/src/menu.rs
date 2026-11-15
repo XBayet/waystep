@@ -5,6 +5,40 @@
 //! Comme dans Window Maker, le menu s'ouvre sous le pointeur ; on choisit une
 //! entrée en relâchant le bouton dessus (glisser) ou par un clic. Les
 //! sous-menus s'ouvrent au survol. Clavier : flèches, Entrée, Échap.
+//!
+//! # Rôle dans l'ensemble
+//!
+//! Ce module décrit les menus (types [`Menu`], [`Entry`], [`Command`]), les
+//! construit à partir de la configuration et de l'état courant (fenêtres,
+//! bureaux, dock), gère leur pile à l'écran et exécute la commande choisie.
+//! Il ne dessine rien : `render.rs` demande à chaque menu ouvert sa vue
+//! ([`OpenMenu::view`]) et la confie à `waystep_render::menu`. Les
+//! événements arrivent d'`input.rs` (pointeur, molette, clavier) via les
+//! méthodes `menu_*` de `Waystep`.
+//!
+//! Les menus ouverts forment une pile `state.menus` : indice 0 pour le
+//! menu de départ, puis un sous-menu par niveau (la « profondeur »).
+//! Ouvrir un sous-menu tronque la pile au niveau du parent puis empile le
+//! nouveau menu ; il n'y a jamais deux sous-menus ouverts au même niveau.
+//!
+//! Le contenu d'un menu est figé au moment où il s'ouvre (liste des
+//! fenêtres, applications…) : une fenêtre fermée entre-temps reste dans le
+//! menu, d'où les vérifications `alive()` avant d'agir sur elle.
+//!
+//! # Notions repérables ici
+//!
+//! - `enum` avec données (type somme) : [`Command`] dit ce que fait une
+//!   entrée, et un `match` sur sa valeur l'exécute.
+//! - `#[derive(Debug, Clone, …)]` : attribut qui demande au compilateur
+//!   d'écrire lui-même l'affichage de débogage, la copie, la comparaison.
+//! - `impl Waystep { … }` réparti sur plusieurs modules : en Rust, les
+//!   méthodes d'un type peuvent être définies dans plusieurs fichiers du
+//!   même crate ; celles-ci concernent les menus.
+//! - Minuterie calloop : calloop est la boucle d'événements de Waystep ;
+//!   une « source » y est enregistrée avec une fermeture appelée à chaque
+//!   échéance.
+//! - Sérial Wayland : numéro croissant que le compositeur attache aux
+//!   événements, pour que les requêtes des clients puissent s'y référer.
 
 use smithay::{
     desktop::Window,
@@ -23,6 +57,9 @@ use crate::{
 
 /// Opération du menu de fenêtre.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// `Copy` permet de dupliquer la valeur par simple copie de bits (elle ne
+/// possède aucune ressource) ; `PartialEq, Eq` autorisent `==`.
 pub enum WindowOp {
     Maximize,
     Fullscreen,
@@ -35,6 +72,10 @@ pub enum WindowOp {
     Omnipresent,
 }
 
+// Chaque variante porte ce dont elle a besoin pour s'exécuter plus tard,
+// quand l'entrée est choisie. Les variantes qui portent une `Window` en
+// gardent une copie : `Window` (Smithay) est un pointeur partagé à compteur
+// de références, la copier ne duplique pas la fenêtre.
 /// Ce que fait une entrée.
 #[derive(Debug, Clone)]
 pub enum Command {
@@ -73,6 +114,8 @@ pub enum Command {
     Theme(String),
 }
 
+/// Nature d'une entrée : commande à exécuter, sous-menu (contenu déjà
+/// construit, ouvert au survol) ou entrée grisée.
 #[derive(Debug, Clone)]
 pub enum EntryKind {
     Command(Command),
@@ -81,12 +124,15 @@ pub enum EntryKind {
     Disabled,
 }
 
+/// Entrée de menu : libellé (déjà traduit) et nature.
 #[derive(Debug, Clone)]
 pub struct Entry {
     pub label: String,
     pub kind: EntryKind,
 }
 
+/// Description d'un menu : son titre et ses entrées. C'est une donnée
+/// pure, sans position : [`OpenMenu`] y ajoute ce qui concerne l'affichage.
 #[derive(Debug, Clone)]
 pub struct Menu {
     pub title: String,
@@ -95,6 +141,10 @@ pub struct Menu {
 
 /// Un menu ouvert à l'écran. S'il est plus haut que l'écran, seules
 /// `rows` rangées sont affichées, avec des flèches de défilement.
+///
+/// `rect` est en coordonnées logiques globales. Le cache garde le pixmap
+/// dessiné ; `render.rs` le refait quand l'entrée en évidence, le
+/// défilement ou le scale changent.
 pub struct OpenMenu {
     pub menu: Menu,
     pub rect: Rectangle<i32, Logical>,
@@ -108,6 +158,10 @@ pub struct OpenMenu {
 }
 
 /// Contenu d'une rangée d'un menu ouvert.
+///
+/// Les rangées sont numérotées sous la barre de titre, de 0 à `rows - 1`.
+/// Selon le défilement, la première ou la dernière rangée peut être une
+/// flèche plutôt qu'une entrée.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Slot {
     Entry(usize),
@@ -116,6 +170,7 @@ pub enum Slot {
 }
 
 impl OpenMenu {
+    /// Menu ouvert sans entrée en évidence, défilé tout en haut, sans cache.
     fn new(menu: Menu, rect: Rectangle<i32, Logical>, rows: usize) -> Self {
         OpenMenu {
             menu,
@@ -128,6 +183,11 @@ impl OpenMenu {
     }
 
     /// Flèche du haut ?, première entrée, nombre d'entrées, flèche du bas ?
+    ///
+    /// Calcule la « fenêtre » d'entrées visibles. Si tout tient, pas de
+    /// flèche. Sinon, une flèche du haut apparaît dès qu'on a défilé, une
+    /// flèche du bas tant qu'il reste des entrées en dessous, et chaque
+    /// flèche prend la place d'une entrée.
     fn window(&self) -> (bool, usize, usize, bool) {
         let n = self.menu.entries.len();
         if n <= self.rows {
@@ -142,6 +202,8 @@ impl OpenMenu {
         (up, self.scroll, count, down)
     }
 
+    /// Contenu de la rangée `row` (0 sous le titre), ou `None` au-delà de la
+    /// dernière rangée occupée. Sert au test de position du pointeur.
     pub fn slot(&self, row: usize) -> Option<Slot> {
         let (up, first, count, down) = self.window();
         let mut row = row;
@@ -165,6 +227,7 @@ impl OpenMenu {
             .then(|| i - first + usize::from(up))
     }
 
+    /// Défilement maximal : la dernière entrée occupe la dernière rangée.
     fn max_scroll(&self) -> usize {
         let n = self.menu.entries.len();
         if n <= self.rows {
@@ -177,6 +240,8 @@ impl OpenMenu {
 
     /// Fait défiler de `delta` entrées ; renvoie vrai si quelque chose a bougé.
     pub fn scroll_by(&mut self, delta: i32) -> bool {
+        // Calcul en `i64` signé : `usize` est non signé et un défilement
+        // négatif sous zéro ferait un dépassement de capacité.
         let next = (self.scroll as i64 + delta as i64).clamp(0, self.max_scroll() as i64) as usize;
         let changed = next != self.scroll;
         self.scroll = next;
@@ -184,6 +249,10 @@ impl OpenMenu {
     }
 
     /// Fait défiler juste assez pour que l'entrée `i` soit visible.
+    ///
+    /// Utilisée à la navigation au clavier. La boucle s'arrête si le
+    /// défilement ne bouge plus, ce qui garantit sa terminaison même pour un
+    /// indice hors du menu.
     pub fn reveal(&mut self, i: usize) {
         while self.row_of(i).is_none() {
             let (_, first, _, _) = self.window();
@@ -193,6 +262,10 @@ impl OpenMenu {
         }
     }
 
+    /// Vue à dessiner : titre, rangées visibles (flèches comprises) et
+    /// rangée en évidence. Appelée par `render.rs` quand le cache du menu est
+    /// périmé. `self.menu.entries[first..first + count]` est une tranche :
+    /// une vue empruntée sur une partie du vecteur, sans copie.
     pub fn view(&self) -> MenuView {
         let (up, first, count, down) = self.window();
         let mut entries = Vec::with_capacity(self.rows);
@@ -215,6 +288,8 @@ impl OpenMenu {
     }
 }
 
+/// Vue d'une entrée pour `waystep_render`. `matches!` est une macro qui
+/// teste si une valeur correspond à un motif, sans en extraire le contenu.
 fn entry_view(e: &Entry) -> MenuEntryView {
     MenuEntryView {
         label: e.label.clone(),
@@ -224,6 +299,8 @@ fn entry_view(e: &Entry) -> MenuEntryView {
     }
 }
 
+/// Vue d'un menu complet, sans défilement : ne sert qu'à mesurer sa taille
+/// naturelle (voir `menu_size`).
 fn view(menu: &Menu, highlighted: Option<usize>) -> MenuView {
     MenuView {
         title: menu.title.clone(),
@@ -243,6 +320,8 @@ pub struct MenuHit {
     pub scroll: i32,
 }
 
+/// Entrée qui exécute `command`. `impl Into<String>` accepte tout ce qui se
+/// convertit en `String` (`&str`, `String`…), ce qui allège les appels.
 fn command(label: impl Into<String>, command: Command) -> Entry {
     Entry {
         label: label.into(),
@@ -267,6 +346,8 @@ fn snap_entries(window: &Window, current: Option<SnapZone>) -> Vec<Entry> {
         ("Quart bas gauche", SnapZone::BottomLeft),
         ("Quart bas droit", SnapZone::BottomRight),
     ];
+    // Chaque zone devient une entrée ; la zone où la fenêtre est déjà
+    // ancrée est grisée. « Libérer » n'apparaît que si elle est ancrée.
     let mut entries: Vec<Entry> = zones
         .into_iter()
         .map(|(label, zone)| Entry {
@@ -284,7 +365,12 @@ fn snap_entries(window: &Window, current: Option<SnapZone>) -> Vec<Entry> {
     entries
 }
 
+// Méthodes de `Waystep` liées aux menus. `&self` : méthode qui lit l'état ;
+// `&mut self` : méthode qui le modifie. Le compilateur garantit qu'aucune
+// lecture n'a lieu pendant une modification.
 impl Waystep {
+    /// Vrai si au moins un menu est ouvert : `input.rs` lui envoie alors
+    /// pointeur et clavier en priorité.
     pub fn menu_open(&self) -> bool {
         !self.menus.is_empty()
     }
@@ -297,6 +383,11 @@ impl Waystep {
         }
     }
 
+    /// Traduit les éléments de menu de la configuration en entrées. Les
+    /// sous-menus sont construits récursivement ; les éléments spéciaux
+    /// (Applications, Fenêtres, Bureaux, Thèmes) sont générés à partir de
+    /// l'état au moment où le menu racine est construit. `&[MenuItem]` est
+    /// une tranche empruntée : la fonction lit la liste sans la copier.
     fn menu_entries(&self, items: &[MenuItem]) -> Vec<Entry> {
         items
             .iter()
@@ -351,6 +442,9 @@ impl Waystep {
     /// Liste des fenêtres, de la plus haute à la plus basse, puis les
     /// fenêtres miniaturisées.
     pub fn window_list_menu(&self) -> Menu {
+        // Libellé d'une fenêtre : titre, sinon app_id, sinon « (sans titre) ».
+        // Le `match` sur un couple de booléens couvre les quatre cas ; `_`
+        // accepte n'importe quelle valeur.
         let label = |w: &Window| {
             let (title, app_id) = title_and_app_id(w);
             match (title.is_empty(), app_id.is_empty()) {
@@ -359,6 +453,7 @@ impl Waystep {
                 (true, true) => tr("(sans titre)").into(),
             }
         };
+        // Fenêtres du bureau courant, du haut de la pile vers le bas.
         let mut entries: Vec<Entry> = self
             .space
             .elements()
@@ -436,6 +531,10 @@ impl Waystep {
     /// Menu d'une fenêtre (clic droit sur sa barre de titre).
     pub fn window_menu(&self, window: &Window) -> Menu {
         let (title, _) = title_and_app_id(window);
+        // Les données de la fenêtre (maximisée, enroulée, ancrée…) choisissent
+        // le libellé des bascules. `op` est une fermeture qui fabrique une
+        // entrée « opération sur cette fenêtre » ; `vec![…]` est la macro de
+        // construction d'un vecteur littéral.
         let data = window_data(window).borrow();
         let op = |label: &str, op| command(tr(label), Command::Window(op, window.clone()));
         Menu {
@@ -532,9 +631,13 @@ impl Waystep {
         }
     }
 
-    /// Ouvre un menu sous le pointeur : sa barre de titre centrée sur `pos`,
-    /// le menu entier gardé dans la sortie.
     /// Menu d'une tuile du dock (clic droit).
+    ///
+    /// Pour un tiroir : l'ouvrir ou le fermer, en créer un autre, le retirer.
+    /// Pour une autre tuile : lancer, puis les entrées d'application si elle
+    /// a des fenêtres (voir `appicons.rs`), puis nouveau tiroir et retrait.
+    /// Le titre est le nom du programme (dernier élément du chemin de la
+    /// commande, `rsplit('/')`).
     pub fn dock_tile_menu(&self, i: usize) -> Menu {
         if let Some(d) = self.drawer_of(i) {
             let label = if self.open_drawer == Some(i) {
@@ -574,6 +677,12 @@ impl Waystep {
         Menu { title, entries }
     }
 
+    /// Ouvre un menu sous le pointeur : sa barre de titre centrée sur `pos`,
+    /// le menu entier gardé dans la sortie.
+    ///
+    /// Remplace toute la pile de menus déjà ouverte et masque la bulle
+    /// d'aide. Le menu est limité à la hauteur de l'écran ; au-delà, il
+    /// défile.
     pub fn open_menu(&mut self, menu: Menu, pos: Point<f64, Logical>) {
         self.hide_balloon();
         let (w, h, rows) = self.fitted_menu_size(&menu, pos);
@@ -598,22 +707,32 @@ impl Waystep {
             .and_then(|o| self.space.output_geometry(o))
             .or_else(|| self.primary_output_geometry())
             .map_or(i32::MAX, |g| g.size.h);
+        // Sans sortie connue, aucune limite (`i32::MAX`). Au moins trois
+        // rangées, pour qu'il reste une entrée entre les deux flèches.
         let fit = (((out_h as f64 - th) / ih).floor().max(3.0)) as usize;
         let rows = menu.entries.len().min(fit);
         (w, (th + rows as f64 * ih).round() as i32, rows)
     }
 
+    /// Ferme tous les menus et arrête le défilement automatique.
     pub fn close_menus(&mut self) {
         self.menus.clear();
         self.menu_autoscroll = None;
     }
 
+    /// Taille naturelle d'un menu, mesurée par `waystep_render` (largeur du
+    /// plus long libellé). `&mut self` car la mesure du texte passe par le
+    /// moteur de texte, qui garde un cache.
     fn menu_size(&mut self, menu: &Menu) -> (i32, i32) {
         let (w, h) = waystep_render::menu_size(&self.theme, &mut self.text, &view(menu, None));
         (w.ceil() as i32, h.round() as i32)
     }
 
     /// Garde un rectangle dans la sortie qui contient `anchor`.
+    ///
+    /// La sortie retenue est celle sous `anchor` (sinon la sortie
+    /// principale). Le rectangle est poussé vers l'intérieur ; s'il est plus
+    /// grand que la sortie, son coin haut-gauche reste dans la sortie.
     fn clamp_rect(
         &self,
         mut rect: Rectangle<i32, Logical>,
@@ -641,6 +760,11 @@ impl Waystep {
     }
 
     /// Partie d'un menu ouvert sous `pos` (le plus profond d'abord).
+    ///
+    /// Les sous-menus pouvant chevaucher leur parent, la pile est parcourue
+    /// à l'envers pour donner la priorité au plus profond. La position
+    /// verticale sous la barre de titre, divisée par la hauteur d'une entrée,
+    /// donne le numéro de rangée, traduit ensuite par [`OpenMenu::slot`].
     pub fn menu_at(&self, pos: Point<f64, Logical>) -> Option<MenuHit> {
         let th = self.theme.title_height;
         let ih = self.theme.menu_item_height;
@@ -671,6 +795,11 @@ impl Waystep {
     }
 
     /// Survol : met l'entrée en évidence et ouvre son sous-menu.
+    ///
+    /// Appelée par `input.rs` à chaque mouvement du pointeur quand un menu
+    /// est ouvert. Sur une flèche, déclenche le défilement continu (une seule
+    /// fois par flèche survolée) ; hors des menus, l'arrête sans toucher à
+    /// la sélection.
     pub fn menu_hover(&mut self, pos: Point<f64, Logical>) {
         let Some(hit) = self.menu_at(pos) else {
             self.menu_autoscroll = None;
@@ -690,6 +819,8 @@ impl Waystep {
     }
 
     /// Fait défiler le menu `depth` ; ses sous-menus se ferment.
+    /// L'entrée en évidence n'étant plus forcément visible, elle est
+    /// effacée.
     pub fn scroll_menu(&mut self, depth: usize, delta: i32) {
         let Some(m) = self.menus.get_mut(depth) else {
             return;
@@ -701,6 +832,10 @@ impl Waystep {
     }
 
     /// Molette au-dessus d'un menu : il défile. Renvoie vrai si consommée.
+    ///
+    /// Un cran de molette vaut environ 15 unités : on en déduit un nombre
+    /// d'entrées (au moins une), dans le sens du mouvement. Le survol est
+    /// recalculé, puisque l'entrée sous le pointeur a changé.
     pub fn menu_wheel(&mut self, pos: Point<f64, Logical>, amount: f64) -> bool {
         let Some(hit) = self.menu_at(pos) else {
             return false;
@@ -715,6 +850,15 @@ impl Waystep {
 
     /// Minuterie de défilement continu (toutes les 80 ms tant que le
     /// pointeur est sur une flèche).
+    ///
+    /// La minuterie est une source calloop : sa fermeture reçoit `state` à
+    /// chaque échéance et décide de se réarmer (`ToDuration`) ou de
+    /// disparaître (`Drop`). Elle continue tant que `menu_autoscroll` désigne
+    /// un menu encore ouvert ; `menu_hover` remet ce champ à `None` quand le
+    /// pointeur quitte la flèche. Le drapeau `menu_autoscroll_timer` évite
+    /// d'empiler plusieurs minuteries. `move` fait capturer `period` par
+    /// valeur, car la fermeture vit plus longtemps que cette fonction.
+    /// `udev::wake` relance le rendu des écrans au repos.
     fn start_menu_autoscroll(&mut self) {
         use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
         if self.menu_autoscroll_timer {
@@ -741,6 +885,11 @@ impl Waystep {
 
     /// Sélectionne l'entrée `entry` du menu `depth` : ferme les menus plus
     /// profonds, puis ouvre le sous-menu de l'entrée s'il y en a un.
+    ///
+    /// Rien n'est fait si l'état est déjà le bon (même entrée, sous-menu
+    /// ouvert si et seulement s'il le faut) : le survol appelle cette
+    /// fonction à chaque mouvement, et rouvrir le sous-menu le refermerait
+    /// avec ses propres sous-menus.
     fn select(&mut self, depth: usize, entry: Option<usize>) {
         let is_submenu = entry.is_some_and(|i| {
             matches!(
@@ -753,6 +902,8 @@ impl Waystep {
         if unchanged {
             return;
         }
+        // Étape 1 : fermer les menus plus profonds, mettre l'entrée en
+        // évidence ; s'arrêter si ce n'est pas un sous-menu.
         self.menus.truncate(depth + 1);
         self.menus[depth].highlighted = entry;
         let Some(i) = entry else {
@@ -761,6 +912,8 @@ impl Waystep {
         let EntryKind::Submenu(sub) = &self.menus[depth].menu.entries[i].kind else {
             return;
         };
+        // Étape 2 : placer le sous-menu. Le contenu est cloné pour libérer
+        // l'emprunt sur `self.menus` avant d'y empiler le nouveau menu.
         let sub = sub.clone();
         let parent = self.menus[depth].rect;
         let row = self.menus[depth].row_of(i).unwrap_or(0);
@@ -784,6 +937,11 @@ impl Waystep {
     }
 
     /// Bouton relâché sur un menu : exécute l'entrée sous le pointeur.
+    ///
+    /// C'est le geste à la Window Maker : bouton enfoncé pour ouvrir, glisser,
+    /// relâcher sur l'entrée. Le motif `MenuHit { entry: Some(i), .. }`
+    /// déstructure la structure et ne retient que les cas où une entrée est
+    /// visée ; `..` ignore les autres champs.
     pub fn menu_release(&mut self, pos: Point<f64, Logical>) {
         if let Some(MenuHit {
             depth,
@@ -802,6 +960,9 @@ impl Waystep {
         }
     }
 
+    /// Exécute l'entrée `i` du menu `depth` : ferme tous les menus, puis lance
+    /// la commande. Les menus sont fermés d'abord, car la commande peut en
+    /// ouvrir d'autres ou changer le focus.
     fn activate(&mut self, depth: usize, i: usize) {
         let EntryKind::Command(cmd) = self.menus[depth].menu.entries[i].kind.clone() else {
             // Sous-menu : le survol l'a déjà ouvert ; entrée grisée : rien.
@@ -811,6 +972,14 @@ impl Waystep {
         self.run_command(cmd);
     }
 
+    /// Exécute une commande de menu.
+    ///
+    /// Le `match` dispatche vers les méthodes définies dans les autres
+    /// modules (dock, rangées, bureaux, fenêtres…). Les commandes qui visent
+    /// une fenêtre vérifient d'abord qu'elle existe encore et qu'elle est
+    /// dans l'espace (sur le bureau courant). Le sérial sert à la
+    /// miniaturisation. Pour finir, le focus du pointeur est recalculé, la
+    /// surface sous le pointeur ayant pu changer.
     fn run_command(&mut self, cmd: Command) {
         let serial = SERIAL_COUNTER.next_serial();
         match cmd {
@@ -849,6 +1018,10 @@ impl Waystep {
             Command::NewDrawer(i) => self.new_drawer(i),
             Command::ToggleDrawer(i) => self.toggle_drawer(i),
             Command::ToggleClipCollapsed => self.toggle_clip_collapsed(),
+            // Thème : appliqué tout de suite, puis écrit dans le fichier de
+            // configuration. `ConfigEditor::open(…).and_then(|mut e| { …? })`
+            // enchaîne des opérations qui peuvent échouer : l'opérateur `?`
+            // renvoie la première erreur, et un seul `if let Err` la journalise.
             Command::Theme(name) => {
                 if let Some(theme) = waystep_render::Theme::built_in(&name) {
                     self.set_theme(theme);
@@ -926,6 +1099,13 @@ impl Waystep {
     }
 
     /// Touche pressée alors qu'un menu est ouvert (`keysym` brut).
+    ///
+    /// Un keysym est le code de touche après application de la disposition
+    /// du clavier (XKB). Seul le menu le plus profond réagit : flèches
+    /// haut et bas pour se déplacer (en boucle), droite ou Entrée pour ouvrir
+    /// un sous-menu et y entrer, Entrée pour exécuter, gauche pour revenir au
+    /// parent, Échap pour tout fermer. `checked_sub(1)` renvoie `None` au
+    /// lieu de passer sous zéro quand aucun menu n'est ouvert.
     pub fn menu_key(&mut self, keysym: u32) {
         use smithay::input::keyboard::keysyms as k;
         let Some(depth) = self.menus.len().checked_sub(1) else {
@@ -939,6 +1119,8 @@ impl Waystep {
                 if count == 0 {
                     return;
                 }
+                // Indice suivant ou précédent, avec retour au début ou à la
+                // fin ; sans sélection, on part du premier ou du dernier.
                 let next = match (keysym == k::KEY_Down, current) {
                     (true, None) => 0,
                     (true, Some(i)) => (i + 1) % count,
@@ -980,6 +1162,11 @@ impl Waystep {
 }
 
 /// Sous-menu « Applications » : une entrée par catégorie.
+///
+/// Les fichiers `.desktop` des répertoires d'applications sont relus à
+/// chaque construction du menu racine, ce qui reflète les installations
+/// récentes. Le libellé d'une application est déjà traduit par `apps`
+/// d'après la locale.
 fn applications_menu() -> Menu {
     let apps = apps::scan(&apps::application_dirs(), apps::locale().as_deref());
     let mut entries: Vec<Entry> = apps::by_category(apps)
@@ -1015,6 +1202,9 @@ fn applications_menu() -> Menu {
     }
 }
 
+// Tests du défilement des menus longs : ils manipulent `OpenMenu` seul,
+// sans compositeur, grâce au constructeur `open` qui fabrique un menu de `n`
+// entrées grisées affiché sur `rows` rangées.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1036,6 +1226,8 @@ mod tests {
         )
     }
 
+    /// Un menu qui tient sans défilement n'a pas de flèche, et aucune rangée
+    /// n'existe après la dernière entrée.
     #[test]
     fn short_menu_has_no_arrows() {
         let m = open(3, 5);
@@ -1045,6 +1237,8 @@ mod tests {
         assert_eq!(m.view().entries.len(), 3);
     }
 
+    /// Défilement d'un menu long : flèches qui apparaissent et disparaissent
+    /// aux extrémités, butée en bas, et `reveal` qui ramène une entrée en vue.
     #[test]
     fn long_menu_scrolls_between_arrows() {
         // 10 entrées, 4 rangées.

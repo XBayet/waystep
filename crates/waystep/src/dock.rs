@@ -2,6 +2,37 @@
 //! Dock interactif : ancrer une application (glisser son appicon sur le
 //! dock, ou « Garder dans le dock »), réordonner et retirer les tuiles,
 //! témoin « lancée », et mémoire du tout dans `state.kdl`.
+//!
+//! # Place dans l'ensemble
+//!
+//! Le dock est la colonne de tuiles au bord droit de l'écran principal. Ses
+//! tuiles (`self.dock`, construites par `Waystep::build_dock` dans
+//! `shell.rs`) sont rangées ainsi : rang 0, le logo ; rang 1, le Clip ;
+//! à partir de [`FIRST_LAUNCHER`], les lanceurs (dont les tiroirs) ; puis
+//! les dock-apps (`dockapp.rs`). Ce fichier gère le contenu du dock :
+//!
+//! - lecture et écriture de `state.kdl` (dock, dock-apps, Clip, bureau
+//!   courant), via `waystep_config::State` ;
+//! - ancrage, retrait et réordonnancement des lanceurs ;
+//! - glisser-déposer des tuiles, appicons et icônes des rangées (Clip,
+//!   tiroirs, voir `rows.rs`), par un grab du pointeur ([`DockDragGrab`]).
+//!
+//! Le dessin du dock est dans `render.rs`, la géométrie des tuiles
+//! (`dock_tile_rect`) dans `shell.rs`, les menus des tuiles dans `menu.rs`.
+//!
+//! # Notions Rust rencontrées ici
+//!
+//! - `#[derive(Debug, Clone, PartialEq)]` : le compilateur écrit
+//!   l'affichage de débogage, la copie et la comparaison du type.
+//! - `enum` dont les variantes portent des données (`Tile(usize)`,
+//!   `AppIcon(Window)`), et `match` sur un triplet avec gardes `if` pour
+//!   traiter chaque combinaison de cas.
+//! - `Option` et ses méthodes (`map`, `and_then`, `unwrap_or`,
+//!   `is_some_and`, `then_some`) ; `checked_sub` et `saturating_sub`,
+//!   soustractions qui ne passent jamais sous zéro.
+//! - Fermetures `move` confiées à la boucle d'événements (`insert_idle`).
+//! - Tests unitaires : `#[cfg(test)] mod tests` n'est compilé que par
+//!   `cargo test`.
 
 use smithay::{
     desktop::Window,
@@ -32,6 +63,9 @@ pub enum DragSource {
     /// Tuile du dock `i` (un lanceur).
     Tile(usize),
     /// Appicon `i` (fenêtre miniaturisée).
+    ///
+    /// La variante porte la fenêtre elle-même, pas un rang : la liste des
+    /// appicons peut changer pendant le glisser.
     AppIcon(Window),
     /// Icône `k` d'une rangée (Clip, tiroir).
     Row(crate::rows::Row, usize),

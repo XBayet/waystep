@@ -4,6 +4,41 @@
 //! Le fichier est lu depuis `$XDG_CONFIG_HOME/waystep/waystep.kdl`
 //! (`~/.config/waystep/waystep.kdl` à défaut). En son absence, la
 //! configuration embarquée [`DEFAULT_CONFIG`] s'applique.
+//!
+//! Rôle dans l'ensemble : cette bibliothèque (crate `waystep-config`) est
+//! partagée par le compositeur (`crates/waystep`) et l'outil de
+//! préférences (`crates/waystep-prefs`). Elle ne dépend ni de Wayland ni
+//! de l'affichage : elle transforme un fichier texte en une structure
+//! [`Config`] typée, et inversement (module [`edit`]).
+//!
+//! Organisation :
+//! - ce fichier (`lib.rs`) : les types de la configuration et leur lecture
+//!   depuis le KDL (`Config::parse` et les fonctions `parse_…`) ;
+//! - [`edit`] : modification du fichier en gardant les commentaires ;
+//! - [`state`] : `state.kdl`, ce que Waystep retient entre deux sessions
+//!   (dock, Clip, bureau courant) ;
+//! - [`plist`] et [`wmaker`] : import des réglages de Window Maker.
+//!
+//! KDL est un langage de configuration fait de nœuds : un nom, des
+//! arguments (`terminal "foot" "-e"`), des propriétés (`icon="firefox"`)
+//! et éventuellement un bloc d'enfants entre accolades. La bibliothèque
+//! `kdl` fait l'analyse syntaxique ; ce fichier vérifie le sens (noms de
+//! nœuds connus, types et bornes des valeurs) et produit des messages
+//! d'erreur en français qui nomment le nœud fautif.
+//!
+//! Notions Rust rencontrées ici :
+//! - modules : `pub mod edit;` inclut le fichier `edit.rs` comme
+//!   sous-module public ; `pub use` réexporte un élément pour qu'on
+//!   l'écrive `waystep_config::State` au lieu de
+//!   `waystep_config::state::State` ;
+//! - `struct` et `enum`, `#[derive(…)]`, traits standard (`Default`,
+//!   `FromStr`) implémentés à la main quand le comportement automatique ne
+//!   convient pas ;
+//! - `Result` et l'opérateur `?` partout dans la lecture : la première
+//!   erreur rencontrée remonte jusqu'à l'appelant ;
+//! - `match` avec motifs de tranche (`[entry]`), gardes (`if …`) et
+//!   `let … else` ;
+//! - tests unitaires dans un module `#[cfg(test)]` en fin de fichier.
 
 use std::path::{Path, PathBuf};
 
@@ -17,9 +52,19 @@ pub use state::State;
 use kdl::{KdlDocument, KdlNode, KdlValue};
 
 /// Configuration embarquée, utilisée quand aucun fichier n'existe.
+///
+/// `include_str!` est une macro évaluée à la compilation : le contenu de
+/// `default.kdl` est copié dans le programme sous forme de chaîne
+/// `&'static str` (valable pendant toute l'exécution). Aucun fichier
+/// n'est donc nécessaire à l'exécution.
 pub const DEFAULT_CONFIG: &str = include_str!("default.kdl");
 
 /// Configuration complète de Waystep.
+///
+/// Une valeur de ce type est produite par [`Config::parse`] et lue par
+/// tout le compositeur (raccourcis, dock, sorties, thème…). Chaque champ
+/// correspond à un nœud racine du fichier ; les valeurs par défaut des
+/// champs absents du fichier sont fixées dans `Config::parse`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
     /// Commande du terminal (programme puis arguments).
@@ -74,6 +119,11 @@ pub struct Config {
 }
 
 /// Langue de l'interface de Waystep.
+///
+/// `Copy` (dans le `derive`) : la valeur est assez petite pour être copiée
+/// implicitement à chaque affectation, comme un entier, au lieu d'être
+/// déplacée. `#[default]` sur une variante indique celle que renvoie
+/// `Language::default()`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Language {
     /// D'après la locale (`locale { lang }`, sinon LANG).
@@ -88,6 +138,10 @@ pub enum Language {
 }
 
 /// Locale de session : variables LANG et LC_* des programmes lancés.
+///
+/// Chaque champ vaut `None` quand il n'est pas réglé : la variable
+/// correspondante n'est alors pas exportée et le programme lancé garde
+/// celle héritée de la session.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Locale {
     pub lang: Option<String>,
@@ -100,6 +154,12 @@ pub struct Locale {
 
 impl Locale {
     /// Couples (variable, valeur) à exporter.
+    ///
+    /// On construit un tableau de couples (nom, champ), puis une chaîne
+    /// d'itérateurs ne garde que les champs renseignés : `filter_map`
+    /// combine filtrage et transformation, la fermeture renvoyant `None`
+    /// pour écarter un élément. Les noms sont des `&'static str`
+    /// (littéraux), les valeurs des emprunts de `self`.
     pub fn variables(&self) -> Vec<(&'static str, &str)> {
         [
             ("LANG", &self.lang),
@@ -124,6 +184,11 @@ impl Locale {
         "measurement",
     ];
 
+    /// Valeur du réglage nommé `key` (un nom de [`Locale::KEYS`]).
+    ///
+    /// Permet à l'éditeur et aux préférences de parcourir les réglages par
+    /// leur nom plutôt que champ par champ. `as_deref` transforme
+    /// `&Option<String>` en `Option<&str>`.
     pub fn get(&self, key: &str) -> Option<&str> {
         match key {
             "lang" => self.lang.as_deref(),
@@ -136,6 +201,12 @@ impl Locale {
         }
     }
 
+    /// Règle (ou efface, avec `None`) le réglage nommé `key` ; un nom
+    /// inconnu est ignoré.
+    ///
+    /// Le `match` choisit un emprunt mutable (`&mut`) vers le bon champ,
+    /// puis une seule affectation `*slot = value` écrit à travers lui
+    /// (`*` désigne la valeur pointée).
     pub fn set(&mut self, key: &str, value: Option<String>) {
         let slot = match key {
             "lang" => &mut self.lang,
@@ -151,6 +222,10 @@ impl Locale {
 }
 
 /// Bureaux par défaut : quatre, nommés « Bureau 1 »…
+///
+/// Le nombre est passé en argument : 4 quand le fichier ne dit rien, ou
+/// celui de `workspaces 6`. `(1..=count)` est un intervalle inclusif ;
+/// `format!("Bureau {i}")` insère la variable `i` dans le texte.
 pub fn default_workspaces(count: usize) -> Vec<String> {
     (1..=count).map(|i| format!("Bureau {i}")).collect()
 }
@@ -158,11 +233,20 @@ pub fn default_workspaces(count: usize) -> Vec<String> {
 /// Menu racine de Window Maker : clic droit sur le bureau.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Menu {
+    /// Titre affiché dans la barre du menu.
     pub title: String,
+    /// Entrées, de haut en bas.
     pub items: Vec<MenuItem>,
 }
 
 /// Entrée du menu racine.
+///
+/// Les variantes peuvent porter des champs nommés (`Action { label,
+/// action }`) comme une petite structure. `Submenu` contient lui-même des
+/// `MenuItem` : le type est récursif, ce que permet le `Vec` (sa taille ne
+/// dépend pas de son contenu). Les quatre dernières variantes sont des
+/// sous-menus dynamiques, remplis par le compositeur au moment de
+/// l'ouverture.
 #[derive(Debug, Clone, PartialEq)]
 pub enum MenuItem {
     /// Entrée qui déclenche une action (mêmes actions que les raccourcis).
@@ -181,6 +265,9 @@ pub enum MenuItem {
 }
 
 /// Thèmes intégrés : nom dans la configuration, libellé.
+///
+/// Tableau de taille fixe (`[T; 8]`) connu à la compilation. Sert à la
+/// fois à valider le nœud `theme` et à remplir le sous-menu « Thèmes ».
 pub const THEMES: [(&str, &str); 8] = [
     ("next", "NeXT"),
     ("brushed-metal", "Métal brossé (Enlightenment)"),
@@ -192,6 +279,10 @@ pub const THEMES: [(&str, &str); 8] = [
     ("arch", "Arch Linux"),
 ];
 
+// Menu par défaut, utilisé quand le fichier n'a pas de nœud `menu`.
+// `impl Default for Menu` implémente à la main le trait `Default` (au lieu
+// de `#[derive(Default)]`, qui donnerait un menu vide). La configuration
+// embarquée décrit le même menu (vérifié par le test `root_menu`).
 impl Default for Menu {
     fn default() -> Self {
         Menu {
@@ -241,10 +332,16 @@ pub enum Placement {
 
 /// Réglages du clavier. Les champs vides laissent libxkbcommon décider
 /// (variables `XKB_DEFAULT_*`, puis disposition « us »).
+///
+/// libxkbcommon est la bibliothèque qui traduit les codes des touches
+/// physiques en symboles selon la disposition (azerty, qwerty…).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Keyboard {
+    /// Disposition XKB (`fr`, `us`, `de`…) ; vide : non imposée.
     pub layout: String,
+    /// Variante de la disposition (`oss`, `bepo`…) ; vide : aucune.
     pub variant: String,
+    /// Options XKB (`compose:ralt`, `ctrl:nocaps`…).
     pub options: Option<String>,
     /// Délai avant répétition (ms).
     pub repeat_delay: i32,
@@ -252,6 +349,8 @@ pub struct Keyboard {
     pub repeat_rate: i32,
 }
 
+// Valeurs par défaut explicites : un `derive(Default)` donnerait 0 pour
+// les délais de répétition, ce qui n'a pas de sens pour un clavier.
 impl Default for Keyboard {
     fn default() -> Self {
         Keyboard {
@@ -265,6 +364,11 @@ impl Default for Keyboard {
 }
 
 /// Lanceur du dock (ou tiroir : `drawer` rempli, commande vide).
+///
+/// Le même type sert au dock, aux tiroirs et au Clip, dans la
+/// configuration comme dans `state.kdl`. Plutôt que deux types distincts,
+/// un tiroir est un lanceur sans commande dont le champ `drawer` est
+/// rempli : cela garde une seule liste ordonnée de tuiles.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Launcher {
     /// Commande (programme puis arguments).
@@ -282,12 +386,20 @@ pub struct Launcher {
 /// Contenu d'un tiroir du dock.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Drawer {
+    /// Nom du tiroir (bulle d'aide).
     pub name: String,
+    /// Lanceurs du tiroir, dans l'ordre d'affichage.
     pub items: Vec<Launcher>,
 }
 
 impl Launcher {
     /// Identifiant des fenêtres attendu pour ce lanceur.
+    ///
+    /// Sert à relier une fenêtre ouverte à son lanceur (témoin « lancée »).
+    /// Wayland fournit l'app_id de la fenêtre, X11 sa classe ; à défaut de
+    /// réglage explicite, on suppose qu'il vaut le nom du programme sans
+    /// son chemin (`/usr/bin/foot` → `foot`). `unwrap_or_else` n'exécute la
+    /// fermeture que si `app_id` est `None`.
     pub fn window_id(&self) -> String {
         self.app_id.clone().unwrap_or_else(|| {
             let program = self.command.first().map(String::as_str).unwrap_or_default();
@@ -297,8 +409,15 @@ impl Launcher {
 }
 
 /// Réglages d'une sortie, identifiée par son nom (`eDP-1`, `DP-2`, `winit`…).
+///
+/// Une sortie (output) est un écran tel que le voit le compositeur. Le
+/// nom vient du noyau (connecteur DRM : `eDP-1` pour l'écran d'un
+/// portable, `DP-2`, `HDMI-A-1`…) ou vaut `winit` quand Waystep tourne
+/// dans une fenêtre d'une autre session. Chaque réglage est facultatif :
+/// `None` laisse le compositeur choisir.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OutputConfig {
+    /// Nom du connecteur.
     pub name: String,
     /// Facteur d'échelle, entier ou fractionnaire (1.0 à 4.0).
     pub scale: Option<f64>,
