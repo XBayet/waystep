@@ -1,6 +1,35 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Chargement d'icônes : nom de thème freedesktop ou chemin de fichier,
 //! SVG (resvg) ou PNG, rendues directement à la taille physique voulue.
+//!
+//! # Rôle dans l'ensemble
+//!
+//! Le compositeur garde un [`IconFinder`] (construit avec le thème d'icônes
+//! de la configuration) et s'en sert pour les tuiles du dock, les appicons
+//! et le logo de distribution. Une application Wayland s'identifie par son
+//! `app_id` (par exemple `org.mozilla.firefox`) ; on en déduit un nom
+//! d'icône via son fichier `.desktop` (le fichier de description des
+//! applications installées, standard freedesktop), puis on cherche ce nom
+//! dans les thèmes d'icônes installés.
+//!
+//! Les icônes sont rastérisées à la taille physique finale (taille logique ×
+//! échelle de la sortie) : un SVG reste net en 4K, un PNG est rééchantillonné
+//! une seule fois.
+//!
+//! # Notions Rust rencontrées ici
+//!
+//! - **`Option` et opérateur `?`** : la plupart des fonctions renvoient
+//!   `Option<...>` (une icône peut être introuvable ou illisible). Écrit
+//!   après une expression, `?` renvoie immédiatement `None` à l'appelant si
+//!   la valeur est absente, et sinon extrait la valeur. Sur un `Result`
+//!   (succès ou erreur), `.ok()` le convertit d'abord en `Option` en
+//!   abandonnant le détail de l'erreur.
+//! - **Itérateurs chaînés** : `iter().find_map(...)`, `chain`, `filter`,
+//!   `map`, `collect` décrivent un traitement de liste sans boucle explicite ;
+//!   rien n'est calculé avant l'étape finale (`collect`, `find_map`…), et
+//!   `find_map` s'arrête au premier résultat trouvé.
+//! - **`Path` / `PathBuf`** : comme `&str` / `String`, l'un est un chemin
+//!   emprunté, l'autre un chemin possédé et modifiable.
 
 use std::path::{Path, PathBuf};
 
@@ -11,6 +40,10 @@ use resvg::{tiny_skia::Pixmap, usvg};
 const FALLBACK_THEMES: [&str; 3] = ["Adwaita", "breeze", "hicolor"];
 
 /// Recherche d'icônes dans une liste ordonnée de thèmes.
+///
+/// Les champs sont privés : on ne peut construire un `IconFinder` que par
+/// [`IconFinder::new`], qui garantit une liste sans doublon. Le compositeur
+/// en recrée un quand le thème d'icônes change dans la configuration.
 #[derive(Debug, Clone)]
 pub struct IconFinder {
     themes: Vec<String>,
@@ -18,6 +51,7 @@ pub struct IconFinder {
     app_dirs: Vec<PathBuf>,
 }
 
+/// Recherche avec les seuls thèmes de repli.
 impl Default for IconFinder {
     fn default() -> Self {
         Self::new(None)
@@ -26,7 +60,13 @@ impl Default for IconFinder {
 
 impl IconFinder {
     /// `preferred` : thème de l'utilisateur, essayé en premier.
+    ///
+    /// Les dossiers `applications/` sont lus dans l'environnement une fois
+    /// pour toutes, à la construction.
     pub fn new(preferred: Option<&str>) -> Self {
+        // Thème préféré puis thèmes de repli, en écartant les noms vides et
+        // les doublons. `Option::into_iter` donne zéro ou un élément, ce qui
+        // permet d'enchaîner (`chain`) l'option avec le tableau.
         let mut themes: Vec<String> = Vec::new();
         for t in preferred.into_iter().chain(FALLBACK_THEMES.iter().copied()) {
             if !t.is_empty() && !themes.iter().any(|x| x == t) {
@@ -40,12 +80,19 @@ impl IconFinder {
     }
 
     /// Remplace les dossiers `applications/` (tests).
+    ///
+    /// Prend `self` par valeur (`mut self`) et le renvoie modifié : on peut
+    /// ainsi enchaîner `IconFinder::new(None).with_app_dirs(...)`.
     pub fn with_app_dirs(mut self, dirs: Vec<PathBuf>) -> Self {
         self.app_dirs = dirs;
         self
     }
 
     /// Résout un nom d'icône (ou un chemin absolu) en fichier.
+    ///
+    /// Un chemin absolu est pris tel quel s'il existe (la taille est alors
+    /// ignorée). Sinon, chaque thème est interrogé dans l'ordre par la
+    /// bibliothèque `freedesktop-icons`, et le premier fichier trouvé gagne.
     pub fn find(&self, name: &str, size_px: u32) -> Option<PathBuf> {
         let path = Path::new(name);
         if path.is_absolute() {
@@ -63,6 +110,12 @@ impl IconFinder {
     }
 
     /// Charge une icône et la ramène dans un carré de `size_px` pixels.
+    ///
+    /// Le côté le plus long mesure `size_px` ; une icône non carrée n'est
+    /// pas complétée. Le format est choisi d'après l'extension : SVG
+    /// (éventuellement compressé, `.svgz`), sinon PNG. Un fichier trouvé
+    /// mais illisible est signalé dans le journal (`tracing::warn!`, une
+    /// macro de journalisation) et donne `None`.
     pub fn load(&self, name: &str, size_px: u32) -> Option<Pixmap> {
         let path = self.find(name, size_px)?;
         let result = match path.extension().and_then(|e| e.to_str()) {
@@ -78,6 +131,9 @@ impl IconFinder {
     /// Icône d'une application d'après son `app_id` Wayland ou le nom de son
     /// programme : d'abord la ligne `Icon=` de son fichier `.desktop`, puis des
     /// variantes du nom (`org.mozilla.firefox` → `firefox`).
+    ///
+    /// Le premier candidat qui se charge est retenu ; `None` si aucun ne se
+    /// charge, auquel cas l'appelant affiche les initiales ([`initials`]).
     pub fn load_for_app(&self, app_id: &str, size_px: u32) -> Option<Pixmap> {
         app_icon_candidates(app_id, &self.app_dirs)
             .iter()
@@ -86,6 +142,11 @@ impl IconFinder {
 }
 
 /// `$XDG_DATA_HOME/applications` puis chaque `$XDG_DATA_DIRS/applications`.
+///
+/// Applique les valeurs par défaut de la spécification XDG Base Directory
+/// quand les variables sont absentes : `~/.local/share` et
+/// `/usr/local/share:/usr/share`. Un `XDG_DATA_HOME` relatif est ignoré,
+/// comme le demande la spécification.
 fn xdg_application_dirs() -> Vec<PathBuf> {
     let home = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
@@ -102,6 +163,12 @@ fn xdg_application_dirs() -> Vec<PathBuf> {
 }
 
 /// Valeur `Icon=` de la section `[Desktop Entry]` d'un fichier `.desktop`.
+///
+/// Analyse ligne à ligne en suivant la section courante : les lignes `Icon`
+/// des autres sections (actions `[Desktop Action …]`) sont ignorées. Des
+/// espaces sont tolérés autour du `=`, une clé qui commence seulement par
+/// `Icon` (`IconTheme`, par exemple) n'est pas prise, et une valeur vide
+/// donne `None`.
 fn desktop_icon(text: &str) -> Option<String> {
     let mut in_entry = false;
     for line in text.lines().map(str::trim) {
@@ -121,11 +188,19 @@ fn desktop_icon(text: &str) -> Option<String> {
 }
 
 /// Noms d'icône à essayer pour une application, du plus fiable au plus vague.
+///
+/// Ordre : `Icon=` des fichiers `<app_id>.desktop` (tel quel puis en
+/// minuscules), puis l'`app_id` lui-même, en minuscules, et enfin son
+/// dernier segment après le dernier point. Si l'`app_id` est un chemin de
+/// programme, seul le nom du fichier est gardé. Les doublons sont écartés.
 fn app_icon_candidates(app_id: &str, app_dirs: &[PathBuf]) -> Vec<String> {
     let base = app_id.rsplit('/').next().unwrap_or(app_id);
     let lower = base.to_lowercase();
     let last = base.rsplit('.').next().unwrap_or(base).to_lowercase();
     let mut out: Vec<String> = Vec::new();
+    // Fermeture qui modifie `out` : elle emprunte le vecteur en écriture tant
+    // qu'elle existe (d'où `let mut push`). Rust vérifie qu'on n'accède pas
+    // à `out` autrement pendant ce temps ; on ne le relit qu'à la fin.
     let mut push = |s: String| {
         if !s.is_empty() && !out.contains(&s) {
             out.push(s);
@@ -147,15 +222,22 @@ fn app_icon_candidates(app_id: &str, app_dirs: &[PathBuf]) -> Vec<String> {
 }
 
 /// Résout un nom d'icône avec les thèmes par défaut.
+///
+/// Raccourci pour qui n'a pas d'[`IconFinder`] sous la main ; il en
+/// construit un à chaque appel.
 pub fn find(name: &str, size_px: u32) -> Option<PathBuf> {
     IconFinder::default().find(name, size_px)
 }
 
-/// Charge une icône avec les thèmes par défaut.
+/// Charge une icône avec les thèmes par défaut (utilisé par l'exemple
+/// `preview` et les tests).
 pub fn load(name: &str, size_px: u32) -> Option<Pixmap> {
     IconFinder::default().load(name, size_px)
 }
 
+/// Rastérise un SVG à la taille voulue : on calcule le facteur `k` qui
+/// amène le plus grand côté du dessin à `size_px`, puis resvg dessine
+/// directement à cette échelle (aucune perte de netteté).
 fn load_svg(path: &Path, size_px: u32) -> Option<Pixmap> {
     let data = std::fs::read(path).ok()?;
     let tree = usvg::Tree::from_data(&data, &usvg::Options::default()).ok()?;
@@ -174,6 +256,9 @@ fn load_svg(path: &Path, size_px: u32) -> Option<Pixmap> {
     Some(p)
 }
 
+/// Charge un PNG et le met à l'échelle si son plus grand côté ne mesure pas
+/// déjà `size_px`. Les autres formats bitmap (XPM, par exemple) ne sont
+/// pas pris en charge et donnent `None`.
 fn load_raster(path: &Path, size_px: u32) -> Option<Pixmap> {
     let src = Pixmap::load_png(path).ok()?;
     if src.width().max(src.height()) == size_px {
@@ -202,10 +287,16 @@ fn load_raster(path: &Path, size_px: u32) -> Option<Pixmap> {
 }
 
 /// Initiales de repli pour une application sans icône (« foot » → « Fo »).
+///
+/// On garde le dernier segment du nom (après `/` puis après `.`), ses deux
+/// premiers caractères alphanumériques, le premier en majuscule ; « ? »
+/// s'il n'y en a aucun. `format!` construit une `String` comme `printf`.
 pub fn initials(name: &str) -> String {
     let base = name.rsplit('/').next().unwrap_or(name);
     let base = base.rsplit('.').next().unwrap_or(base);
     let mut chars = base.chars().filter(|c| c.is_alphanumeric());
+    // Motifs sur un couple d'`Option` : deux caractères, un seul, ou aucun
+    // (`_` couvre les cas restants).
     match (chars.next(), chars.next()) {
         (Some(a), Some(b)) => format!("{}{}", a.to_uppercase(), b),
         (Some(a), None) => a.to_uppercase().to_string(),
@@ -213,10 +304,16 @@ pub fn initials(name: &str) -> String {
     }
 }
 
+// Tests : initiales, rendu SVG, lecture des `.desktop` et ordre des
+// candidats et des thèmes. Ils n'interrogent pas les thèmes d'icônes du
+// système, qui varient d'une machine à l'autre ; les fichiers nécessaires
+// sont créés dans un dossier temporaire.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Dossier temporaire propre à ce test et à ce processus, pour que des
+    /// exécutions parallèles ne se gênent pas.
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("waystep-icon-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -231,6 +328,8 @@ mod tests {
         assert_eq!(initials("--"), "?");
     }
 
+    /// Un SVG de 16 × 16 demandé à 96 px est rendu à 96 × 96 (et non
+    /// agrandi après coup) avec sa couleur.
     #[test]
     fn svg_renders_at_requested_size() {
         let svg = temp_dir("svg").join("t.svg");
@@ -244,6 +343,8 @@ mod tests {
         assert_eq!(p.pixel(48, 48).unwrap().red(), 255);
     }
 
+    /// Seule la section `[Desktop Entry]` compte, les espaces autour de `=`
+    /// sont tolérés, et `IconTheme` ou une valeur vide ne sont pas pris.
     #[test]
     fn desktop_entry_icon_line() {
         let text =
@@ -253,6 +354,8 @@ mod tests {
         assert_eq!(desktop_icon("[Desktop Entry]\nIconTheme=x\nIcon=\n"), None);
     }
 
+    /// L'icône du fichier `.desktop` passe avant les variantes du nom ; sans
+    /// fichier, on ne garde que les variantes, sans doublon.
     #[test]
     fn app_candidates_prefer_the_desktop_file() {
         let dir = temp_dir("apps");
