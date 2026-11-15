@@ -24,6 +24,9 @@ sans autre session) est écrit mais **pas encore testé sur du vrai matériel**.
 | XWayland | Applications X11 gérées comme les autres (cadre, placement, focus clavier, maximisation, plein écran, bureaux, barres des tâches), menus X11 ; **dock-apps Window Maker d'origine** (wmclock…) rangées dans le dock comme les natives |
 | Préférences | **`waystep-prefs`** (l'équivalent de WPrefs.app, menu racine → Préférences) : écrans (résolution, orientation paysage/portrait, échelle, position — appliqués avec retour automatique sans confirmation sous 15 s), clavier (dispositions et variantes XKB, disposition secondaire, Compose, répétition), langue de Waystep et locale des applications (LANG, LC_*), imprimantes (CUPS : liste, imprimante par défaut, ouverture de l'outil du système), placement, bureaux, dock, terminal, thème d'icônes, thème d'apparence (métal brossé d'Enlightenment DR16), XWayland. Tout est enregistré dans `waystep.kdl` (commentaires conservés) et appliqué à chaud ; aussi en ligne de commande (`waystep-prefs set keyboard.layout fr`) |
 | Dock-apps | Protocole `waystep-dockapp-v1`, SDK `waystep-dockapp`, vingt-huit dock-apps livrées (voir plus bas) |
+| Thèmes | NeXT (défaut), métal brossé (Enlightenment DR16), et aux couleurs de **Fedora, Debian, Ubuntu, Linux Mint, Manjaro, Arch Linux** (palettes inspirées de leurs sites et chartes ; la tuile d'en-tête du dock montre le logo de la distribution **tel qu'installé sur le système** — aucun logo n'est livré avec Waystep —, sinon celui de Waystep). Choix dans le menu racine → Réglages → Thèmes ou dans `waystep-prefs`, **appliqué aussitôt**, sans redémarrer la session |
+| Préférences | **`waystep-prefs`** (l'équivalent de WPrefs.app, menu racine → Réglages → Préférences) : écrans (résolution, orientation paysage/portrait, échelle, position — appliqués avec retour automatique sans confirmation sous 15 s), clavier (dispositions et variantes XKB, disposition secondaire, Compose, répétition), langue de Waystep et locale des applications (LANG, LC_*), imprimantes (CUPS : liste, imprimante par défaut, ouverture de l'outil du système), placement, bureaux, dock, terminal, thème d'icônes, thème d'apparence, XWayland. Tout est enregistré dans `waystep.kdl` (commentaires conservés) et appliqué à chaud ; aussi en ligne de commande (`waystep-prefs set keyboard.layout fr`) |
+| Dock-apps | Protocole `waystep-dockapp-v1`, SDK `waystep-dockapp`, dix-neuf dock-apps livrées (voir plus bas) |
 | Clavier | Disposition XKB et répétition configurables |
 | HiDPI | Scale par sortie (entier ou fractionnaire), scale automatique selon la densité en TTY |
 | Backends | `winit` (imbriqué, testé), `tty` (DRM/KMS + libinput + libseat, non testé sur matériel) |
@@ -97,6 +100,7 @@ keyboard {
     repeat-rate 25
 }
 icon-theme "Papirus"
+theme "arch"                // next, brushed-metal, fedora, debian, ubuntu, mint, manjaro, arch
 placement "smart"   // ou "cascade", "center"
 workspaces "Principal" "Web" "Code"   // ou un nombre : workspaces 4
 

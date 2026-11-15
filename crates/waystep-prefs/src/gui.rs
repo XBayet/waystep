@@ -3,9 +3,83 @@
 //! enregistré dans waystep.kdl puis appliqué aussitôt par la session ; les
 //! écrans s'appliquent sur demande, avec retour automatique faute de
 //! confirmation.
+//!
+//! Place dans l'ensemble : ce module est appelé par `main.rs` quand l'outil
+//! est lancé sans argument. Il construit une fenêtre à barre latérale dont
+//! chaque page correspond à un thème de réglages (écrans, clavier, langue,
+//! imprimantes, fenêtres, dock, général). Les données viennent de la
+//! bibliothèque du crate (`outputs`, `xkb`, `locales`, `printers`,
+//! `session`) et l'écriture du fichier KDL passe par `ConfigEditor`
+//! (crate `waystep-config`), comme pour la ligne de commande (`cli.rs`).
+//! Le contenu du dock est enregistré à part, dans `state.kdl`.
+//!
+//! # Le modèle des signaux GTK
+//!
+//! GTK est une bibliothèque *événementielle* : après la construction de la
+//! fenêtre, le programme ne déroule plus de code de façon linéaire. Il
+//! rend la main à la boucle principale de GLib (lancée par `app.run…`),
+//! qui attend les actions de l'utilisateur et appelle les fonctions qu'on
+//! lui a confiées. Chaque widget émet des *signaux* : `clicked` pour un
+//! bouton, `apply` pour un champ de saisie validé, `notify::selected` quand
+//! la sélection d'une liste déroulante change, `notify::active` pour un
+//! interrupteur, `notify::value` pour un champ numérique. Les méthodes
+//! `connect_clicked`, `connect_selected_notify`, etc. branchent une
+//! fermeture (closure) sur un signal ; GTK l'appelle à chaque émission, en
+//! lui passant le widget concerné.
+//!
+//! Conséquences visibles dans ce fichier :
+//! - les fermetures sont exécutées *plus tard*, après la fin de la fonction
+//!   qui les a créées. Elles ne peuvent donc pas emprunter des variables
+//!   locales de cette fonction : elles doivent posséder ce qu'elles
+//!   utilisent, d'où le mot-clé `move` (la fermeture prend possession des
+//!   variables capturées) et la contrainte `'static` imposée par GTK ;
+//! - un signal `notify::…` est émis aussi quand le *programme* change la
+//!   valeur. Les pages fixent donc la valeur initiale de chaque widget
+//!   *avant* de brancher le signal, sinon chaque ouverture de page
+//!   réécrirait la configuration ;
+//! - tout s'exécute sur un seul thread, le thread principal de GTK.
+//!
+//! # Partage d'état avec `Rc`
+//!
+//! Plusieurs fermetures ont besoin du même état (l'éditeur de
+//! configuration, la zone des notifications). Comme chacune doit le
+//! *posséder*, on ne peut pas le leur prêter par `&`. La solution est
+//! `Rc<T>` (« reference counted ») : un pointeur vers une valeur unique, que
+//! l'on peut cloner à volonté. `Rc::clone` (ou `p.clone()` sur un `Rc`)
+//! ne copie pas la valeur : il ajoute un propriétaire et incrémente un
+//! compteur ; la valeur est libérée quand le dernier `Rc` disparaît. D'où
+//! le motif omniprésent :
+//!
+//! ```text
+//! let pc = p.clone();                         // un propriétaire de plus
+//! bouton.connect_clicked(move |_| pc.toast("…")); // la fermeture le possède
+//! ```
+//!
+//! Un `Rc` ne donne qu'un accès en lecture (`&T`). Pour modifier une
+//! valeur partagée, on l'enveloppe dans `RefCell<T>` : `borrow()` donne un
+//! accès en lecture, `borrow_mut()` un accès en écriture, et la règle
+//! « un seul écrivain ou plusieurs lecteurs » est vérifiée à l'exécution
+//! (panique en cas de violation) au lieu de la compilation. `Cell<T>` est
+//! la variante pour les petites valeurs copiables (`get`/`set`, sans
+//! emprunt). `Rc` et `RefCell` ne sont pas utilisables entre threads
+//! (contrairement à `Arc`/`Mutex`), ce qui convient à GTK, monothread.
+//!
+//! Les widgets GTK eux-mêmes sont déjà des pointeurs à compteur de
+//! références (objets GObject) : `widget.clone()` ajoute une référence au
+//! même widget, il n'en crée pas un second.
+//!
+//! Autres notions Rust rencontrées : traits et `use adw::prelude::*`
+//! (importe les traits qui donnent leurs méthodes aux widgets), `upcast` /
+//! `downcast` (conversion entre types de widgets dans la hiérarchie
+//! GObject), pointeurs de fonction (`fn(&Rc<Prefs>) -> gtk::Widget`),
+//! `impl FnOnce` en paramètre, `let … else`, motifs de `match` sur des
+//! couples, tests unitaires.
 
 use std::{cell::RefCell, rc::Rc};
 
+// Le prélude de libadwaita importe d'un coup les traits d'extension de GTK
+// et d'Adwaita : en Rust, une méthode définie par un trait n'est appelable
+// que si ce trait est en portée.
 use adw::prelude::*;
 use gtk::{gio, glib};
 use waystep_config::{
@@ -14,8 +88,20 @@ use waystep_config::{
 };
 use waystep_prefs::{locales, outputs, printers, session, xkb};
 
+/// Identifiant d'application GTK (forme de nom de domaine inversé). Il sert
+/// notamment à n'avoir qu'une instance : relancer l'outil réactive la
+/// fenêtre existante.
 const APP_ID: &str = "org.waystep.Prefs";
 
+/// État partagé par toutes les pages et tous les gestionnaires de signaux,
+/// toujours manipulé à travers un `Rc<Prefs>`.
+///
+/// `editor` est dans un `RefCell` parce qu'il est modifié (relu, édité,
+/// enregistré) depuis des fermetures qui n'en ont qu'un accès partagé ;
+/// `window` aussi, parce que la fenêtre n'existe qu'après la construction
+/// des pages. `toasts` (zone des notifications brèves) et `stack` (pile
+/// des pages) ne changent jamais : un champ simple suffit, leurs méthodes
+/// GTK prenant `&self`.
 struct Prefs {
     editor: RefCell<ConfigEditor>,
     toasts: adw::ToastOverlay,
@@ -24,6 +110,9 @@ struct Prefs {
 }
 
 impl Prefs {
+    /// Configuration actuelle, vue typée ; la configuration par défaut si
+    /// le document ne s'analyse pas. `borrow()` emprunte l'éditeur en
+    /// lecture le temps de l'appel.
     fn config(&self) -> Config {
         self.editor
             .borrow()
@@ -64,6 +153,7 @@ impl Prefs {
         }
     }
 
+    /// Affiche une notification brève en bas de la fenêtre.
     fn toast(&self, text: &str) {
         self.toasts.add_toast(adw::Toast::new(text));
     }
@@ -71,22 +161,34 @@ impl Prefs {
     /// Applique une modification au fichier (relu juste avant : une édition
     /// faite à la main entre-temps n'est pas écrasée), l'enregistre et la fait
     /// relire par la session. Rend `true` si elle est enregistrée.
+    ///
+    /// `change` est une fermeture fournie par l'appelant (`|e| e.set_…(…)`).
+    /// `impl FnOnce(…)` accepte toute fermeture appelable une fois avec
+    /// l'éditeur en écriture. C'est le point de passage de presque tous les
+    /// gestionnaires de signaux de ce fichier.
     fn commit(&self, change: impl FnOnce(&mut ConfigEditor) -> Result<(), ConfigError>) -> bool {
+        // Étape 1 : emprunt en écriture de l'éditeur et relecture du fichier.
+        // `*editor = fresh` remplace la valeur empruntée.
         let mut editor = self.editor.borrow_mut();
         if let Ok(fresh) = ConfigEditor::open(editor.path()) {
             *editor = fresh;
         }
+        // Étape 2 : modification puis enregistrement ; `and_then` n'appelle
+        // `save` que si la modification a réussi.
         let result = change(&mut editor).and_then(|()| editor.save());
         if let Err(err) = result {
             // Annule la modification refusée.
             if let Ok(fresh) = ConfigEditor::open(editor.path()) {
                 *editor = fresh;
             }
+            // `drop` rend l'emprunt avant de continuer : le `RefCell` doit être
+            // libre si un autre code y accède pendant la suite.
             drop(editor);
             self.toast(&format!("Réglage refusé : {err}"));
             return false;
         }
         drop(editor);
+        // Étape 3 : rechargement par la session ; son échec n'annule rien.
         if let Err(err) = session::reload() {
             self.toast(&format!(
                 "Enregistré ; sera appliqué au prochain démarrage ({err})"
@@ -97,14 +199,25 @@ impl Prefs {
 }
 
 /// Lance l'application ; rend le code de sortie de GTK.
+///
+/// `connect_activate(build)` branche la fonction `build` sur le signal
+/// `activate`, émis quand l'application démarre (ou est relancée). `run…`
+/// démarre la boucle principale et ne rend la main qu'à la fermeture. On
+/// passe une liste d'arguments vide pour que GTK n'interprète pas ceux du
+/// processus (de toute façon absents ici, voir `main.rs`).
 pub fn run() -> glib::ExitCode {
     let app = adw::Application::builder().application_id(APP_ID).build();
     app.connect_activate(build);
     app.run_with_args::<&str>(&[])
 }
 
+/// Fonction qui construit une page. `fn(…) -> …` est un pointeur de
+/// fonction : une fonction nommée ordinaire (sans capture), rangée dans une
+/// table pour pouvoir reconstruire une page d'après son nom.
 type PageBuilder = fn(&Rc<Prefs>) -> gtk::Widget;
 
+/// Pages de la fenêtre, dans l'ordre de la barre latérale : nom interne,
+/// titre affiché, constructeur.
 const PAGES: [(&str, &str, PageBuilder); 7] = [
     ("screens", "Écrans", screens_page),
     ("keyboard", "Clavier", keyboard_page),
@@ -115,7 +228,11 @@ const PAGES: [(&str, &str, PageBuilder); 7] = [
     ("general", "Général", general_page),
 ];
 
+/// Construit la fenêtre (gestionnaire du signal `activate`).
 fn build(app: &adw::Application) {
+    // Étape 1 : ouvrir la configuration de la session. Si elle est
+    // illisible, on part d'une configuration par défaut associée à un
+    // chemin inexistant, pour que la fenêtre s'ouvre quand même.
     let path = session::config_path().unwrap_or_else(|| "waystep.kdl".into());
     let editor = match ConfigEditor::open(&path) {
         Ok(e) => e,
@@ -127,6 +244,8 @@ fn build(app: &adw::Application) {
             }
         }
     };
+    // Étape 2 : la pile des pages et l'état partagé. Le `Stack` est cloné
+    // (nouvelle référence au même widget) pour être gardé dans `Prefs`.
     let stack = gtk::Stack::builder()
         .transition_type(gtk::StackTransitionType::Crossfade)
         .hexpand(true)
@@ -146,6 +265,8 @@ fn build(app: &adw::Application) {
         holder.append(&builder(&prefs));
         stack.add_titled(&holder, Some(name), title);
     }
+    // Étape 3 : assemblage : barre latérale, séparateur et pages, dans la
+    // zone des notifications, sous une barre d'en-tête.
     let sidebar = gtk::StackSidebar::builder()
         .stack(&stack)
         .width_request(200)
@@ -167,11 +288,18 @@ fn build(app: &adw::Application) {
         .default_height(640)
         .content(&view)
         .build();
+    // Étape 4 : la fenêtre est mémorisée (les dialogues s'y rattachent),
+    // puis affichée.
     *prefs.window.borrow_mut() = Some(window.clone());
     window.present();
 }
 
 /// Reconstruit une page (après un ajout ou un retrait dans une liste).
+///
+/// On retrouve la boîte de la page par son nom dans le `Stack`, puis on la
+/// vide et on y place une page neuve, relue depuis la configuration.
+/// `downcast::<gtk::Box>()` convertit le `gtk::Widget` générique renvoyé
+/// par `child_by_name` en son type réel ; il échoue si ce n'en est pas un.
 fn rebuild(p: &Rc<Prefs>, name: &str) {
     let Some((_, _, builder)) = PAGES.iter().find(|(n, _, _)| *n == name) else {
         return;
@@ -189,11 +317,15 @@ fn rebuild(p: &Rc<Prefs>, name: &str) {
     holder.append(&builder(p));
 }
 
+/// Modèle de liste GTK construit à partir de chaînes (pour les listes
+/// déroulantes).
 fn string_list(items: &[String]) -> gtk::StringList {
     let refs: Vec<&str> = items.iter().map(String::as_str).collect();
     gtk::StringList::new(&refs)
 }
 
+/// Ligne à liste déroulante, avec recherche au-delà de 12 éléments.
+/// L'indice `selected` est borné au dernier élément.
 fn combo(title: &str, items: &[String], selected: usize) -> adw::ComboRow {
     let row = adw::ComboRow::builder()
         .title(title)
@@ -204,6 +336,7 @@ fn combo(title: &str, items: &[String], selected: usize) -> adw::ComboRow {
     row
 }
 
+/// Ligne de saisie numérique bornée, avec pas et nombre de décimales.
 fn spin(title: &str, min: f64, max: f64, step: f64, value: f64, digits: u32) -> adw::SpinRow {
     let row = adw::SpinRow::with_range(min, max, step);
     row.set_title(title);
@@ -212,6 +345,7 @@ fn spin(title: &str, min: f64, max: f64, step: f64, value: f64, digits: u32) -> 
     row
 }
 
+/// Groupe de lignes titré, avec description facultative.
 fn group(title: &str, description: Option<&str>) -> adw::PreferencesGroup {
     let g = adw::PreferencesGroup::builder().title(title).build();
     if let Some(d) = description {
@@ -220,6 +354,9 @@ fn group(title: &str, description: Option<&str>) -> adw::PreferencesGroup {
     g
 }
 
+/// Finalise une page : extensible en hauteur (elle défile d'elle-même),
+/// et convertie en `gtk::Widget` générique (`upcast`), le type attendu par
+/// la table [`PAGES`].
 fn scrolled(page: adw::PreferencesPage) -> gtk::Widget {
     page.set_vexpand(true);
     page.upcast()
@@ -850,22 +987,28 @@ fn windows_page(p: &Rc<Prefs>) -> gtk::Widget {
     let page = adw::PreferencesPage::new();
     let config = p.config();
     let g = group("Apparence", None);
+    let themes = waystep_config::THEMES;
     let theme = combo(
         "Thème",
-        &["NeXT".into(), "Métal brossé (Enlightenment)".into()],
-        match config.theme.as_str() {
-            "brushed-metal" => 1,
-            _ => 0,
-        },
+        &themes
+            .iter()
+            .map(|(_, l)| (*l).to_owned())
+            .collect::<Vec<_>>(),
+        themes
+            .iter()
+            .position(|(n, _)| *n == config.theme)
+            .unwrap_or(0),
+    );
+    theme.set_subtitle(
+        "Appliqué aussitôt ; les thèmes de distribution montrent son logo s'il est installé.",
     );
     g.add(&theme);
     page.add(&g);
     let pc = p.clone();
     theme.connect_selected_notify(move |row| {
-        let t = match row.selected() {
-            1 => "brushed-metal",
-            _ => "next",
-        };
+        let t = themes
+            .get(row.selected() as usize)
+            .map_or("next", |(n, _)| *n);
         pc.commit(|e| e.set_strings("theme", &[t.into()]));
     });
 
