@@ -418,7 +418,9 @@ pub fn tile(theme: &Theme, text: &mut TextRenderer, scale: f64, content: TileCon
                 pb.close();
                 if let Some(path) = pb.finish() {
                     let mut paint = Paint::default();
-                    paint.set_color(Rgba::rgb(30, 30, 34).skia());
+                    // La couleur suit le thème (noir NeXT, gris anthracite
+                    // du métal brossé) au lieu d'une valeur codée en dur.
+                    paint.set_color(theme.widget_black.skia());
                     paint.anti_alias = true;
                     p.fill_path(
                         &path,
@@ -554,8 +556,9 @@ mod tests {
                 name: "Web",
             },
         );
-        assert_eq!(pixel(&p, 60, 4), (30, 30, 34));
-        assert_eq!(pixel(&p, 4, 60), (30, 30, 34));
+        let w = theme.widget_black;
+        assert_eq!(pixel(&p, 60, 4), (w.0, w.1, w.2));
+        assert_eq!(pixel(&p, 4, 60), (w.0, w.1, w.2));
     }
 
     /// La taille physique de la barre de titre suit exactement

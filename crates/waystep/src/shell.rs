@@ -930,8 +930,9 @@ impl Waystep {
     /// Commence un redimensionnement à la souris par le bord `edges`. Le
     /// client est prévenu par l'état `Resizing` (il peut alléger son rendu),
     /// puis un `ResizeSurfaceGrab` prend le pointeur jusqu'au relâchement.
-    /// Ne fait rien pour une fenêtre sans `xdg_toplevel` (`window.toplevel()`
-    /// vaut `None` pour une fenêtre X11).
+    /// Une fenêtre X11 n'a pas de `xdg_toplevel` : le grab la redimensionne
+    /// directement dans `motion` (configure immédiat) — on ne marque l'état
+    /// `Resizing` que pour une fenêtre Wayland.
     pub fn start_resize(
         &mut self,
         window: Window,
@@ -940,10 +941,13 @@ impl Waystep {
         button: u32,
         serial: Serial,
     ) {
-        let (Some(pointer), Some(toplevel)) = (self.seat.get_pointer(), window.toplevel().cloned())
-        else {
+        let Some(pointer) = self.seat.get_pointer() else {
             return;
         };
+        let toplevel = window.toplevel().cloned();
+        if toplevel.is_none() && window.x11_surface().is_none() {
+            return;
+        }
         if !self.can_move_or_resize(&window, false) {
             return;
         }
@@ -951,10 +955,12 @@ impl Waystep {
             return;
         };
         let size = window.geometry().size;
-        toplevel.with_pending_state(|s| {
-            s.states.set(xdg_toplevel::State::Resizing);
-        });
-        toplevel.send_pending_configure();
+        if let Some(toplevel) = &toplevel {
+            toplevel.with_pending_state(|s| {
+                s.states.set(xdg_toplevel::State::Resizing);
+            });
+            toplevel.send_pending_configure();
+        }
         let grab = ResizeSurfaceGrab::start(
             PointerGrabStartData {
                 focus: None,
