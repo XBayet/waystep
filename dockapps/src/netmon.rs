@@ -38,7 +38,6 @@ pub fn hosts_from_args(args: &[String]) -> Vec<String> {
     while let Some(a) = it.next() {
         if a == "--host" {
             if let Some(h) = it.next() {
-                hosts.push(h.clone());
                 hosts.push(with_default_port(h));
             }
         }
@@ -110,12 +109,6 @@ impl NetMon {
             text: TextRenderer::new(),
             hosts: Vec::new(),
             states,
-        }
-    }
-
-    /// Relance la vérification de tous les hôtes.
-    pub fn check(&mut self) {
-        self.states = self.hosts.iter().map(|h| probe(h)).collect();
             rx: None,
             pending: 0,
         }
