@@ -1,6 +1,50 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Côté compositeur du protocole `waystep-dockapp-v1` : chaque dock-app
 //! connectée occupe une tuile du dock, sous les lanceurs.
+//!
+//! # Place dans l'ensemble
+//!
+//! Une dock-app est un petit programme (horloge, moniteur de charge…) qui
+//! dessine en continu le contenu d'une tuile carrée. Elle est un client
+//! Wayland comme un autre, mais au lieu de créer une fenêtre, elle donne à
+//! sa surface le rôle `waystep_dockapp_v1` par le protocole maison décrit
+//! dans le crate `waystep-protocols`. Le compositeur lui envoie la taille de
+//! tuile et range la dock-app dans `Waystep::dockapps` ; le rendu
+//! (`render.rs`) et la géométrie du dock (`shell.rs`, `layout.rs`) lisent
+//! cette liste.
+//!
+//! Les dock-apps X11 de Window Maker (via XWayland) aboutissent dans la même
+//! liste, sous la forme [`DockAppSource::X11`] ; elles sont détectées dans
+//! `xwayland.rs`.
+//!
+//! # Un protocole sans macro de délégation
+//!
+//! Pour les protocoles standard, Smithay fournit un trait `*Handler` et une
+//! macro `delegate_*!` qui écrit le code de réception des messages (voir
+//! `handlers/mod.rs`). Pour un protocole maison, ce code est écrit à la
+//! main, avec les deux traits de `wayland-server` :
+//!
+//! - `GlobalDispatch` : un *global* est un objet annoncé à tous les clients
+//!   à leur connexion (ici le gestionnaire `waystep_dockapp_manager_v1`) ;
+//!   `bind` est appelé quand un client décide de l'utiliser ;
+//! - `Dispatch` : `request` est appelé pour chaque requête reçue sur un
+//!   objet du type donné, `destroyed` quand l'objet disparaît (destruction
+//!   explicite ou déconnexion du client).
+//!
+//! Le second paramètre de type (`()` ici) est la donnée attachée à chaque
+//! objet ; ce protocole n'en a pas besoin.
+//!
+//! # Notions Rust rencontrées ici
+//!
+//! - `enum` à variantes avec champs nommés (`Native { resource, surface }`)
+//!   et `match` qui les extrait ; `..` ignore les champs non cités.
+//! - `#[allow(clippy::large_enum_variant)]` : attribut qui fait taire un
+//!   avertissement de l'outil d'analyse Clippy, ici sur la différence de
+//!   taille entre les variantes.
+//! - `create_global::<Waystep, WaystepDockappManagerV1, ()>` : appel d'une
+//!   fonction générique en précisant ses types (syntaxe « turbofish » `::<>`).
+//! - `matches!(valeur, motif if condition)` : macro qui renvoie vrai si la
+//!   valeur correspond au motif.
 
 use smithay::{
     reexports::wayland_server::{
@@ -18,6 +62,9 @@ use waystep_protocols::server::dockapp::{
 use crate::Waystep;
 
 /// Rôle de surface attribué par `get_dockapp`.
+///
+/// Une surface Wayland n'a qu'un rôle dans sa vie : une surface déjà
+/// fenêtre ou menu ne peut pas devenir dock-app.
 pub const ROLE: &str = "waystep_dockapp_v1";
 
 /// Dock-app connectée : native (protocole Waystep) ou d'origine X11
@@ -30,8 +77,10 @@ pub struct DockApp {
     pub slot: usize,
 }
 
+/// Origine d'une dock-app et objets qui la représentent.
 #[allow(clippy::large_enum_variant)]
 pub enum DockAppSource {
+    /// Dock-app Wayland : l'objet du protocole et la surface à afficher.
     Native {
         resource: WaystepDockappV1,
         surface: WlSurface,
@@ -53,7 +102,11 @@ impl DockApp {
         }
     }
 
+    /// La dock-app existe-t-elle encore ? Une dock-app X11 est morte dès
+    /// que l'une de ses deux fenêtres l'est.
     pub fn alive(&self) -> bool {
+        // `use` à l'intérieur d'une fonction : le trait `IsAlive` (qui
+        // fournit `.alive()`) n'est importé que là où il sert.
         use smithay::utils::IsAlive;
         match &self.source {
             DockAppSource::Native { surface, .. } => surface.alive(),
@@ -62,16 +115,21 @@ impl DockApp {
     }
 }
 
+/// Annonce le global `waystep_dockapp_manager_v1` (version 1) aux clients.
+/// Appelé une fois au démarrage du compositeur.
 pub fn create_global(dh: &DisplayHandle) {
     dh.create_global::<Waystep, WaystepDockappManagerV1, ()>(1, ());
 }
 
+/// Liaison d'un client au gestionnaire de dock-apps.
 impl GlobalDispatch<WaystepDockappManagerV1, ()> for Waystep {
     /// Invisible aux applications isolées (voir [`crate::state::trusted`]).
     fn can_view(client: smithay::reexports::wayland_server::Client, _: &()) -> bool {
         crate::state::trusted(&client)
     }
 
+    /// Le client crée son objet gestionnaire : rien à préparer, on
+    /// l'initialise sans donnée.
     fn bind(
         _state: &mut Self,
         _dh: &DisplayHandle,
@@ -84,6 +142,7 @@ impl GlobalDispatch<WaystepDockappManagerV1, ()> for Waystep {
     }
 }
 
+/// Requêtes sur le gestionnaire : `get_dockapp` crée une dock-app.
 impl Dispatch<WaystepDockappManagerV1, ()> for Waystep {
     fn request(
         state: &mut Self,
@@ -104,6 +163,9 @@ impl Dispatch<WaystepDockappManagerV1, ()> for Waystep {
                 // wayland-server panique sinon, et un client fautif ferait
                 // tomber le compositeur.
                 let resource = data_init.init(id, ());
+                // Étape 1 : réserver le rôle de la surface. Si elle en a déjà
+                // un, c'est une erreur de protocole : le client sera
+                // déconnecté.
                 if compositor::give_role(&surface, ROLE).is_err() {
                     manager.post_error(
                         waystep_dockapp_manager_v1::Error::Role,
@@ -111,13 +173,20 @@ impl Dispatch<WaystepDockappManagerV1, ()> for Waystep {
                     );
                     return;
                 }
+                // Étape 2 : donner au client la taille de tuile (carrée) et
+                // lui indiquer sur quelle sortie il s'affiche, pour qu'il
+                // choisisse son échelle.
                 let size = state.theme.tile_size.round() as u32;
                 resource.configure(SERIAL_COUNTER.next_serial().into(), size, size);
                 if let Some(output) = state.space.outputs().next() {
                     output.enter(&surface);
                 }
+                // Étape 3 : trouver son rang et l'ajouter à la liste triée.
                 // Les dock-apps démarrent en parallèle : on les range d'après
                 // la configuration, pas d'après leur ordre de connexion.
+                // `dockapp_slots` associe le PID de chaque dock-app lancée
+                // par Waystep à son rang ; les autres vont à la fin
+                // (`usize::MAX`).
                 let slot = client
                     .get_credentials(dh)
                     .ok()
@@ -132,12 +201,18 @@ impl Dispatch<WaystepDockappManagerV1, ()> for Waystep {
                 state.dockapps.sort_by_key(|d| d.slot);
             }
             waystep_dockapp_manager_v1::Request::Destroy => {}
+            // Les énumérations générées pour les protocoles sont marquées
+            // « non exhaustives » : `_` couvre d'éventuelles requêtes futures.
             _ => {}
         }
     }
 }
 
+/// Requêtes et destruction d'une dock-app.
 impl Dispatch<WaystepDockappV1, ()> for Waystep {
+    /// Aucune requête n'appelle de réaction : l'accusé de réception d'un
+    /// configure n'a pas d'effet ici, et la destruction est traitée dans
+    /// `destroyed`.
     fn request(
         _state: &mut Self,
         _client: &Client,
@@ -154,6 +229,8 @@ impl Dispatch<WaystepDockappV1, ()> for Waystep {
         }
     }
 
+    /// L'objet dock-app disparaît (requête `destroy` ou client fermé) : sa
+    /// tuile est retirée. Les dock-apps X11 ne passent pas par ici.
     fn destroyed(state: &mut Self, _client: ClientId, resource: &WaystepDockappV1, _data: &()) {
         state.dockapps.retain(|d| {
             let keep = !matches!(&d.source, DockAppSource::Native { resource: r, .. } if r.id() == resource.id());

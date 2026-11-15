@@ -797,6 +797,10 @@ impl Config {
     }
 
     /// Charge le fichier utilisateur ; renvoie la configuration par défaut s'il n'existe pas.
+    ///
+    /// Appelée au démarrage du compositeur. Un fichier présent mais
+    /// invalide donne une erreur : on ne retombe pas en silence sur la
+    /// configuration par défaut.
     pub fn load() -> Result<Config, ConfigError> {
         match Self::user_path() {
             Some(path) if path.exists() => Self::load_from(&path),
@@ -805,6 +809,9 @@ impl Config {
     }
 
     /// Charge un fichier précis.
+    ///
+    /// `map_err` convertit l'erreur d'entrée-sortie en `ConfigError::Io`
+    /// en y joignant le chemin, avant que `?` ne la propage.
     pub fn load_from(path: &Path) -> Result<Config, ConfigError> {
         let text = std::fs::read_to_string(path).map_err(|source| ConfigError::Io {
             path: path.to_owned(),
@@ -814,8 +821,22 @@ impl Config {
     }
 
     /// Interprète un texte KDL.
+    ///
+    /// Fonction centrale du module, utilisée pour le fichier utilisateur,
+    /// la configuration embarquée, la vérification avant enregistrement
+    /// (`ConfigEditor::save`) et les tests.
+    ///
+    /// Règles : un nœud inconnu est une erreur (une faute de frappe ne
+    /// passe pas inaperçue) ; un nœud répété remplace le précédent, sauf
+    /// ceux qui s'accumulent (`autostart`, `output`, le contenu de `binds`
+    /// et de `dock`) ; un nœud absent garde la valeur par défaut.
     pub fn parse(text: &str) -> Result<Config, ConfigError> {
+        // Étape 1 : analyse syntaxique KDL. Une erreur de syntaxe devient
+        // `ConfigError::Syntax` grâce au `#[from]` de `ConfigError`.
         let doc: KdlDocument = text.parse()?;
+        // Étape 2 : valeurs par défaut de chaque champ, écrites ici
+        // explicitement. Ne pas confondre avec `Config::default()`, qui lit
+        // la configuration embarquée (et appelle cette fonction).
         let mut config = Config {
             terminal: vec!["foot".to_owned()],
             autostart: Vec::new(),
@@ -842,11 +863,17 @@ impl Config {
             locale: Locale::default(),
         };
 
+        // Étape 3 : chaque nœud racine, dans l'ordre du fichier, met à jour
+        // son champ. Les nœuds simples sont lus par les petites fonctions
+        // `single_string`, `single_bool`, `single_int` ; les blocs par une
+        // fonction `parse_…` dédiée. Toute erreur interrompt la lecture.
         for node in doc.nodes() {
             let name = node.name().value();
             match name {
                 "terminal" => config.terminal = command_args(node)?,
                 "autostart" => config.autostart.push(command_args(node)?),
+                // Blocs à enfants : `children()` renvoie `None` pour un nœud
+                // sans accolades, d'où le `if let Some(…)`.
                 "binds" => {
                     if let Some(children) = node.children() {
                         for bind in children.nodes() {
@@ -868,6 +895,8 @@ impl Config {
                 "output" => config.outputs.push(parse_output(node)?),
                 "keyboard" => config.keyboard = parse_keyboard(node)?,
                 "icon-theme" => config.icon_theme = Some(single_string(node)?),
+                // Thème : le nom doit figurer dans `THEMES` ; le message
+                // d'erreur liste les noms permis.
                 "theme" => {
                     let s = single_string(node)?;
                     match s.as_str() {
@@ -899,6 +928,10 @@ impl Config {
                         }
                     }
                 }
+                // Locale : un enfant par variable. `map(|c| c.nodes())
+                // .unwrap_or_default()` donne la liste des enfants, ou une
+                // liste vide s'il n'y a pas de bloc (idiome répété dans tout
+                // le fichier).
                 "locale" => {
                     for child in node.children().map(|c| c.nodes()).unwrap_or_default() {
                         let key = child.name().value();
@@ -925,6 +958,10 @@ impl Config {
                         }
                     }
                 }
+                // Délais et distances : bornés par `single_int`, puis
+                // convertis par `as` en entier non signé (sans risque, la
+                // borne basse étant 0). `10_000` : le `_` sépare les
+                // milliers pour la lisibilité.
                 "raise-delay" => config.raise_delay = single_int(node, 0, 10_000)? as u32,
                 "edge-resistance" => config.edge_resistance = single_int(node, 0, 64)? as u32,
                 "edge-workspace-delay" => {
@@ -933,6 +970,8 @@ impl Config {
                 "balloons" => config.balloons = single_bool(node)?,
                 "clip-attract" => config.clip_attract = single_bool(node)?,
                 "hot-corners" => config.hot_corners = parse_hot_corners(node)?,
+                // `menu "Titre" { … }` : le titre en argument, les entrées
+                // en enfants (lus récursivement).
                 "menu" => {
                     config.menu = Menu {
                         title: single_string(node)?,
@@ -959,7 +998,19 @@ impl Config {
     }
 }
 
+// --- Lecture des nœuds -------------------------------------------------------
+//
+// Petites fonctions de lecture, chacune pour une forme de nœud. Elles
+// prennent le nœud par emprunt (`&KdlNode`) : elles le lisent sans en
+// devenir propriétaires, et copient (`clone`) seulement les chaînes
+// qu'elles gardent.
+
 /// Arguments positionnels chaînes d'un nœud, au moins un.
+///
+/// Forme des commandes : `terminal "foot" "-e" "fish"`, `autostart …`,
+/// `spawn …`, `dockapp …`. Le caractère nul est refusé car il ne peut pas
+/// figurer dans un argument de programme Unix (chaînes C). Le premier
+/// argument (le programme) ne doit pas être vide.
 pub(crate) fn command_args(node: &KdlNode) -> Result<Vec<String>, ConfigError> {
     let name = node.name().value();
     let mut args = Vec::new();
@@ -985,6 +1036,10 @@ pub(crate) fn command_args(node: &KdlNode) -> Result<Vec<String>, ConfigError> {
 }
 
 /// Unique argument chaîne d'un nœud.
+///
+/// Le motif de tranche `[entry]` ne correspond qu'à une liste d'exactement
+/// un élément ; la garde `if entry.name().is_none()` exclut une propriété
+/// (`clé=valeur`). Tout autre cas tombe dans la branche `_`.
 fn single_string(node: &KdlNode) -> Result<String, ConfigError> {
     let name = node.name().value();
     match node.entries() {
@@ -998,6 +1053,10 @@ fn single_string(node: &KdlNode) -> Result<String, ConfigError> {
 }
 
 /// Unique argument entier d'un nœud, borné.
+///
+/// La bibliothèque `kdl` représente les entiers en `i128` : on compare
+/// dans ce type avant de convertir en `i32`, pour qu'une valeur énorme
+/// soit refusée au lieu d'être tronquée par la conversion.
 fn single_int(node: &KdlNode, min: i32, max: i32) -> Result<i32, ConfigError> {
     let name = node.name().value();
     match node.entries() {
@@ -1012,6 +1071,8 @@ fn single_int(node: &KdlNode, min: i32, max: i32) -> Result<i32, ConfigError> {
     }
 }
 
+/// `keyboard { layout "fr"; repeat-delay 300; … }` : on part des valeurs
+/// par défaut et chaque enfant présent en remplace une.
 fn parse_keyboard(node: &KdlNode) -> Result<Keyboard, ConfigError> {
     let mut kb = Keyboard::default();
     for child in node.children().map(|c| c.nodes()).unwrap_or_default() {
@@ -1028,7 +1089,15 @@ fn parse_keyboard(node: &KdlNode) -> Result<Keyboard, ConfigError> {
 }
 
 /// `drawer "Internet" icon="folder" { launcher "firefox"; … }`
+///
+/// Un tiroir ne contient que des lanceurs (pas de tiroir dans un tiroir,
+/// pas de dock-app). Le résultat est un [`Launcher`] sans commande, dont
+/// le champ `drawer` est rempli.
 fn parse_drawer(node: &KdlNode) -> Result<Launcher, ConfigError> {
+    // Étape 1 : arguments du nœud. On examine chaque entrée sous forme de
+    // couple (nom de propriété éventuel, valeur) : `(None, chaîne)` est
+    // un argument positionnel (le nom, accepté une seule fois),
+    // `(Some("icon"), chaîne)` la propriété `icon=`.
     let mut name = None;
     let mut icon = None;
     for entry in node.entries() {
@@ -1043,6 +1112,7 @@ fn parse_drawer(node: &KdlNode) -> Result<Launcher, ConfigError> {
             }
         }
     }
+    // Étape 2 : le nom est obligatoire, puis les lanceurs du bloc.
     let name = name.ok_or_else(|| invalid("drawer", "un nom est attendu"))?;
     let mut items = Vec::new();
     for item in node.children().map(|c| c.nodes()).unwrap_or_default() {
@@ -1061,6 +1131,12 @@ fn parse_drawer(node: &KdlNode) -> Result<Launcher, ConfigError> {
     })
 }
 
+/// Un élément du dock ou du Clip : `launcher "prog" "arg" icon="…"
+/// app-id="…"`, ou un tiroir (délégué à `parse_drawer`).
+///
+/// Partagée avec `state.rs`, qui relit le dock et le Clip de `state.kdl`
+/// avec la même syntaxe. Les `dockapp` sont triés par l'appelant avant
+/// d'arriver ici.
 pub(crate) fn parse_launcher(node: &KdlNode) -> Result<Launcher, ConfigError> {
     let name = node.name().value();
     if name == "drawer" {
@@ -1072,6 +1148,10 @@ pub(crate) fn parse_launcher(node: &KdlNode) -> Result<Launcher, ConfigError> {
             "seuls `launcher`, `drawer` et `dockapp` sont permis dans `dock`",
         ));
     }
+    // Même principe que pour les tiroirs : arguments positionnels pour la
+    // commande, propriétés `icon` et `app-id`. Les branches sont essayées
+    // dans l'ordre : la première refuse le caractère nul quelle que soit
+    // l'entrée (`_` accepte tout nom).
     let mut command = Vec::new();
     let mut icon = None;
     let mut app_id = None;
@@ -1101,7 +1181,16 @@ pub(crate) fn parse_launcher(node: &KdlNode) -> Result<Launcher, ConfigError> {
     })
 }
 
+/// `output "DP-1" { scale 2; mode "2560x1440@59.95"; transform "90";
+/// position x=0 y=0; }`
+///
+/// Le facteur d'échelle (scale) agrandit tout l'affichage pour les écrans
+/// à haute densité (HiDPI) ; il est limité à 1.0–4.0 et peut être écrit
+/// en entier (`2`) ou en décimal (`1.5`). La position place l'écran dans
+/// l'espace commun à tous les écrans, en points (pixels divisés par le
+/// facteur d'échelle).
 fn parse_output(node: &KdlNode) -> Result<OutputConfig, ConfigError> {
+    // Étape 1 : le nom de la sortie, unique argument obligatoire.
     let [entry] = node.entries() else {
         return Err(invalid(
             "output",
@@ -1118,6 +1207,7 @@ fn parse_output(node: &KdlNode) -> Result<OutputConfig, ConfigError> {
         transform: None,
         position: None,
     };
+    // Étape 2 : les réglages, un enfant chacun.
     for child in node.children().map(|c| c.nodes()).unwrap_or_default() {
         match child.name().value() {
             "scale" => {
@@ -1131,6 +1221,9 @@ fn parse_output(node: &KdlNode) -> Result<OutputConfig, ConfigError> {
                 }
                 out.scale = Some(scale);
             }
+            // `.parse()` appelle l'implémentation de `FromStr` (le type
+            // visé est déduit du champ) ; `map_err` place son message
+            // dans un `ConfigError` qui nomme le nœud.
             "mode" => {
                 out.mode = Some(
                     single_string(child)?
@@ -1145,6 +1238,10 @@ fn parse_output(node: &KdlNode) -> Result<OutputConfig, ConfigError> {
                         .map_err(|e| invalid("transform", e))?,
                 )
             }
+            // `position x=… y=…` : deux propriétés entières, dans
+            // n'importe quel ordre. `i32::try_from` échoue (→ `None`) pour
+            // une valeur hors de l'intervalle d'un `i32`. Les autres
+            // entrées sont ignorées.
             "position" => {
                 let mut x = None;
                 let mut y = None;
@@ -1170,6 +1267,11 @@ fn parse_output(node: &KdlNode) -> Result<OutputConfig, ConfigError> {
     Ok(out)
 }
 
+/// Un raccourci du bloc `binds` : `"Super+Q" { close; }`.
+///
+/// Le nom du nœud est la combinaison de touches ; son unique enfant est
+/// l'action. `let [action] = actions else { … }` vérifie qu'il y a
+/// exactement un enfant et le nomme en une seule instruction.
 fn parse_bind(node: &KdlNode) -> Result<Bind, ConfigError> {
     let combo = node.name().value();
     let (mods, key) = parse_combo(combo)?;
@@ -1185,6 +1287,10 @@ fn parse_bind(node: &KdlNode) -> Result<Bind, ConfigError> {
 }
 
 /// `hot-corners { delay 250; top-left { workspace-previous; } … }`
+///
+/// `delay` est traité à part (puis `continue` passe à l'enfant suivant) ;
+/// tout autre enfant doit être un nom de coin, dont la position dans
+/// `HotCorners::NAMES` donne la case du tableau `actions`.
 fn parse_hot_corners(node: &KdlNode) -> Result<HotCorners, ConfigError> {
     let mut hc = HotCorners::default();
     for child in node.children().map(|c| c.nodes()).unwrap_or_default() {
@@ -1208,6 +1314,7 @@ fn parse_hot_corners(node: &KdlNode) -> Result<HotCorners, ConfigError> {
     Ok(hc)
 }
 
+/// Unique argument booléen d'un nœud : `#true` ou `#false` (syntaxe KDL 2).
 fn single_bool(node: &KdlNode) -> Result<bool, ConfigError> {
     match node.entries() {
         [e] if e.name().is_none() => match e.value() {
@@ -1220,6 +1327,12 @@ fn single_bool(node: &KdlNode) -> Result<bool, ConfigError> {
 
 /// Action décrite par un nœud (`terminal`, `spawn "cmd"`…) ; `context`
 /// nomme le nœud parent dans les messages d'erreur.
+///
+/// Partagée par les raccourcis, le menu et les coins actifs. Les numéros
+/// de bureau sont écrits à partir de 1 dans le fichier (plus naturel pour
+/// l'utilisateur) et stockés à partir de 0 (indice de tableau), d'où le
+/// `- 1`. Le `match` entier est enveloppé dans `Ok(…)` ; la branche
+/// d'erreur en sort plus tôt par `return`.
 fn parse_action(action: &KdlNode, context: &str) -> Result<Action, ConfigError> {
     Ok(match action.name().value() {
         "terminal" => Action::Terminal,
@@ -1238,6 +1351,8 @@ fn parse_action(action: &KdlNode, context: &str) -> Result<Action, ConfigError> 
         "omnipresent" => Action::Omnipresent,
         "focus-previous" => Action::FocusPrevious,
         "workspace-previous" => Action::WorkspacePrevious,
+        // L'annotation `|e: String|` précise le type de l'erreur de
+        // `parse`, que le compilateur ne peut pas deviner seul ici.
         "snap" => {
             let zone = single_string(action)?;
             Action::Snap(zone.parse().map_err(|e: String| invalid(context, e))?)
@@ -1248,6 +1363,10 @@ fn parse_action(action: &KdlNode, context: &str) -> Result<Action, ConfigError> 
 }
 
 /// `workspaces 4` (nombre) ou `workspaces "Principal" "Web" …` (noms).
+///
+/// La forme est reconnue au type du premier argument : un entier seul
+/// donne des noms par défaut, sinon on attend des chaînes (lues comme une
+/// commande, au moins une). Dans les deux cas, 32 bureaux au plus.
 fn parse_workspaces(node: &KdlNode) -> Result<Vec<String>, ConfigError> {
     let name = node.name().value();
     if let [entry] = node.entries() {
@@ -1263,6 +1382,9 @@ fn parse_workspaces(node: &KdlNode) -> Result<Vec<String>, ConfigError> {
 }
 
 /// Entrées d'un menu ou sous-menu.
+///
+/// Récursive : un `submenu` relit ses propres enfants par un nouvel appel.
+/// Pour `item`, le libellé sert de contexte aux erreurs de l'action.
 fn parse_menu_items(node: &KdlNode) -> Result<Vec<MenuItem>, ConfigError> {
     let mut items = Vec::new();
     for child in node.children().map(|c| c.nodes()).unwrap_or_default() {
@@ -1274,6 +1396,9 @@ fn parse_menu_items(node: &KdlNode) -> Result<Vec<MenuItem>, ConfigError> {
                 let [action] = actions else {
                     return Err(invalid(&label, "exactement une action est attendue"));
                 };
+                // `action` est lu avant que `label` ne soit déplacé dans la
+                // structure : l'ordre des champs dans l'expression compte,
+                // car `parse_action` emprunte encore `label`.
                 MenuItem::Action {
                     action: parse_action(action, &label)?,
                     label,
@@ -1297,6 +1422,13 @@ fn parse_menu_items(node: &KdlNode) -> Result<Vec<MenuItem>, ConfigError> {
 }
 
 /// Découpe `Super+Shift+E` en modificateurs et touche.
+///
+/// La touche est le dernier élément ; les précédents sont des
+/// modificateurs, reconnus sans tenir compte de la casse et sous leurs
+/// noms courants ou X11 (`Mod4` = Super, `Mod1` = Alt). La touche est
+/// gardée telle quelle : c'est un nom de keysym XKB, résolu plus tard par
+/// le compositeur. Publique : l'outil de préférences s'en sert pour
+/// vérifier une saisie.
 pub fn parse_combo(combo: &str) -> Result<(Modifiers, String), ConfigError> {
     let mut parts: Vec<&str> = combo.split('+').map(str::trim).collect();
     let key = parts.pop().filter(|k| !k.is_empty());

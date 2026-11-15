@@ -483,6 +483,8 @@ impl Waystep {
                 let tile = self.dock.get(i).and_then(|t| t.launcher.clone());
                 if let Some(l) = tile.filter(|l| l.drawer.is_none() || to == Row::Clip) {
                     if to != Row::Drawer(i) {
+                        // La tuile quitte le dock : les tiroirs situés après
+                        // elle reculent d'un rang, la destination aussi.
                         self.remove_from_dock(i);
                         let to = match to {
                             Row::Drawer(d) if d > i => Row::Drawer(d - 1),
@@ -500,6 +502,8 @@ impl Waystep {
             // Vers le dock.
             (DragSource::Tile(i), None, Some(slot)) => self.move_in_dock(i, slot),
             (DragSource::Row(from, k), None, Some(slot)) => {
+                // L'icône quitte sa rangée ; elle n'est ajoutée au dock que
+                // si l'application n'y a pas déjà une tuile.
                 if let Some(l) = self.row_item_launcher(from, k) {
                     self.remove_from_row(from, k);
                     let mut dock = self.launchers();
@@ -521,11 +525,16 @@ impl Waystep {
             (DragSource::Row(from, k), None, None) => {
                 self.remove_from_row(from, k);
             }
+            // Une appicon lâchée hors de tout reste où elle est.
             (DragSource::AppIcon(_), None, None) => {}
         }
     }
 
     /// Clic sans glisser sur une tuile ou une icône saisie.
+    ///
+    /// Seul cas traité ici : un clic sur la tuile d'un tiroir l'ouvre ou le
+    /// ferme. `if let Motif = valeur` exécute le bloc seulement si la valeur
+    /// correspond au motif.
     fn click_dock_source(&mut self, source: DragSource) {
         if let DragSource::Tile(i) = source {
             if self.drawer_of(i).is_some() {
@@ -535,15 +544,28 @@ impl Waystep {
     }
 }
 
+/// Grab du pointeur pendant un glisser depuis le dock, une appicon ou une
+/// rangée.
+///
+/// Un *grab* capte tous les événements du pointeur jusqu'à sa fin (voir
+/// `grabs/mod.rs`). Celui-ci ne déplace rien lui-même : il tient à jour
+/// `Waystep::dock_drag`, que le rendu dessine, puis applique le résultat au
+/// relâchement.
 pub struct DockDragGrab {
     start_data: GrabStartData<Waystep>,
     source: DragSource,
     /// Point saisi dans la tuile.
     offset: Point<f64, Logical>,
+    /// Le pointeur s'est éloigné de plus de [`DRAG_DISTANCE`] : c'est un
+    /// glisser, et non un simple clic.
     moved: bool,
 }
 
+/// Comportement du grab : seules `motion`, `button` et `unset` ont une
+/// logique propre ; les autres fonctions transmettent l'événement tel quel.
 impl PointerGrab<Waystep> for DockDragGrab {
+    /// Le pointeur bouge : passé le seuil, la tuile fantôme suit le pointeur
+    /// et le rang d'insertion sous lui est recalculé.
     fn motion(
         &mut self,
         data: &mut Waystep,
@@ -575,6 +597,8 @@ impl PointerGrab<Waystep> for DockDragGrab {
         handle.relative_motion(data, focus, event);
     }
 
+    /// Tous les boutons relâchés : fin du grab, et dépôt (ou clic) traité
+    /// juste après.
     fn button(
         &mut self,
         data: &mut Waystep,
@@ -688,15 +712,20 @@ impl PointerGrab<Waystep> for DockDragGrab {
         &self.start_data
     }
 
+    /// Fin du grab, quelle qu'en soit la cause : la tuile fantôme disparaît.
     fn unset(&mut self, data: &mut Waystep) {
         data.dock_drag = None;
     }
 }
 
+/// Tests unitaires du calcul de rang (fonction pure, sans compositeur).
+/// `use super::*` importe tout ce que le module parent définit.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Garantit que le rang final tient compte du retrait de la tuile
+    /// déplacée (voir [`move_index`]).
     #[test]
     fn move_index_accounts_for_removal() {
         // Lanceurs a b c (rangs 2 3 4) : a lâché après c (rang 5) → fin.
