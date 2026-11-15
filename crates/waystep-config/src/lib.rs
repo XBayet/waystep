@@ -541,9 +541,8 @@ impl Config {
 
 /// Modificateurs d'un raccourci.
 ///
-/// `Hash` (dans le `derive`) permet d'utiliser la valeur comme clé d'une
-/// table de hachage, par exemple pour retrouver un raccourci à partir des
-/// touches enfoncées.
+/// `Hash` (dans le `derive`) rend la valeur utilisable comme clé d'une
+/// table de hachage (`HashMap`, `HashSet`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Modifiers {
     /// Touche « logo » (Super, Windows, Mod4).
@@ -668,8 +667,7 @@ pub enum SnapZone {
 }
 
 impl SnapZone {
-    /// Toutes les zones, pour les parcourir (lecture d'un nom, listes de
-    /// choix des préférences).
+    /// Toutes les zones, pour les parcourir (voir `from_str` plus bas).
     pub const ALL: [SnapZone; 8] = [
         SnapZone::Left,
         SnapZone::Right,
@@ -1427,8 +1425,7 @@ fn parse_menu_items(node: &KdlNode) -> Result<Vec<MenuItem>, ConfigError> {
 /// modificateurs, reconnus sans tenir compte de la casse et sous leurs
 /// noms courants ou X11 (`Mod4` = Super, `Mod1` = Alt). La touche est
 /// gardée telle quelle : c'est un nom de keysym XKB, résolu plus tard par
-/// le compositeur. Publique : l'outil de préférences s'en sert pour
-/// vérifier une saisie.
+/// le compositeur.
 pub fn parse_combo(combo: &str) -> Result<(Modifiers, String), ConfigError> {
     let mut parts: Vec<&str> = combo.split('+').map(str::trim).collect();
     let key = parts.pop().filter(|k| !k.is_empty());
@@ -1449,10 +1446,18 @@ pub fn parse_combo(combo: &str) -> Result<(Modifiers, String), ConfigError> {
     Ok((mods, key.to_owned()))
 }
 
+// Tests de lecture de la configuration. `#[cfg(test)]` : module compilé
+// seulement par `cargo test`. Chaque fonction `#[test]` est exécutée
+// isolément ; `unwrap()` y fait échouer le test si la lecture échoue, et
+// `is_err()` vérifie au contraire qu'une configuration fautive est
+// refusée. Les textes KDL sont des chaînes brutes `r#"…"#`, où les
+// guillemets n'ont pas à être échappés.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// La configuration embarquée se lit sans erreur (sinon
+    /// `Config::default()` paniquerait au démarrage) et permet de quitter.
     #[test]
     fn default_config_parses() {
         let c = Config::default();
@@ -1489,6 +1494,9 @@ mod tests {
         assert!(c.binds[0].mods.ctrl && c.binds[0].mods.alt);
     }
 
+    /// Dock (lanceurs et dock-apps séparés), puis sorties : échelle
+    /// entière ou décimale, mode avec ou sans fréquence, rotation,
+    /// position, et refus des valeurs mal formées.
     #[test]
     fn dock_and_outputs() {
         let c = Config::parse(
@@ -1592,6 +1600,10 @@ mod tests {
         assert!(Config::parse(r#"binds { "Super+H" { snap "middle"; }; }"#).is_err());
     }
 
+    /// Le menu par défaut écrit en Rust (`Menu::default`) et celui de la
+    /// configuration embarquée doivent rester identiques. Vérifie aussi un
+    /// menu personnalisé avec sous-menu, et les refus (entrée sans action,
+    /// nœud inconnu, menu sans titre).
     #[test]
     fn root_menu() {
         assert_eq!(Config::parse("").unwrap().menu, Menu::default());
@@ -1636,6 +1648,9 @@ mod tests {
         assert!(Config::parse(r#"menu { windows; }"#).is_err());
     }
 
+    /// Bureaux (nombre ou noms, numéros 1 → indice 0 dans les actions),
+    /// puis, dans le même test, les réglages booléens et numériques de
+    /// comportement et les coins actifs.
     #[test]
     fn workspaces() {
         assert_eq!(Config::parse("").unwrap().workspaces.len(), 4);
@@ -1743,6 +1758,9 @@ mod tests {
         assert!(Config::parse(r#"locale { couleur "x"; }"#).is_err());
     }
 
+    /// Chaque sorte d'erreur arrive dans la bonne variante de
+    /// `ConfigError`. `matches!(…, Err(ConfigError::Invalid { .. }))`
+    /// teste la variante sans regarder ses champs (`..`).
     #[test]
     fn errors_are_reported() {
         assert!(matches!(
