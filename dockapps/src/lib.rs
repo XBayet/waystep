@@ -6,12 +6,14 @@
 //! de 1× à 3×. Chaque binaire `waystep-*` de ce crate en lance une.
 
 pub mod binclock;
+pub mod bubble;
 pub mod calc;
 pub mod cpufreq;
 pub mod fire;
 pub mod fishtime;
 pub mod fortune;
 pub mod i18n;
+pub mod life;
 pub mod mail;
 pub mod mixer;
 pub mod monitors;
@@ -24,6 +26,7 @@ pub mod time;
 pub mod timer;
 pub mod top;
 pub mod tz;
+pub mod wave;
 pub mod weather;
 
 pub use i18n::Lang;

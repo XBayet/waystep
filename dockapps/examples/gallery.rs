@@ -13,11 +13,13 @@ use waystep_dockapp::{
 };
 use waystep_dockapps::{
     binclock::BinClock,
+    bubble::Bubble,
     calc::Calc,
     cpufreq::{CpuFreq, Freqs},
     fire::Fire,
     fishtime::FishTime,
     fortune::Fortune,
+    life::Life,
     mail::{Mail, MailCounts},
     mixer::{Mixer, Volume},
     monitors::{BatteryApp, Cpu, Disk, Load, Memory, Net, Temperature},
@@ -30,6 +32,7 @@ use waystep_dockapps::{
     timer::Timer,
     top::Top,
     tz::Tz,
+    wave::Wave,
     weather::{Report, Weather},
     Lang,
 };
@@ -94,6 +97,11 @@ fn main() {
     write(&root, "sys/class/hwmon/hwmon0/temp1_label", "Tctl\n");
     write(&root, "sys/class/hwmon/hwmon0/temp1_input", "45000\n");
     write(&root, "proc/uptime", "189735.24 712304.55\n");
+    write(
+        &root,
+        "proc/net/wireless",
+        "Inter-|   Receive  |  Transmit\n face |0000 0000 0000 0000 0000 0000\n wlan0: 0000   55.  -48.  -256.      0      0      0      0      0      0\n",
+    );
 
     let mut cpu = Cpu::new(sys.clone());
     let mut load = Load::new(sys.clone());
@@ -198,6 +206,18 @@ fn main() {
         ],
         lang,
     );
+    let mut bubble = Bubble::new(sys.clone());
+    for _ in 0..8 {
+        bubble.tick();
+    }
+    let mut wave = Wave::new(sys.clone(), None);
+    for _ in 0..20 {
+        wave.tick();
+    }
+    let mut life = Life::new();
+    for _ in 0..12 {
+        life.tick();
+    }
     for key in [
         waystep_dockapps::calc::Button::D(1),
         waystep_dockapps::calc::Button::D(2),
@@ -268,6 +288,9 @@ fn main() {
         shot(&mut |p| fire.draw(p, scale));
         shot(&mut |p| fishtime.draw_at(p, scale, moment));
         shot(&mut |p| fortune.draw(p, scale));
+        shot(&mut |p| bubble.draw(p, scale));
+        shot(&mut |p| wave.draw(p, scale));
+        shot(&mut |p| life.draw(p, scale));
 
         let per_row = 8;
         let rows = tiles.len().div_ceil(per_row) as u32;
