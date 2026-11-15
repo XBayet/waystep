@@ -39,6 +39,7 @@ use waystep_dockapps::{
     timer::Timer,
     top::Top,
     tz::Tz,
+    volumes::{CustomVol, Vmgr},
     wave::Wave,
     weather::{Report, Weather},
     Lang,
@@ -264,6 +265,24 @@ fn main() {
         ],
         vec![Some(0.62), Some(0.91), None],
     );
+    let mut vmgr = Vmgr::preset(
+        vec![MountVolume {
+            device: "/dev/sda1".into(),
+            target: "/".into(),
+            fstype: "ext4".into(),
+        }],
+        vec![
+            CustomVol {
+                name: "nas".into(),
+                target: "//serveur/partage".into(),
+            },
+            CustomVol {
+                name: "sauvegardes".into(),
+                target: "/mnt/backup".into(),
+            },
+        ],
+        vec![("/", 0.62)],
+    );
     for key in [
         waystep_dockapps::calc::Button::D(1),
         waystep_dockapps::calc::Button::D(2),
@@ -344,6 +363,7 @@ fn main() {
         shot(&mut |p| smpmon.draw(p, scale));
         shot(&mut |p| globe.draw_at(p, scale, moment));
         shot(&mut |p| mounts.draw(p, scale));
+        shot(&mut |p| vmgr.draw(p, scale));
 
         let per_row = 8;
         let rows = tiles.len().div_ceil(per_row) as u32;
