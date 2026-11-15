@@ -432,6 +432,28 @@ impl Lang {
             Lang::Pt => "sem caixa",
         }
     }
+
+    pub fn no_fortune(self) -> &'static str {
+        match self {
+            Lang::Fr => "pas de fortune",
+            Lang::En => "no fortune",
+            Lang::De => "kein Fortune",
+            Lang::It => "nessuna frase",
+            Lang::Es => "sin frase",
+            Lang::Pt => "sem frase",
+        }
+    }
+
+    pub fn error(self) -> &'static str {
+        match self {
+            Lang::Fr => "erreur",
+            Lang::En => "error",
+            Lang::De => "Fehler",
+            Lang::It => "errore",
+            Lang::Es => "error",
+            Lang::Pt => "erro",
+        }
+    }
 }
 
 // Tests : détection de la langue sur des locales réelles (avec ou sans

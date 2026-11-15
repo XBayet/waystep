@@ -39,17 +39,26 @@ use waystep_dockapp::{
 };
 use waystep_dockapps::{
     binclock::BinClock,
+    bubble::Bubble,
+    calc::Calc,
     cpufreq::{CpuFreq, Freqs},
+    fire::Fire,
+    fishtime::FishTime,
+    fortune::Fortune,
+    life::Life,
     mail::{Mail, MailCounts},
     mixer::{Mixer, Volume},
     monitors::{BatteryApp, Cpu, Disk, Load, Memory, Net, Temperature},
     moon::MoonApp,
+    puzzle::Puzzle,
     sources::Sys,
     sun::{Place, SunApp},
     sysmon::SysMon,
     time::{Clock, Date},
     timer::Timer,
     top::Top,
+    tz::Tz,
+    wave::Wave,
     weather::{Report, Weather},
     Lang,
 };
@@ -124,6 +133,11 @@ fn main() {
     write(&root, "sys/class/hwmon/hwmon0/temp1_label", "Tctl\n");
     write(&root, "sys/class/hwmon/hwmon0/temp1_input", "45000\n");
     write(&root, "proc/uptime", "189735.24 712304.55\n");
+    write(
+        &root,
+        "proc/net/wireless",
+        "Inter-|   Receive  |  Transmit\n face |0000 0000 0000 0000 0000 0000\n wlan0: 0000   55.  -48.  -256.      0      0      0      0      0      0\n",
+    );
 
     // Étape 3 : simuler 60 relevés d'une seconde pour remplir les
     // historiques (processeur, charge, réseau, température). Les compteurs
@@ -222,6 +236,41 @@ fn main() {
         min: 2_200_000,
         max: 4_600_000,
     });
+    let mut tz = Tz::new(waystep_dockapps::tz::default_zones());
+    let mut puzzle =
+        Puzzle::from_grid([7, 4, 11, 2, 1, 9, 14, 8, 5, 13, 3, 6, 12, 10, 15, 0]).unwrap();
+    let mut calc = Calc::new();
+    let mut fire = Fire::new();
+    for _ in 0..30 {
+        fire.tick();
+    }
+    let mut fishtime = FishTime::new();
+    let mut fortune = Fortune::preset(
+        vec![
+            "Un programme ne se corrige pas, il se réécrit.".into(),
+            "Toute technologie suffisamment avancée se confond avec la magie.".into(),
+        ],
+        lang,
+    );
+    let mut bubble = Bubble::new(sys.clone());
+    for _ in 0..8 {
+        bubble.tick();
+    }
+    let mut wave = Wave::new(sys.clone(), None);
+    for _ in 0..20 {
+        wave.tick();
+    }
+    let mut life = Life::new();
+    for _ in 0..12 {
+        life.tick();
+    }
+    for key in [
+        waystep_dockapps::calc::Button::D(1),
+        waystep_dockapps::calc::Button::D(2),
+        waystep_dockapps::calc::Button::Plus,
+    ] {
+        calc.press(key);
+    }
 
     // Étape 5 : horloges, dates, Lune et Soleil sont dessinés à un instant
     // fixe, pour que la planche soit identique d'une exécution à l'autre.
@@ -289,6 +338,15 @@ fn main() {
         shot(&mut |p| timer.draw_at(p, scale, Duration::from_secs(205)));
         shot(&mut |p| mail.draw(p, scale));
         shot(&mut |p| cpufreq.draw(p, scale));
+        shot(&mut |p| tz.draw_at(p, scale, moment));
+        shot(&mut |p| puzzle.draw(p, scale));
+        shot(&mut |p| calc.draw(p, scale));
+        shot(&mut |p| fire.draw(p, scale));
+        shot(&mut |p| fishtime.draw_at(p, scale, moment));
+        shot(&mut |p| fortune.draw(p, scale));
+        shot(&mut |p| bubble.draw(p, scale));
+        shot(&mut |p| wave.draw(p, scale));
+        shot(&mut |p| life.draw(p, scale));
 
         let per_row = 8;
         let rows = tiles.len().div_ceil(per_row) as u32;
