@@ -15,11 +15,13 @@ use waystep_dockapps::{
     binclock::BinClock,
     bubble::Bubble,
     calc::Calc,
+    calclock::CalClock,
     cpufreq::{CpuFreq, Freqs},
     fire::Fire,
     fishtime::FishTime,
     fortune::Fortune,
     gauge::Gauge,
+    globe::Globe,
     life::Life,
     mail::{Mail, MailCounts},
     matrix::Matrix,
@@ -28,6 +30,7 @@ use waystep_dockapps::{
     moon::MoonApp,
     netmon::{NetMon, State},
     puzzle::Puzzle,
+    smpmon::SmpMon,
     sources::Sys,
     sun::{Place, SunApp},
     sysmon::SysMon,
@@ -234,6 +237,12 @@ fn main() {
         State::Unknown,
         State::Up,
     ]);
+    let mut calclock = CalClock::new(lang);
+    let mut smpmon = SmpMon::new(sys.clone());
+    for _ in 0..2 {
+        smpmon.tick();
+    }
+    let mut globe = Globe::new();
     for key in [
         waystep_dockapps::calc::Button::D(1),
         waystep_dockapps::calc::Button::D(2),
@@ -310,6 +319,9 @@ fn main() {
         shot(&mut |p| matrix.draw(p, scale));
         shot(&mut |p| gauge.draw(p, scale));
         shot(&mut |p| netmon.draw(p, scale));
+        shot(&mut |p| calclock.draw_at(p, scale, moment));
+        shot(&mut |p| smpmon.draw(p, scale));
+        shot(&mut |p| globe.draw_at(p, scale, moment));
 
         let per_row = 8;
         let rows = tiles.len().div_ceil(per_row) as u32;
