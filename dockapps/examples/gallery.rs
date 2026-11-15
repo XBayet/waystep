@@ -28,6 +28,7 @@ use waystep_dockapps::{
     mixer::{Mixer, Volume},
     monitors::{BatteryApp, Cpu, Disk, Load, Memory, Net, Temperature},
     moon::MoonApp,
+    mounts::{Mounts, Volume},
     netmon::{NetMon, State},
     puzzle::Puzzle,
     smpmon::SmpMon,
@@ -243,6 +244,26 @@ fn main() {
         smpmon.tick();
     }
     let mut globe = Globe::new();
+    let mut mounts = Mounts::preset(
+        vec![
+            Volume {
+                device: "/dev/sda1".into(),
+                target: "/".into(),
+                fstype: "ext4".into(),
+            },
+            Volume {
+                device: "/dev/sda2".into(),
+                target: "/home".into(),
+                fstype: "btrfs".into(),
+            },
+            Volume {
+                device: "/dev/sdb1".into(),
+                target: String::new(),
+                fstype: String::new(),
+            },
+        ],
+        vec![Some(0.62), Some(0.91), None],
+    );
     for key in [
         waystep_dockapps::calc::Button::D(1),
         waystep_dockapps::calc::Button::D(2),
@@ -322,6 +343,7 @@ fn main() {
         shot(&mut |p| calclock.draw_at(p, scale, moment));
         shot(&mut |p| smpmon.draw(p, scale));
         shot(&mut |p| globe.draw_at(p, scale, moment));
+        shot(&mut |p| mounts.draw(p, scale));
 
         let per_row = 8;
         let rows = tiles.len().div_ceil(per_row) as u32;

@@ -22,6 +22,7 @@ pub mod matrix;
 pub mod mixer;
 pub mod monitors;
 pub mod moon;
+pub mod mounts;
 pub mod netmon;
 pub mod puzzle;
 pub mod smpmon;
