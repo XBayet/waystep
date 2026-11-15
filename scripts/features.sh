@@ -7,10 +7,41 @@
 #
 # Repères (fenêtre hôte 1280×800 en 0,0, scale 1) : la première fenêtre
 # s'ouvre en cascade avec son contenu en (48,70), la deuxième en (80,102).
+#
+# Méthode de test. Waystep est lancé en mode imbriqué : son backend winit
+# l'ouvre comme une fenêtre de 1280×800 dans un serveur X virtuel (Xvfb),
+# préparé par lib.sh. Il n'y a ni écran ni périphérique réel :
+# - les gestes de l'utilisateur sont simulés par xdotool (touches, clics,
+#   glisser), que le serveur X transmet à la fenêtre de Waystep ;
+# - les applications sont des instances du client de test : chacune peint
+#   sa surface d'une couleur unie (--color) et écrit dans
+#   $OUT/client-NOM.log chaque événement Wayland reçu (configure avec la
+#   taille et les états, focus clavier, touches, clics, menus).
+#   `expect_line` attend une ligne, `expect_no_line` vérifie son absence ;
+# - l'écran est vérifié par des captures (`shot`, image de tout l'écran X)
+#   et la lecture de pixels précis (`pixel`, `check`, `expect_fg`,
+#   `expect_bg`) : comme chaque client a sa couleur, la couleur d'un point
+#   dit quelle fenêtre ou quel élément s'y trouve ;
+# - quand une position dépend de la police ou de la mise en page (fenêtre
+#   GTK des préférences, menu importé), les libellés sont repérés par OCR
+#   (`find_word`, tesseract) et les boutons par leur couleur (ImageMagick) ;
+# - certains effets internes se lisent dans le journal de Waystep
+#   ($OUT/waystep-NOM.log, niveau debug) ou dans state.kdl.
+# Les protocoles de l'écosystème sont testés avec leurs outils habituels
+# quand ils sont installés (swayidle, grim, wlrctl, wlr-randr, Xwayland,
+# xeyes) ; sinon la section affiche « skip » et est sautée.
+#
+# Chaque section démarre son propre Waystep (`start`) avec une configuration
+# écrite à la volée, et l'arrête par Ctrl+Alt+Q (`stop`). L'option
+# `-c true` remplace le terminal lancé au démarrage par la commande `true` :
+# le bureau est vide au départ. Les échecs (FAIL) mettent `fail` à 1, qui
+# devient le code de sortie du script.
 set -u
 
 . "$(dirname "$0")/lib.sh"
 
+# Configuration minimale commune à plusieurs sections : placement en
+# cascade, seul raccourci Ctrl+Alt+Q (utilisé par `stop`).
 cat > "$OUT/features.kdl" <<'EOF'
 terminal "foot"
 placement "cascade"
@@ -19,10 +50,18 @@ binds {
 }
 EOF
 
+# Couleurs attendues dans les captures, au format de `pixel`. LCD_RED est le
+# rouge 0xd04040 du client de test (menus, lanceur, verrouillage) ; GREEN et
+# BLUE correspondent aux couleurs 3a7d44 et 3060c8 passées par --color.
 LCD_RED="srgb(208,64,64)"
 GREEN="srgb(58,125,68)"
 BLUE="srgb(48,96,200)"
 
+# --- Menus des clients (popups xdg avec grab) --------------------------------
+# Avec --popup, le client de test ouvre sur clic gauche un menu de 120×80 au
+# point cliqué. On vérifie le grab : clavier dirigé vers le menu, fermeture
+# par un clic ailleurs (bureau, dock, autre fenêtre), clic dans le menu
+# transmis sans le fermer. $BG est la couleur du fond uni par défaut.
 echo "== Menus (popup grabs)"
 start "$OUT/features.kdl" -c true
 BG="srgb(84,89,110)"
@@ -30,6 +69,8 @@ client menu window --popup --color 3a7d44
 expect_line "fenêtre de test configurée" menu "^configure "
 sleep 1
 
+# Ouverture : clic en (100,100), dans la fenêtre ; le menu s'étend vers le
+# bas et la droite du clic, d'où le rouge en (150,150).
 click 100 100
 expect_line "un clic ouvre le menu" menu "^popup-configure"
 shot 30-menu-ouvert
@@ -38,11 +79,14 @@ expect_line "le clavier passe au menu" menu "^keyboard-enter popup"
 xdotool key --clearmodifiers x
 expect_line "les touches vont au menu" menu "^key x"
 
+# Clic sur le bureau : le menu se ferme et la fenêtre verte réapparaît.
 click 900 600
 expect_line "un clic sur le bureau ferme le menu" menu "^popup-done"
 shot 31-menu-ferme
 check "le menu a disparu" "$GREEN" "$(pixel 31-menu-ferme 150 150)"
 
+# Journal vidé avant de rouvrir le menu, pour ne pas prendre les lignes du
+# premier passage pour la réponse attendue (même usage plus bas).
 : >"$OUT/client-menu.log"
 click 100 100
 expect_line "le menu se rouvre" menu "^popup-configure"
@@ -50,6 +94,7 @@ click 150 150
 expect_line "un clic dans le menu lui parvient" menu "^popup-click"
 expect_no_line "… sans le fermer" menu "^popup-done"
 
+# Clic sur le dock (tuile du logo) : le menu se ferme aussi.
 click 1248 32
 expect_line "un clic sur le dock ferme le menu" menu "^popup-done"
 
@@ -57,6 +102,8 @@ expect_line "un clic sur le dock ferme le menu" menu "^popup-done"
 client other window --color 3060c8
 expect_line "deuxième fenêtre configurée" other "^configure "
 sleep 1
+# B s'ouvre en cascade par-dessus A ; Alt+glisser la décale de +620,+300,
+# si bien que (900,600) tombe sur B et (100,100) sur A.
 xdotool keydown alt; drag 200 200 820 500; xdotool keyup alt
 : >"$OUT/client-menu.log"
 : >"$OUT/client-other.log"
@@ -67,6 +114,12 @@ expect_line "un clic sur une autre fenêtre ferme le menu" menu "^popup-done"
 expect_line "… et donne le focus à cette fenêtre" other "^keyboard-enter main"
 stop
 
+# --- Placement, maximisation, plein écran, ancrage aux bords -----------------
+# layout.kdl n'a pas de `placement` : placement intelligent par défaut
+# (première place libre). Chaque état est vérifié deux fois : par la ligne
+# `configure L H maximized=… fullscreen=… tiled=…` que reçoit le client, et
+# par les pixels de la capture (fenêtre bleue là où on l'attend, dock non
+# recouvert).
 echo "== Placement, maximisation, plein écran"
 cat > "$OUT/layout.kdl" <<'EOF'
 terminal "foot"
@@ -79,6 +132,8 @@ binds {
 }
 EOF
 # Zone utile : 1280 − une colonne de dock (64) = 1216 × 800 ; titre 22, barre 8.
+# not_blue : « bleu » si le pixel a la couleur de B, « autre » sinon ; sert
+# à vérifier qu'un point n'est pas recouvert par B.
 not_blue() { [ "$(pixel "$1" "$2" "$3")" = "$BLUE" ] && echo bleu || echo autre; }
 start "$OUT/layout.kdl" -c true
 client a window --color 3a7d44
@@ -91,6 +146,9 @@ shot 40-placement
 check "placement intelligent : A dans le coin de la zone utile" "$GREEN" "$(pixel 40-placement 10 40)"
 check "placement intelligent : B à droite de A, sans chevauchement" "$BLUE" "$(pixel 40-placement 310 40)"
 
+# Ctrl+Alt+M bascule la maximisation de la fenêtre focalisée (B, la
+# dernière ouverte) : 1216×770, soit la zone utile moins la barre de titre
+# (22) et la barre du bas (8).
 xdotool key --clearmodifiers ctrl+alt+m
 expect_line "maximiser : la zone utile moins le cadre" b "^configure 1216 770 maximized=true"
 sleep 1
@@ -106,6 +164,8 @@ shot 42-restaure
 check "restaurer : A de nouveau visible" "$GREEN" "$(pixel 42-restaure 10 40)"
 check "restaurer : B à sa place" "$BLUE" "$(pixel 42-restaure 310 40)"
 
+# Plein écran : toute la sortie (1280×800), sans décoration et par-dessus
+# le dock ; un clic à l'emplacement du dock va alors à la fenêtre.
 xdotool key --clearmodifiers ctrl+alt+f
 expect_line "plein écran : toute la sortie" b "^configure 1280 800 maximized=false fullscreen=true"
 sleep 1
@@ -149,6 +209,8 @@ sleep 1
 shot 47-detachee
 check "… sous le pointeur" "$BLUE" "$(pixel 47-detachee 700 400)"
 : >"$OUT/client-b.log"
+# Glisser au coin haut droit : quart de la zone utile (608×370, cadre
+# déduit). Ctrl+Alt+R rend ensuite la taille libre et la place d'avant.
 drag 700 300 1279 5
 expect_line "coin haut droit : quart d'écran" b "^configure 608 370 maximized=false .* tiled=-RT-"
 : >"$OUT/client-b.log"
@@ -158,6 +220,7 @@ sleep 1
 shot 48-restauree
 check "… à sa place d'avant l'ancrage" "$BLUE" "$(pixel 48-restauree 700 400)"
 : >"$OUT/client-b.log"
+# Glisser contre le bord haut maximise la fenêtre ; Ctrl+Alt+M la restaure.
 drag 700 300 600 0
 expect_line "bord haut : maximisée" b "^configure 1216 770 maximized=true"
 : >"$OUT/client-b.log"
@@ -165,16 +228,26 @@ xdotool key --clearmodifiers ctrl+alt+m
 expect_line "… et restaurée" b "^configure 300 200 maximized=false"
 sleep 1
 
+# États demandés par le client avant son premier affichage (--maximize,
+# --fullscreen) : le premier configure doit déjà les appliquer.
 client c window --maximize --color d04040
 expect_line "maximisée dès l'ouverture" c "^configure 1216 770 maximized=true"
 client d window --fullscreen --color d04040
 expect_line "plein écran dès l'ouverture" d "^configure 1280 800 maximized=false fullscreen=true"
 stop
 
+# --- wlr-layer-shell ---------------------------------------------------------
+# Surfaces de bureau fournies par des clients (barres, fonds d'écran,
+# lanceurs), rangées par couche (background, bottom, puis les fenêtres,
+# top, overlay) et ancrées aux bords. La zone exclusive d'une barre réduit
+# la zone utile : le dock descend, les fenêtres se placent et se
+# maximisent en dessous ; seul le plein écran la recouvre.
 echo "== wlr-layer-shell"
 # Barre top exclusive de 30 en haut, fond d'écran en background.
 YELLOW="srgb(192,192,64)"
 WALL="srgb(80,48,96)"
+# neither : « autre » si le pixel n'a aucune des deux couleurs données,
+# sinon la couleur trouvée (affichée dans le message d'échec).
 neither() { local p; p=$(pixel "$1" "$2" "$3"); [ "$p" != "$4" ] && [ "$p" != "$5" ] && echo autre || echo "$p"; }
 start "$OUT/layout.kdl" -c true
 client wall layer --layer background --anchor top,bottom,left,right --color 503060
@@ -188,6 +261,8 @@ check "le fond d'écran remplace le fond uni" "$WALL" "$(pixel 50-layers 900 600
 check "la barre passe devant l'ancienne place du dock" "$YELLOW" "$(pixel 50-layers 1248 10)"
 check "le dock descend sous la barre" autre "$(neither 50-layers 1248 62 "$YELLOW" "$WALL")"
 
+# Fenêtre ordinaire avec la barre en place : placement, maximisation et
+# plein écran tiennent compte de la zone exclusive.
 client w window --color 3060c8
 expect_line "fenêtre configurée" w "^configure "
 sleep 1
@@ -204,6 +279,8 @@ check "le plein écran recouvre la barre top" "$BLUE" "$(pixel 52-plein-ecran 60
 xdotool key --clearmodifiers ctrl+alt+f
 expect_line "sortie du plein écran : de nouveau maximisée" w "^configure 1216 740 maximized=true fullscreen=false"
 sleep 1
+# La barre a été lancée avec --popup : ses menus se comportent comme ceux
+# d'une fenêtre (popup rattachée à la surface layer-shell).
 click 600 10
 expect_line "un clic sur la barre lui parvient" bar "^click "
 expect_line "… et y ouvre un menu" bar "^popup-configure"
@@ -213,6 +290,9 @@ check "le menu de la barre s'affiche sous le clic, par-dessus la fenêtre" "$LCD
 click 300 600
 expect_line "un clic ailleurs ferme le menu de la barre" bar "^popup-done"
 
+# Lanceur en overlay avec clavier exclusif : sans ancrage il est centré ; il
+# garde le clavier même si l'on clique sur une fenêtre, jusqu'à sa
+# disparition (processus tué).
 : >"$OUT/client-w.log"
 client launcher layer --layer overlay --size 400x200 --keyboard exclusive --color d04040
 expect_line "lanceur configuré à sa taille" launcher "^layer-configure 400 200"
@@ -229,6 +309,13 @@ kill "$CLIENT_launcher"
 expect_line "lanceur fermé : la fenêtre retrouve le clavier" w "^keyboard-enter main"
 stop
 
+# --- Menus de Waystep --------------------------------------------------------
+# Les menus dessinés par Waystep lui-même : menu racine (clic droit sur le
+# bureau), sous-menu Applications construit d'après les fichiers .desktop,
+# menu de fenêtre (clic droit sur la barre de titre), liste des fenêtres
+# (clic du milieu), navigation au clavier. XDG_DATA_HOME et XDG_DATA_DIRS
+# pointent vers un dossier de test : le menu Applications ne contient
+# qu'une entrée connue, qui lance le client de test.
 echo "== Menus de Waystep"
 # Applications : uniquement celles du dossier de test.
 APPS="$OUT/apps"
@@ -248,13 +335,15 @@ binds {
     "Ctrl+Alt+Q" { quit; }
 }
 EOF
+# Couleurs des menus : entrées grises, entrée en évidence blanche, titres
+# noirs.
 WIDGET="srgb(174,170,174)"
 WHITE="srgb(255,255,255)"
 XDG_DATA_HOME="$APPS" XDG_DATA_DIRS="$APPS" start "$OUT/menu.kdl" -c true
 
 # Menu racine (largeur minimale 120) : titre centré sous le pointeur en
 # (600,400) → x 540–660, titre y 389–411, entrées de 20 : Terminal (421),
-# Applications (441), Fenêtres (461), Bureaux (481), Préférences (501), Session (521).
+# Applications (441), Fenêtres (461), Bureaux (481), Réglages (501), Session (521).
 xdotool mousemove 600 400 click 3; sleep 1
 shot 60-menu-racine
 check "clic droit sur le bureau : menu racine (titre)" "srgb(0,0,0)" "$(pixel 60-menu-racine 600 395)"
@@ -263,6 +352,8 @@ xdotool mousemove 630 441; sleep 1
 shot 61-sous-menu
 check "survol : entrée en évidence" "$WHITE" "$(pixel 61-sous-menu 630 441)"
 check "survol : sous-menu Applications ouvert à droite" "srgb(0,0,0)" "$(pixel 61-sous-menu 775 412)"
+# Applications → Accessoires (catégorie Utility du .desktop) → « Appli de
+# test » : le clic lance le client de test, qui écrit dans client-app.log.
 xdotool mousemove 700 441; sleep 1
 shot 62-categorie
 check "catégorie Accessoires : ses applications" "srgb(0,0,0)" "$(pixel 62-categorie 895 412)"
@@ -316,6 +407,8 @@ shot 69-echap
 check "Échap ferme les menus" "$BG" "$(pixel 69-echap 775 412)"
 expect_no_line "les touches du menu ne vont pas à la fenêtre" app "^key "
 
+# « Tuer l'application » (dernière entrée) coupe la connexion du client :
+# celui-ci le constate par une erreur de protocole.
 xdotool mousemove 150 11 click 3; sleep 1
 click 150 212
 expect_line "menu de fenêtre : Tuer l'application" app "^protocol-error"
@@ -331,6 +424,12 @@ sleep 2
 if kill -0 "$WS" 2>/dev/null; then ko "Session → Quitter Waystep"; kill "$WS"; else ok "Session → Quitter Waystep"; fi
 WS=""
 
+# --- Bureaux virtuels et Clip ------------------------------------------------
+# Trois bureaux nommés. On change de bureau par raccourci, par les flèches
+# du Clip (tuile sous le logo du dock), par la liste des fenêtres et par le
+# menu des bureaux ; les fenêtres d'un bureau caché sont masquées et
+# désactivées. On envoie aussi une fenêtre sur un autre bureau, par
+# raccourci et par le menu de fenêtre.
 echo "== Bureaux virtuels et Clip"
 cat > "$OUT/ws.kdl" <<'EOF'
 terminal "foot"
@@ -349,6 +448,8 @@ start "$OUT/ws.kdl" -c true
 shot 70-clip
 check "Clip : flèche vers le bureau suivant" "$ARROW" "$(pixel 70-clip 1274 68)"
 check "Clip : flèche vers le bureau précédent" "$ARROW" "$(pixel 70-clip 1220 124)"
+# A sur le bureau 1 ; au passage au bureau 2, A est masquée et désactivée,
+# et B s'ouvre à la place libre (le même coin que A).
 client a window --color 3a7d44
 expect_line "fenêtre A sur le bureau 1" a "^configure "
 sleep 1
@@ -367,6 +468,8 @@ xdotool key --clearmodifiers ctrl+alt+1
 expect_line "retour au bureau 1 : A retrouve le clavier" a "^keyboard-enter main"
 shot 73-bureau1
 check "bureau 1 : A de nouveau affichée, B cachée" "$GREEN" "$(pixel 73-bureau1 10 40)"
+# Flèches du Clip : suivant (bureau 2, B visible), puis précédent (bureau 1,
+# A visible).
 click 1274 68
 shot 74-clip-suivant
 check "flèche du Clip : bureau suivant" "$BLUE" "$(pixel 74-clip-suivant 10 40)"
@@ -374,6 +477,8 @@ click 1220 124
 shot 75-clip-precedent
 check "flèche du Clip : bureau précédent" "$GREEN" "$(pixel 75-clip-precedent 10 40)"
 
+# Ctrl+Alt+Shift+3 envoie A (focalisée) sur le bureau 3 : elle disparaît du
+# bureau 1.
 xdotool key --clearmodifiers ctrl+alt+shift+3
 sleep 1
 shot 76-deplacee
@@ -405,6 +510,10 @@ shot 79b-arrivee
 check "… B est sur le bureau 1" "$BLUE" "$(pixel 79b-arrivee 10 40)"
 stop
 
+# --- Verrouillage (ext-session-lock) et inactivité (ext-idle-notify) ---------
+# Le client de test en mode `lock` joue le rôle d'un écran de verrouillage
+# (comme swaylock). Pendant le verrou, seule sa surface est affichée et
+# elle reçoit toutes les entrées ; les raccourcis de Waystep sont inactifs.
 echo "== Verrouillage et inactivité"
 start "$OUT/features.kdl" -c true
 client a window --color 3a7d44
@@ -433,6 +542,9 @@ sleep 1
 shot 81-deverrouille
 check "le bureau réapparaît" "$GREEN" "$(pixel 81-deverrouille 100 100)"
 
+# Client de verrouillage tué sans déverrouiller : la session reste
+# verrouillée, écran masqué (fond uni, sans les fenêtres), et un nouveau
+# client peut reprendre le verrou puis déverrouiller.
 client lk2 lock --color d04040
 expect_line "second verrouillage" lk2 "^lock-configure"
 sleep 1
@@ -448,6 +560,8 @@ sleep 1
 shot 83-repris
 check "le bureau réapparaît après reprise" "$GREEN" "$(pixel 83-repris 100 100)"
 
+# swayidle (s'il est installé) s'abonne aux notifications d'inactivité :
+# « idle » après 2 s sans entrée, « resume » au premier mouvement de souris.
 if command -v swayidle >/dev/null; then
     : >"$OUT/swayidle.log"
     WAYLAND_DISPLAY=$(socket) swayidle -w timeout 2 "echo idle >>$OUT/swayidle.log" \
@@ -463,6 +577,11 @@ else
 fi
 stop
 
+# --- Captures d'écran (wlr-screencopy) avec grim ----------------------------
+# La capture de grim est comparée à celle du serveur X rognée à la fenêtre
+# de Waystep : aucun pixel ne doit différer de plus de 2 %. Puis capture
+# d'une zone (-g) et refus de toute capture pendant le verrouillage, pour
+# qu'un écran verrouillé ne puisse pas être lu.
 echo "== Captures d'écran (wlr-screencopy)"
 if command -v grim >/dev/null; then
     start "$OUT/features.kdl" -c true
@@ -498,6 +617,10 @@ else
     echo "skip grim absent"
 fi
 
+# --- Barres des tâches (wlr-foreign-toplevel-management) avec wlrctl --------
+# Un client externe liste les fenêtres et agit dessus : activer,
+# miniaturiser, maximiser, fermer (y compris une fenêtre miniaturisée).
+# Chaque action est vérifiée par le journal du client visé ou à l'écran.
 echo "== Barres des tâches (wlr-foreign-toplevel-management)"
 if command -v wlrctl >/dev/null; then
     start "$OUT/features.kdl" -c true
@@ -526,6 +649,10 @@ else
     echo "skip wlrctl absent"
 fi
 
+# --- Réglage des écrans (wlr-output-management) avec wlr-randr --------------
+# La sortie imbriquée s'appelle « winit ». On change l'échelle (vérifiée par
+# ce qu'annonce wlr-randr et à l'écran : tuile du dock à 128 px), on
+# vérifie qu'un mode non proposé est refusé, puis on revient à l'échelle 1.
 echo "== Réglage des écrans (wlr-output-management)"
 if command -v wlr-randr >/dev/null; then
     start "$OUT/features.kdl" -c true
@@ -545,6 +672,13 @@ else
     echo "skip wlr-randr absent"
 fi
 
+# --- XWayland et dock-apps Window Maker --------------------------------------
+# Waystep lance XWayland pour les applications X11 ; le numéro d'affichage X
+# est lu dans son journal, après retrait des codes de couleur ANSI. On
+# vérifie : une dock-app X11 (wmclock) rangée dans sa tuile, une fenêtre X11
+# (xeyes) décorée par Waystep et fermée par son bouton, et la saisie clavier
+# transmise à l'application X11 focalisée (xev). `terminal "true"` : aucun
+# terminal au démarrage.
 echo "== XWayland et dock-apps Window Maker"
 if command -v Xwayland >/dev/null && command -v xeyes >/dev/null; then
     cat > "$OUT/x11.kdl" <<'K'
@@ -569,6 +703,8 @@ K
     else
         echo "skip wmclock absent"
     fi
+    # xeyes s'ouvre en cascade (contenu en 48,70) ; sa largeur W, lue par
+    # xwininfo, situe la barre de titre et ses boutons.
     DISPLAY=":$XDISP" xeyes >/dev/null 2>&1 &
     XEYES=$!
     sleep 3
@@ -585,6 +721,8 @@ K
     click $((48 + W - 11)) 59
     sleep 1
     check "bouton fermer : xeyes se termine" mort "$(kill -0 $XEYES 2>/dev/null && echo vivant || echo mort)"
+    # xev affiche les événements clavier reçus : a puis b doivent y figurer
+    # (uniq fusionne les lignes d'appui et de relâchement d'une même touche).
     if command -v xev >/dev/null; then
         DISPLAY=":$XDISP" xev -event keyboard >"$OUT/xev.log" 2>&1 &
         XEV=$!
@@ -599,6 +737,11 @@ else
     echo "skip Xwayland ou xeyes absent"
 fi
 
+# --- Menus plus hauts que l'écran (défilement) -------------------------------
+# Un menu de 60 entrées, écrit par une boucle dans long.kdl, ne tient pas
+# dans 800 px : il est tronqué avec des flèches de défilement. Chaque entrée
+# écrit son numéro dans menu-choix.log, ce qui prouve quelle entrée a
+# réellement été activée après défilement (survol de la flèche, molette).
 echo "== Menus plus hauts que l'écran (défilement)"
 {
     echo 'terminal "foot"'
@@ -623,6 +766,8 @@ xdotool mousemove 600 400; sleep 0.5
 shot 99b-menu-bas
 check "survol de la flèche : défilement jusqu'en bas (flèche du haut)" "srgb(0,0,0)" "$(pixel 99b-menu-bas 600 50)"
 check "… plus de flèche du bas" "$WIDGET" "$(pixel 99b-menu-bas 650 790)"
+# Après défilement complet, la rangée 1 (y 70), sous la flèche du haut,
+# montre l'entrée 23 : les entrées 23 à 59 occupent les rangées 1 à 37.
 click 600 70
 sleep 1
 check "l'entrée cliquée est celle affichée (23)" 23 "$(tail -1 "$OUT/menu-choix.log")"
@@ -632,12 +777,21 @@ xdotool mousemove 600 400 click 3; sleep 1
 for i in $(seq 1 5); do xdotool click 5; done; sleep 0.5
 shot 99c-molette
 check "molette vers le bas : le menu défile (flèche du haut)" "srgb(0,0,0)" "$(pixel 99c-molette 600 50)"
+# 12 crans vers le haut, plus que les 5 descendus : retour au début, la
+# rangée 0 (y 50) montre de nouveau l'entrée 0.
 for i in $(seq 1 12); do xdotool click 4; done; sleep 0.5
 click 600 50
 sleep 1
 check "molette vers le haut : retour à la première entrée" 0 "$(tail -1 "$OUT/menu-choix.log")"
 stop
 
+# --- Écrans : rotation (portrait) et résolution ------------------------------
+# Rotation de la sortie par wlr-randr, puis par la configuration
+# (output { transform }). Tournée de 90°, la sortie a un espace logique de
+# 800×1280 ; on le vérifie par la position du dock, par l'entrée souris (le
+# menu doit s'ouvrir sous le pointeur) et par la taille d'une capture grim.
+# Puis changement de résolution (mode personnalisé 1024×768) : à droite de
+# la sortie, la fenêtre hôte reste noire.
 echo "== Écrans : rotation (portrait) et résolution"
 if command -v wlr-randr >/dev/null; then
     start "$OUT/features.kdl" -c true
@@ -669,6 +823,8 @@ if command -v wlr-randr >/dev/null; then
     expect_fg "retour en paysage : dock en haut à droite" 104-retour 1248 32
     stop
 
+    # Rotation de 270° écrite dans la configuration, ajoutée par sed après la
+    # ligne `placement`.
     sed 's/^placement "cascade"$/placement "cascade"\noutput "winit" { transform "270"; }/' "$OUT/features.kdl" > "$OUT/portrait.kdl"
     start "$OUT/portrait.kdl" -c true
     R="env WAYLAND_DISPLAY=$(socket) timeout 5 wlr-randr"
@@ -681,6 +837,11 @@ else
     echo "skip wlr-randr absent"
 fi
 
+# --- Préférences (waystep-prefs) ---------------------------------------------
+# waystep-prefs a deux faces : une ligne de commande (`set`, `list`) et une
+# interface GTK4. Elles parlent à Waystep par son canal de commande (socket
+# Unix waystep-wayland-N.sock dans XDG_RUNTIME_DIR) et écrivent dans le
+# fichier de configuration.
 echo "== Préférences (waystep-prefs)"
 PREFS="$(dirname "$BIN")/waystep-prefs"
 if [ -x "$PREFS" ]; then
@@ -694,6 +855,9 @@ if [ -x "$PREFS" ]; then
     # Ligne de commande : enregistre dans le fichier et applique aussitôt.
     # Canal de commande : des pairs muets ou lents ne figent pas Waystep.
     SOCK="$XDG_RUNTIME_DIR/waystep-$(socket).sock"
+    # Six pairs se connectent, envoient un message incomplet (sans fin de
+    # ligne) et se taisent 4 s ; `waystep msg version` doit répondre quand
+    # même, en moins de 0,5 s.
     MUTES=""
     for _ in 1 2 3 4 5 6; do
         python3 -c 'import socket,sys,time; s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.send(b"rel"); time.sleep(4)' "$SOCK" &
@@ -706,6 +870,8 @@ if [ -x "$PREFS" ]; then
     check "canal de commande : réponse malgré six pairs muets" ok "$(echo "$VERSION" | grep -q . && echo ok || echo "$VERSION")"
     check "… sans attente (moins de 0,5 s)" ok "$([ $(( (T1 - T0) / 1000000 )) -lt 500 ] && echo ok || echo "$(( (T1 - T0) / 1000000 )) ms")"
     kill $MUTES 2>/dev/null
+    # `set` : chaque réglage est écrit dans prefs.kdl puis appliqué sans
+    # redémarrer ; une valeur invalide est refusée (code de retour non nul).
     $P set keyboard.layout fr >/dev/null
     check "set keyboard.layout : écrit dans la configuration" 1 "$(grep -c 'layout fr' "$OUT/prefs.kdl")"
     : >"$OUT/client-a.log"
@@ -736,6 +902,9 @@ if [ -x "$PREFS" ]; then
     read -r BW BH BX BY <<<"$BTN"
     read -r OX OY <<<"$(find_word "$OUT/110-prefs.png" Orientation)"
     echo "     (Appliquer ${BW}x${BH} en ${BX},${BY} ; Orientation en ${OX:-?},${OY:-?})"
+    # rotate_portrait : ouvre la liste Orientation, choisit Portrait (tous deux
+    # repérés par OCR), éloigne le pointeur, puis clique au centre du bouton
+    # Appliquer.
     rotate_portrait() {
         click "${OX:-0}" "${OY:-0}"; sleep 1
         shot 111-prefs-orientation
@@ -744,6 +913,9 @@ if [ -x "$PREFS" ]; then
         xdotool mousemove 700 600; sleep 0.3
         click $((BX + BW / 2)) $((BY + BH / 2)); sleep 2
     }
+    # Sans réponse à la demande de confirmation, la rotation est annulée au
+    # bout de 15 s (attente de 16 s) ; Tab puis Entrée choisit « Garder », et la
+    # rotation est alors conservée et enregistrée.
     rotate_portrait
     check "écrans : orientation appliquée tout de suite" "rotation 90" "$($P list outputs | head -1 | cut -f4)"
     sleep 16
@@ -759,6 +931,11 @@ else
     echo "skip waystep-prefs absent"
 fi
 
+# --- Dock interactif et state.kdl --------------------------------------------
+# Modifications du dock à la souris (ancrer une appicon, réordonner,
+# retirer une tuile) et leur persistance : Waystep les écrit dans state.kdl,
+# à côté de la configuration, qui prime au redémarrage sur le bloc dock de
+# dock.kdl (KEEP_STATE=1 empêche `start` de l'effacer).
 echo "== Dock interactif et state.kdl"
 cat >"$OUT/dock.kdl" <<'EOF'
 terminal "foot"
@@ -781,6 +958,8 @@ start "$OUT/dock.kdl" -c true
 # Tuiles du dock (x 1216–1280) : logo 0–64, Clip 64–128, foot 128–192.
 client a window --color 3060c8
 wait_line a "^configure" 5 >/dev/null; sleep 1
+# Ctrl+Alt+N miniaturise la fenêtre : son appicon apparaît en bas à gauche,
+# puis on la glisse sur le dock.
 xdotool key --clearmodifiers ctrl+alt+n; sleep 1.5
 shot 120-appicon
 expect_fg "dock : appicon de la fenêtre miniaturisée" 120-appicon 32 768
@@ -817,6 +996,9 @@ check "menu de tuile : Retirer du dock" "" "$(launchers)"
 client b window --color 3060c8
 wait_line b "^configure" 5 >/dev/null; sleep 1
 shot 125-fenetre
+# Position de B : dans la capture (dock exclu), on isole le bleu de B ;
+# -trim en donne le coin haut gauche du contenu, la barre de titre est donc
+# 11 px au-dessus.
 read -r WX WY <<<"$(convert "$OUT/125-fenetre.png" -crop 1216x800+0+0 -fill black +opaque "$BLUE" -fill white -opaque "$BLUE" -trim -format "%X %Y" info: | tr -d '+')"
 xdotool mousemove $((WX + 60)) $((WY - 11)) click 3; sleep 1
 shot 126-menu-fenetre
@@ -825,6 +1007,11 @@ click $((WX + 60)) $((WY - 11 + 161))
 check "menu de fenêtre : Garder dans le dock" 1 "$(grep -c 'waystep-testclient' "$STATE")"
 stop
 
+# --- Thèmes ------------------------------------------------------------------
+# Chacun des 8 thèmes intégrés est choisi dans le menu racine, au clavier.
+# On vérifie qu'il est écrit dans la configuration et, pour trois d'entre
+# eux, la couleur de la barre de titre active. `balloons #false` coupe les
+# bulles d'aide, qui pourraient recouvrir les points mesurés.
 echo "== Thèmes : choix dans le menu, appliqué aussitôt"
 cat >"$OUT/themes.kdl" <<'KDL'
 terminal "foot"
@@ -849,6 +1036,8 @@ pick_theme() {
     sleep 0.3
     xdotool key Return; sleep 1
 }
+# n : rang du thème dans le sous-menu Thèmes, dans l'ordre de la boucle ;
+# les captures 161 à 168 servent aux vérifications de couleur.
 n=0
 for t in next brushed-metal fedora debian ubuntu mint manjaro arch; do
     n=$((n + 1))
@@ -868,6 +1057,12 @@ shot 169-menu-themes
 xdotool key Escape; sleep 0.5
 stop
 
+# --- Focus : Alt-Tab, survol, coins actifs, appicons d'application ----------
+# Mode de focus « sloppy » (la fenêtre survolée prend le focus et le garde
+# quand le pointeur passe sur le bureau), sélecteur Alt-Tab, menu de
+# l'appicon d'application (Cacher), coin actif en bas à gauche qui passe au
+# bureau suivant après 200 ms. Le changement de bureau se lit dans le
+# journal de Waystep.
 echo "== Focus : Alt-Tab, survol, coins actifs, appicons d'application"
 cat >"$OUT/focus.kdl" <<'KDL'
 terminal "foot"
@@ -918,6 +1113,11 @@ check "coin actif : bureau suivant" 1 "$(sed 's/\x1b\[[0-9;]*m//g' "$OUT/waystep
 xdotool mousemove 600 400; sleep 0.5
 stop
 
+# --- Clip et tiroirs ---------------------------------------------------------
+# Le Clip retient des icônes propres à chaque bureau ; un double-clic les
+# replie. Un tiroir est une tuile du dock qui s'ouvre en rangée d'icônes
+# vers la gauche. Chaque changement est vérifié à l'écran et dans state.kdl
+# (bloc `clip`, nœud `drawer`).
 echo "== Clip et tiroirs"
 cat >"$OUT/rows.kdl" <<'KDL'
 terminal "foot"
@@ -975,6 +1175,10 @@ shot 138-ouvert
 expect_fg "… et rouvert" 138-ouvert 1184 224
 stop
 
+# --- Bords : attraction et changement de bureau ------------------------------
+# Une fenêtre déplacée près d'un bord d'écran s'y colle (attraction). Poussée
+# contre le bord droit plus longtemps que `edge-workspace-delay` (300 ms),
+# elle passe au bureau suivant avec le pointeur.
 echo "== Bords : attraction et changement de bureau"
 cat >"$OUT/edges.kdl" <<'KDL'
 terminal "foot"
@@ -1002,6 +1206,13 @@ shot 141-bureau2
 check "… la fenêtre suit sur le nouveau bureau" "$BLUE" "$(pixel 141-bureau2 900 400)"
 stop
 
+# --- Import Window Maker (waystep import-wmaker) -----------------------------
+# On fabrique un dossier GNUstep/Defaults avec les trois fichiers que lit
+# l'import, au format « property list » de GNUstep : WindowMaker
+# (préférences et raccourcis), WMRootMenu (menu racine), WMState (dock et
+# bureaux). L'import doit fusionner ces réglages dans import.kdl en gardant
+# ses commentaires, sauvegarder l'ancien fichier, écrire le dock dans
+# state.kdl et signaler ce qu'il ne sait pas convertir (RootMenuKey).
 echo "== Import Window Maker (waystep import-wmaker)"
 GS="$OUT/GNUstep/Defaults"
 rm -rf "$OUT/GNUstep"; mkdir -p "$GS"
@@ -1042,6 +1253,9 @@ check "… raccourcis repris" 2 "$(grep -c 'Alt+Ctrl+Right\|Alt+2' "$OUT/import.
 check "… placement, bureaux, menu" 3 "$(grep -c '^placement center\|^workspaces Travail Web\|^menu "Mon menu"' "$OUT/import.kdl")"
 check "… dock dans state.kdl, dans l'ordre" "waystep-testclient foot" "$(STATE="$OUT/state.kdl"; grep '^ *launcher ' "$STATE" | awk '{print $2}' | tr -d '"' | tr '\n' ' ' | sed 's/ $//')"
 check "… ce qui manque est signalé" 1 "$(echo "$IMPORT" | grep -c 'RootMenuKey')"
+# Session réelle avec le résultat : deux lanceurs au dock (foot et le client
+# de test ; le logo n'est pas un lanceur) et le menu racine importé, reconnu
+# par OCR (« Mon menu »).
 KEEP_STATE=1 start "$OUT/import.kdl" -c true
 shot 130-import
 expect_fg "session avec l'import : deux lanceurs au dock" 130-import 1248 224
@@ -1052,6 +1266,12 @@ check "… menu racine importé" ok "$(find_word "$OUT/131-import-menu.png" Mon 
 xdotool key Escape; sleep 0.5
 stop
 
+# --- Applications isolées (wp-security-context-v1) ---------------------------
+# Le client de test liste les globales Wayland visibles, une fois connecté
+# normalement (`globals`), une fois à travers un contexte de sécurité
+# (`sandbox`, comme Flatpak). Les 8 protocoles sensibles doivent être
+# visibles du premier et cachés au second, qui garde les protocoles
+# ordinaires (xdg_wm_base).
 echo "== Applications isolées (wp-security-context-v1)"
 start "$OUT/dock.kdl" -c true
 NORMAL=$(WAYLAND_DISPLAY=$(socket) "$TESTCLIENT" globals)
