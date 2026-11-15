@@ -442,8 +442,9 @@ binds {
 }
 EOF
 # Clip : tuile 1 du dock, (1216,64)–(1280,128) ; flèche « suivant » en haut à
-# droite, « précédent » en bas à gauche.
-ARROW="srgb(30,30,34)"
+# droite, « précédent » en bas à gauche. La couleur suit le thème (noir du
+# thème NeXT par défaut).
+ARROW="srgb(0,0,0)"
 start "$OUT/ws.kdl" -c true
 shot 70-clip
 check "Clip : flèche vers le bureau suivant" "$ARROW" "$(pixel 70-clip 1274 68)"
