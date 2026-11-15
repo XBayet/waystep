@@ -21,6 +21,44 @@
 //! }
 //! fn main() { waystep_dockapp::run(Gris).unwrap(); }
 //! ```
+//!
+//! Place dans l'ensemble : une dock-app est un programme séparé, client
+//! Wayland du compositeur Waystep (crate `waystep`). Elle demande, par le
+//! protocole maison `waystep-dockapp-v1` (défini dans
+//! `protocols/waystep-dockapp-v1.xml` et compilé par `waystep-protocols`),
+//! que sa surface soit affichée dans une tuile du dock. Une *surface* est
+//! une zone rectangulaire dont le client fournit le contenu sous forme de
+//! tampon de pixels ; le compositeur décide où l'afficher. Le module
+//! [`widgets`] fournit des éléments de dessin prêts à l'emploi ; le texte
+//! passe par `waystep-render`, réexporté ici.
+//!
+//! Déroulé d'une dock-app :
+//! 1. connexion, lecture du registre des globaux, création de la surface
+//!    et demande du rôle de dock-app ([`run`]) ;
+//! 2. le compositeur envoie `configure` (taille logique de la tuile) ; le
+//!    client accuse réception et marque la tuile à redessiner ;
+//! 3. la boucle d'événements calloop attend les messages Wayland et les
+//!    échéances du minuteur ; après chaque passage, si la tuile est
+//!    « sale » (`dirty`), elle est redessinée et envoyée ;
+//! 4. l'événement `closed` termine la boucle.
+//!
+//! Notions rencontrées :
+//! - **Traits** : [`DockApp`] est un trait, un contrat de méthodes que le
+//!   type de l'application implémente (`impl DockApp for MonApp`). Certaines
+//!   méthodes ont un corps par défaut et sont facultatives.
+//! - **Génériques** : `State<A: DockApp>` est paramétré par le type de
+//!   l'application ; le compilateur produit une version spécialisée pour
+//!   chaque dock-app, sans coût d'appel dynamique.
+//! - **Boucle d'événements calloop** : bibliothèque qui attend plusieurs
+//!   sources à la fois (socket Wayland, minuteur) et appelle pour chacune
+//!   une fermeture avec un accès mutable à l'état partagé.
+//! - **SCTK** (smithay-client-toolkit) : aide côté client qui gère les
+//!   objets Wayland courants (seat, sorties, tampons partagés) et appelle
+//!   les traits `*Handler` implémentés plus bas.
+//! - **Mémoire partagée (`wl_shm`)** : le client écrit ses pixels dans une
+//!   zone mémoire partagée avec le compositeur, sans copie par la socket.
+//! - **Macros** : `macro_rules!` (macro écrite dans ce fichier),
+//!   `delegate_*!` de SCTK, `#[derive(thiserror::Error)]`.
 
 use std::time::Duration;
 
@@ -61,15 +99,27 @@ use waystep_protocols::client::dockapp::{
     waystep_dockapp_v1::{self, WaystepDockappV1},
 };
 
+/// Éléments de dessin réutilisables (jauges, graphes, texte…).
 pub mod widgets;
 
+// Réexportations : une dock-app n'a besoin de dépendre que de ce crate pour
+// dessiner (`tiny_skia`) et écrire du texte (`TextRenderer`), avec les mêmes
+// versions que le SDK.
 pub use tiny_skia;
 use tiny_skia::Pixmap;
 pub use waystep_render::{theme::Rgba, Align, TextRenderer};
 
 /// Comportement d'une dock-app.
+///
+/// Seules [`app_id`](DockApp::app_id) et [`draw`](DockApp::draw) sont
+/// obligatoires ; les autres méthodes ont un comportement par défaut (pas
+/// de minuteur, pas de réaction aux clics). Toutes sont appelées depuis la
+/// boucle d'événements de [`run`], jamais en parallèle.
 pub trait DockApp {
     /// Identifiant stable (ex. `waystep-clock`).
+    ///
+    /// Le compositeur s'en sert pour retrouver la position de la dock-app
+    /// dans le dock d'une session à l'autre.
     fn app_id(&self) -> String;
 
     /// Dessine la tuile. `canvas` mesure `taille logique × scale` pixels
@@ -79,6 +129,8 @@ pub trait DockApp {
 
     /// Intervalle de l'appel périodique à [`DockApp::tick`] ; `None` = la
     /// tuile n'est redessinée que sur événement (clic, changement de scale).
+    ///
+    /// Lu une seule fois, au lancement.
     fn interval(&self) -> Option<Duration> {
         None
     }
@@ -91,12 +143,21 @@ pub trait DockApp {
     }
 
     /// Clic sur la tuile, en coordonnées logiques. Renvoyer `true` pour redessiner.
+    ///
+    /// `button` est le code de bouton Linux (`BTN_LEFT` = 0x110…). Les
+    /// paramètres préfixés par `_` ne sont pas utilisés par l'implémentation
+    /// par défaut ; le préfixe évite l'avertissement du compilateur.
     fn on_click(&mut self, _x: f64, _y: f64, _button: u32) -> bool {
         false
     }
 }
 
 /// Erreurs fatales du SDK.
+///
+/// `thiserror` génère l'implémentation du trait `std::error::Error` et le
+/// message de chaque variante (`#[error(…)]`, où `{0}` désigne le premier
+/// champ). `#[from]` génère en plus une conversion automatique : l'opérateur
+/// `?` transforme alors une `ConnectError` en `Error::Connect`.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("connexion au compositeur impossible : {0}")]
@@ -109,11 +170,20 @@ pub enum Error {
     EventLoop(String),
 }
 
+/// État complet d'une dock-app en cours d'exécution, passé par référence
+/// mutable à chaque gestionnaire d'événements.
+///
+/// Les champs `registry`, `seat`, `outputs` et `shm` sont les états tenus
+/// par SCTK ; `surface` et `dockapp` sont la tuile et son rôle ;
+/// `fractional` et `viewport` n'existent que si le compositeur gère le
+/// scale fractionnaire. `dirty` signale qu'un redessin est nécessaire,
+/// `exit` que la boucle doit s'arrêter.
 struct State<A: DockApp> {
     registry: RegistryState,
     seat: SeatState,
     outputs: OutputState,
     shm: Shm,
+    /// Réserve de mémoire partagée où sont créés les tampons de pixels.
     pool: SlotPool,
     surface: wl_surface::WlSurface,
     dockapp: WaystepDockappV1,
@@ -121,6 +191,7 @@ struct State<A: DockApp> {
     viewport: Option<WpViewport>,
     /// Taille logique imposée par le compositeur.
     size: Option<(u32, u32)>,
+    /// Facteur d'échelle courant (1.0, 1.5, 2.0…).
     scale: f64,
     app: A,
     dirty: bool,
@@ -128,7 +199,13 @@ struct State<A: DockApp> {
 }
 
 impl<A: DockApp> State<A> {
+    /// Dessine la tuile et l'envoie au compositeur.
+    ///
+    /// Appelé par la boucle de [`run`] quand `dirty` est vrai. Ne fait rien
+    /// tant que le compositeur n'a pas donné de taille (`configure`).
     fn redraw(&mut self) {
+        // Étape 1 : taille physique. `let … else` sort si la taille est
+        // encore inconnue.
         let Some((w, h)) = self.size else {
             return;
         };
@@ -140,11 +217,16 @@ impl<A: DockApp> State<A> {
         };
         let pw = ((w as f64) * scale).round().max(1.0) as u32;
         let ph = ((h as f64) * scale).round().max(1.0) as u32;
+        // Étape 2 : l'application dessine dans une image neuve
+        // (transparente). `&mut pixmap` lui prête l'image en écriture le
+        // temps de l'appel.
         let Some(mut pixmap) = Pixmap::new(pw, ph) else {
             return;
         };
         self.app.draw(&mut pixmap, scale);
 
+        // Étape 3 : obtenir un tampon en mémoire partagée de même taille
+        // (4 octets par pixel) et y recopier l'image.
         let stride = pw as i32 * 4;
         let Ok((buffer, canvas)) =
             self.pool
@@ -154,6 +236,8 @@ impl<A: DockApp> State<A> {
             return;
         };
         // tiny-skia : RGBA prémultiplié ; wl_shm ARGB8888 : octets B, G, R, A.
+        // `chunks_exact_mut(4)` découpe en pixels ; `zip` parcourt
+        // simultanément destination et source.
         for (dst, src) in canvas
             .chunks_exact_mut(4)
             .zip(pixmap.data().chunks_exact(4))
@@ -163,6 +247,10 @@ impl<A: DockApp> State<A> {
             dst[2] = src[0];
             dst[3] = src[3];
         }
+        // Étape 4 : indiquer au compositeur comment ramener le tampon à la
+        // taille logique. Avec viewporter, on fixe directement la taille de
+        // destination (cas fractionnaire) ; sinon, on déclare un facteur
+        // entier.
         match &self.viewport {
             Some(viewport) => {
                 self.surface.set_buffer_scale(1);
@@ -170,6 +258,9 @@ impl<A: DockApp> State<A> {
             }
             None => self.surface.set_buffer_scale(scale as i32),
         }
+        // Étape 5 : attacher le tampon, déclarer toute la surface modifiée
+        // (« damage ») et valider (`commit`). Sous Wayland, les changements
+        // d'une surface ne prennent effet qu'au `commit`, ensemble.
         if buffer.attach_to(&self.surface).is_err() {
             return;
         }
@@ -180,11 +271,20 @@ impl<A: DockApp> State<A> {
 }
 
 /// Lance la dock-app jusqu'à ce que le compositeur la retire.
+///
+/// Prend possession de `app` (passée par valeur) et ne rend la main qu'à la
+/// fermeture ou sur erreur. La contrainte `'static` exige que `A` ne
+/// contienne pas de référence empruntée à durée limitée : l'état est
+/// confié à la boucle d'événements pour toute la durée du programme.
 pub fn run<A: DockApp + 'static>(app: A) -> Result<(), Error> {
+    // Étape 1 : connexion et registre des globaux. Les erreurs sont
+    // converties en `Error` par `?` grâce aux `#[from]`.
     let conn = Connection::connect_to_env()?;
     let (globals, event_queue) = registry_queue_init::<State<A>>(&conn)?;
     let qh = event_queue.handle();
 
+    // Étape 2 : lier les globaux indispensables. Sans le gestionnaire de
+    // dock-apps, le compositeur n'est pas Waystep.
     let compositor =
         CompositorState::bind(&globals, &qh).map_err(|_| Error::MissingGlobal("wl_compositor"))?;
     let shm = Shm::bind(&globals, &qh).map_err(|_| Error::MissingGlobal("wl_shm"))?;
@@ -192,11 +292,16 @@ pub fn run<A: DockApp + 'static>(app: A) -> Result<(), Error> {
         .bind(&qh, 1..=1, ManagerData)
         .map_err(|_| Error::MissingGlobal("waystep_dockapp_manager_v1"))?;
 
+    // Étape 3 : créer la surface, préparer le scale fractionnaire si
+    // possible, et donner à la surface le rôle de dock-app. Le premier
+    // `commit` sans tampon déclenche l'envoi du `configure`.
     let surface = compositor.create_surface(&qh);
     let (fractional, viewport) = bind_scaling(&globals, &qh, &surface);
     let dockapp = manager.get_dockapp(&surface, app.app_id(), &qh, DockappData);
     surface.commit();
 
+    // Étape 4 : réserve de mémoire partagée (taille initiale pour une tuile
+    // de 256×256 pixels, agrandie au besoin) et assemblage de l'état.
     let pool = SlotPool::new(256 * 256 * 4, &shm).map_err(|e| Error::EventLoop(e.to_string()))?;
     let interval = app.interval();
     let mut state = State {
@@ -216,11 +321,16 @@ pub fn run<A: DockApp + 'static>(app: A) -> Result<(), Error> {
         exit: false,
     };
 
+    // Étape 5 : boucle d'événements calloop. La file Wayland y est
+    // branchée comme source ; ses événements sont dispatchés vers `state`.
     let mut event_loop: EventLoop<State<A>> =
         EventLoop::try_new().map_err(|e| Error::EventLoop(e.to_string()))?;
     WaylandSource::new(conn, event_queue)
         .insert(event_loop.handle())
         .map_err(|e| Error::EventLoop(e.to_string()))?;
+    // Minuteur périodique facultatif. La fermeture `move` capture `every`
+    // par valeur (elle doit vivre aussi longtemps que la boucle) ; elle
+    // reçoit l'état et réarme le minuteur pour l'intervalle suivant.
     if let Some(every) = interval {
         event_loop
             .handle()
@@ -233,6 +343,9 @@ pub fn run<A: DockApp + 'static>(app: A) -> Result<(), Error> {
             .map_err(|e| Error::EventLoop(e.to_string()))?;
     }
 
+    // Étape 6 : tourner jusqu'à `closed`. `dispatch` attend au plus 500 ms
+    // un événement ; le redessin est fait une fois après chaque passage,
+    // même si plusieurs événements l'ont demandé.
     while !state.exit {
         event_loop
             .dispatch(Duration::from_millis(500), &mut state)
@@ -241,10 +354,16 @@ pub fn run<A: DockApp + 'static>(app: A) -> Result<(), Error> {
             state.redraw();
         }
     }
+    // Le protocole demande de détruire l'objet dock-app après `closed`.
     state.dockapp.destroy();
     Ok(())
 }
 
+/// Prépare le scale fractionnaire : il faut à la fois
+/// `wp_fractional_scale_manager_v1` (le compositeur annonce un scale comme
+/// 1,5) et `wp_viewporter` (le client présente un tampon plus grand à une
+/// taille logique donnée). Si l'un manque, on renvoie `(None, None)` et le
+/// SDK se rabat sur le scale entier.
 fn bind_scaling<A: DockApp + 'static>(
     globals: &GlobalList,
     qh: &QueueHandle<State<A>>,
@@ -262,12 +381,23 @@ fn bind_scaling<A: DockApp + 'static>(
 }
 
 // --- Objets du protocole --------------------------------------------------
+//
+// Avec `Dispatch2` (SCTK), le traitement des événements d'un objet Wayland
+// est porté par le type de sa donnée utilisateur : chaque structure vide
+// ci-dessous sert d'étiquette qui choisit le gestionnaire. La macro
+// `delegate_dispatch2!` en fin de fichier relie ces implémentations à la
+// file d'événements.
 
+/// Étiquette du gestionnaire de dock-apps (aucun événement).
 struct ManagerData;
+/// Étiquette de l'objet dock-app (`configure`, `closed`).
 struct DockappData;
+/// Étiquette de l'objet de scale fractionnaire (`preferred_scale`).
 struct FractionalData;
+/// Étiquette des objets dont on ignore les événements.
 struct Unit;
 
+/// Le gestionnaire n'émet aucun événement.
 impl<A: DockApp> Dispatch2<WaystepDockappManagerV1, State<A>> for ManagerData {
     fn event(
         &self,
@@ -280,6 +410,7 @@ impl<A: DockApp> Dispatch2<WaystepDockappManagerV1, State<A>> for ManagerData {
     }
 }
 
+/// Événements de la tuile : nouvelle taille ou retrait du dock.
 impl<A: DockApp> Dispatch2<WaystepDockappV1, State<A>> for DockappData {
     fn event(
         &self,
@@ -290,6 +421,10 @@ impl<A: DockApp> Dispatch2<WaystepDockappV1, State<A>> for DockappData {
         _: &QueueHandle<State<A>>,
     ) {
         match event {
+            // `configure` : on accuse réception avec le sérial reçu (le
+            // compositeur sait ainsi à quelle demande le prochain tampon
+            // répond), on retient la taille (au moins 1×1) et on demande un
+            // redessin, qui fera le `commit`.
             waystep_dockapp_v1::Event::Configure {
                 serial,
                 width,
@@ -305,6 +440,7 @@ impl<A: DockApp> Dispatch2<WaystepDockappV1, State<A>> for DockappData {
     }
 }
 
+/// Scale fractionnaire préféré, transmis en 120es (180 = 1,5).
 impl<A: DockApp> Dispatch2<WpFractionalScaleV1, State<A>> for FractionalData {
     fn event(
         &self,
@@ -321,6 +457,10 @@ impl<A: DockApp> Dispatch2<WpFractionalScaleV1, State<A>> for FractionalData {
     }
 }
 
+/// Macro locale : génère, pour chaque interface citée, une implémentation
+/// de `Dispatch2` qui ignore tous ses événements. `$($iface:ty),*` accepte
+/// une liste de types séparés par des virgules, et `$( … )*` répète le
+/// bloc pour chacun.
 macro_rules! ignore_events {
     ($($iface:ty),*) => {$(
         impl<A: DockApp> Dispatch2<$iface, State<A>> for Unit {
@@ -331,8 +471,16 @@ macro_rules! ignore_events {
 ignore_events!(WpFractionalScaleManagerV1, WpViewporter, WpViewport);
 
 // --- Gestionnaires SCTK ------------------------------------------------------
+//
+// SCTK traite lui-même les objets Wayland courants et appelle ces traits
+// pour les événements qui intéressent l'application. La plupart des
+// méthodes sont vides : le trait les exige, mais une dock-app n'en a pas
+// l'usage.
 
+/// Surface : seul le changement de scale entier compte.
 impl<A: DockApp + 'static> CompositorHandler for State<A> {
+    /// Scale entier préféré (`preferred_buffer_scale`). Ignoré quand le
+    /// scale fractionnaire est disponible, plus précis.
     fn scale_factor_changed(
         &mut self,
         _: &Connection,
@@ -372,6 +520,8 @@ impl<A: DockApp + 'static> CompositorHandler for State<A> {
     }
 }
 
+/// Sorties (écrans) : suivies par SCTK pour le calcul du scale, sans action
+/// propre de la dock-app.
 impl<A: DockApp + 'static> OutputHandler for State<A> {
     fn output_state(&mut self) -> &mut OutputState {
         &mut self.outputs
@@ -381,11 +531,15 @@ impl<A: DockApp + 'static> OutputHandler for State<A> {
     fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
 }
 
+/// Seat : l'ensemble des périphériques d'entrée d'un utilisateur (clavier,
+/// pointeur…). Seul le pointeur intéresse une dock-app, pour les clics.
 impl<A: DockApp + 'static> SeatHandler for State<A> {
     fn seat_state(&mut self) -> &mut SeatState {
         &mut self.seat
     }
     fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
+    /// Dès que le seat annonce un pointeur, on demande à en recevoir les
+    /// événements.
     fn new_capability(
         &mut self,
         _: &Connection,
@@ -408,6 +562,9 @@ impl<A: DockApp + 'static> SeatHandler for State<A> {
     fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
 }
 
+/// Pointeur : les événements arrivent groupés par « frame » ; seuls les
+/// appuis de bouton sur notre surface sont transmis à
+/// [`DockApp::on_click`].
 impl<A: DockApp + 'static> PointerHandler for State<A> {
     fn pointer_frame(
         &mut self,
@@ -420,6 +577,8 @@ impl<A: DockApp + 'static> PointerHandler for State<A> {
             if e.surface != self.surface {
                 continue;
             }
+            // `if let` avec motif partiel : `..` ignore les autres champs de
+            // la variante `Press`.
             if let PointerEventKind::Press { button, .. } = e.kind {
                 if self.app.on_click(e.position.0, e.position.1, button) {
                     self.dirty = true;
@@ -429,12 +588,15 @@ impl<A: DockApp + 'static> PointerHandler for State<A> {
     }
 }
 
+/// Mémoire partagée : SCTK a seulement besoin d'accéder à l'état `Shm`.
 impl<A: DockApp + 'static> ShmHandler for State<A> {
     fn shm_state(&mut self) -> &mut Shm {
         &mut self.shm
     }
 }
 
+/// Registre : SCTK y suit l'apparition et la disparition des sorties et
+/// des seats (`registry_handlers!`).
 impl<A: DockApp + 'static> ProvidesRegistryState for State<A> {
     fn registry(&mut self) -> &mut RegistryState {
         &mut self.registry
@@ -442,5 +604,8 @@ impl<A: DockApp + 'static> ProvidesRegistryState for State<A> {
     registry_handlers![OutputState, SeatState];
 }
 
+// Ces macros génèrent les implémentations de `Dispatch` (trait de
+// `wayland-client`) qui renvoient chaque événement vers SCTK ou vers les
+// `Dispatch2` ci-dessus. `@<A: …>` transmet le paramètre générique.
 delegate_registry!(@<A: DockApp + 'static> State<A>);
 smithay_client_toolkit::delegate_dispatch2!(@<A: DockApp + 'static> State<A>);

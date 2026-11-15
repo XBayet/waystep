@@ -2,6 +2,34 @@
 //! Bureaux virtuels. Les fenêtres du bureau courant vivent dans l'espace
 //! Smithay ; celles des autres bureaux sont mises de côté avec leur position
 //! et leur ordre d'empilement, et retrouvent l'espace au retour.
+//!
+//! # Place dans l'ensemble
+//!
+//! Smithay ne connaît pas les bureaux : son `Space` est un seul plan. Waystep
+//! simule les bureaux en retirant de l'espace (`unmap_elem`) les fenêtres
+//! du bureau qu'on quitte, rangées dans `Waystep::workspaces`, et en y
+//! remettant (`map_element`) celles du bureau qu'on rejoint. Une fenêtre
+//! d'un bureau caché n'est pas fermée : son client continue de tourner, il
+//! n'est simplement plus affiché.
+//!
+//! Le changement de bureau est demandé par le Clip (`shell.rs`), les
+//! raccourcis (`input.rs`), les menus, le bord de l'écran (`edges.rs`) ou une
+//! barre des tâches qui active une fenêtre d'un autre bureau
+//! (`show_window`). Le nombre et les noms des bureaux viennent de la
+//! configuration (et changent au rechargement, voir `ipc.rs`).
+//!
+//! # Notions rencontrées ici
+//!
+//! - *Popup* (Wayland) : menu ou info-bulle d'un client, rattaché à sa
+//!   fenêtre ; on les ferme avant de cacher la fenêtre.
+//! - *Sérial* : `SERIAL_COUNTER.next_serial()` fabrique un nouveau numéro
+//!   d'événement quand le compositeur change le focus de lui-même, sans
+//!   action directe de l'utilisateur à citer.
+//! - `std::mem::take` : prend le contenu d'un champ en y laissant une valeur
+//!   vide ; utile pour déplacer une liste hors d'une structure qu'on ne
+//!   possède pas entièrement.
+//! - `rem_euclid` : reste toujours positif, pour boucler du premier bureau
+//!   au dernier (`-1 mod 4 = 3`).
 
 use smithay::{
     desktop::{PopupManager, Window},
@@ -15,7 +43,11 @@ use crate::{
 };
 
 /// Un bureau virtuel.
+///
+/// Pour le bureau affiché, `windows` est vide : ses fenêtres sont dans
+/// l'espace Smithay. La liste n'est remplie que quand on le quitte.
 pub struct Workspace {
+    /// Nom affiché (Clip, menus, sélecteur).
     pub name: String,
     /// Fenêtres mises de côté (bureau non affiché), de la plus basse à la plus haute.
     pub windows: Vec<(Window, Point<i32, Logical>)>,
@@ -26,6 +58,8 @@ pub struct Workspace {
 }
 
 impl Workspace {
+    /// Bureau vide. Le nom est pris *par valeur* (`String`) : le bureau en
+    /// devient propriétaire.
     pub fn new(name: String) -> Self {
         Workspace {
             name,
@@ -37,6 +71,9 @@ impl Workspace {
 }
 
 /// Ferme les menus (popups) ouverts par une fenêtre.
+///
+/// La liste est d'abord copiée dans un `Vec` : on ne peut pas fermer des
+/// popups tout en parcourant la liste que Smithay en tient.
 fn dismiss_popups(window: &Window) {
     let Some(surface) = toplevel_surface(window) else {
         return;
@@ -55,6 +92,8 @@ impl Waystep {
     }
 
     /// Fenêtre d'un bureau non affiché dont `surface` est la surface principale.
+    /// Rend aussi le rang du bureau. `find_map` s'arrête au premier bureau
+    /// pour lequel la fermeture rend `Some`.
     pub fn hidden_window_for(&self, surface: &WlSurface) -> Option<(usize, Window)> {
         self.workspaces.iter().enumerate().find_map(|(i, ws)| {
             ws.windows
@@ -74,7 +113,8 @@ impl Waystep {
             .position(|ws| ws.windows.iter().any(|(w, _)| w == window))
     }
 
-    /// Oublie une fenêtre détruite.
+    /// Oublie une fenêtre détruite : retirée des bureaux cachés et de leur
+    /// mémoire du focus (sinon on garderait une fenêtre morte).
     pub fn forget_hidden_window(&mut self, surface: &WlSurface) {
         for ws in &mut self.workspaces {
             ws.windows
@@ -90,6 +130,12 @@ impl Waystep {
     }
 
     /// Passe au bureau `index`.
+    ///
+    /// Déroulé : les fenêtres du bureau courant (sauf les omniprésentes)
+    /// sont retirées de l'espace avec leur position, de la plus basse à la
+    /// plus haute ; celles du bureau demandé y sont remises dans le même
+    /// ordre ; le focus revient à la fenêtre qui l'avait, à défaut à celle du
+    /// dessus. Le bureau courant est enregistré dans `state.kdl`.
     pub fn switch_workspace(&mut self, index: usize) {
         if index == self.current_workspace || index >= self.workspaces.len() {
             return;
@@ -114,6 +160,8 @@ impl Waystep {
             set_activated(&window, false);
             saved.push((window, loc));
         }
+        // `&mut self.workspaces[…]` : emprunt modifiable d'un seul élément du
+        // vecteur, le temps de deux affectations.
         let current = &mut self.workspaces[self.current_workspace];
         current.windows = saved;
         current.focus = focus;
@@ -139,6 +187,8 @@ impl Waystep {
             self.space.raise_element(w, false);
         }
         self.restack();
+        // Focus : la fenêtre mémorisée si elle existe encore et est affichée,
+        // sinon la plus haute de l'espace.
         let focus = focus
             .filter(|w| w.alive() && self.space.elements().any(|e| e == w))
             .or_else(|| self.space.elements().next_back().cloned());
@@ -148,13 +198,16 @@ impl Waystep {
         self.persist_state();
     }
 
+    /// Passe au bureau suivant (`delta` = 1) ou précédent (-1), en boucle.
+    /// `isize` est un entier signé, nécessaire pour un décalage négatif.
     pub fn switch_workspace_relative(&mut self, delta: isize) {
         let n = self.workspaces.len() as isize;
         let next = (self.current_workspace as isize + delta).rem_euclid(n);
         self.switch_workspace(next as usize);
     }
 
-    /// Fenêtre sur tous les bureaux, ou seulement sur le courant.
+    /// Fenêtre sur tous les bureaux, ou seulement sur le courant. Une fenêtre
+    /// omniprésente reste simplement dans l'espace aux changements de bureau.
     pub fn toggle_omnipresent(&mut self, window: &Window) {
         let mut data = window_data(window).borrow_mut();
         data.omnipresent = !data.omnipresent;
@@ -174,6 +227,10 @@ impl Waystep {
     }
 
     /// Envoie une fenêtre affichée sur le bureau `index` (au premier plan).
+    ///
+    /// La fenêtre perd son omniprésence. Elle est ajoutée en fin de liste du
+    /// bureau cible, donc au sommet de sa pile. Si elle avait le focus, il
+    /// passe à la fenêtre du dessus du bureau courant.
     pub fn move_to_workspace(&mut self, window: &Window, index: usize) {
         window_data(window).borrow_mut().omnipresent = false;
         if index == self.current_workspace || index >= self.workspaces.len() {
@@ -196,6 +253,9 @@ impl Waystep {
 
     /// Montre une fenêtre où qu'elle soit : change de bureau si besoin,
     /// la restaure si elle est miniaturisée, puis lui donne le focus.
+    ///
+    /// Utilisée quand on choisit une fenêtre dans le menu des fenêtres, par
+    /// une appicon d'application ou depuis une barre des tâches.
     pub fn show_window(&mut self, window: &Window) {
         if !window.alive() {
             return;

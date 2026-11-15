@@ -6,10 +6,21 @@
 #
 # Les coordonnées supposent la fenêtre hôte en (0,0), 1280×800, et la taille
 # par défaut de foot (700×500 pt).
+#
+# Méthode : lib.sh démarre un serveur X virtuel et y lance Waystep comme une
+# fenêtre ordinaire. xdotool joue les gestes de l'utilisateur (raccourcis,
+# clics, glisser) ; après chaque geste, une capture d'écran est prise et on
+# lit la couleur de quelques pixels choisis : couleur de fond = rien n'est
+# affiché à cet endroit, autre couleur = quelque chose y est dessiné. Le
+# terminal foot sert de vraie application ; on compte ses processus pour
+# vérifier ouverture et fermeture.
 set -u
 
 . "$(dirname "$0")/lib.sh"
 
+# Deux configurations : scale1.kdl (échelle 1) avec un lanceur foot et les
+# dix dock-apps fournies, puis scale2.kdl, identique mais avec la sortie
+# « winit » (la fenêtre hôte) à l'échelle 2, obtenue par sed.
 cat > "$OUT/scale1.kdl" <<'EOF'
 terminal "foot"
 placement "cascade"
@@ -34,6 +45,12 @@ dock {
 EOF
 sed 's/^terminal "foot"$/terminal "foot"\noutput "winit" { scale 2.0; }/' "$OUT/scale1.kdl" > "$OUT/scale2.kdl"
 
+# --- Échelle 1 ---------------------------------------------------------------
+# Démarrage : un terminal est ouvert d'office (option `terminal`). La couleur
+# de fond de référence ($BG) est relevée dans une zone vide, en bas à
+# gauche du bureau. Le dock occupe la colonne x 1216–1280, en tuiles de
+# 64 px : logo (y 0–64), Clip (64–128), lanceur foot (128–192), puis les
+# dock-apps. Leur « écran » LCD sombre a la couleur srgb(24,28,34).
 echo "== Scale 1"
 start "$OUT/scale1.kdl"
 check "terminal au démarrage" 1 "$(count_foot)"
@@ -54,10 +71,17 @@ for i in 3 5 6 7 8 9 10 11; do
 done
 check "dock-app en tuile 12 : deuxième colonne" "$LCD" "$(pixel 01-demarrage 1160 8)"
 check "ordre du dock : l'éphéméride est en tuile 4" "srgb(196,58,48)" "$(pixel 01-demarrage 1224 264)"
+# Un clic sur l'éphéméride (dock-app « date ») lui est transmis : elle
+# remplace son bandeau rouge par la grille du mois, d'où l'écran LCD au
+# point qui était rouge.
 click 1248 288
 shot 01b-clic-dockapp
 check "clic transmis à la dock-app (grille du mois)" "$LCD" "$(pixel 01b-clic-dockapp 1224 264)"
 
+# Raccourcis : Ctrl+Alt+T ouvre un second terminal, Ctrl+Alt+W ferme la
+# fenêtre focalisée. On vérifie aussi que le processus fermé a été récolté
+# (pas de zombie) et que le focus revient à l'autre fenêtre : une barre de
+# titre focalisée est noire.
 xdotool key --clearmodifiers ctrl+alt+t; sleep 4
 check "Ctrl+Alt+T ouvre un terminal" 2 "$(count_foot)"
 shot 02-deux-terminaux
@@ -67,6 +91,9 @@ check "aucun processus zombie" 0 "$(count_zombies)"
 shot 02b-apres-fermeture
 check "le focus passe à la fenêtre restante (titre noir)" "srgb(0,0,0)" "$(pixel 02b-apres-fermeture 150 59)"
 
+# Déplacements : Alt+glisser n'importe où dans la fenêtre, puis glisser par
+# la barre de titre. Chaque fois, l'ancienne position doit être redevenue du
+# fond et la nouvelle être occupée.
 # Fenêtre restante : contenu (48,70) 700×500, titre y 48–70.
 xdotool keydown alt; drag 300 300 600 500; xdotool keyup alt
 shot 03-alt-glisser
@@ -79,6 +106,8 @@ shot 04-glisser-titre
 expect_fg "glisser la barre de titre : nouvelle position" 04-glisser-titre 160 159
 expect_bg "glisser la barre de titre : ancienne position libérée" 04-glisser-titre 1000 259
 
+# Enrouler (shade) : un double-clic sur le titre ne laisse que la barre de
+# titre ; un second double-clic rend le contenu.
 dclick 500 159
 shot 05-shade
 expect_bg "double-clic sur le titre : fenêtre enroulée" 05-shade 500 400
@@ -87,6 +116,9 @@ dclick 500 159
 shot 06-unshade
 expect_fg "second double-clic : fenêtre déroulée" 06-unshade 500 400
 
+# Miniaturiser : le bouton à gauche de la barre de titre masque la fenêtre
+# et crée une appicon en bas à gauche de l'écran ; un double-clic sur
+# l'appicon restaure la fenêtre et retire l'appicon.
 click 159 159
 shot 07-miniaturise
 expect_bg "miniaturiser : fenêtre masquée" 07-miniaturise 500 400
@@ -96,6 +128,8 @@ shot 08-restaure
 expect_fg "double-clic sur l'appicon : fenêtre restaurée" 08-restaure 500 400
 expect_bg "double-clic sur l'appicon : appicon retirée" 08-restaure 32 768
 
+# Redimensionnement : on glisse la poignée d'angle de la barre du bas ; une
+# zone vide avant le geste doit être couverte après.
 # Poignée droite de la barre de redimensionnement (y 670–678, x 820–848) : +100,+100.
 expect_bg "avant redimensionnement : zone libre" 08-restaure 900 720
 drag 835 674 935 774
@@ -103,6 +137,9 @@ sleep 1
 shot 09-redimensionne
 expect_fg "redimensionner par la poignée d'angle" 09-redimensionne 900 720
 
+# Lanceur du dock : le nombre de processus foot prouve qu'une instance est
+# (ou n'est pas) lancée. Le menu de tuile s'ouvre au clic droit ; « Lancer »
+# est sa première entrée.
 # Double-clic sur le lanceur d'une application lancée : elle passe devant
 # (comme dans Window Maker), pas de deuxième instance ; « Lancer » en ouvre une.
 dclick 1248 160
@@ -120,6 +157,10 @@ check "bouton fermer de la barre de titre" 1 "$(count_foot)"
 shot 11-fermer
 stop
 
+# --- Échelle 2 ---------------------------------------------------------------
+# Même configuration, sortie à l'échelle 2 : les tailles logiques (pt)
+# doublent en pixels. On vérifie que fenêtre, dock et dock-apps sont rendus
+# à 2× et que le dock, moins haut en points, passe sur plusieurs colonnes.
 echo "== Scale 2"
 start "$OUT/scale2.kdl"
 shot 20-scale2

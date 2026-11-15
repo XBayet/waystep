@@ -1,6 +1,58 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Gestion des fenêtres façon Window Maker : cadres (barre de titre, barre de
 //! redimensionnement), shade, miniaturisation en appicons, dock et focus.
+//!
+//! # Place dans l'ensemble
+//!
+//! Ce module est le cœur « gestionnaire de fenêtres » de Waystep. Il fournit :
+//!
+//! - les données que Waystep attache à chaque fenêtre (`WindowData` :
+//!   enroulée, maximisée, plein écran, couche d'empilement…) et les petites
+//!   fonctions libres qui interrogent une `Window` (titre, surface, cible du
+//!   focus, décorations côté serveur) ;
+//! - le *test de position* (`target_at`) : quel élément se trouve sous le
+//!   pointeur, menus, barres layer-shell, dock, appicons ou fenêtres, dans
+//!   l'ordre d'affichage. `input.rs` s'en sert à chaque clic et mouvement ;
+//! - le traitement du clic gauche sur les éléments de Waystep
+//!   (`handle_left_press`) : boutons de la barre de titre, double-clic,
+//!   début d'un déplacement ou d'un redimensionnement, glisser vers le dock ;
+//! - le focus clavier (`focus_window`, `set_focus`) et l'empilement
+//!   (`restack`) ; la miniaturisation et la restauration.
+//!
+//! La géométrie (zone utile, placement, maximisation) est dans `layout.rs`,
+//! le dessin dans `render.rs`, le dock interactif dans `dock.rs`, les
+//! déplacements à la souris dans `grabs/`.
+//!
+//! # Notions Wayland
+//!
+//! - Une `Window` Smithay enveloppe soit une fenêtre Wayland (surface au rôle
+//!   `xdg_toplevel`), soit une fenêtre X11 venue d'XWayland ; d'où les
+//!   nombreux `if let Some(x) = window.x11_surface()`.
+//! - *Configure* : message par lequel le compositeur propose un état à une
+//!   fenêtre (taille, activée, maximisée…) ; le client l'applique et répond
+//!   par un *commit* de sa surface.
+//! - *Sérial* (`Serial`) : numéro unique attaché à un événement d'entrée ;
+//!   les requêtes qui en dépendent (focus, grab) le citent pour prouver
+//!   qu'elles répondent à une action réelle de l'utilisateur.
+//! - *Grab du pointeur* : pendant un déplacement ou un redimensionnement, un
+//!   objet (`MoveSurfaceGrab`, `ResizeSurfaceGrab`) reçoit tous les
+//!   événements du pointeur à la place des clients, jusqu'au relâchement.
+//! - *SSD* (server-side decorations) : le compositeur dessine le cadre ; à
+//!   l'inverse, en CSD, le client dessine ses propres décorations.
+//!
+//! # Notions Rust rencontrées ici
+//!
+//! - `RefCell<T>` : *mutabilité intérieure*. Une `Window` est partagée (on la
+//!   clone, ce qui copie un pointeur), et les données qu'on y attache ne
+//!   sont accessibles que par une référence partagée `&`. `RefCell` permet
+//!   quand même de les modifier : `borrow()` pour lire, `borrow_mut()` pour
+//!   écrire, avec une vérification à l'exécution (deux `borrow_mut`
+//!   simultanés font paniquer le programme).
+//! - Génériques : `Cached<K>` est une structure paramétrée par le type de sa
+//!   clé, ce qui sert à plusieurs caches différents.
+//! - `match` avec gardes (`Target::DockTile(i) if …`) et motifs imbriqués
+//!   (`Target::Window(window, Part::Content)`).
+//! - `pub(crate)` : visible dans toute la crate, mais pas au-dehors.
 
 use std::{cell::RefCell, time::Instant};
 
@@ -32,6 +84,10 @@ use crate::{
 const DOUBLE_CLICK_MS: u128 = 400;
 
 /// Texture mise en cache, avec la clé qui l'a produite.
+///
+/// Dessiner une barre de titre ou une tuile coûte cher (rendu logiciel) :
+/// on garde l'image tant que sa clé (largeur, titre, scale…) ne change pas.
+/// `K` est un paramètre de type : chaque cache choisit sa propre clé.
 pub struct Cached<K> {
     pub key: K,
     pub buffer: MemoryRenderBuffer,
@@ -48,14 +104,20 @@ pub struct DecoKey {
 }
 
 /// Données que Waystep attache à chaque fenêtre.
+///
+/// Rangées dans les `user_data` de la `Window` (voir [`window_data`]) : elles
+/// suivent ainsi la fenêtre partout, y compris sur les autres bureaux ou
+/// quand elle est miniaturisée, et disparaissent avec elle.
 #[derive(Default)]
 pub struct WindowData {
+    /// Enroulée (shade) : seule la barre de titre reste visible.
     pub shaded: bool,
     /// Fenêtre non gérée (menu X11…) : ni cadre, ni placement, ni focus.
     pub unmanaged: bool,
     /// Une entrée par scale : une fenêtre à cheval sur deux écrans de scales
     /// différents ne redessine pas sa barre de titre à chaque trame.
     pub title_cache: Vec<Cached<DecoKey>>,
+    /// Barre de redimensionnement mise en cache, clé (largeur, scale).
     pub resize_cache: Vec<Cached<(i32, f64)>>,
     /// Maximisée dans la zone utile de sa sortie.
     pub maximized: bool,
@@ -71,6 +133,12 @@ pub struct WindowData {
     pub restore: Option<Rectangle<i32, Logical>>,
 }
 
+/// Données Waystep d'une fenêtre, créées vides au premier accès.
+///
+/// La valeur rendue est un *emprunt* (`&`) lié à `window` : le compilateur
+/// interdit de la garder plus longtemps que la fenêtre elle-même. Le
+/// `unwrap()` ne peut pas échouer, puisque la ligne précédente vient
+/// d'insérer la donnée si elle manquait.
 pub fn window_data(window: &Window) -> &RefCell<WindowData> {
     window
         .user_data()
@@ -109,6 +177,10 @@ pub fn is_focus_of(window: &Window, focus: &crate::focus::FocusTarget) -> bool {
 }
 
 /// Titre et app_id d'une fenêtre.
+///
+/// Pour une fenêtre X11, l'app_id est la classe WM_CLASS. Pour une fenêtre
+/// Wayland, titre et app_id sont lus dans les données de la surface, gardées
+/// derrière un `Mutex` par Smithay (`lock()`). Valeurs vides si inconnues.
 pub fn title_and_app_id(window: &Window) -> (String, String) {
     if let Some(x) = window.x11_surface() {
         return (x.title(), x.class());
@@ -132,6 +204,10 @@ pub fn title_and_app_id(window: &Window) -> (String, String) {
 }
 
 /// La fenêtre utilise-t-elle les décorations dessinées par Waystep ?
+///
+/// Pour une fenêtre Wayland, c'est le mode négocié par le protocole
+/// xdg-decoration (`handlers/protocols.rs`) ; pour une fenêtre X11, c'est
+/// déduit de ses propriétés.
 pub fn has_ssd(window: &Window) -> bool {
     if let Some(x) = window.x11_surface() {
         // Fenêtre X11 : décorée par Waystep sauf menus et fenêtres qui se
@@ -156,25 +232,37 @@ pub enum Part {
 }
 
 /// Ce qui se trouve sous le pointeur, de l'avant vers l'arrière.
+///
+/// Une `enum` Rust est un type somme : chaque variante peut porter ses
+/// propres données (un rang, une fenêtre, une partie de fenêtre…). Le code
+/// qui la reçoit doit traiter chaque cas par un `match`.
 #[derive(Debug, Clone)]
 pub enum Target {
     /// Menu de Waystep ouvert.
     Menu(crate::menu::MenuHit),
+    /// Tuile `i` du dock (en-tête, Clip ou lanceur).
     DockTile(usize),
     /// Dock-app `j` (tuile `dock.len() + j`).
     DockApp(usize),
+    /// Icône de la fenêtre miniaturisée `i`.
     AppIcon(usize),
     /// Appicon de l'application lancée `j`.
     App(usize),
     /// Icône `k` d'une rangée (Clip, tiroir ouvert).
     Row(crate::rows::Row, usize),
+    /// Une fenêtre et la partie touchée (contenu, titre, bouton, bord).
     Window(Window, Part),
     /// Surface layer-shell (barre, fond d'écran, lanceur…).
     Layer(crate::handlers::layer_shell::PlacedLayer),
+    /// Le bureau nu.
     Background,
 }
 
 /// Cible d'un double-clic en cours.
+///
+/// Distincte de [`Target`] car il faut pouvoir comparer deux clics
+/// (`PartialEq`) : une barre de titre est reconnue par sa surface, une
+/// appicon d'application par son identifiant, plus stable qu'un rang.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ClickTarget {
     Title(WlSurface),
@@ -187,6 +275,7 @@ pub enum ClickTarget {
 
 /// Tuile du dock : l'en-tête (logo), le Clip, puis les lanceurs.
 pub struct DockTile {
+    /// Programme lancé par la tuile ; `None` pour l'en-tête et le Clip.
     pub launcher: Option<Launcher>,
     /// Le Clip : bureau courant et flèches vers les bureaux voisins.
     pub clip: bool,
@@ -197,11 +286,17 @@ pub struct DockTile {
 /// Fenêtre miniaturisée, représentée par une appicon en bas de l'écran.
 pub struct Miniaturized {
     pub window: Window,
+    /// Position de la fenêtre avant miniaturisation, reprise à la restauration.
     pub location: Point<i32, Logical>,
     pub cache: Option<Cached<f64>>,
 }
 
 /// Rectangles du cadre d'une fenêtre, en coordonnées globales logiques.
+///
+/// *Logique* : unités indépendantes de la densité de l'écran ; elles sont
+/// multipliées par le scale de la sortie pour obtenir des pixels physiques.
+/// La barre de titre est au-dessus du contenu, la barre de
+/// redimensionnement en dessous.
 pub struct Frame {
     pub content: Rectangle<i32, Logical>,
     pub title: Rectangle<i32, Logical>,
@@ -223,13 +318,22 @@ pub(crate) fn set_activated(window: &Window, active: bool) {
 }
 
 /// Position (relative à la sortie) de la tuile `i` du dock.
+///
+/// Les tuiles remplissent une colonne au bord droit, de haut en bas ; une
+/// fois la hauteur pleine, la colonne suivante s'ouvre à gauche. Le
+/// `.max(1)` évite une division par zéro sur un écran moins haut qu'une
+/// tuile. Fonction libre (sans `self`) pour pouvoir être testée seule.
 pub fn dock_slot(i: usize, tile: i32, out_w: i32, out_h: i32) -> (i32, i32) {
     let per_column = (out_h / tile).max(1) as usize;
     let (column, row) = (i / per_column, i % per_column);
     (out_w - tile * (column as i32 + 1), tile * row as i32)
 }
 
+// Méthodes de `Waystep` propres aux fenêtres et au dock. Ce bloc `impl`
+// complète celui de `state.rs` : un type peut avoir plusieurs blocs `impl`.
 impl Waystep {
+    /// Tuiles initiales du dock : l'en-tête (logo), le Clip, puis un lanceur
+    /// par entrée de la configuration. Appelée par `Waystep::new`.
     pub fn build_dock(launchers: &[Launcher]) -> Vec<DockTile> {
         [false, true]
             .into_iter()
@@ -246,7 +350,7 @@ impl Waystep {
             .collect()
     }
 
-    /// Géométrie de la sortie principale.
+    /// Géométrie de la sortie principale (la première de l'espace).
     pub fn primary_output_geometry(&self) -> Option<Rectangle<i32, Logical>> {
         let output = self.space.outputs().next()?;
         self.space.output_geometry(output)
@@ -285,6 +389,11 @@ impl Waystep {
 
     /// Recalcule la surface sous le pointeur sans mouvement de souris (après
     /// l'ouverture, la fermeture ou le déplacement d'une fenêtre).
+    ///
+    /// On simule un mouvement sur place : Smithay compare la nouvelle surface
+    /// à l'ancienne et envoie aux clients les événements d'entrée et de
+    /// sortie du pointeur. Rien n'est fait pendant un grab, qui décide seul
+    /// du focus du pointeur.
     pub fn refresh_pointer_focus(&mut self) {
         let Some(pointer) = self.seat.get_pointer() else {
             return;
@@ -323,7 +432,8 @@ impl Waystep {
         ))
     }
 
-    /// Cadre d'une fenêtre décorée par Waystep.
+    /// Cadre d'une fenêtre décorée par Waystep. `None` si la fenêtre n'est
+    /// pas dans l'espace (autre bureau, miniaturisée).
     pub fn frame(&self, window: &Window) -> Option<Frame> {
         let loc = self.space.element_location(window)?;
         let size = window.geometry().size;
@@ -337,7 +447,16 @@ impl Waystep {
     }
 
     /// Ce qui se trouve à la position `pos` (logique, globale).
+    ///
+    /// L'ordre des tests reproduit l'ordre d'affichage de `render.rs` : le
+    /// premier élément touché, en partant de l'avant, gagne. Les fenêtres
+    /// sont coupées en deux groupes : celles qui passent devant le dock (une
+    /// fenêtre plein écran et celles ouvertes par-dessus) et les autres.
     pub fn target_at(&self, pos: Point<f64, Logical>) -> Target {
+        // Petites fermetures locales : `contains` teste un rectangle, `layer`
+        // cherche une surface layer-shell d'un niveau donné. Elles capturent
+        // `pos` et `self` par emprunt. `rev()` met la fenêtre du dessus en
+        // premier.
         let contains = |r: Rectangle<i32, Logical>| r.to_f64().contains(pos);
         let windows: Vec<&Window> = self.space.elements().rev().collect();
         let (above, below) = windows.split_at(self.windows_above_dock());
@@ -360,6 +479,9 @@ impl Waystep {
         if let Some(target) = layer(Layer::Top) {
             return target;
         }
+        // Éléments de Waystep : tuiles du dock, dock-apps (tuiles qui suivent
+        // les lanceurs), rangées du Clip et des tiroirs, appicons
+        // d'application, puis icônes des fenêtres miniaturisées.
         for i in 0..self.dock.len() {
             if self.dock_tile_rect(i).is_some_and(contains) {
                 return Target::DockTile(i);
@@ -386,6 +508,7 @@ impl Waystep {
                 return Target::AppIcon(i);
             }
         }
+        // Enfin les fenêtres ordinaires, puis le fond (layer-shell ou bureau nu).
         for window in below {
             if let Some(target) = self.window_target_at(window, pos) {
                 return target;
@@ -397,7 +520,15 @@ impl Waystep {
     }
 
     /// Partie de `window` sous `pos`, si elle y est.
+    ///
+    /// Le contenu (surfaces du client, popups compris) est testé d'abord,
+    /// sauf si la fenêtre est enroulée ; puis la barre de titre (bouton de
+    /// miniaturisation, bouton de fermeture, ou titre) ; puis la barre de
+    /// redimensionnement, découpée en coin gauche, coin droit et milieu.
     fn window_target_at(&self, window: &Window, pos: Point<f64, Logical>) -> Option<Target> {
+        // `geometry().loc` est le décalage de la partie visible dans la
+        // surface (ombres dessinées par le client) : on le retire pour
+        // obtenir l'origine de la surface elle-même.
         let contains = |r: Rectangle<i32, Logical>| r.to_f64().contains(pos);
         let shaded = window_data(window).borrow().shaded;
         let loc = self.space.element_location(window)?;
@@ -442,6 +573,10 @@ impl Waystep {
 
     /// Surface client sous le pointeur (aucune si le pointeur est sur un
     /// élément de Waystep : cadre, dock, appicon).
+    ///
+    /// Renvoie la surface et la position de son origine, en coordonnées
+    /// globales : Smithay en déduit la position locale à envoyer au client.
+    /// Le `.into()` convertit la `WlSurface` en `FocusTarget` (`focus.rs`).
     pub fn surface_under(
         &self,
         pos: Point<f64, Logical>,
@@ -449,6 +584,10 @@ impl Waystep {
         self.wl_surface_under(pos).map(|(s, p)| (s.into(), p))
     }
 
+    /// Version qui rend la `WlSurface` brute. Session verrouillée : seule la
+    /// surface de verrouillage compte. Sinon, la cible est le contenu d'une
+    /// fenêtre, une dock-app (sa surface est posée dans sa tuile) ou une
+    /// surface layer-shell.
     fn wl_surface_under(
         &self,
         pos: Point<f64, Logical>,
@@ -486,6 +625,10 @@ impl Waystep {
     /// Donne le focus, en passant la fenêtre au premier plan si `raise`
     /// (le focus au survol la laisse à sa place).
     pub fn set_focus(&mut self, window: Option<&Window>, serial: Serial, raise: bool) {
+        // Étape 1 : premier plan (puis remise en ordre des couches), et état
+        // « activée » envoyé à chaque fenêtre (le client change l'aspect de
+        // ses décorations). `if let (Some(w), true) = …` filtre deux
+        // conditions d'un coup avec un motif sur un couple.
         if let (Some(w), true) = (window, raise) {
             self.space.raise_element(w, true);
             self.restack();
@@ -493,6 +636,7 @@ impl Waystep {
         for w in self.space.elements() {
             set_activated(w, Some(w) == window);
         }
+        // Étape 2 : focus clavier, qui peut aller ailleurs que sur la fenêtre.
         let focused = window.and_then(focus_target);
         // Une surface layer-shell « exclusive » (lanceur…) garde le clavier ;
         // session verrouillée : il reste à la surface de verrouillage.
@@ -512,6 +656,11 @@ impl Waystep {
     /// Remet l'empilement en ordre : fenêtres « toujours en dessous », puis
     /// normales, puis « toujours au-dessus », l'ordre étant gardé à
     /// l'intérieur de chaque couche.
+    ///
+    /// Appelée après chaque mise au premier plan. Si l'ordre est déjà bon
+    /// (`windows(2)` parcourt les paires de voisins), rien n'est fait. Sinon
+    /// le tri, *stable*, garde l'ordre relatif d'une même couche, puis chaque
+    /// fenêtre est remontée dans cet ordre : la dernière finit au sommet.
     pub fn restack(&mut self) {
         let order: Vec<Window> = self.space.elements().cloned().collect();
         let layer = |w: &Window| window_data(w).borrow().stacking;
@@ -534,7 +683,12 @@ impl Waystep {
             .cloned()
     }
 
+    /// Enroule ou déroule une fenêtre (double-clic sur le titre). Sans effet
+    /// sur une fenêtre non décorée, maximisée ou ancrée.
     pub fn toggle_shade(&mut self, window: &Window) {
+        // Bloc à part : l'emprunt en lecture `data` doit être rendu (à la
+        // fin du bloc) avant l'emprunt en écriture qui suit, sinon `RefCell`
+        // paniquerait.
         {
             let data = window_data(window).borrow();
             if !self.decorated(window) || data.maximized || data.snap.is_some() {
@@ -558,6 +712,9 @@ impl Waystep {
         true
     }
 
+    /// Miniaturise une fenêtre : elle quitte l'espace sans être fermée (elle
+    /// est seulement désactivée) et une icône apparaît en bas de l'écran.
+    /// Si elle avait le focus, il passe à la fenêtre du dessus.
     pub fn miniaturize(&mut self, window: &Window, serial: Serial) {
         let Some(location) = self.space.element_location(window) else {
             return;
@@ -577,6 +734,8 @@ impl Waystep {
         self.refresh_pointer_focus();
     }
 
+    /// Restaure la fenêtre miniaturisée `index` à sa position d'origine et
+    /// lui donne le focus. Un rang hors limites est ignoré.
     pub fn restore(&mut self, index: usize, serial: Serial) {
         if index >= self.miniaturized.len() {
             return;
@@ -587,7 +746,8 @@ impl Waystep {
     }
 
     /// Retire les appicons des fenêtres fermées et les dock-apps dont la
-    /// surface a disparu.
+    /// surface a disparu (ainsi que les fenêtres cachées fermées).
+    /// `retain` garde les éléments pour lesquels la fermeture rend `true`.
     pub fn prune_miniaturized(&mut self) {
         self.miniaturized.retain(|m| m.window.alive());
         self.hidden.retain(|h| h.window.alive());
@@ -595,6 +755,11 @@ impl Waystep {
     }
 
     /// Vrai si ce clic complète un double-clic sur la même cible.
+    ///
+    /// Un double-clic reconnu remet la mémoire à zéro : un troisième clic
+    /// rapide commence un nouveau double-clic au lieu d'en compter un second.
+    /// `matches!` est une macro qui teste un motif (avec garde `if`) et rend
+    /// un booléen.
     fn is_double_click(&mut self, target: ClickTarget) -> bool {
         let now = Instant::now();
         let double = matches!(&self.last_click,
@@ -605,6 +770,14 @@ impl Waystep {
 
     /// Traite un clic gauche sur un élément de Waystep. Renvoie `true` si le
     /// clic a été consommé (il ne doit pas atteindre un client).
+    ///
+    /// Appelée par `input.rs` à l'appui du bouton gauche. Selon la cible :
+    /// - Clip : flèches de changement de bureau, double-clic pour replier ;
+    /// - tuile du dock, rangée, appicon : double-clic pour activer, sinon
+    ///   début d'un glisser (réordonner, ancrer au dock, retirer) ;
+    /// - fenêtre : focus ; sur le cadre, bouton ou début d'un déplacement
+    ///   ou d'un redimensionnement ; le contenu laisse le clic au client ;
+    /// - layer-shell ou bureau : focus clavier, clic transmis.
     pub fn handle_left_press(
         &mut self,
         pos: Point<f64, Logical>,
@@ -696,6 +869,7 @@ impl Waystep {
                         }
                     }
                     Part::Resize(edges) => self.start_resize(window, edges, pos, button, serial),
+                    // Déjà traité par la branche précédente du `match`.
                     Part::Content => unreachable!(),
                 }
                 true
@@ -722,6 +896,9 @@ impl Waystep {
         }
     }
 
+    /// Commence un déplacement à la souris : un `MoveSurfaceGrab` prend le
+    /// pointeur jusqu'au relâchement de `button`. `Focus::Clear` retire le
+    /// focus du pointeur aux clients pendant le grab.
     pub fn start_move(
         &mut self,
         window: Window,
@@ -750,6 +927,12 @@ impl Waystep {
         pointer.set_grab(self, grab, serial, Focus::Clear);
     }
 
+    /// Commence un redimensionnement à la souris par le bord `edges`. Le
+    /// client est prévenu par l'état `Resizing` (il peut alléger son rendu),
+    /// puis un `ResizeSurfaceGrab` prend le pointeur jusqu'au relâchement.
+    /// Une fenêtre X11 n'a pas de `xdg_toplevel` : le grab la redimensionne
+    /// directement dans `motion` (configure immédiat) — on ne marque l'état
+    /// `Resizing` que pour une fenêtre Wayland.
     pub fn start_resize(
         &mut self,
         window: Window,
@@ -758,10 +941,13 @@ impl Waystep {
         button: u32,
         serial: Serial,
     ) {
-        let (Some(pointer), Some(toplevel)) = (self.seat.get_pointer(), window.toplevel().cloned())
-        else {
+        let Some(pointer) = self.seat.get_pointer() else {
             return;
         };
+        let toplevel = window.toplevel().cloned();
+        if toplevel.is_none() && window.x11_surface().is_none() {
+            return;
+        }
         if !self.can_move_or_resize(&window, false) {
             return;
         }
@@ -769,10 +955,12 @@ impl Waystep {
             return;
         };
         let size = window.geometry().size;
-        toplevel.with_pending_state(|s| {
-            s.states.set(xdg_toplevel::State::Resizing);
-        });
-        toplevel.send_pending_configure();
+        if let Some(toplevel) = &toplevel {
+            toplevel.with_pending_state(|s| {
+                s.states.set(xdg_toplevel::State::Resizing);
+            });
+            toplevel.send_pending_configure();
+        }
         let grab = ResizeSurfaceGrab::start(
             PointerGrabStartData {
                 focus: None,
@@ -787,10 +975,15 @@ impl Waystep {
     }
 }
 
+// Tests unitaires. `#[cfg(test)]` : ce module n'est compilé que pour
+// `cargo test`. `use super::…` importe depuis le module parent. Ici on vérifie
+// la disposition des tuiles du dock en colonnes.
 #[cfg(test)]
 mod tests {
     use super::dock_slot;
 
+    /// Le dock passe à une nouvelle colonne, à gauche, quand la précédente
+    /// est pleine.
     #[test]
     fn dock_wraps_into_new_columns() {
         // Écran 1280×400 pt (ex. 800 px de haut à 2×) : 6 tuiles par colonne.
