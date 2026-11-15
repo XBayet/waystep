@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Chargement d'icônes : nom de thème freedesktop ou chemin de fichier,
-//! SVG (resvg) ou PNG, rendues directement à la taille physique voulue.
+//! SVG (resvg), PNG ou XPM (les icônes texte de X11), rendues directement à
+//! la taille physique voulue.
 //!
 //! # Rôle dans l'ensemble
 //!
@@ -113,13 +114,14 @@ impl IconFinder {
     ///
     /// Le côté le plus long mesure `size_px` ; une icône non carrée n'est
     /// pas complétée. Le format est choisi d'après l'extension : SVG
-    /// (éventuellement compressé, `.svgz`), sinon PNG. Un fichier trouvé
+    /// (éventuellement compressé, `.svgz`), PNG ou XPM. Un fichier trouvé
     /// mais illisible est signalé dans le journal (`tracing::warn!`, une
     /// macro de journalisation) et donne `None`.
     pub fn load(&self, name: &str, size_px: u32) -> Option<Pixmap> {
         let path = self.find(name, size_px)?;
         let result = match path.extension().and_then(|e| e.to_str()) {
             Some("svg") | Some("svgz") => load_svg(&path, size_px),
+            Some("xpm") => load_xpm(&path, size_px),
             _ => load_raster(&path, size_px),
         };
         if result.is_none() {
@@ -256,15 +258,12 @@ fn load_svg(path: &Path, size_px: u32) -> Option<Pixmap> {
     Some(p)
 }
 
-/// Charge un PNG et le met à l'échelle si son plus grand côté ne mesure pas
-/// déjà `size_px`. Les autres formats bitmap (XPM, par exemple) ne sont
-/// pas pris en charge et donnent `None`.
-fn load_raster(path: &Path, size_px: u32) -> Option<Pixmap> {
-    let src = Pixmap::load_png(path).ok()?;
+/// Ramène un pixmap au `size_px` voulu (rééchantillonnage bicubique) ; le
+/// plus grand côté mesure `size_px` au final.
+fn scale_to(src: Pixmap, size_px: u32) -> Option<Pixmap> {
     if src.width().max(src.height()) == size_px {
         return Some(src);
     }
-    // Rééchantillonnage bicubique vers la taille cible.
     let k = size_px as f32 / src.width().max(src.height()) as f32;
     let (w, h) = (
         (src.width() as f32 * k).round().max(1.0) as u32,
@@ -284,6 +283,112 @@ fn load_raster(path: &Path, size_px: u32) -> Option<Pixmap> {
         None,
     );
     Some(dst)
+}
+
+/// Charge un PNG et le met à l'échelle si son plus grand côté ne mesure pas
+/// déjà `size_px`.
+fn load_raster(path: &Path, size_px: u32) -> Option<Pixmap> {
+    scale_to(Pixmap::load_png(path).ok()?, size_px)
+}
+
+/// Charge un XPM3 (icône bitmap en texte, courante en X11 et dans les
+/// dockapps) et le met à l'échelle comme les autres bitmaps.
+fn load_xpm(path: &Path, size_px: u32) -> Option<Pixmap> {
+    scale_to(parse_xpm(&std::fs::read_to_string(path).ok()?)?, size_px)
+}
+
+/// Couleur XPM : `None` (transparent), `#RGB`/`#RRGGBB` ou un petit nom de
+/// couleur courant ; inconnue → noir opaque.
+fn xpm_color(v: &str) -> resvg::tiny_skia::Color {
+    use resvg::tiny_skia::Color;
+    if v.eq_ignore_ascii_case("none") {
+        return Color::TRANSPARENT;
+    }
+    if let Some(hex) = v.strip_prefix('#') {
+        let pair = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).unwrap_or(0);
+        return match hex.len() {
+            6 => Color::from_rgba8(pair(0), pair(2), pair(4), 255),
+            3 => {
+                let d = |i: usize| u8::from_str_radix(&hex[i..i + 1], 16).unwrap_or(0) * 17;
+                Color::from_rgba8(d(0), d(1), d(2), 255)
+            }
+            _ => Color::BLACK,
+        };
+    }
+    let (r, g, b) = match v.to_ascii_lowercase().as_str() {
+        "white" => (255, 255, 255),
+        "black" => (0, 0, 0),
+        "red" => (255, 0, 0),
+        "green" => (0, 128, 0),
+        "lime" => (0, 255, 0),
+        "blue" => (0, 0, 255),
+        "yellow" => (255, 255, 0),
+        "magenta" => (255, 0, 255),
+        "cyan" => (0, 255, 255),
+        "gray" | "grey" => (128, 128, 128),
+        "orange" => (255, 165, 0),
+        "purple" => (128, 0, 128),
+        "brown" => (165, 42, 42),
+        _ => (0, 0, 0),
+    };
+    Color::from_rgba8(r, g, b, 255)
+}
+
+/// Décode un XPM3 : une chaîne `« l h n cpp »` (dimensions, couleurs,
+/// caractères par pixel), `n` définitions de couleurs (`a c #FF0000`,
+/// `<espace> c None`), puis `h` rangées de `l × cpp` caractères.
+pub fn parse_xpm(text: &str) -> Option<Pixmap> {
+    // Chaînes du fichier : entre guillemets, commentaires et déclarations C ignorés.
+    let strings: Vec<&str> = text
+        .lines()
+        .filter_map(|l| {
+            let a = l.find('"')? + 1;
+            let b = l[a..].find('"')? + a;
+            Some(&l[a..b])
+        })
+        .collect();
+    let mut it = strings.iter();
+    let dims: Vec<&str> = it.next()?.split_whitespace().collect();
+    let (w, h, ncolors, cpp) = (
+        dims.first()?.parse::<usize>().ok()?,
+        dims.get(1)?.parse::<usize>().ok()?,
+        dims.get(2)?.parse::<usize>().ok()?,
+        dims.get(3)?.parse::<usize>().ok()?,
+    );
+    if w == 0 || h == 0 || cpp == 0 || w * h > 4_194_304 {
+        return None;
+    }
+    // Palette : séquence de `cpp` caractères → couleur.
+    let mut palette: Vec<(String, resvg::tiny_skia::Color)> = Vec::with_capacity(ncolors);
+    for _ in 0..ncolors {
+        let line = it.next()?;
+        let chars = line.get(..cpp)?.to_owned();
+        // Après les caractères : paires clé/valeur ; la couleur suit la
+        // clé `c` (les clés `s`, `m`, `g`… nomment ou déclinent la couleur).
+        let mut color = resvg::tiny_skia::Color::BLACK;
+        let mut fields = line.get(cpp..)?.split_whitespace();
+        while let Some(k) = fields.next() {
+            if k.eq_ignore_ascii_case("c") {
+                if let Some(v) = fields.next() {
+                    color = xpm_color(v);
+                }
+                break;
+            }
+        }
+        palette.push((chars, color));
+    }
+    let mut p = Pixmap::new(w as u32, h as u32)?;
+    for (y, row) in (0..h).zip(it) {
+        for x in 0..w {
+            let chars = row.get(x * cpp..(x + 1) * cpp)?;
+            let c = palette
+                .iter()
+                .find(|(ch, _)| ch == chars)
+                .map_or(resvg::tiny_skia::Color::TRANSPARENT, |(_, c)| *c);
+            p.pixels_mut()[y * w + x] = c.to_color_u8().premultiply();
+        }
+    }
+    Some(p)
 }
 
 /// Initiales de repli pour une application sans icône (« foot » → « Fo »).
@@ -341,6 +446,67 @@ mod tests {
         let p = load(svg.to_str().unwrap(), 96).unwrap();
         assert_eq!((p.width(), p.height()), (96, 96));
         assert_eq!(p.pixel(48, 48).unwrap().red(), 255);
+    }
+
+    /// Un XPM décodé pixel par pixel : transparent (`None`), `#RRGGBB`,
+    /// nom de couleur, et caractère absent de la palette (transparent).
+    #[test]
+    fn parse_xpm_decodes_colors_and_transparency() {
+        let text = concat!(
+            "/* XPM */\n",
+            "static char *t = {\n",
+            "\"2 2 3 1\",\n",
+            "\"a c None\",\n",
+            "\"r c #FF0000\",\n",
+            "\"w c white\",\n",
+            "\"ar\",\n",
+            "\"wx\"};\n"
+        );
+        let p = parse_xpm(text).unwrap();
+        assert_eq!((p.width(), p.height()), (2, 2));
+        // `a` : transparent (alpha 0).
+        assert_eq!(p.pixel(0, 0).unwrap().alpha(), 0);
+        // `r` : rouge pur opaque.
+        let red = p.pixel(1, 0).unwrap();
+        assert_eq!(
+            (red.red(), red.green(), red.blue(), red.alpha()),
+            (255, 0, 0, 255)
+        );
+        // `w` : blanc.
+        let white = p.pixel(0, 1).unwrap();
+        assert_eq!((white.red(), white.green(), white.blue()), (255, 255, 255));
+        // `x` : hors palette → transparent.
+        assert_eq!(p.pixel(1, 1).unwrap().alpha(), 0);
+        // En-tête absurde → `None`.
+        assert!(parse_xpm("\"0 0 1 1\",\n\"a c None\"\n").is_none());
+    }
+
+    /// Un fichier `.xpm` est chargé comme les autres icônes et mis à
+    /// l'échelle à la taille demandée (ici 4 × 4 → 96 × 96).
+    #[test]
+    fn xpm_file_loads_at_requested_size() {
+        let xpm = temp_dir("xpm").join("t.xpm");
+        std::fs::write(
+            &xpm,
+            concat!(
+                "/* XPM */\n",
+                "static char *t = {\n",
+                "\"4 4 2 1\",\n",
+                "\"  c None\",\n",
+                "\"r c #FF0000\",\n",
+                "\" rr \",\n",
+                "\"rrrr\",\n",
+                "\"rrrr\",\n",
+                "\" rr \"};\n"
+            ),
+        )
+        .unwrap();
+        let p = load(xpm.to_str().unwrap(), 96).unwrap();
+        assert_eq!((p.width(), p.height()), (96, 96));
+        // Le centre du disque reste rouge après le bicubique (le filtre
+        // peut perdre un cran près des pixels transparents des coins).
+        let c = p.pixel(48, 48).unwrap();
+        assert!(c.red() >= 250 && c.green() == 0 && c.blue() == 0 && c.alpha() >= 250);
     }
 
     /// Seule la section `[Desktop Entry]` compte, les espaces autour de `=`

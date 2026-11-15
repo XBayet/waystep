@@ -528,7 +528,8 @@ impl Config {
     /// Réglages d'une sortie, s'il y en a.
     ///
     /// Appelée par le compositeur quand un écran apparaît. Si le fichier
-    /// contient deux blocs pour le même écran, c'est le premier qui compte.
+    /// contient deux blocs pour le même écran, le dernier gagne (la lecture
+    /// ne garde qu'un réglage par nom, celui que les préférences modifient).
     pub fn output(&self, name: &str) -> Option<&OutputConfig> {
         self.outputs.iter().find(|o| o.name == name)
     }
@@ -875,11 +876,25 @@ impl Config {
                 "binds" => {
                     if let Some(children) = node.children() {
                         for bind in children.nodes() {
-                            config.binds.push(parse_bind(bind)?);
+                            let bind = parse_bind(bind)?;
+                            // Une combinaison déjà vue est remplacée : en
+                            // cas de blocs `binds` en double, le dernier
+                            // gagne — même règle que l'édition par les
+                            // préférences, qui modifie le dernier bloc.
+                            config
+                                .binds
+                                .retain(|b| b.mods != bind.mods || b.key != bind.key);
+                            config.binds.push(bind);
                         }
                     }
                 }
                 "dock" => {
+                    // Un second bloc `dock` remplace le premier (dernier
+                    // gagne) : sinon les préférences, qui réécrivent le
+                    // dernier bloc, sembleraient sans effet face au
+                    // premier, encore lu.
+                    config.dock.clear();
+                    config.dockapps.clear();
                     if let Some(children) = node.children() {
                         for item in children.nodes() {
                             if item.name().value() == "dockapp" {
@@ -890,7 +905,15 @@ impl Config {
                         }
                     }
                 }
-                "output" => config.outputs.push(parse_output(node)?),
+                "output" => {
+                    // Deux blocs pour le même écran : le dernier gagne
+                    // (l'édition par les préférences remplace aussi le
+                    // dernier). Un seul réglage par écran reste donc en
+                    // mémoire, lu et écrit au même endroit.
+                    let o = parse_output(node)?;
+                    config.outputs.retain(|x| x.name != o.name);
+                    config.outputs.push(o);
+                }
                 "keyboard" => config.keyboard = parse_keyboard(node)?,
                 "icon-theme" => config.icon_theme = Some(single_string(node)?),
                 // Thème : le nom doit figurer dans `THEMES` ; le message
@@ -1543,6 +1566,46 @@ mod tests {
         assert!(Config::parse(r#"output "x" { transform "45"; }"#).is_err());
         assert!(Config::parse(r#"output "x" { position x=1; }"#).is_err());
         assert!(Config::parse(r#"dock { launcher icon="x"; }"#).is_err());
+    }
+
+    /// Blocs racine en double (`output`, `dock`, `binds`) : le dernier
+    /// gagne, comme le bloc que les préférences modifient — sinon un
+    /// réglage appliqué semblerait sans effet.
+    #[test]
+    fn duplicate_blocks_last_one_wins() {
+        let c = Config::parse(
+            r#"
+            output "DP-1" { scale 1; }
+            output "DP-1" { scale 2; }
+            dock {
+                launcher "foot"
+            }
+            dock {
+                launcher "firefox"
+                dockapp "waystep-clock"
+            }
+            binds {
+                "Super+Q" { close; }
+            }
+            binds {
+                "Super+Q" { spawn "foot"; }
+                "Super+X" { quit; }
+            }
+            "#,
+        )
+        .unwrap();
+        // Un seul réglage par écran, et c'est le dernier.
+        assert_eq!(c.outputs.len(), 1);
+        assert_eq!(c.output_scale("DP-1"), Some(2.0));
+        // Le second bloc `dock` a remplacé le premier.
+        assert_eq!(c.dock.len(), 1);
+        assert_eq!(c.dock[0].command, vec!["firefox"]);
+        assert_eq!(c.dockapps, vec![vec!["waystep-clock".to_owned()]]);
+        // La combinaison en double n'apparaît qu'une fois, avec l'action
+        // du dernier bloc ; l'autre combinaison est gardée.
+        assert_eq!(c.binds.len(), 2);
+        let q = c.binds.iter().find(|b| b.key == "Q").unwrap();
+        assert_eq!(q.action, Action::Spawn(vec!["foot".into()]));
     }
 
     #[test]
