@@ -123,7 +123,10 @@ fn tile_pixmap(state: &mut Waystep, content: TileSource, scale: f64) -> Pixmap {
     let text = &mut state.text;
     let icons = &state.icons;
     match content {
-        TileSource::Logo => waystep_render::tile(theme, text, scale, TileContent::Logo),
+        TileSource::Logo => match distro_logo(theme, icons, icon_px) {
+            Some(i) => waystep_render::tile(theme, text, scale, TileContent::Icon(&i)),
+            None => waystep_render::tile(theme, text, scale, TileContent::Logo),
+        },
         TileSource::Clip => {
             let index = state.current_workspace;
             let name = state
@@ -160,6 +163,45 @@ fn tile_pixmap(state: &mut Waystep, content: TileSource, scale: f64) -> Pixmap {
             }
         }
     }
+}
+
+/// Logo de la distribution du thème, tel qu'installé sur le système : ses
+/// noms d'icône connus, puis — si c'est la distribution qui tourne — le
+/// `LOGO=` d'os-release et `distributor-logo`. Aucun logo n'est livré avec
+/// Waystep.
+fn distro_logo(theme: &waystep_render::Theme, icons: &icon::IconFinder, px: u32) -> Option<Pixmap> {
+    let id = theme.distro_id?;
+    let os = os_release();
+    let running = os.0.as_deref() == Some(id);
+    theme
+        .logo_icons
+        .iter()
+        .copied()
+        .chain(running.then_some(os.1.as_deref()).flatten())
+        .chain(running.then_some("distributor-logo"))
+        .find_map(|name| icons.load(name, px))
+}
+
+/// (`ID`, `LOGO`) de `/etc/os-release` (ou `/usr/lib/os-release`), lus une fois.
+fn os_release() -> &'static (Option<String>, Option<String>) {
+    static OS: std::sync::OnceLock<(Option<String>, Option<String>)> = std::sync::OnceLock::new();
+    OS.get_or_init(|| {
+        let text = std::fs::read_to_string("/etc/os-release")
+            .or_else(|_| std::fs::read_to_string("/usr/lib/os-release"))
+            .unwrap_or_default();
+        parse_os_release(&text)
+    })
+}
+
+fn parse_os_release(text: &str) -> (Option<String>, Option<String>) {
+    let get = |key: &str| {
+        text.lines().find_map(|l| {
+            let v = l.strip_prefix(key)?.strip_prefix('=')?;
+            let v = v.trim().trim_matches('"').trim_matches('\'');
+            (!v.is_empty()).then(|| v.to_owned())
+        })
+    };
+    (get("ID"), get("LOGO"))
 }
 
 /// Tuile d'un lanceur (un tiroir sans icône montre ses initiales).
@@ -958,5 +1000,27 @@ pub fn post_render(state: &mut Waystep, output: &Output) {
         window.send_frame(output, now, Some(std::time::Duration::ZERO), |_, _| {
             Some(output.clone())
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn os_release_fields() {
+        let (id, logo) =
+            parse_os_release("NAME=\"Arch Linux\"\nID=arch\nID_LIKE=\nLOGO=archlinux-logo\n");
+        assert_eq!(id.as_deref(), Some("arch"));
+        assert_eq!(logo.as_deref(), Some("archlinux-logo"));
+        let (id, logo) = parse_os_release("ID='linuxmint'\nID_LIKE=\"ubuntu debian\"\n");
+        assert_eq!(id.as_deref(), Some("linuxmint"));
+        assert_eq!(logo, None);
+    }
+
+    #[test]
+    fn themes_match_the_configuration() {
+        let names: Vec<&str> = waystep_config::THEMES.iter().map(|(n, _)| *n).collect();
+        assert_eq!(names, waystep_render::Theme::NAMES);
     }
 }

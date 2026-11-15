@@ -825,6 +825,49 @@ click $((WX + 60)) $((WY - 11 + 161))
 check "menu de fenêtre : Garder dans le dock" 1 "$(grep -c 'waystep-testclient' "$STATE")"
 stop
 
+echo "== Thèmes : choix dans le menu, appliqué aussitôt"
+cat >"$OUT/themes.kdl" <<'KDL'
+terminal "foot"
+placement "cascade"
+balloons #false
+binds {
+    "Ctrl+Alt+Q" { quit; }
+}
+dock {
+    launcher "foot"
+}
+KDL
+start "$OUT/themes.kdl" -c true
+client th window --color 3a7d44
+wait_line th "^keyboard-enter" 5 >/dev/null; sleep 1
+# Menu racine au clavier : Réglages (5e) → Thèmes (1re) → n-ième thème.
+pick_theme() {
+    xdotool mousemove 900 400 click 3; sleep 0.8
+    xdotool key Down Down Down Down Down Right; sleep 0.4
+    xdotool key Right; sleep 0.4
+    for _ in $(seq 2 "$1"); do xdotool key Down; done
+    sleep 0.3
+    xdotool key Return; sleep 1
+}
+n=0
+for t in next brushed-metal fedora debian ubuntu mint manjaro arch; do
+    n=$((n + 1))
+    pick_theme $n
+    shot "16$n-theme-$t"
+    check "thème $t : retenu dans la configuration" 1 "$(grep -cE "^theme \"?$t\"?$" "$OUT/themes.kdl")"
+done
+# Barre de titre active (contenu en 48,70 : titre y 48–70) aux couleurs du thème.
+check "Ubuntu : barre de titre aubergine" "srgb(94,39,80)" "$(pixel 165-theme-ubuntu 80 59)"
+check "Arch : barre de titre bleu Arch" "srgb(23,147,209)" "$(pixel 168-theme-arch 80 59)"
+check "NeXT : barre de titre noire" "srgb(0,0,0)" "$(pixel 161-theme-next 80 59)"
+# Le thème coché dans le menu suit le choix.
+xdotool mousemove 900 400 click 3; sleep 0.8
+xdotool key Down Down Down Down Down Right; sleep 0.4
+xdotool key Right; sleep 0.6
+shot 169-menu-themes
+xdotool key Escape; sleep 0.5
+stop
+
 echo "== Focus : Alt-Tab, survol, coins actifs, appicons d'application"
 cat >"$OUT/focus.kdl" <<'KDL'
 terminal "foot"

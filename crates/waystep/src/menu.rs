@@ -69,6 +69,8 @@ pub enum Command {
     ToggleDrawer(usize),
     ToggleClipCollapsed,
     ToggleClipAttract,
+    /// Thème choisi dans le menu : appliqué et retenu dans la configuration.
+    Theme(String),
 }
 
 #[derive(Debug, Clone)]
@@ -321,8 +323,29 @@ impl Waystep {
                     label: tr("Bureaux").into(),
                     kind: EntryKind::Submenu(self.workspaces_menu()),
                 },
+                MenuItem::Themes => Entry {
+                    label: tr("Thèmes").into(),
+                    kind: EntryKind::Submenu(self.themes_menu()),
+                },
             })
             .collect()
+    }
+
+    /// Thèmes intégrés ; celui en usage est coché.
+    pub fn themes_menu(&self) -> Menu {
+        Menu {
+            title: tr("Thèmes").into(),
+            entries: waystep_config::THEMES
+                .iter()
+                .map(|(name, label)| {
+                    toggle(
+                        tr(label),
+                        self.config.theme == *name,
+                        Command::Theme((*name).into()),
+                    )
+                })
+                .collect(),
+        }
     }
 
     /// Liste des fenêtres, de la plus haute à la plus basse, puis les
@@ -826,6 +849,21 @@ impl Waystep {
             Command::NewDrawer(i) => self.new_drawer(i),
             Command::ToggleDrawer(i) => self.toggle_drawer(i),
             Command::ToggleClipCollapsed => self.toggle_clip_collapsed(),
+            Command::Theme(name) => {
+                if let Some(theme) = waystep_render::Theme::built_in(&name) {
+                    self.set_theme(theme);
+                    self.config.theme = name.clone();
+                    if let Some(path) = self.config_path() {
+                        let saved = waystep_config::ConfigEditor::open(&path).and_then(|mut e| {
+                            e.set_strings("theme", &[name])?;
+                            e.save()
+                        });
+                        if let Err(err) = saved {
+                            tracing::warn!(%err, "thème non retenu dans la configuration");
+                        }
+                    }
+                }
+            }
             Command::ToggleClipAttract => {
                 self.config.clip_attract = !self.config.clip_attract;
                 // Retenu dans la configuration (sans gêner si elle est absente).

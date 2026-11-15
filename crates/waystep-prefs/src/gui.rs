@@ -850,22 +850,28 @@ fn windows_page(p: &Rc<Prefs>) -> gtk::Widget {
     let page = adw::PreferencesPage::new();
     let config = p.config();
     let g = group("Apparence", None);
+    let themes = waystep_config::THEMES;
     let theme = combo(
         "Thème",
-        &["NeXT".into(), "Métal brossé (Enlightenment)".into()],
-        match config.theme.as_str() {
-            "brushed-metal" => 1,
-            _ => 0,
-        },
+        &themes
+            .iter()
+            .map(|(_, l)| (*l).to_owned())
+            .collect::<Vec<_>>(),
+        themes
+            .iter()
+            .position(|(n, _)| *n == config.theme)
+            .unwrap_or(0),
+    );
+    theme.set_subtitle(
+        "Appliqué aussitôt ; les thèmes de distribution montrent son logo s'il est installé.",
     );
     g.add(&theme);
     page.add(&g);
     let pc = p.clone();
     theme.connect_selected_notify(move |row| {
-        let t = match row.selected() {
-            1 => "brushed-metal",
-            _ => "next",
-        };
+        let t = themes
+            .get(row.selected() as usize)
+            .map_or("next", |(n, _)| *n);
         pc.commit(|e| e.set_strings("theme", &[t.into()]));
     });
 

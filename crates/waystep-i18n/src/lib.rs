@@ -396,6 +396,17 @@ const TABLE: &[Row] = &[
         ],
     ),
     ("Dock", ["Dock", "Dock", "Dock", "Dock", "Dock"]),
+    ("Thèmes", ["Themes", "Themen", "Temi", "Temas", "Temas"]),
+    (
+        "Métal brossé (Enlightenment)",
+        [
+            "Brushed metal (Enlightenment)",
+            "Gebürstetes Metall (Enlightenment)",
+            "Metallo spazzolato (Enlightenment)",
+            "Metal cepillado (Enlightenment)",
+            "Metal escovado (Enlightenment)",
+        ],
+    ),
     (
         "Options",
         ["Options", "Optionen", "Opzioni", "Opciones", "Opções"],
@@ -1081,6 +1092,10 @@ const TABLE: &[Row] = &[
 mod tests {
     use super::*;
 
+    /// La langue courante est globale : les tests qui la changent passent
+    /// l'un après l'autre.
+    static LANG: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn table_has_no_duplicates() {
         let mut keys: Vec<_> = TABLE.iter().map(|(f, _)| *f).collect();
@@ -1101,6 +1116,7 @@ mod tests {
 
     #[test]
     fn translate_and_fallback() {
+        let _lang = LANG.lock().unwrap_or_else(|e| e.into_inner());
         set(Lang::En);
         assert_eq!(tr("Fenêtres"), "Windows");
         assert_eq!(tr("Mon libellé"), "Mon libellé");
@@ -1120,6 +1136,7 @@ mod tests {
 
     #[test]
     fn workspace_names() {
+        let _lang = LANG.lock().unwrap_or_else(|e| e.into_inner());
         set(Lang::En);
         assert_eq!(workspace_name("Bureau 3"), "Desktop 3");
         set(Lang::De);

@@ -155,6 +155,49 @@ impl Waystep {
         self.config_file.clone().or_else(Config::user_path)
     }
 
+    /// Change de thème sur-le-champ : tout ce qui est dessiné avec est
+    /// redessiné (dock, dock-apps, appicons, rangées, cadres de toutes les
+    /// fenêtres, y compris sur les autres bureaux, miniaturisées ou cachées).
+    pub fn set_theme(&mut self, theme: waystep_render::Theme) {
+        self.theme = theme;
+        for tile in &mut self.dock {
+            tile.cache = None;
+        }
+        self.empty_tile = None;
+        for m in &mut self.miniaturized {
+            m.cache = None;
+        }
+        for a in &mut self.app_icons {
+            a.cache = None;
+        }
+        self.row_cache.clear();
+        if let Some(s) = self.switcher.as_mut() {
+            s.cache = None;
+        }
+        if let Some(b) = self.hover.balloon.as_mut() {
+            b.cache = None;
+        }
+        let windows = self
+            .space
+            .elements()
+            .chain(
+                self.workspaces
+                    .iter()
+                    .flat_map(|ws| ws.windows.iter().map(|(w, _)| w)),
+            )
+            .chain(self.miniaturized.iter().map(|m| &m.window))
+            .chain(self.hidden.iter().map(|h| &h.window));
+        for window in windows {
+            let mut data = crate::shell::window_data(window).borrow_mut();
+            data.title_cache.clear();
+            data.resize_cache.clear();
+        }
+        for m in &mut self.menus {
+            m.cache = None;
+        }
+        crate::udev::wake(self);
+    }
+
     /// Relit la configuration et applique ce qui peut l'être sans redémarrer.
     /// En cas d'erreur, l'ancienne configuration est gardée.
     pub fn reload_config(&mut self) -> Result<(), String> {
@@ -239,31 +282,7 @@ impl Waystep {
 
         if config.theme != self.config.theme {
             if let Some(theme) = waystep_render::Theme::built_in(&config.theme) {
-                self.theme = theme;
-                // Tout ce qui est dessiné avec le thème est redessiné : dock,
-                // tuiles des dock-apps, appicons, et les cadres de toutes les
-                // fenêtres (y compris sur les autres bureaux et miniaturisées).
-                for tile in &mut self.dock {
-                    tile.cache = None;
-                }
-                self.empty_tile = None;
-                for m in &mut self.miniaturized {
-                    m.cache = None;
-                }
-                let windows = self
-                    .space
-                    .elements()
-                    .chain(
-                        self.workspaces
-                            .iter()
-                            .flat_map(|ws| ws.windows.iter().map(|(w, _)| w)),
-                    )
-                    .chain(self.miniaturized.iter().map(|m| &m.window));
-                for window in windows {
-                    let mut data = crate::shell::window_data(window).borrow_mut();
-                    data.title_cache.clear();
-                    data.resize_cache.clear();
-                }
+                self.set_theme(theme);
             }
         }
 

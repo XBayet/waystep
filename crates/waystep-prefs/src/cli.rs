@@ -21,7 +21,8 @@ Réglages :
   language auto|fr|en|de|it|es|pt
                             locale.lang|time|numeric|monetary|paper|measurement <locale>
   workspaces <nom…>         placement smart|cascade|center
-  terminal <commande…>      icon-theme <thème>   theme next|brushed-metal
+  terminal <commande…>      icon-theme <thème>
+  theme next|brushed-metal|fedora|debian|ubuntu|mint|manjaro|arch
   xwayland true|false       edge-snapping true|false
   focus-mode click|sloppy   raise-delay <ms>     balloons true|false
   edge-resistance <pt>      edge-workspace-delay <ms>   clip-attract true|false
@@ -174,8 +175,9 @@ pub fn set(key: &str, values: &[String]) -> Result<(), String> {
             .map_err(err)?,
         "theme" => {
             let v = one(values, key)?;
-            if v != "next" && v != "brushed-metal" {
-                return Err(format!("theme : next ou brushed-metal, pas « {v} »"));
+            if !waystep_config::THEMES.iter().any(|(n, _)| *n == v) {
+                let names: Vec<&str> = waystep_config::THEMES.iter().map(|(n, _)| *n).collect();
+                return Err(format!("theme : {}, pas « {v} »", names.join(", ")));
             }
             editor.set_strings("theme", &[v.to_owned()]).map_err(err)?;
         }

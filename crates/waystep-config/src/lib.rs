@@ -176,7 +176,21 @@ pub enum MenuItem {
     Windows,
     /// Sous-menu « Bureaux » : passer à un autre bureau.
     Workspaces,
+    /// Sous-menu « Thèmes » : le thème choisi s'applique aussitôt.
+    Themes,
 }
+
+/// Thèmes intégrés : nom dans la configuration, libellé.
+pub const THEMES: [(&str, &str); 8] = [
+    ("next", "NeXT"),
+    ("brushed-metal", "Métal brossé (Enlightenment)"),
+    ("fedora", "Fedora"),
+    ("debian", "Debian"),
+    ("ubuntu", "Ubuntu"),
+    ("mint", "Linux Mint"),
+    ("manjaro", "Manjaro"),
+    ("arch", "Arch Linux"),
+];
 
 impl Default for Menu {
     fn default() -> Self {
@@ -190,9 +204,15 @@ impl Default for Menu {
                 MenuItem::Applications,
                 MenuItem::Windows,
                 MenuItem::Workspaces,
-                MenuItem::Action {
-                    label: "Préférences".into(),
-                    action: Action::Spawn(vec!["waystep-prefs".into()]),
+                MenuItem::Submenu {
+                    label: "Réglages".into(),
+                    items: vec![
+                        MenuItem::Themes,
+                        MenuItem::Action {
+                            label: "Préférences".into(),
+                            action: Action::Spawn(vec!["waystep-prefs".into()]),
+                        },
+                    ],
                 },
                 MenuItem::Submenu {
                     label: "Session".into(),
@@ -644,12 +664,13 @@ impl Config {
                 "theme" => {
                     let s = single_string(node)?;
                     match s.as_str() {
-                        "next" | "brushed-metal" => config.theme = s,
+                        t if THEMES.iter().any(|(n, _)| *n == t) => config.theme = s,
                         other => {
+                            let names: Vec<&str> = THEMES.iter().map(|(n, _)| *n).collect();
                             return Err(invalid(
                                 name,
-                                format!("`{other}` : next ou brushed-metal attendu"),
-                            ))
+                                format!("`{other}` : {} attendu", names.join(", ")),
+                            ));
                         }
                     }
                 }
@@ -1058,12 +1079,11 @@ fn parse_menu_items(node: &KdlNode) -> Result<Vec<MenuItem>, ConfigError> {
             "applications" => MenuItem::Applications,
             "windows" => MenuItem::Windows,
             "workspaces" => MenuItem::Workspaces,
-            other => {
-                return Err(invalid(
-                    other,
-                    "item, submenu, applications, windows ou workspaces attendu dans un menu",
-                ))
-            }
+            "themes" => MenuItem::Themes,
+            other => return Err(invalid(
+                other,
+                "item, submenu, applications, windows, workspaces ou themes attendu dans un menu",
+            )),
         });
     }
     Ok(items)
