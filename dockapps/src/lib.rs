@@ -37,11 +37,13 @@
 pub mod binclock;
 pub mod bubble;
 pub mod calc;
+pub mod calclock;
 pub mod cpufreq;
 pub mod fire;
 pub mod fishtime;
 pub mod fortune;
 pub mod gauge;
+pub mod globe;
 pub mod i18n;
 pub mod life;
 pub mod mail;
@@ -51,6 +53,7 @@ pub mod monitors;
 pub mod moon;
 pub mod netmon;
 pub mod puzzle;
+pub mod smpmon;
 pub mod sources;
 pub mod sun;
 pub mod sysmon;
@@ -125,12 +128,18 @@ pub fn launch<A: waystep_dockapp::DockApp + 'static>(
 /// au-delà.
 #[cfg(test)]
 pub(crate) mod testutil {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
     use waystep_dockapp::{tiny_skia::Pixmap, DockApp};
 
     use crate::sources::Sys;
 
     /// Scales testés : entier, fractionnaire, HiDPI.
     pub const SCALES: [f64; 3] = [1.0, 1.5, 2.0];
+
+    /// Compteur de fixtures : deux tests parallèles ne doivent jamais
+    /// partager le même dossier, même sous le même nom.
+    static FIXTURE_N: AtomicU64 = AtomicU64::new(0);
 
     /// Arborescence `/proc` et `/sys` factice dans un dossier temporaire.
     ///
@@ -141,7 +150,9 @@ pub(crate) mod testutil {
     /// dock-apps : les tests exercent donc le vrai code de lecture.
     /// `unwrap()` arrête le test immédiatement si une écriture échoue.
     pub fn fixture(name: &str, files: &[(&str, &str)]) -> Sys {
-        let root = std::env::temp_dir().join(format!("waystep-sys-{name}-{}", std::process::id()));
+        let n = FIXTURE_N.fetch_add(1, Ordering::Relaxed);
+        let root =
+            std::env::temp_dir().join(format!("waystep-sys-{name}-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         for (path, content) in files {
