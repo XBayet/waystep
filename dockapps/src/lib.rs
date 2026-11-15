@@ -62,6 +62,7 @@ pub mod time;
 pub mod timer;
 pub mod top;
 pub mod tz;
+pub mod volumes;
 pub mod wave;
 pub mod weather;
 
