@@ -210,6 +210,10 @@ pub struct Row {
     pub mounted: bool,
 }
 
+/// Résultat d'un relevé d'occupation : les cibles mesurées, puis les taux
+/// dans le même ordre (le réalignement se fait par cible dans [`Mounts::collect`]).
+type Measure = (Vec<String>, Vec<Option<f32>>);
+
 /// Dock des volumes, déroulant.
 pub struct Mounts {
     text: TextRenderer,
@@ -219,8 +223,10 @@ pub struct Mounts {
     selected: usize,
     expanded: bool,
     /// Relevé d'occupation en cours (fil de fond) : un partage réseau
-    /// injoignable fige le relevé, jamais l'interface.
-    rx: Option<Receiver<Vec<Option<f32>>>>,
+    /// injoignable fige le relevé, jamais l'interface. Le fil renvoie les
+    /// cibles mesurées avec les taux, pour réaligner même si la liste des
+    /// volumes a changé entre-temps.
+    rx: Option<Receiver<Measure>>,
 }
 
 impl Mounts {
@@ -278,7 +284,9 @@ impl Mounts {
                 .iter()
                 .map(|t| sources::disk_usage(Path::new(t)).map(|u| u.used_fraction()))
                 .collect();
-            let _ = tx.send(fractions);
+            // Les cibles accompagnent les taux : `collect` réaligne par
+            // cible, pas par position, si la liste a changé entre-temps.
+            let _ = tx.send((targets, fractions));
         });
     }
 
@@ -291,15 +299,19 @@ impl Mounts {
         while let Ok(f) = rx.try_recv() {
             fresh = Some(f);
         }
-        if let Some(fresh) = fresh {
+        if let Some((targets, fresh)) = fresh {
             self.rx = None;
-            let mut it = fresh.into_iter();
             self.fractions = self
                 .volumes
                 .iter()
                 .map(|v| {
                     if v.mounted() {
-                        it.next().flatten()
+                        // Le taux de ce volume est celui mesuré pour sa
+                        // cible, quel que soit l'ordre d'arrivée.
+                        targets
+                            .iter()
+                            .position(|t| *t == v.target)
+                            .and_then(|i| fresh.get(i).copied().flatten())
                     } else {
                         None
                     }
@@ -650,6 +662,52 @@ mod tests {
         assert!(!rows[1].mounted);
     }
 
+    /// Le relevé arrivé du fil de fond est réaligné par cible, pas par
+    /// position : si la liste des volumes a changé pendant le relevé (un
+    /// volume monté ou démonté entre-temps), chaque taux reste celui de
+    /// son point de montage.
+    #[test]
+    fn collect_realigns_fractions_by_target() {
+        let (tx, rx) = mpsc::channel();
+        // Le fil a mesuré "/b" d'abord, "/a" ensuite (ordre différent de la
+        // liste des volumes) ; le volume "/c" a été démonté entre-temps.
+        tx.send((
+            vec!["/b".to_owned(), "/a".to_owned()],
+            vec![Some(0.7), Some(0.2)],
+        ))
+        .unwrap();
+        let mut app = Mounts {
+            text: TextRenderer::new(),
+            sys: Sys::at("/emplacement-factice"),
+            volumes: vec![
+                Volume {
+                    device: "/dev/sda1".into(),
+                    target: "/a".into(),
+                    fstype: "ext4".into(),
+                },
+                Volume {
+                    device: "/dev/sdb1".into(),
+                    target: "/b".into(),
+                    fstype: "ext4".into(),
+                },
+                Volume {
+                    device: "/dev/sdc1".into(),
+                    target: String::new(),
+                    fstype: String::new(),
+                },
+            ],
+            fractions: vec![None, None, None],
+            selected: 0,
+            expanded: true,
+            rx: Some(rx),
+        };
+        app.collect();
+        let rows = app.snapshot();
+        assert_eq!(rows[0].fraction, Some(0.2), "taux de /a");
+        assert_eq!(rows[1].fraction, Some(0.7), "taux de /b");
+        assert_eq!(rows[2].fraction, None, "non monté");
+        assert!(!rows[2].mounted);
+    }
     #[test]
     fn draws_at_every_scale() {
         let mut app = Mounts::preset(

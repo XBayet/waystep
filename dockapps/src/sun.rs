@@ -127,6 +127,21 @@ pub fn local_rise_set_secs(
     ))
 }
 
+/// Vrai si le Soleil est levé à `now` (secondes depuis minuit, heure
+/// locale), le jour allant de `r` (lever) à `s` (coucher).
+///
+/// Cas dégénéré : si `r > s` — décalage horaire du système incohérent
+/// avec la longitude configurée, ou soleil de minuit — l'intervalle du
+/// jour traverse minuit : le Soleil est levé dès `r` et jusqu'à `s`
+/// (passé minuit), donc jour = hors de l'intervalle de nuit.
+fn is_day(now: f64, r: f64, s: f64) -> bool {
+    if r <= s {
+        (r..=s).contains(&now)
+    } else {
+        now >= r || now <= s
+    }
+}
+
 /// Heure UTC (partie fractionnaire) d'un jour julien.
 ///
 /// Les jours juliens commencent à midi, d'où le décalage d'une demi-journée
@@ -206,7 +221,7 @@ impl SunApp {
                 let (lr, ls) = local_rise_set_secs(t.date(), self.place, offset).unwrap_or((0, 0));
                 let (r, s) = (lr as f64, ls as f64);
                 // Jour : le Soleil est levé à cette heure-ci.
-                let day = s > r && (r..=s).contains(&now);
+                let day = is_day(now, r, s);
                 g.rect(
                     INNER.x,
                     INNER.y,
@@ -218,8 +233,13 @@ impl SunApp {
                 // Ligne d'horizon.
                 g.line(INNER.x, horizon, INNER.x + INNER.w, horizon, 1.0, HORIZON);
                 // Soleil sur son arc (sous l'horizon la nuit, en creux).
+                // Position sur l'arc : part du lever, arrive au coucher.
+                // `rem_euclid` gère le jour à cheval sur minuit (voir
+                // [`is_day`]) ; `max(1.0)` évite la division par zéro.
                 let p = if day {
-                    ((now - r) / (s - r)).clamp(0.0, 1.0)
+                    let elapsed = (now - r).rem_euclid(86_400.0);
+                    let length = (s - r).rem_euclid(86_400.0).max(1.0);
+                    (elapsed / length).clamp(0.0, 1.0)
                 } else {
                     -0.35
                 };
@@ -338,7 +358,26 @@ mod tests {
         assert!((s - 18.1).abs() < 0.3, "coucher {s} h");
     }
 
-    /// Au solstice d'été, la journée parisienne dure environ 16 heures.
+    /// Jour normal (lever < coucher) et jour à cheval sur minuit
+    /// (`r > s`, décalage horaire incohérent avec la longitude) : dans ce
+    /// cas la nuit est l'intervalle central, pas le jour.
+    #[test]
+    fn is_day_handles_midnight_crossing() {
+        // Lever 7 h, coucher 18 h : jour entre les deux, nuit autour.
+        assert!(is_day(7.0 * 3600.0, 7.0 * 3600.0, 18.0 * 3600.0));
+        assert!(is_day(12.0 * 3600.0, 7.0 * 3600.0, 18.0 * 3600.0));
+        assert!(!is_day(3.0 * 3600.0, 7.0 * 3600.0, 18.0 * 3600.0));
+        assert!(!is_day(23.0 * 3600.0, 7.0 * 3600.0, 18.0 * 3600.0));
+        // Coucher 0 h 30, lever 23 h : jour de 23 h à 0 h 30 (via minuit).
+        let r = 23.0 * 3600.0;
+        let s = 0.5 * 3600.0;
+        assert!(is_day(r, r, s), "au lever");
+        assert!(is_day(0.0, r, s), "minuit");
+        assert!(is_day(s, r, s), "au coucher");
+        assert!(!is_day(12.0 * 3600.0, r, s), "plein jour de nuit au milieu");
+    }
+
+    /// À Nouméa (UTC+11), le matin local tombe en plein jour.
     #[test]
     fn noumea_is_in_daylight_at_local_morning() {
         // À Nouméa (UTC+11), le lever est vers 19 h UTC : comparé à l'heure
