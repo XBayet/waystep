@@ -28,7 +28,7 @@ use waystep_dockapps::{
     mixer::{Mixer, Volume},
     monitors::{BatteryApp, Cpu, Disk, Load, Memory, Net, Temperature},
     moon::MoonApp,
-    mounts::{Mounts, Volume},
+    mounts::{Mounts, Volume as MountVolume},
     netmon::{NetMon, State},
     puzzle::Puzzle,
     smpmon::SmpMon,
@@ -246,17 +246,17 @@ fn main() {
     let mut globe = Globe::new();
     let mut mounts = Mounts::preset(
         vec![
-            Volume {
+            MountVolume {
                 device: "/dev/sda1".into(),
                 target: "/".into(),
                 fstype: "ext4".into(),
             },
-            Volume {
+            MountVolume {
                 device: "/dev/sda2".into(),
                 target: "/home".into(),
                 fstype: "btrfs".into(),
             },
-            Volume {
+            MountVolume {
                 device: "/dev/sdb1".into(),
                 target: String::new(),
                 fstype: String::new(),

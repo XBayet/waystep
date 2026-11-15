@@ -339,7 +339,7 @@ impl DockApp for Mounts {
                 } else {
                     Some(self.selected)
                 };
-                i.map_or(false, |i| self.toggle(i))
+                i.is_some_and(|i| self.toggle(i))
             }
             _ => false,
         }
@@ -354,7 +354,7 @@ impl DockApp for Mounts {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testutil::{render, SCALES};
+    use crate::testutil::SCALES;
 
     const MOUNTS: &str = "/dev/sda1 / ext4 rw 0 0\nproc /proc proc rw 0 0\nsysfs /sys sysfs rw 0 0\ntmpfs /run tmpfs rw 0 0\ncgroup2 /sys/fs/cgroup cgroup2 rw 0 0\n/dev/sda2 /home btrfs rw 0 0\nserveur:/export /mnt/nfs nfs4 rw 0 0\n";
 
