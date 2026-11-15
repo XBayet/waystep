@@ -1,5 +1,35 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Backend imbriqué : Waystep s'affiche dans une fenêtre d'une session existante.
+//!
+//! # Place dans l'ensemble
+//!
+//! C'est l'autre backend de Waystep, à côté de `udev.rs` (console TTY).
+//! `main.rs` le choisit quand Waystep est lancé depuis une session graphique
+//! déjà en cours (Wayland ou X11) : pratique pour développer et tester sans
+//! quitter son bureau. La bibliothèque **winit** ouvre une fenêtre ordinaire
+//! chez l'hôte ; Waystep la traite comme un unique écran nommé « winit » et
+//! reçoit ses entrées clavier/souris par elle.
+//!
+//! Le reste du compositeur ne voit pas la différence : il fournit les mêmes
+//! éléments de rendu (`render.rs`) et reçoit les mêmes événements d'entrée.
+//!
+//! # Notions rencontrées
+//!
+//! - **sortie (output)** : un écran au sens Wayland (taille, échelle,
+//!   position) ; ici, la fenêtre hôte.
+//! - **suivi des dégâts (damage tracking)** : on ne redessine que les
+//!   zones qui ont changé depuis la dernière trame ; `OutputDamageTracker`
+//!   de Smithay calcule ces zones.
+//! - **âge du tampon (buffer age)** : la fenêtre hôte alterne entre
+//!   plusieurs tampons ; l'âge dit combien de trames en arrière le tampon
+//!   courant a été dessiné, donc quelles zones il faut rafraîchir. Âge 0 =
+//!   inconnu, tout redessiner.
+//! - **boucle calloop et minuterie** : le rendu n'est pas piloté par un
+//!   vblank, comme sur TTY, mais par une minuterie qui se relance toutes
+//!   les 16,7 ms.
+//! - Rust : `Box<dyn std::error::Error>` (n'importe quel type d'erreur,
+//!   rangé sur le tas), fermetures `move` capturant des valeurs, `impl`
+//!   d'un type local.
 
 use std::time::Duration;
 
@@ -31,6 +61,12 @@ const FRAME: Duration = Duration::from_micros(16_667);
 /// exposition de la fenêtre (une par tampon de la chaîne d'échange, avec marge).
 const FULL_REDRAWS: u8 = 4;
 
+/// Démarre le backend imbriqué : ouvre la fenêtre hôte, déclare la sortie
+/// correspondante, puis inscrit dans la boucle deux sources, les
+/// événements de la fenêtre et la minuterie de rendu.
+///
+/// Appelée une fois par `main.rs`. Le `?` après l'ouverture de la fenêtre
+/// et l'inscription des sources remonte toute erreur à l'appelant.
 pub fn init_winit(
     event_loop: &mut EventLoop<CalloopData>,
     data: &mut CalloopData,
@@ -38,6 +74,8 @@ pub fn init_winit(
     let display_handle = data.display_handle.clone();
     let state = &mut *data;
 
+    // Étape 1 : fenêtre hôte de 1280×800 (unités logiques de l'hôte), avec
+    // un moteur de rendu OpenGL ES attaché.
     let (backend, winit) = winit::init_from_attributes::<GlesRenderer>(
         WinitWindow::default_attributes()
             .with_inner_size(LogicalSize::new(1280.0, 800.0))
@@ -45,6 +83,9 @@ pub fn init_winit(
             .with_visible(true),
     )?;
 
+    // Étape 2 : la sortie « winit ». Le mode suit la taille réelle de la
+    // fenêtre ; la fréquence (en mHz) est fixée à 60 Hz, cadence de la
+    // minuterie de rendu.
     let mode = Mode {
         size: backend.window_size(),
         refresh: 60_000,
@@ -59,8 +100,13 @@ pub fn init_winit(
             model: "Imbriqué".into(),
         },
     );
+    // Le global `wl_output` doit exister tant que la sortie existe ; son
+    // identifiant n'est pas réutilisé, d'où le `_` en tête du nom (variable
+    // volontairement inutilisée).
     let _global = output.create_global::<Waystep>(&display_handle);
     let scale = state.config.output_scale(OUTPUT_NAME).unwrap_or(1.0);
+    // `Flipped180` compense le fait qu'OpenGL dessine la fenêtre hôte
+    // la tête en bas par rapport à l'ordre des lignes attendu.
     output.change_current_state(
         Some(mode),
         Some(Transform::Flipped180),
@@ -68,6 +114,9 @@ pub fn init_winit(
         Some((0, 0).into()),
     );
     output.set_preferred(mode);
+    // Étape 3 : réglages utilisateur du bloc `output "winit"` : rotation et,
+    // si un mode est donné, taille demandée à la fenêtre hôte (appliquée à
+    // la première trame, voir `Frames::frame`).
     let conf = state.config.output(OUTPUT_NAME).cloned();
     crate::outputs::set_user_transform(
         &output,
@@ -84,9 +133,13 @@ pub fn init_winit(
     state.space.map_output(&output, (0, 0));
     state.full_redraw = FULL_REDRAWS;
 
+    // Les programmes lancés depuis Waystep se connecteront à lui, pas à
+    // la session hôte.
     std::env::set_var("WAYLAND_DISPLAY", &state.socket_name);
 
     // Événements de la fenêtre hôte : entrées, redimensionnement, fermeture.
+    // La fermeture capture (`move`) son propre clone de la sortie, car elle
+    // vit aussi longtemps que la boucle.
     let events_output = output.clone();
     event_loop
         .handle()
@@ -115,6 +168,9 @@ pub fn init_winit(
 
     // Rendu cadencé par une minuterie : une trame n'est dessinée et présentée
     // que si quelque chose a changé, pour ne rien consommer au repos.
+    // `TimeoutAction::ToDuration(FRAME)` relance la minuterie après chaque
+    // trame ; `flush_clients` envoie aussitôt aux clients les messages
+    // produits pendant le rendu (événements « frame », etc.).
     let mut renderer = Frames {
         backend,
         tracker: OutputDamageTracker::from_output(&output),
@@ -131,15 +187,26 @@ pub fn init_winit(
     Ok(())
 }
 
+/// État du rendu imbriqué, possédé par la fermeture de la minuterie.
 struct Frames {
+    /// Fenêtre hôte et son contexte OpenGL ES.
     backend: WinitGraphicsBackend<GlesRenderer>,
+    /// Suivi des dégâts pour le rendu réel.
     tracker: OutputDamageTracker,
     /// Détecte « rien n'a changé » quand le pilote ne donne pas l'âge des tampons.
     probe: OutputDamageTracker,
 }
 
 impl Frames {
+    /// Une trame : met à jour l'état, dessine si nécessaire, présente le
+    /// résultat, puis traite captures d'écran et notifications aux clients.
+    ///
+    /// Appelée toutes les [`FRAME`] par la minuterie. Les erreurs de rendu
+    /// sont journalisées sans interrompre le compositeur.
     fn frame(&mut self, state: &mut Waystep, output: &Output) {
+        // Étape 1 : redimensionnement demandé (configuration ou IPC) de la
+        // fenêtre hôte. L'hôte peut l'accepter tout de suite (`Some`) ou
+        // plus tard, par un événement `Resized`.
         if let Some(size) = state.winit_resize.take() {
             let size =
                 smithay::reexports::winit::dpi::PhysicalSize::new(size.w as u32, size.h as u32);
@@ -147,10 +214,14 @@ impl Frames {
                 tracing::debug!(?now, "fenêtre hôte redimensionnée");
             }
         }
+        // Étape 2 : mise à jour de l'état du compositeur avant de dessiner.
         state.prune_miniaturized();
         state.refit_windows();
         state.update_idle_inhibit();
 
+        // Étape 3 : faut-il tout redessiner ? Le compteur `full_redraw`
+        // décroît d'une unité par trame (`saturating_sub` s'arrête à 0 au
+        // lieu de déborder).
         let full = state.full_redraw > 0;
         state.full_redraw = state.full_redraw.saturating_sub(1);
         // Âge 0 = contenu du tampon inconnu : il faut tout redessiner.
@@ -160,6 +231,9 @@ impl Frames {
             self.backend.buffer_age().unwrap_or(0)
         };
 
+        // Étape 4 : rendu. `bind()` rend le moteur et le tampon de la
+        // fenêtre ; le résultat est la liste des zones modifiées (`Some`) à
+        // présenter, ou `None` s'il n'y a rien à présenter.
         // Une trame ratée (fenêtre hôte masquée, contexte perdu) ne doit pas
         // arrêter le compositeur : on réessaie à la suivante.
         let submitted = match self.backend.bind() {
@@ -193,12 +267,15 @@ impl Frames {
                 None
             }
         };
+        // Étape 5 : présentation à l'hôte, en lui indiquant les zones modifiées.
         if let Some(damage) = submitted {
             if let Err(err) = self.backend.submit(Some(&damage)) {
                 tracing::warn!(?err, "présentation de la trame impossible");
             }
         }
 
+        // Étape 6 : captures d'écran en attente, événements « frame » aux
+        // clients, puis ménage dans l'espace et les menus contextuels fermés.
         crate::screencopy::process(state, self.backend.renderer(), output);
         render::post_render(state, output);
         state.space.refresh();

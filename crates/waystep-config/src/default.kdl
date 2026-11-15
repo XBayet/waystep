@@ -16,8 +16,10 @@ terminal "foot"
 // Thème d'icônes essayé en premier pour le dock et les appicons.
 // icon-theme "Papirus"
 
-// Thème d'apparence : next (style NeXT, par défaut) ou brushed-metal
-// (métal brossé, d'après Enlightenment DR16).
+// Thème d'apparence : next (style NeXT, par défaut), brushed-metal (métal
+// brossé, d'après Enlightenment DR16), ou aux couleurs d'une distribution :
+// fedora, debian, ubuntu, mint, manjaro, arch (la tuile d'en-tête du dock
+// montre alors le logo de la distribution, s'il est installé).
 // theme "next"
 
 // Placement des nouvelles fenêtres : smart (première place libre), cascade ou center.
@@ -73,13 +75,16 @@ workspaces 4
 // Menu racine (clic droit sur le bureau ; clic du milieu : liste des fenêtres).
 // item "libellé" { action; } avec les actions des raccourcis ; submenu "libellé" { … } ;
 // applications : les applications installées par catégorie ; windows : les fenêtres ;
-// workspaces : les bureaux.
+// workspaces : les bureaux ; themes : les thèmes (appliqués aussitôt).
 menu "Waystep" {
     item "Terminal" { terminal; }
     applications
     windows
     workspaces
-    item "Préférences" { spawn "waystep-prefs"; }
+    submenu "Réglages" {
+        themes
+        item "Préférences" { spawn "waystep-prefs"; }
+    }
     submenu "Session" {
         item "Quitter Waystep" { quit; }
     }
