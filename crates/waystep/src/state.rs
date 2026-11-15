@@ -1,3 +1,56 @@
+//! État central du compositeur : la structure [`Waystep`].
+//!
+//! # Rôle de ce fichier
+//!
+//! Waystep tourne dans une seule boucle d'événements calloop (voir
+//! `main.rs`). Chaque gestionnaire de cette boucle (requête d'un client,
+//! entrée clavier ou souris, vblank d'un écran, minuterie, canal de
+//! commande) reçoit un `&mut Waystep` : un accès exclusif et modifiable à
+//! toute la structure. Il n'y a donc ni variable globale ni verrou ; tout
+//! l'état du compositeur est ici.
+//!
+//! Ce fichier définit la structure, son constructeur `Waystep::new` (création
+//! des *globaux* Wayland, du seat, de l'espace, du socket d'écoute) et les
+//! données attachées à chaque client (`ClientState`). Le reste du
+//! comportement est réparti dans les autres modules, qui ajoutent chacun des
+//! méthodes à `Waystep` par leur propre bloc `impl Waystep { … }` : Rust
+//! permet d'implémenter un même type en plusieurs endroits de la crate.
+//! Par exemple `shell.rs` (fenêtres et dock), `layout.rs` (placement),
+//! `workspace.rs` (bureaux), `input.rs` (entrées), `dock.rs`
+//! (`load_persisted_state`), `toplevels.rs` (`refresh_toplevels`).
+//!
+//! # Contenu de la structure, en trois familles
+//!
+//! - États des protocoles Smithay (`compositor_state`, `xdg_shell_state`,
+//!   `seat_state`…). Smithay implémente les protocoles ; il demande seulement
+//!   au compositeur de conserver ces objets et de les lui rendre par des
+//!   traits (`CompositorHandler`, `XdgShellHandler`… dans `handlers/`).
+//! - Le *space* (`space`) : plan à deux dimensions où sont posées les
+//!   fenêtres du bureau courant et les sorties (écrans).
+//! - L'état propre à Waystep : configuration, raccourcis, thème, dock, Clip,
+//!   appicons, menus, bureaux, backend TTY, XWayland…
+//!
+//! # Notions Wayland
+//!
+//! - *Global* : objet qu'un compositeur annonce à tous les clients
+//!   (`wl_compositor`, `xdg_wm_base`, `wl_seat`…) ; un client s'y lie pour
+//!   utiliser le protocole correspondant. Créer un `…State::new::<Self>(&dh)`
+//!   crée le global.
+//! - *Seat* : groupe de périphériques d'entrée d'un même utilisateur
+//!   (clavier, pointeur, tactile), avec un focus clavier et un focus pointeur.
+//! - *Surface* (`WlSurface`) : rectangle d'image qu'un client remplit ; une
+//!   fenêtre est une surface munie d'un rôle (xdg_toplevel).
+//!
+//! # Notions Rust rencontrées ici
+//!
+//! - Génériques : `Space<Window>`, `Seat<Self>` sont des types paramétrés ;
+//!   `new::<Self>` précise le paramètre quand le compilateur ne peut pas le
+//!   déduire. `Self` désigne le type en cours d'implémentation (`Waystep`).
+//! - `Arc<T>` : pointeur partagé à compteur de références, utilisable entre
+//!   fils d'exécution ; Smithay l'exige pour les données de client.
+//! - `unsafe` : bloc où le programmeur garantit lui-même une règle que le
+//!   compilateur ne peut pas vérifier.
+
 use std::{collections::HashSet, ffi::OsString, sync::Arc};
 
 use smithay::{
@@ -34,12 +87,24 @@ use crate::{
     CalloopData,
 };
 
+/// L'état complet du compositeur, passé à chaque gestionnaire de la boucle.
+///
+/// Tous les champs sont `pub` : les nombreux modules qui étendent `Waystep`
+/// y accèdent directement. Les champs `Option<…>` valent `None` quand la
+/// chose n'existe pas (pas de menu ouvert, backend TTY absent en mode
+/// imbriqué…).
 pub struct Waystep {
+    /// Instant de démarrage : origine des horodatages envoyés aux clients.
     pub start_time: std::time::Instant,
+    /// Nom du socket Wayland (`wayland-1`…), exporté dans `WAYLAND_DISPLAY`.
     pub socket_name: OsString,
+    /// Poignée vers le serveur Wayland : créer des globaux, trouver le client
+    /// d'une surface, envoyer les événements en attente (`flush_clients`).
     pub display_handle: DisplayHandle,
 
+    /// Fenêtres du bureau courant et sorties, avec positions et empilement.
     pub space: Space<Window>,
+    /// Permet d'arrêter la boucle d'événements (action « Quitter »).
     pub loop_signal: LoopSignal,
 
     // Smithay State
@@ -51,11 +116,15 @@ pub struct Waystep {
     pub data_device_state: DataDeviceState,
     pub popups: PopupManager,
 
+    /// L'unique seat (`seat0`) : un clavier et un pointeur.
     pub seat: Seat<Self>,
 
     // Waystep
     pub config: Config,
+    /// Raccourcis de la configuration, déjà traduits en keysyms (`binds.rs`).
     pub binds: Vec<CompiledBind>,
+    /// Touches dont l'appui a été intercepté (raccourci, menu…) : leur
+    /// relâchement ne doit pas non plus atteindre le client.
     pub suppressed_keys: HashSet<Keycode>,
     /// Fenêtres créées qui recevront le focus à leur premier affichage.
     pub pending_focus: Vec<WlSurface>,
@@ -63,9 +132,13 @@ pub struct Waystep {
     pub theme: Theme,
     pub text: TextRenderer,
     pub icons: waystep_render::icon::IconFinder,
+    /// Tuiles du dock, dans l'ordre.
     pub dock: Vec<DockTile>,
+    /// Fenêtres miniaturisées (leur icône en bas de l'écran).
     pub miniaturized: Vec<Miniaturized>,
+    /// Dernier clic (instant et cible), pour reconnaître un double-clic.
     pub last_click: Option<(std::time::Instant, ClickTarget)>,
+    /// Dock-apps connectées (protocole `waystep-dockapp-v1` ou XWayland).
     pub dockapps: Vec<crate::dockapp::DockApp>,
     /// Commandes des dock-apps lancées au démarrage (state.kdl, sinon configuration).
     pub dockapp_commands: Vec<Vec<String>>,
@@ -95,6 +168,7 @@ pub struct Waystep {
     pub dockapp_slots: std::collections::HashMap<u32, usize>,
     /// Image de curseur demandée par le client sous le pointeur.
     pub cursor_status: smithay::input::pointer::CursorImageStatus,
+    /// Images de curseur déjà chargées (backend TTY, `cursor.rs`).
     pub cursors: crate::cursor::CursorCache,
     /// Trames à redessiner en entier (backend imbriqué).
     pub full_redraw: u8,
@@ -102,6 +176,7 @@ pub struct Waystep {
     pub pending_vt: Option<i32>,
     /// Données du backend TTY (absent en mode imbriqué).
     pub udev: Option<crate::udev::UdevData>,
+    /// Protocole dmabuf : tampons en mémoire graphique (clients accélérés).
     pub dmabuf_state: smithay::wayland::dmabuf::DmabufState,
     /// Cache de la tuile vide servant de fond aux dock-apps.
     pub empty_tile: Option<crate::shell::Cached<f64>>,
@@ -119,22 +194,28 @@ pub struct Waystep {
     pub menu_buttons: HashSet<u32>,
     /// Menu en cours de défilement par une flèche : (profondeur, sens).
     pub menu_autoscroll: Option<(usize, i32)>,
+    /// Minuterie de défilement déjà enregistrée dans la boucle.
     pub menu_autoscroll_timer: bool,
     /// Position du clic qui a ouvert le menu (jusqu'au relâchement).
     pub menu_open_pos: Option<smithay::utils::Point<f64, smithay::utils::Logical>>,
     /// Taille demandée pour la fenêtre hôte (backend winit).
     pub winit_resize: Option<smithay::utils::Size<i32, smithay::utils::Physical>>,
+    /// Poignée de la boucle d'événements : permet d'y ajouter des sources
+    /// (minuteries surtout) depuis n'importe quel gestionnaire.
     pub loop_handle: smithay::reexports::calloop::LoopHandle<'static, Waystep>,
 
     /// Bureaux virtuels ; les fenêtres du bureau courant sont dans `space`.
     pub workspaces: Vec<crate::workspace::Workspace>,
+    /// Rang du bureau affiché dans `workspaces`.
     pub current_workspace: usize,
 
     // Session
     pub session_lock_state: smithay::wayland::session_lock::SessionLockManagerState,
+    /// Verrouillage de session en cours (ext-session-lock).
     pub lock: crate::handlers::Lock,
     pub idle_notifier_state: smithay::wayland::idle_notify::IdleNotifierState<Waystep>,
     pub idle_inhibit_state: smithay::wayland::idle_inhibit::IdleInhibitManagerState,
+    /// Surfaces qui empêchent la mise en veille (idle-inhibit).
     pub idle_inhibitors: Vec<WlSurface>,
     /// Captures d'écran à faire à la prochaine trame.
     pub screencopies: Vec<crate::screencopy::PendingCopy>,
@@ -144,6 +225,7 @@ pub struct Waystep {
     pub output_management: crate::output_management::OutputManagement,
 
     // XWayland
+    /// Gestionnaire de fenêtres X11 et connexion à XWayland, une fois prêts.
     pub xstate: crate::xwayland::XState,
     pub xwayland_shell_state: smithay::wayland::xwayland_shell::XWaylandShellState,
     /// Fichier de configuration donné par `--config`.
@@ -151,12 +233,25 @@ pub struct Waystep {
     /// Socket du canal de commande (supprimé à la sortie).
     pub ipc_path: Option<std::path::PathBuf>,
     /// Programmes de démarrage pas encore lancés (`Some(commande -c)`).
+    /// `None` une fois lancés ; `Some(None)` : terminal, autostart et
+    /// dock-apps ; `Some(Some(cmd))` : la seule commande `-c`.
     pub startup: Option<Option<String>>,
 }
 
 impl Waystep {
     /// Lance le terminal (ou la commande `-c`), l'autostart et les dock-apps,
     /// une seule fois.
+    ///
+    /// Appelée par `main.rs` (sans XWayland) ou par `xwayland.rs` (XWayland
+    /// prêt, en échec, ou délai de secours écoulé) : plusieurs appels sont
+    /// possibles, d'où le `take()` qui vide `startup` au premier. Les PID des
+    /// dock-apps sont notés pour retrouver leur rang dans la configuration
+    /// quand elles se connecteront.
+    ///
+    /// `&mut self` : la méthode emprunte l'état en écriture le temps de
+    /// l'appel. La liste `dockapp_commands` est clonée avant la boucle, car
+    /// on ne peut pas la lire par un emprunt de `self` tout en modifiant
+    /// `self.dockapp_slots` dans la même boucle.
     pub fn launch_startup_programs(&mut self) {
         let Some(command) = self.startup.take() else {
             return;
@@ -181,11 +276,21 @@ impl Waystep {
 }
 
 impl Waystep {
+    /// Construit l'état initial : globaux Wayland, seat (clavier et
+    /// pointeur), espace vide, socket d'écoute enregistré dans la boucle.
+    /// Les sorties (écrans) ne sont pas encore là : c'est le backend, appelé
+    /// ensuite par `main`, qui les crée.
+    ///
+    /// `display` est passé *par valeur* : `new` en prend possession et le
+    /// remet à la boucle d'événements (`init_wayland_listener`).
     pub fn new(
         event_loop: &mut EventLoop<'static, CalloopData>,
         display: Display<Self>,
         config: Config,
     ) -> Self {
+        // Étape 1 : un bureau par entrée de la configuration. `iter()` parcourt
+        // la liste, `cloned()` copie chaque élément, `map` construit un
+        // `Workspace`, `collect()` rassemble le tout dans un `Vec`.
         let start_time = std::time::Instant::now();
         let workspaces = config
             .workspaces
@@ -194,6 +299,9 @@ impl Waystep {
             .map(crate::workspace::Workspace::new)
             .collect();
 
+        // Étape 2 : création des globaux, un par protocole pris en charge.
+        // Les protocoles sensibles (layer-shell, verrouillage…) reçoivent le
+        // filtre `trusted` : un client isolé (Flatpak) ne les voit pas.
         let dh = display.handle();
 
         let compositor_state = CompositorState::new::<Self>(&dh);
@@ -260,11 +368,17 @@ impl Waystep {
         // Get the loop signal, used to stop the event loop
         let loop_signal = event_loop.get_signal();
 
+        // Étape 3 : état propre à Waystep, tiré de la configuration. Le thème
+        // inconnu retombe sur le thème par défaut (`unwrap_or_default`).
         let dock = Waystep::build_dock(&config.dock);
         let dockapp_commands = config.dockapps.clone();
         let icons = waystep_render::icon::IconFinder::new(config.icon_theme.as_deref());
         let theme = Theme::built_in(&config.theme).unwrap_or_default();
 
+        // Étape 4 : assemblage. `start_time,` est un raccourci pour
+        // `start_time: start_time,`. `binds` est calculé avant que `config`
+        // ne soit *déplacé* dans la structure : après ce déplacement, la
+        // variable locale `config` n'est plus utilisable.
         Self {
             start_time,
             display_handle: dh,
@@ -345,6 +459,13 @@ impl Waystep {
         }
     }
 
+    /// Crée le socket d'écoute Wayland et branche deux sources dans la
+    /// boucle : l'arrivée d'un nouveau client sur le socket, et l'arrivée de
+    /// requêtes des clients déjà connectés. Renvoie le nom du socket.
+    ///
+    /// Les deux fermetures reçoivent `state`, le `&mut Waystep` que la
+    /// boucle passe à chaque gestionnaire : elles n'ont donc pas besoin de
+    /// capturer l'état elles-mêmes.
     fn init_wayland_listener(
         display: Display<Waystep>,
         event_loop: &mut EventLoop<CalloopData>,
@@ -373,11 +494,18 @@ impl Waystep {
             })
             .expect("Failed to init the wayland event source.");
 
+        // Seconde source : le descripteur du `Display`, surveillé en lecture
+        // (`Interest::READ`). `Mode::Level` : la source est rappelée tant que
+        // des données restent à lire. `dispatch_clients` lit les requêtes et
+        // appelle les traits `…Handler` implémentés dans `handlers/`.
         // You also need to add the display itself to the event loop, so that client events will be processed by wayland-server.
         loop_handle
             .insert_source(
                 Generic::new(display, Interest::READ, Mode::Level),
                 |_, display, state| {
+                    // `get_mut` est marqué `unsafe` : la source surveille le
+                    // descripteur du `Display`, qui ne doit pas être détruit
+                    // tant qu'elle est enregistrée. On ne fait que l'utiliser.
                     // Safety: we don't drop the display
                     unsafe {
                         if let Err(err) = display.get_mut().dispatch_clients(state) {
@@ -395,8 +523,12 @@ impl Waystep {
     }
 }
 
+/// Données que Waystep attache à chaque client Wayland à sa connexion.
+/// Smithay les retrouve par `client.get_data::<ClientState>()`.
+/// `#[derive(Default)]` fournit `ClientState::default()` (tout à vide).
 #[derive(Default)]
 pub struct ClientState {
+    /// État par client du protocole `wl_compositor`, exigé par Smithay.
     pub compositor_state: CompositorClientState,
     /// Contexte de sécurité (`wp-security-context-v1`) des applications
     /// isolées (Flatpak…) : `None` pour un programme de l'utilisateur.
@@ -413,6 +545,9 @@ pub fn trusted(client: &smithay::reexports::wayland_server::Client) -> bool {
         .is_none_or(|d| d.security_context.is_none())
 }
 
+/// `impl Trait for Type` : `ClientState` remplit le contrat `ClientData`
+/// de wayland-server, qui le prévient de la connexion et de la déconnexion
+/// du client. Waystep n'en fait rien : les deux méthodes sont vides.
 impl ClientData for ClientState {
     fn initialized(&self, _client_id: ClientId) {}
     fn disconnected(&self, _client_id: ClientId, _reason: DisconnectReason) {}

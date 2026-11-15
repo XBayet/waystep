@@ -1,6 +1,31 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Ce qui dépend de l'endroit où se trouve le pointeur : focus au survol
 //! (et mise au premier plan différée), coins actifs, bulles d'aide.
+//!
+//! # Rôle dans l'ensemble
+//!
+//! `input.rs` appelle [`Waystep::pointer_moved`] à chaque mouvement du
+//! pointeur. Ce module décide alors, d'après ce qui est sous le pointeur
+//! (une [`Target`] calculée par `shell.rs`), de trois comportements :
+//! - le focus au survol (« sloppy ») : la fenêtre survolée reçoit le focus
+//!   clavier aussitôt, et passe au premier plan après un délai configurable ;
+//! - les coins actifs : une action configurée se déclenche si le pointeur
+//!   reste un moment dans un coin de l'écran ;
+//! - les bulles d'aide : après un court délai, une bulle décrit la tuile,
+//!   l'appicon ou le titre tronqué survolé. `render.rs` la dessine.
+//!
+//! # Minuteries calloop
+//!
+//! Les trois comportements sont différés. Chacun enregistre une minuterie
+//! dans la boucle d'événements calloop (`insert_source`) et garde le
+//! jeton (`RegistrationToken`) renvoyé, pour pouvoir l'annuler
+//! (`loop_handle.remove`) si le pointeur bouge avant l'échéance. La
+//! fermeture de la minuterie reçoit l'état `state` du compositeur à
+//! l'échéance ; elle est `move`, c'est-à-dire qu'elle emporte une copie des
+//! valeurs qu'elle utilise, car elle s'exécutera bien après le retour de la
+//! fonction qui l'a créée. Elle renvoie `TimeoutAction::Drop` pour ne se
+//! déclencher qu'une fois. Retirer un jeton déjà expiré est sans effet :
+//! calloop vérifie que le jeton désigne toujours la même source.
 
 use std::time::Duration;
 
@@ -22,9 +47,15 @@ use crate::{
 /// Délai avant qu'une bulle apparaisse (ms).
 const BALLOON_DELAY: u64 = 600;
 /// Taille (pt) de la zone d'un coin actif.
+///
+/// Une bande de deux unités logiques sur chaque bord : le pointeur est bloqué
+/// au bord de l'écran, il y arrive donc sans viser précisément.
 const CORNER: f64 = 2.0;
 
 /// Bulle d'aide affichée.
+///
+/// Créée par `show_balloon` à l'échéance du délai, avec un cache vide ;
+/// `render.rs` la dessine et remplit le cache (clé : le scale).
 pub struct Balloon {
     pub text: String,
     /// Coin haut gauche (logique).
@@ -33,6 +64,11 @@ pub struct Balloon {
     pub cache: Option<Cached<f64>>,
 }
 
+/// État du survol, rangé dans `state.hover`.
+///
+/// `#[derive(Default)]` fait générer un état initial où tous les champs
+/// valent leur valeur par défaut (`None` pour une `Option`). Les champs
+/// privés (sans `pub`) ne sont modifiables que depuis ce module.
 #[derive(Default)]
 pub struct Hover {
     /// Mise au premier plan programmée (focus au survol).
@@ -46,6 +82,10 @@ pub struct Hover {
 
 /// Coin (rang dans `HotCorners::NAMES`) où se trouve `pos` sur une sortie
 /// de géométrie `out`.
+///
+/// Ordre des rangs : 0 haut gauche, 1 haut droit, 2 bas gauche, 3 bas
+/// droit. Le `match` sur le quadruplet de booléens utilise `_` pour les
+/// conditions indifférentes ; les cas sont essayés dans l'ordre.
 pub fn corner_at(out: Rectangle<i32, Logical>, pos: Point<f64, Logical>) -> Option<usize> {
     let (x0, y0) = (out.loc.x as f64, out.loc.y as f64);
     let (x1, y1) = (x0 + out.size.w as f64, y0 + out.size.h as f64);
@@ -64,6 +104,13 @@ pub fn corner_at(out: Rectangle<i32, Logical>, pos: Point<f64, Logical>) -> Opti
 
 impl Waystep {
     /// Le pointeur a bougé (hors grab) : focus au survol, coins, bulles.
+    ///
+    /// Session verrouillée : tout est annulé. Pendant un grab (déplacement de
+    /// fenêtre, glisser), ou quand un menu ou le sélecteur Alt-Tab est
+    /// ouvert, ni focus au survol ni bulle. Un grab du pointeur est l'état où
+    /// le compositeur capture tous les événements du pointeur pour une
+    /// opération en cours, jusqu'au relâchement du bouton. Les coins actifs,
+    /// eux, sont toujours suivis (et désactivés pendant un grab).
     pub fn pointer_moved(&mut self, pos: Point<f64, Logical>) {
         if self.is_locked() {
             self.clear_hover();
@@ -84,6 +131,9 @@ impl Waystep {
         self.update_hot_corner(pos, grabbed);
     }
 
+    /// Annule bulle, mise au premier plan programmée et minuterie de coin.
+    /// `Option::take()` vide le champ en rendant son contenu, ce qui permet
+    /// de retirer le jeton en même temps.
     fn clear_hover(&mut self) {
         self.hide_balloon();
         if let Some((_, token)) = self.hover.raise.take() {
@@ -96,6 +146,12 @@ impl Waystep {
 
     // --- Focus au survol -----------------------------------------------------
 
+    /// Focus au survol : la fenêtre reçoit le focus clavier tout de suite,
+    /// sans passer devant (dernier argument `false` de `set_focus`). Si
+    /// `raise_delay` n'est pas nul, une minuterie la met au premier plan
+    /// plus tard, à condition qu'elle ait encore le focus à ce moment. Les
+    /// fenêtres non gérées (menus X11…) et la fenêtre déjà active sont
+    /// ignorées. Une seule mise au premier plan est en attente à la fois.
     fn sloppy_focus(&mut self, window: &Window) {
         if window_data(window).borrow().unmanaged || self.focused_window().as_ref() == Some(window)
         {
@@ -129,6 +185,14 @@ impl Waystep {
 
     // --- Coins actifs --------------------------------------------------------
 
+    /// Coins actifs : suit le coin occupé par le pointeur.
+    ///
+    /// Étape 1 : déterminer le coin (seulement s'il a une action). Étape 2 :
+    /// si c'est le même qu'avant, ne rien faire, la minuterie court déjà ou a
+    /// déjà agi. Étape 3 : sinon annuler l'ancienne minuterie et, si le
+    /// pointeur est dans un coin, en lancer une nouvelle. À l'échéance, le
+    /// jeton est remis à `None` mais le coin reste mémorisé : l'action ne se
+    /// répète pas tant que le pointeur ne ressort pas du coin.
     fn update_hot_corner(&mut self, pos: Point<f64, Logical>, grabbed: bool) {
         let corners = &self.config.hot_corners;
         let corner = if grabbed || !corners.any() {
@@ -151,6 +215,8 @@ impl Waystep {
             return;
         };
         let delay = self.config.hot_corners.delay as u64;
+        // Si la minuterie n'a pas pu être enregistrée, le coin est retenu
+        // sans jeton (`inserted.ok()` vaut `None`) : l'action ne partira pas.
         let inserted = self.loop_handle.insert_source(
             Timer::from_duration(Duration::from_millis(delay)),
             move |_, _, state| {
@@ -174,6 +240,13 @@ impl Waystep {
 
     /// Texte de la bulle pour ce qui est sous le pointeur, et la zone qu'il
     /// décrit (la bulle se place dessous).
+    ///
+    /// Selon la cible : numéro et nom du bureau pour le Clip, nom du tiroir,
+    /// commande d'un lanceur, app_id d'une dock-app, titre d'une fenêtre
+    /// miniaturisée, etc. Pour une barre de titre, la bulle ne sert qu'à
+    /// montrer un titre trop long pour être lu en entier. Chaque `?` renvoie
+    /// `None` (pas de bulle) si la cible a disparu entre-temps. `&mut self`
+    /// est nécessaire pour mesurer le texte.
     fn balloon_text(&mut self, target: &Target) -> Option<(String, Rectangle<i32, Logical>)> {
         match target {
             Target::DockTile(i) => {
@@ -227,6 +300,8 @@ impl Waystep {
                 // Seulement un titre tronqué dans sa barre.
                 let frame = self.frame(w)?;
                 let (title, _) = title_and_app_id(w);
+                // Place disponible pour le titre (entre les boutons), moins une
+                // petite marge, comparée à la largeur du texte en gras.
                 let room = self
                     .theme
                     .titlebar_layout(frame.title.size.w as f64)
@@ -242,6 +317,15 @@ impl Waystep {
         }
     }
 
+    /// Programme ou annule la bulle pour la cible survolée.
+    ///
+    /// Si la bulle voulue (texte et zone) est celle déjà programmée ou
+    /// affichée, rien ne change : bouger à l'intérieur d'une tuile ne
+    /// relance pas le délai. Sinon l'ancienne disparaît et, si un texte non
+    /// vide est voulu, une minuterie l'affichera après `BALLOON_DELAY`. La
+    /// minuterie relit `balloon_target` à l'échéance plutôt que de capturer le
+    /// texte ; elle capture seulement la position du pointeur, qui centre la
+    /// bulle.
     fn update_balloon(&mut self, target: &Target, pos: Point<f64, Logical>) {
         let wanted = if self.config.balloons {
             self.balloon_text(target)
@@ -276,6 +360,9 @@ impl Waystep {
         }
     }
 
+    /// Crée la bulle sous la zone décrite (au-dessus si elle sortirait de
+    /// l'écran), centrée horizontalement sur le pointeur et gardée dans la
+    /// sortie. `udev::wake` demande un nouveau rendu des écrans au repos.
     fn show_balloon(
         &mut self,
         text: String,
@@ -308,6 +395,8 @@ impl Waystep {
         crate::udev::wake(self);
     }
 
+    /// Masque la bulle et annule sa minuterie éventuelle. Appelée aussi par
+    /// `menu.rs` à l'ouverture d'un menu.
     pub fn hide_balloon(&mut self) {
         if let Some((_, _, token)) = self.hover.balloon_target.take() {
             self.loop_handle.remove(token);
@@ -316,10 +405,14 @@ impl Waystep {
     }
 }
 
+// Test de la détection des coins actifs, fonction pure testable sans
+// compositeur.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Les quatre coins sont reconnus jusqu'au dernier pixel de la sortie
+    /// (1279, 799), et un point au bord mais hors des coins n'en est pas un.
     #[test]
     fn corners() {
         let out = Rectangle::new((0, 0).into(), (1280, 800).into());

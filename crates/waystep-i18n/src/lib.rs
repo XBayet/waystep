@@ -3,9 +3,42 @@
 //! `tr("Fenêtres")` rend « Windows », « Fenster », « Finestre », « Ventanas »
 //! ou « Janelas » selon la langue choisie, et le texte d'origine pour toute
 //! chaîne inconnue (libellés de l'utilisateur…).
+//!
+//! # Rôle dans l'ensemble
+//!
+//! Le code de Waystep écrit ses textes directement en français et les fait
+//! passer par [`tr`] au moment de les afficher. Il n'y a pas de fichiers de
+//! traduction externes : toutes les traductions sont dans la table
+//! `TABLE`, compilée dans l'exécutable. Le compositeur (module `i18n` du
+//! crate `waystep`) choisit la langue au démarrage et à chaque rechargement
+//! de la configuration avec [`set`] : soit la langue imposée par la
+//! configuration, soit celle déduite de la locale ([`from_locale`],
+//! [`from_env`]), le français par défaut.
+//!
+//! # Notions Rust rencontrées ici
+//!
+//! - **Variable globale atomique** : la langue courante est stockée dans un
+//!   `static` de type `AtomicU8`. Rust interdit de modifier une variable
+//!   globale ordinaire sans `unsafe`, car plusieurs fils d'exécution
+//!   pourraient y accéder en même temps ; un type atomique rend ces lectures
+//!   et écritures sûres sans verrou.
+//! - **Conversion d'`enum` en entier** (`lang as u8`) : chaque variante
+//!   d'une `enum` sans données a un numéro, attribué dans l'ordre de
+//!   déclaration à partir de 0.
+//! - **Élision des durées de vie** : `fn tr(fr: &str) -> &str` ne précise
+//!   pas de durée de vie ; le compilateur considère que le résultat peut
+//!   vivre aussi longtemps que l'argument. C'est vrai ici : on renvoie soit
+//!   l'argument, soit un texte `'static` de la table, qui vit plus longtemps.
+//! - **`Mutex`** (dans les tests) : verrou d'exclusion mutuelle ; un seul
+//!   fil à la fois peut détenir le verrou, les autres attendent.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
+/// Langues de l'interface. `Fr` est la langue source : ses textes sont les
+/// clés de la table et n'ont pas besoin d'y être traduits.
+///
+/// L'ordre des variantes compte : il fixe le numéro stocké par [`set`] et
+/// relu par [`current`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lang {
     Fr,
@@ -31,12 +64,22 @@ impl Lang {
     }
 }
 
+/// Langue courante, sous forme du numéro de la variante de [`Lang`] (0 :
+/// français). Globale au programme : tout appel à [`tr`] l'utilise.
 static CURRENT: AtomicU8 = AtomicU8::new(0);
 
+/// Change la langue de l'interface pour tout le programme.
+///
+/// `Ordering::Relaxed` : aucune garantie d'ordre avec les autres accès
+/// mémoire n'est demandée, seule compte la valeur de la langue elle-même.
+/// Les textes déjà affichés ne sont pas retraduits : c'est au compositeur de
+/// les redessiner.
 pub fn set(lang: Lang) {
     CURRENT.store(lang as u8, Ordering::Relaxed);
 }
 
+/// Langue courante. Un numéro inconnu (impossible si l'on passe par
+/// [`set`]) retombe sur le français.
 pub fn current() -> Lang {
     match CURRENT.load(Ordering::Relaxed) {
         1 => Lang::En,
@@ -51,6 +94,11 @@ pub fn current() -> Lang {
 /// Langue d'après une locale (`fr_FR.UTF-8`, `de_DE`…) : préfixe à deux
 /// lettres, insensible à la casse ; anglais pour toute langue inconnue ;
 /// `None` si la locale est vide ou neutre (C, POSIX).
+///
+/// Seul le code de langue compte : la région (`_BR`), l'encodage (`.UTF-8`)
+/// et le modificateur (`@euro`) sont ignorés. `get(..2)` renvoie `None` si
+/// la chaîne a moins de deux octets, au lieu de provoquer une erreur comme
+/// le ferait l'indexation directe `l[..2]`.
 pub fn from_locale(locale: &str) -> Option<Lang> {
     let l = locale.trim();
     if l.is_empty() || l == "C" || l.starts_with("C.") || l == "POSIX" {
@@ -71,6 +119,10 @@ pub fn from_locale(locale: &str) -> Option<Lang> {
 }
 
 /// Langue des messages de l'environnement (LC_ALL, LC_MESSAGES, LANG).
+///
+/// Les variables sont consultées dans l'ordre de priorité de POSIX : la
+/// première définie et non vide décide, même si elle désigne une locale
+/// neutre (`C`), auquel cas le résultat est `None`.
 pub fn from_env() -> Option<Lang> {
     ["LC_ALL", "LC_MESSAGES", "LANG"]
         .iter()
@@ -81,6 +133,12 @@ pub fn from_env() -> Option<Lang> {
 
 /// Traduction d'un texte français de l'interface. Une cellule vide retombe
 /// sur l'anglais.
+///
+/// En français, le texte est rendu tel quel, sans recherche. Sinon, on
+/// cherche la ligne dont la clé est exactement `fr` ; un texte absent de la
+/// table (nom de bureau ou libellé choisi par l'utilisateur, par exemple)
+/// est rendu tel quel. La recherche parcourt la table en entier, ce qui
+/// reste rapide pour quelques centaines de lignes.
 pub fn tr(fr: &str) -> &str {
     match current() {
         Lang::Fr => fr,
@@ -88,6 +146,9 @@ pub fn tr(fr: &str) -> &str {
     }
 }
 
+/// Cherche la traduction de `fr` dans `lang`. `None` si la langue est le
+/// français ou si le texte n'est pas dans la table : les deux `?` arrêtent
+/// la fonction dès qu'une étape ne donne rien.
 fn translate(fr: &str, lang: Lang) -> Option<&'static str> {
     let col = lang.column()?;
     let row = TABLE.iter().find(|(f, _)| *f == fr)?.1;
@@ -100,6 +161,12 @@ fn translate(fr: &str, lang: Lang) -> Option<&'static str> {
 }
 
 /// Nom d'un bureau : les noms par défaut (« Bureau 3 ») suivent la langue.
+///
+/// Seuls les noms de la forme exacte « Bureau » + espace + chiffres sont
+/// traduits ; un nom choisi par l'utilisateur (« Web ») est rendu tel quel.
+/// Le numéro ne passe pas par la table, d'où une fonction dédiée plutôt
+/// qu'un appel à [`tr`]. `let ... else` sort de la fonction quand le motif
+/// ne correspond pas.
 pub fn workspace_name(name: &str) -> String {
     let Some(n) = name.strip_prefix("Bureau ") else {
         return name.to_owned();
@@ -121,6 +188,18 @@ pub fn workspace_name(name: &str) -> String {
 /// portugais]. Le français, langue source, est la clé.
 type Row = (&'static str, [&'static str; 5]);
 
+/// Table des traductions, regroupée par thème (menus du compositeur,
+/// catégories d'applications, outil de préférences…).
+///
+/// Chaque ligne associe un texte français, tel qu'il est écrit dans le code
+/// appelant [`tr`], à ses cinq traductions dans l'ordre de [`Row`]. Pour
+/// ajouter un texte traduisible, on ajoute une ligne ici avec la même clé
+/// exacte (ponctuation et majuscules comprises) ; les tests vérifient
+/// qu'aucune clé n'apparaît deux fois et qu'aucune cellule n'est vide.
+///
+/// `&[Row]` est une tranche : la longueur n'a pas à être écrite dans le
+/// type, contrairement à un tableau `[Row; N]`. Étant une `const`, la table
+/// est entièrement construite à la compilation.
 const TABLE: &[Row] = &[
     // Menus du compositeur
     (
@@ -396,6 +475,17 @@ const TABLE: &[Row] = &[
         ],
     ),
     ("Dock", ["Dock", "Dock", "Dock", "Dock", "Dock"]),
+    ("Thèmes", ["Themes", "Themen", "Temi", "Temas", "Temas"]),
+    (
+        "Métal brossé (Enlightenment)",
+        [
+            "Brushed metal (Enlightenment)",
+            "Gebürstetes Metall (Enlightenment)",
+            "Metallo spazzolato (Enlightenment)",
+            "Metal cepillado (Enlightenment)",
+            "Metal escovado (Enlightenment)",
+        ],
+    ),
     (
         "Options",
         ["Options", "Optionen", "Opzioni", "Opciones", "Opções"],
@@ -1077,10 +1167,23 @@ const TABLE: &[Row] = &[
     ),
 ];
 
+// Tests de la table (unicité, complétude), de la traduction et de ses
+// replis, des noms de bureau et de la lecture des locales.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// La langue courante est globale : les tests qui la changent passent
+    /// l'un après l'autre.
+    ///
+    /// `cargo test` exécute les tests en parallèle ; chaque test qui appelle
+    /// `set` prend d'abord ce verrou. Si un test a échoué en le détenant, le
+    /// verrou est dit « empoisonné » : `unwrap_or_else(|e| e.into_inner())`
+    /// le récupère quand même, pour que les autres tests s'exécutent.
+    static LANG: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Une clé en double rendrait la seconde ligne inaccessible, puisque
+    /// `translate` s'arrête à la première trouvée.
     #[test]
     fn table_has_no_duplicates() {
         let mut keys: Vec<_> = TABLE.iter().map(|(f, _)| *f).collect();
@@ -1090,6 +1193,8 @@ mod tests {
         assert_eq!(keys.len(), n);
     }
 
+    /// Toutes les cellules sont remplies : le repli sur l'anglais de
+    /// `translate` reste une sécurité, pas un comportement attendu.
     #[test]
     fn table_is_fully_translated() {
         for (fr, row) in TABLE {
@@ -1099,8 +1204,10 @@ mod tests {
         }
     }
 
+    /// Traduction dans chaque langue, et texte inconnu rendu tel quel.
     #[test]
     fn translate_and_fallback() {
+        let _lang = LANG.lock().unwrap_or_else(|e| e.into_inner());
         set(Lang::En);
         assert_eq!(tr("Fenêtres"), "Windows");
         assert_eq!(tr("Mon libellé"), "Mon libellé");
@@ -1120,6 +1227,7 @@ mod tests {
 
     #[test]
     fn workspace_names() {
+        let _lang = LANG.lock().unwrap_or_else(|e| e.into_inner());
         set(Lang::En);
         assert_eq!(workspace_name("Bureau 3"), "Desktop 3");
         set(Lang::De);
@@ -1135,6 +1243,9 @@ mod tests {
         assert_eq!(workspace_name("Bureau 3"), "Bureau 3");
     }
 
+    /// Région, encodage et modificateur ignorés ; langue non prise en charge
+    /// → anglais ; locale neutre ou vide → `None`. Ce test ne touche pas à
+    /// la langue courante, il n'a donc pas besoin du verrou.
     #[test]
     fn locales() {
         assert_eq!(from_locale("fr_FR.UTF-8"), Some(Lang::Fr));
