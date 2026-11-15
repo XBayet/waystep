@@ -43,6 +43,26 @@ pub struct Puzzle {
     moves: u32,
 }
 
+/// Mélange la grille par `n` coups légaux tirés des bits hauts du générateur
+/// (les bits bas d'un LCG modulo 2⁶⁴ ne cyclent que sur 2ᵏ valeurs : les
+/// prendre modulo 4 répète la direction tous les 4 coups et annule tout).
+/// Le coup précédent n'est jamais défait, pour un vrai mélange.
+fn shuffle(mut grid: [u8; 16], mut seed: u64, n: usize) -> [u8; 16] {
+    let mut prev_hole = None;
+    for _ in 0..n {
+        let hole = grid.iter().position(|&t| t == 0).unwrap();
+        let mut targets = neighbors(hole);
+        targets.retain(|&c| Some(c) != prev_hole);
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        let i = ((seed >> 33) % targets.len() as u64) as usize;
+        grid.swap(hole, targets[i]);
+        prev_hole = Some(hole);
+    }
+    grid
+}
+
 impl Puzzle {
     /// Taquin mélangé par deux cents coups au hasard (toujours soluble).
     pub fn new() -> Self {
@@ -51,20 +71,12 @@ impl Puzzle {
             grid: SOLVED,
             moves: 0,
         };
-        let mut seed = std::time::SystemTime::now()
+        let seed = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0x9e37_79b9, |d| d.subsec_nanos() as u64 | 1)
-            | 1;
-        for _ in 0..200 {
-            let hole = p.grid.iter().position(|&t| t == 0).unwrap();
-            let mut i = (seed % 4) as usize;
-            seed = seed
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            let targets = neighbors(hole);
-            i %= targets.len();
-            p.grid.swap(hole, targets[i]);
-        }
+            .map_or(0x9e37_79b9_7f4a_7c15, |d| {
+                d.as_nanos() as u64 | 0x9e37_79b9_7f4a_7c15
+            });
+        p.grid = shuffle(p.grid, seed, 200);
         p.moves = 0;
         p
     }
@@ -214,6 +226,32 @@ mod tests {
         assert_eq!(Puzzle::cell_at(31.0, 32.0), Some(2 * 4 + 1));
         assert_eq!(Puzzle::cell_at(2.0, 8.0), None);
         assert_eq!(Puzzle::cell_at(8.0, 63.0), None);
+    }
+
+    #[test]
+    fn shuffle_really_mixes_the_tiles() {
+        // Régression : prendre les bits bas de l'LCG modulo 4 répétait la
+        // direction tous les 4 coups, et 200 coups ne déplacaient que 2 tuiles.
+        // Sur des milliers de tirages, chaque grille doit être bien mélangée.
+        for k in 0..2_000u64 {
+            let seed = k.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+            let grid = shuffle(SOLVED, seed, 200);
+            let displaced = grid
+                .iter()
+                .enumerate()
+                .filter(|(i, &t)| *i as u8 != t)
+                .count();
+            assert!(
+                displaced >= 8,
+                "grille {k} : seulement {displaced} tuiles déplacées"
+            );
+        }
+    }
+
+    #[test]
+    fn two_seeds_give_different_boards() {
+        assert_ne!(shuffle(SOLVED, 1, 200), shuffle(SOLVED, 2, 200));
+        assert_eq!(shuffle(SOLVED, 0, 0), SOLVED, "zéro coup : grille résolue");
     }
 
     #[test]
