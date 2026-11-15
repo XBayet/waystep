@@ -434,16 +434,28 @@ pub struct OutputConfig {
 pub struct OutputMode {
     pub width: i32,
     pub height: i32,
+    /// Fréquence en millihertz (59 950 pour 59,95 Hz), l'unité de Wayland
+    /// et de DRM ; un entier évite les comparaisons de nombres flottants.
     pub refresh_mhz: i32,
 }
 
+// `FromStr` est le trait standard de conversion depuis du texte : une fois
+// implémenté, `"2560x1440@59.95".parse::<OutputMode>()` fonctionne.
+// `type Err = String` est un type associé : chaque implémentation choisit
+// son type d'erreur ; ici un message, que l'appelant enveloppe dans
+// `ConfigError` avec le nom du nœud.
 impl std::str::FromStr for OutputMode {
     type Err = String;
+    /// Lit `LARGEURxHAUTEUR` ou `LARGEURxHAUTEUR@Hz`.
     fn from_str(s: &str) -> Result<Self, String> {
+        // Étape 1 : séparer la taille de la fréquence facultative.
         let (size, refresh) = match s.split_once('@') {
             Some((size, r)) => (size, Some(r)),
             None => (s, None),
         };
+        // Étape 2 : largeur et hauteur, entiers strictement positifs. Le
+        // `let (Some(width), Some(height)) = … else` exige les deux à la
+        // fois en une seule instruction.
         let (w, h) = size
             .split_once('x')
             .ok_or_else(|| format!("`{s}` : LARGEURxHAUTEUR[@Hz] attendu"))?;
@@ -451,6 +463,8 @@ impl std::str::FromStr for OutputMode {
         let (Some(width), Some(height)) = (parse(w), parse(h)) else {
             return Err(format!("`{s}` : dimensions invalides"));
         };
+        // Étape 3 : fréquence en Hz (décimale permise), convertie en mHz ;
+        // 0 si absente (le compositeur prendra la meilleure).
         let refresh_mhz = match refresh {
             None => 0,
             Some(r) => match r.trim().parse::<f64>() {
@@ -467,6 +481,11 @@ impl std::str::FromStr for OutputMode {
 }
 
 /// Rotation d'une sortie (valeurs de `wl_output.transform`).
+///
+/// `wl_output` est l'objet du protocole Wayland qui décrit un écran aux
+/// clients ; sa transformation indique comment l'image est tournée ou
+/// retournée (miroir) avant affichage, par exemple pour un écran posé en
+/// portrait.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputTransform {
     Normal,
@@ -479,6 +498,8 @@ pub enum OutputTransform {
     Flipped270,
 }
 
+// Noms acceptés dans `transform "…"` ; l'écriture inverse est dans
+// `edit.rs` (`transform_name`).
 impl std::str::FromStr for OutputTransform {
     type Err = String;
     fn from_str(s: &str) -> Result<Self, String> {
@@ -500,8 +521,14 @@ impl std::str::FromStr for OutputTransform {
     }
 }
 
+// Accès pratiques aux réglages des sorties. Un type peut avoir plusieurs
+// blocs `impl` ; celui-ci regroupe les requêtes, un autre plus bas le
+// chargement.
 impl Config {
     /// Réglages d'une sortie, s'il y en a.
+    ///
+    /// Appelée par le compositeur quand un écran apparaît. Si le fichier
+    /// contient deux blocs pour le même écran, c'est le premier qui compte.
     pub fn output(&self, name: &str) -> Option<&OutputConfig> {
         self.outputs.iter().find(|o| o.name == name)
     }
@@ -513,8 +540,13 @@ impl Config {
 }
 
 /// Modificateurs d'un raccourci.
+///
+/// `Hash` (dans le `derive`) permet d'utiliser la valeur comme clé d'une
+/// table de hachage, par exemple pour retrouver un raccourci à partir des
+/// touches enfoncées.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Modifiers {
+    /// Touche « logo » (Super, Windows, Mod4).
     pub logo: bool,
     pub ctrl: bool,
     pub alt: bool,
@@ -531,6 +563,11 @@ pub struct Bind {
 }
 
 /// Action déclenchée par un raccourci.
+///
+/// Également utilisée par les entrées du menu racine et les coins actifs :
+/// un seul vocabulaire d'actions, lu par une seule fonction
+/// (`parse_action`). Certaines variantes portent une donnée entre
+/// parenthèses (`Spawn(Vec<String>)`, `Workspace(usize)`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     /// Lance le terminal configuré.
@@ -588,9 +625,12 @@ pub struct HotCorners {
     /// Temps (ms) que le pointeur doit rester dans le coin.
     pub delay: u32,
     /// Action par coin, dans l'ordre de [`HotCorners::NAMES`].
+    ///
+    /// Tableau fixe de quatre cases, `None` pour un coin inactif.
     pub actions: [Option<Action>; 4],
 }
 
+// Par défaut : aucun coin actif, délai de 250 ms prêt à servir.
 impl Default for HotCorners {
     fn default() -> Self {
         HotCorners {
@@ -601,8 +641,14 @@ impl Default for HotCorners {
 }
 
 impl HotCorners {
+    /// Noms des coins dans le fichier ; l'indice dans ce tableau est
+    /// l'indice dans `actions`. Constante associée au type : on l'écrit
+    /// `HotCorners::NAMES`.
     pub const NAMES: [&'static str; 4] = ["top-left", "top-right", "bottom-left", "bottom-right"];
 
+    /// Au moins un coin actif ? (Permet au compositeur de ne pas surveiller
+    /// les coins quand aucun n'est réglé.) `Option::is_some` est passé
+    /// directement comme fonction, sans écrire de fermeture.
     pub fn any(&self) -> bool {
         self.actions.iter().any(Option::is_some)
     }
@@ -622,6 +668,8 @@ pub enum SnapZone {
 }
 
 impl SnapZone {
+    /// Toutes les zones, pour les parcourir (lecture d'un nom, listes de
+    /// choix des préférences).
     pub const ALL: [SnapZone; 8] = [
         SnapZone::Left,
         SnapZone::Right,
@@ -633,6 +681,8 @@ impl SnapZone {
         SnapZone::BottomRight,
     ];
 
+    /// Nom dans la configuration (`snap "top-left"`). Prend `self` par
+    /// valeur et non `&self` : le type est `Copy`, la copie ne coûte rien.
     pub fn name(self) -> &'static str {
         match self {
             SnapZone::Left => "left",
@@ -647,6 +697,12 @@ impl SnapZone {
     }
 
     /// Bords de la zone utile touchés : (gauche, droite, haut, bas).
+    ///
+    /// La zone utile est l'écran moins ce qu'occupent le dock et les
+    /// panneaux. Une moitié gauche touche les bords gauche, haut et bas ; un
+    /// quart supérieur gauche, seulement gauche et haut. Le compositeur en
+    /// déduit la géométrie de la fenêtre ancrée. `use SnapZone::*` permet
+    /// d'écrire `Left` au lieu de `SnapZone::Left` dans cette fonction.
     pub fn edges(self) -> (bool, bool, bool, bool) {
         use SnapZone::*;
         (
@@ -658,6 +714,9 @@ impl SnapZone {
     }
 }
 
+// Lecture d'un nom de zone : on cherche dans `ALL` la zone dont le nom
+// correspond, plutôt que de répéter la liste des noms. `ok_or_else`
+// transforme le `None` de `find` en erreur.
 impl std::str::FromStr for SnapZone {
     type Err = String;
 
