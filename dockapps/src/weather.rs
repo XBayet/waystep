@@ -2,6 +2,30 @@
 //! Météo du jour, d'après wmforecast. Source : l'API ouverte open-meteo.com,
 //! interrogée via `curl` (pas de dépendance HTTP) ; analyse JSON minimale des
 //! champs utiles. Clic : rafraîchir tout de suite.
+//!
+//! ## Place dans l'ensemble
+//!
+//! Le binaire `src/bin/waystep-weather.rs` lit la position avec
+//! [`config_from_args`] puis lance un [`Weather`] via [`crate::launch`].
+//! Le SDK appelle `tick` chaque minute ; la requête réseau n'est faite que
+//! si le dernier relevé date de plus de trente minutes.
+//!
+//! Plutôt qu'un analyseur JSON complet, [`json_number`] cherche les quelques
+//! nombres utiles directement dans le texte : la réponse d'open-meteo a une
+//! forme fixe et plate, ce qui suffit ici. Les codes météo suivent la
+//! norme WMO (Organisation météorologique mondiale) : un nombre par
+//! situation (0 ciel clair, 61 pluie faible, 95 orage…).
+//!
+//! ## Notions Rust rencontrées
+//!
+//! - `match` avec motifs multiples (`1 | 2`) et plages (`45..=48`).
+//! - Tranches de chaîne (`&text[start..]`) : une vue empruntée sur une
+//!   partie du texte, sans copie. Les indices sont en octets.
+//! - L'opérateur `?` dans une fonction qui renvoie `Option` : chaque étape
+//!   qui échoue fait sortir la fonction avec `None`.
+//! - `while let` : boucle tant qu'une recherche trouve une occurrence.
+//! - Chaînes brutes `r#"…"#` dans les tests, pour écrire du JSON sans
+//!   échapper les guillemets.
 
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -12,6 +36,8 @@ use waystep_dockapp::{
     Align, DockApp, Rgba, TextRenderer,
 };
 
+///
+/// Chaque variante correspond à une icône dessinée par `draw_sky`.
 /// Conditions rendues en vectoriel, d'après les codes WMO d'open-meteo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sky {
@@ -24,11 +50,16 @@ pub enum Sky {
     Storm,
 }
 
+/// Associe un code WMO à l'une des icônes. Les codes inconnus donnent un
+/// ciel couvert. `match` vérifie à la compilation que chaque valeur
+/// possible est couverte, d'où la branche `_` finale.
 pub fn sky_from_code(code: u32) -> Sky {
     match code {
         0 => Sky::Clear,
         1 | 2 => Sky::Partly,
-        3 | 45..=48 => Sky::Cloudy,
+        3 => Sky::Cloudy,
+        // Brouillard et givre (codes WMO 45 à 48).
+        45..=48 => Sky::Fog,
         51..=67 | 80..=82 => Sky::Rain,
         71..=77 | 85 | 86 => Sky::Snow,
         95..=99 => Sky::Storm,
@@ -50,11 +81,15 @@ pub struct Report {
 /// réponse contient aussi `current_units`, `daily_units`… où les mêmes clés
 /// ont pour valeur une unité (`"°C"`), dans un ordre que l'API ne garantit pas.
 pub fn json_number(text: &str, section: &str, key: &str) -> Option<f64> {
+    // Étape 1 : on se place sur l'objet de la section (après `"current":`),
+    // dont on ne garde que le contenu entre accolades.
     let start = find_key(text, section)?;
     let body = &text[start..];
     let body = body.trim_start().strip_prefix('{')?;
     // Fin de l'objet de la section (sans objet imbriqué chez open-meteo).
     let body = &body[..body.find('}')?];
+    // Étape 2 : on cherche la clé dans cette section, puis on découpe le
+    // nombre qui suit (chiffres, signe, point, exposant).
     let i = find_key(body, key)?;
     let rest = body[i..].trim_start();
     // open-meteo renvoie les extrêmes du jour dans des tableaux.
@@ -66,6 +101,11 @@ pub fn json_number(text: &str, section: &str, key: &str) -> Option<f64> {
 }
 
 /// Position juste après `"key":` dans `text`.
+///
+/// Cherche `"key"` entre guillemets (pour ne pas confondre `temperature_2m`
+/// et `temperature_2m_max`), puis vérifie qu'un `:` suit. Une occurrence
+/// non suivie de `:` est une valeur, pas une clé : on continue la
+/// recherche au-delà.
 fn find_key(text: &str, key: &str) -> Option<usize> {
     let needle = format!("\"{key}\"");
     let mut from = 0;
@@ -79,6 +119,9 @@ fn find_key(text: &str, key: &str) -> Option<usize> {
     None
 }
 
+/// Extrait le relevé complet d'une réponse open-meteo, ou `None` si l'un
+/// des quatre nombres manque. `?` sur chaque champ évite quatre tests
+/// explicites.
 pub fn parse_report(text: &str) -> Option<Report> {
     Some(Report {
         temp: json_number(text, "current", "temperature_2m")?,
@@ -90,6 +133,9 @@ pub fn parse_report(text: &str) -> Option<Report> {
 
 /// Météo du lieu ; les extrêmes et le relevé sont mis à jour au plus toutes
 /// les trente minutes, et sur clic.
+///
+/// `city` est le titre affiché en haut de la tuile ; `fetched` est
+/// l'instant de la dernière requête, réussie ou non.
 pub struct Weather {
     text: TextRenderer,
     pub lat: f64,
@@ -99,9 +145,12 @@ pub struct Weather {
     fetched: Option<Instant>,
 }
 
+/// Intervalle minimal entre deux requêtes automatiques.
 const REFRESH: Duration = Duration::from_secs(30 * 60);
 
 impl Weather {
+    /// Crée la dock-app ; sans nom de ville, le titre est « Météo ».
+    /// `unwrap_or_else` ne construit ce titre par défaut que s'il sert.
     pub fn new(lat: f64, lon: f64, city: Option<String>) -> Self {
         Weather {
             text: TextRenderer::new(),
@@ -125,6 +174,9 @@ impl Weather {
         }
     }
 
+    /// Adresse de la requête : température et code météo actuels, extrêmes
+    /// du jour, dans le fuseau du lieu (`timezone=auto`). Les `\` en fin de
+    /// ligne continuent la chaîne sans y insérer de saut de ligne.
     fn url(&self) -> String {
         format!(
             "https://api.open-meteo.com/v1/forecast?latitude={:.4}&longitude={:.4}\
@@ -134,6 +186,15 @@ impl Weather {
         )
     }
 
+    /// Interroge open-meteo et met à jour le relevé ; renvoie `true` si
+    /// l'affichage change.
+    ///
+    /// `curl -fsS` échoue sur une erreur HTTP et n'affiche que les
+    /// erreurs ; `--max-time 8` borne l'attente. L'appel est bloquant :
+    /// la dock-app ne répond pas pendant la requête. En cas d'échec, le
+    /// relevé repasse à `None` et la date de requête est quand même mise à
+    /// jour, donc la prochaine tentative automatique a lieu trente minutes
+    /// plus tard.
     pub fn fetch(&mut self) -> bool {
         let out = Command::new("curl")
             .args(["-fsS", "--max-time", "8", &self.url()])
@@ -143,17 +204,31 @@ impl Weather {
             .map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
         self.fetched = Some(Instant::now());
         let report = out.as_deref().and_then(parse_report);
-        let changed = report != self.report;
-        self.report = report;
-        changed
+        match report {
+            // Un échec de relevé (réseau coupé…) garde la dernière météo
+            // affichée : elle reviendra au prochain succès.
+            Some(report) => {
+                let changed = Some(report) != self.report;
+                self.report = Some(report);
+                changed
+            }
+            None => false,
+        }
     }
 
+    /// Vrai si aucune requête n'a encore eu lieu, ou si la dernière date
+    /// d'au moins [`REFRESH`].
     fn due(&self) -> bool {
         self.fetched.is_none_or(|t| t.elapsed() >= REFRESH)
     }
 
     /// Icône du temps, en vectoriel, centrée en (cx, cy).
     pub(crate) fn draw_sky(g: &mut Painter, sky: Sky, cx: f32, cy: f32) {
+        // Deux fermetures de dessin réutilisées par plusieurs icônes : un
+        // soleil (disque et huit rayons) et un nuage (trois disques posés
+        // sur un rectangle), à l'échelle `s`. Elles reçoivent le `Painter`
+        // en paramètre au lieu de le capturer, pour que chaque branche du
+        // `match` puisse encore s'en servir.
         let sun = |g: &mut Painter, x: f32, y: f32, r: f32| {
             for i in 0..8 {
                 let a = std::f32::consts::TAU * i as f32 / 8.0;
@@ -219,6 +294,8 @@ impl Weather {
     }
 }
 
+/// Contrat avec le SDK : vérification chaque minute, requête au plus toutes
+/// les trente minutes ; un clic force une requête.
 impl DockApp for Weather {
     fn app_id(&self) -> String {
         "waystep-weather".into()
@@ -240,6 +317,8 @@ impl DockApp for Weather {
         self.fetch()
     }
 
+    /// Dessine le nom de la ville, puis l'icône, la température actuelle et
+    /// les extrêmes du jour ; « … » tant qu'aucun relevé n'est disponible.
     fn draw(&mut self, canvas: &mut Pixmap, scale: f64) {
         let mut g = Painter::new(canvas, scale, &mut self.text);
         g.screen();
@@ -294,6 +373,10 @@ impl DockApp for Weather {
 }
 
 /// Position et nom de ville d'après `--lat <v> --lon <v> [--city <nom>]`.
+///
+/// Même principe que `place_from_args` du module `sun` : valeur absente ou
+/// illisible remplacée par Paris, latitude bornée loin des pôles. Le nom
+/// de ville est copié (`cloned`) car `value` renvoie un emprunt sur `args`.
 pub fn config_from_args(args: &[String]) -> (f64, f64, Option<String>) {
     let value = |key: &str| {
         args.iter()
@@ -311,6 +394,8 @@ pub fn config_from_args(args: &[String]) -> (f64, f64, Option<String>) {
     (lat, lon, value("--city").cloned())
 }
 
+/// Tests : extraction des valeurs d'une réponse open-meteo (y compris les
+/// sections d'unités placées avant), JSON incomplet, codes WMO, arguments.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -335,6 +420,8 @@ mod tests {
         assert_eq!((r.temp, r.code, r.max, r.min), (27.1, 2, 28.4, 21.0));
     }
 
+    /// Garantit qu'une section vide, un texte vide ou une valeur non
+    /// numérique donnent `None` plutôt qu'une panique.
     #[test]
     fn malformed_json_gives_nothing() {
         assert_eq!(parse_report("{\"current\":{}}"), None);
@@ -347,7 +434,8 @@ mod tests {
         assert_eq!(sky_from_code(0), Sky::Clear);
         assert_eq!(sky_from_code(2), Sky::Partly);
         assert_eq!(sky_from_code(3), Sky::Cloudy);
-        assert_eq!(sky_from_code(45), Sky::Cloudy);
+        assert_eq!(sky_from_code(45), Sky::Fog, "brouillard");
+        assert_eq!(sky_from_code(48), Sky::Fog, "givre en brouillard");
         assert_eq!(sky_from_code(63), Sky::Rain);
         assert_eq!(sky_from_code(73), Sky::Snow);
         assert_eq!(sky_from_code(95), Sky::Storm);
