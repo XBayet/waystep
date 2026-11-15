@@ -6,6 +6,8 @@
 
 use std::path::Path;
 use std::process::Command;
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
 use std::time::Duration;
 
 use waystep_dockapp::{
@@ -16,8 +18,10 @@ use waystep_dockapp::{
 
 use crate::sources::{self, Sys};
 
-/// Systèmes de fichiers fictifs, exclus de la liste des volumes.
-const PSEUDO: [&str; 15] = [
+/// Systèmes de fichiers fictifs ou internes, exclus de la liste des volumes :
+/// pseudo-systèmes du noyau, superpositions et images montées en boucle
+/// (les dizaines de /snap d'Ubuntu, les conteneurs overlay, fuse…).
+const PSEUDO: [&str; 20] = [
     "proc",
     "sysfs",
     "devtmpfs",
@@ -33,7 +37,50 @@ const PSEUDO: [&str; 15] = [
     "hugetlbfs",
     "mqueue",
     "efivarfs",
+    "overlay",
+    "squashfs",
+    "ramfs",
+    "fusectl",
+    "binfmt_misc",
 ];
+
+/// Décode les échappements octaux de `/proc/mounts` (`\040` = espace,
+/// `\011` = tabulation, `\012` = saut de ligne, `\134` = antislash) ;
+/// chaque octet UTF-8 non ASCII est échappé séparément, le décodage se fait
+/// donc octet par octet avant la conversion en texte.
+pub fn unescape(s: &str) -> String {
+    if !s.contains('\\') {
+        return s.to_owned();
+    }
+    let bytes = s.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\'
+            && i + 4 <= bytes.len()
+            && bytes[i + 1..i + 4]
+                .iter()
+                .all(|b| (b'0'..=b'7').contains(b))
+        {
+            if let Ok(b) = u8::from_str_radix(&s[i + 1..i + 4], 8) {
+                out.push(b);
+                i += 4;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Un fstype ou un périphérique est un montage interne à exclure.
+fn internal(fstype: &str, device: &str) -> bool {
+    PSEUDO.iter().any(|p| fstype == *p)
+        || fstype.starts_with("cgroup")
+        || fstype.starts_with("fuse")
+        || device.starts_with("/dev/loop")
+}
 
 /// Volumes affichés au maximum quand le dock est déroulé.
 const ROWS_MAX: usize = 5;
@@ -75,15 +122,12 @@ pub fn parse_mounts(text: &str) -> Vec<Volume> {
         else {
             continue;
         };
-        if PSEUDO
-            .iter()
-            .any(|p| fstype == *p || fstype.starts_with("cgroup"))
-        {
+        if internal(fstype, device) {
             continue;
         }
         out.push(Volume {
-            device: device.to_owned(),
-            target: target.to_owned(),
+            device: unescape(device),
+            target: unescape(target),
             fstype: fstype.to_owned(),
         });
     }
@@ -91,10 +135,19 @@ pub fn parse_mounts(text: &str) -> Vec<Volume> {
 }
 
 /// Partitions blocs (`/dev/…`) d'après `/sys/block` : une entrée de disque
-/// qui contient un fichier `dev` est une partition.
+/// qui contient un fichier `dev` est une partition. Les disques en boucle,
+/// mémoire et cartes de périphériques (dm) sont exclus : ce sont des
+/// montages internes ou des volumes déjà représentés autrement.
 pub fn partitions(sys: &Sys) -> Vec<String> {
     let mut out = Vec::new();
     for disk in sys.list("sys/block") {
+        if disk.starts_with("loop")
+            || disk.starts_with("ram")
+            || disk.starts_with("zram")
+            || disk.starts_with("dm-")
+        {
+            continue;
+        }
         for entry in sys.list(&format!("sys/block/{disk}")) {
             if sys.read(&format!("sys/block/{disk}/{entry}/dev")).is_some() {
                 out.push(format!("/dev/{entry}"));
@@ -105,14 +158,30 @@ pub fn partitions(sys: &Sys) -> Vec<String> {
     out
 }
 
+/// Périphériques physiques sous-jacents aux cartes de périphériques (dm) :
+/// un volume chiffré y apparaît deux fois (conteneur et volume déchiffré),
+/// on ne garde que le volume déchiffré.
+fn dm_slaves(sys: &Sys) -> Vec<String> {
+    let mut out = Vec::new();
+    for disk in sys.list("sys/block") {
+        if disk.starts_with("dm-") {
+            for slave in sys.list(&format!("sys/block/{disk}/slaves")) {
+                out.push(format!("/dev/{slave}"));
+            }
+        }
+    }
+    out
+}
+
 /// Volumes à afficher : montés d'abord (ordre de `/proc/mounts`), puis les
-/// partitions non montées.
+/// partitions non montées (conteneurs chiffrés et disques en boucle exclus).
 pub fn volumes(sys: &Sys) -> Vec<Volume> {
     let mut out = sys
         .read("proc/mounts")
         .map_or_else(Vec::new, |t| parse_mounts(&t));
+    let slaves = dm_slaves(sys);
     for part in partitions(sys) {
-        if !out.iter().any(|v| v.device == part) {
+        if !out.iter().any(|v| v.device == part) && !slaves.contains(&part) {
             out.push(Volume {
                 device: part,
                 target: String::new(),
@@ -149,6 +218,9 @@ pub struct Mounts {
     fractions: Vec<Option<f32>>,
     selected: usize,
     expanded: bool,
+    /// Relevé d'occupation en cours (fil de fond) : un partage réseau
+    /// injoignable fige le relevé, jamais l'interface.
+    rx: Option<Receiver<Vec<Option<f32>>>>,
 }
 
 impl Mounts {
@@ -160,27 +232,79 @@ impl Mounts {
             fractions: Vec::new(),
             selected: 0,
             expanded: false,
+            rx: None,
         };
         app.refresh();
         app
     }
 
-    /// Relit les volumes et mesure l'occupation des montés.
+    /// Relit les volumes et lance le relevé d'occupation en fil de fond.
     pub fn refresh(&mut self) {
-        self.volumes = volumes(&self.sys);
-        self.fractions = self
-            .volumes
+        let vols = volumes(&self.sys);
+        // Garde les dernières mesures connues, le temps du relevé.
+        self.fractions = vols
             .iter()
             .map(|v| {
-                if v.mounted() {
-                    sources::disk_usage(Path::new(&v.target)).map(|u| u.used_fraction())
-                } else {
-                    None
-                }
+                self.volumes
+                    .iter()
+                    .position(|o| o.mounted() && o.target == v.target)
+                    .and_then(|i| self.fractions.get(i).copied().flatten())
             })
             .collect();
+        self.volumes = vols;
+        self.spawn_measure();
         if self.selected >= self.volumes.len() {
             self.selected = 0;
+        }
+    }
+
+    /// Lance un relevé d'occupation en fil de fond (un seul à la fois) :
+    /// `statvfs` peut rester bloqué sur un partage NFS/CIFS injoignable,
+    /// l'interface continue de vivre et garde les dernières mesures.
+    fn spawn_measure(&mut self) {
+        if self.rx.is_some() {
+            return;
+        }
+        let targets: Vec<String> = self
+            .volumes
+            .iter()
+            .filter(|v| v.mounted())
+            .map(|v| v.target.clone())
+            .collect();
+        let (tx, rx) = mpsc::channel();
+        self.rx = Some(rx);
+        thread::spawn(move || {
+            let fractions = targets
+                .iter()
+                .map(|t| sources::disk_usage(Path::new(t)).map(|u| u.used_fraction()))
+                .collect();
+            let _ = tx.send(fractions);
+        });
+    }
+
+    /// Récupère le relevé arrivé, s'il y en a un.
+    pub fn collect(&mut self) {
+        let Some(rx) = &self.rx else {
+            return;
+        };
+        let mut fresh = None;
+        while let Ok(f) = rx.try_recv() {
+            fresh = Some(f);
+        }
+        if let Some(fresh) = fresh {
+            self.rx = None;
+            let mut it = fresh.into_iter();
+            self.fractions = self
+                .volumes
+                .iter()
+                .map(|v| {
+                    if v.mounted() {
+                        it.next().flatten()
+                    } else {
+                        None
+                    }
+                })
+                .collect();
         }
     }
 
@@ -193,6 +317,7 @@ impl Mounts {
             fractions,
             selected: 0,
             expanded: true,
+            rx: None,
         }
     }
 
@@ -208,19 +333,18 @@ impl Mounts {
         Some(i as usize)
     }
 
-    /// Monte ou démonte le volume `i` via `udisksctl`, puis relit l'état.
+    /// Monte ou démonte le volume `i` via `udisksctl`, lancé en fil de fond
+    /// (une demande de mot de passe système ne doit pas figer le dock) ;
+    /// l'état est relu au tic suivant.
     pub fn toggle(&mut self, i: usize) -> bool {
         let Some(v) = self.volumes.get(i) else {
             return false;
         };
         let args = udisks_args(&v.device, v.mounted());
-        let ok = Command::new("udisksctl")
-            .args(&args)
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false);
-        self.refresh();
-        ok
+        thread::spawn(move || {
+            let _ = Command::new("udisksctl").args(&args).output();
+        });
+        true
     }
 
     /// État affiché (tests, galerie).
@@ -316,6 +440,7 @@ impl DockApp for Mounts {
     }
 
     fn tick(&mut self) -> bool {
+        self.collect();
         self.refresh();
         true
     }
@@ -356,7 +481,18 @@ mod tests {
     use super::*;
     use crate::testutil::SCALES;
 
-    const MOUNTS: &str = "/dev/sda1 / ext4 rw 0 0\nproc /proc proc rw 0 0\nsysfs /sys sysfs rw 0 0\ntmpfs /run tmpfs rw 0 0\ncgroup2 /sys/fs/cgroup cgroup2 rw 0 0\n/dev/sda2 /home btrfs rw 0 0\nserveur:/export /mnt/nfs nfs4 rw 0 0\n";
+    const MOUNTS: &str = concat!(
+        "/dev/sda1 / ext4 rw 0 0\n",
+        "proc /proc proc rw 0 0\n",
+        "sysfs /sys sysfs rw 0 0\n",
+        "tmpfs /run tmpfs rw 0 0\n",
+        "cgroup2 /sys/fs/cgroup cgroup2 rw 0 0\n",
+        "/dev/sda2 /home btrfs rw 0 0\n",
+        "serveur:/export /mnt/nfs nfs4 rw 0 0\n",
+        "/dev/sda4 /mnt/point\\040monté ext4 rw 0 0\n",
+        "/dev/loop5 /snap/core20/2105 squashfs ro 0 0\n",
+        "overlay /var/lib/docker/merged overlay rw 0 0\n",
+    );
 
     fn sys_with_partitions() -> Sys {
         crate::testutil::fixture(
@@ -367,6 +503,9 @@ mod tests {
                 ("sys/block/sda/sda2/dev", "8:2\n"),
                 ("sys/block/sdb/sdb1/dev", "8:17\n"),
                 ("sys/block/sdb/sdb", ""),
+                ("sys/block/sdc/sdc1/dev", "8:33\n"),
+                ("sys/block/dm-0/slaves/sdc1", ""),
+                ("sys/block/loop0/loop0/dev", "7:0\n"),
             ],
         )
     }
@@ -375,10 +514,45 @@ mod tests {
     fn mounts_are_parsed_and_pseudo_filesystems_excluded() {
         let v = parse_mounts(MOUNTS);
         let targets: Vec<&str> = v.iter().map(|x| x.target.as_str()).collect();
-        assert_eq!(targets, vec!["/", "/home", "/mnt/nfs"]);
+        assert_eq!(targets, vec!["/", "/home", "/mnt/nfs", "/mnt/point monté"]);
         assert_eq!(v[0].device, "/dev/sda1");
         assert_eq!(v[2].fstype, "nfs4");
         assert!(parse_mounts("").is_empty());
+    }
+
+    #[test]
+    fn octal_escapes_are_decoded() {
+        assert_eq!(unescape("My\\040Disk"), "My Disk");
+        assert_eq!(unescape("a\\134b"), "a\\b");
+        assert_eq!(unescape("déjà\\303\\251"), "déjàé", "octets UTF-8 échappés");
+        assert_eq!(unescape("sans échappement"), "sans échappement");
+        assert_eq!(unescape("antislash\\ isolé"), "antislash\\ isolé");
+    }
+
+    #[test]
+    fn internal_mounts_and_loop_devices_are_excluded() {
+        let v = parse_mounts(MOUNTS);
+        assert!(
+            v.iter()
+                .all(|x| x.fstype != "squashfs" && x.fstype != "overlay"),
+            "ni /snap ni docker dans la liste"
+        );
+    }
+
+    #[test]
+    fn encrypted_volumes_are_not_duplicated() {
+        let sys = sys_with_partitions();
+        let v = volumes(&sys);
+        let devices: Vec<&str> = v.iter().map(|x| x.device.as_str()).collect();
+        assert!(
+            !devices.contains(&"/dev/sdc1"),
+            "conteneur chiffré caché derrière son volume déchiffré"
+        );
+        assert!(!devices.contains(&"/dev/loop0"), "boucle exclue");
+        assert_eq!(
+            partitions(&sys),
+            vec!["/dev/sda1", "/dev/sda2", "/dev/sdb1", "/dev/sdc1"]
+        );
     }
 
     #[test]
@@ -386,7 +560,7 @@ mod tests {
         let sys = sys_with_partitions();
         assert_eq!(
             partitions(&sys),
-            vec!["/dev/sda1", "/dev/sda2", "/dev/sdb1"]
+            vec!["/dev/sda1", "/dev/sda2", "/dev/sdb1", "/dev/sdc1"]
         );
     }
 
@@ -394,14 +568,15 @@ mod tests {
     fn volumes_list_mounted_first_then_unmounted() {
         let sys = sys_with_partitions();
         let v = volumes(&sys);
-        assert_eq!(v.len(), 4);
+        assert_eq!(v.len(), 5, "conteneur chiffré et boucles exclus");
         assert!(v[0].mounted() && v[0].target == "/");
         assert!(v[1].mounted() && v[1].target == "/home");
         assert!(v[2].mounted() && v[2].target == "/mnt/nfs");
-        assert_eq!(v[3].device, "/dev/sdb1");
-        assert!(!v[3].mounted());
+        assert!(v[3].mounted() && v[3].target == "/mnt/point monté");
+        assert_eq!(v[4].device, "/dev/sdb1");
+        assert!(!v[4].mounted());
         assert_eq!(
-            v[3].label(),
+            v[4].label(),
             "/dev/sdb1",
             "non monté : périphérique affiché"
         );
