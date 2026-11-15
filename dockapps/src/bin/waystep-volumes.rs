@@ -75,6 +75,10 @@ fn main() {
             std::process::exit(2);
         };
         let (name, target) = (name.trim(), target.trim());
+        if name.is_empty() || target.is_empty() || name.contains('=') || name.starts_with('#') {
+            eprintln!("--add : le nom et le chemin doivent être non vides (et le nom ne pas contenir « = » ni commencer par « # »)");
+            std::process::exit(2);
+        }
         let text = std::fs::read_to_string(&path).unwrap_or_default();
         let new = add_entry(&text, name, target);
         if let Some(dir) = path.parent() {

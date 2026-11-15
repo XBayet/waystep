@@ -17,6 +17,8 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use waystep_dockapp::{
@@ -190,12 +192,13 @@ pub fn rows(
 }
 
 /// Commande de (dé)montage d'un volume personnalisé : `mount`/`umount` sur le
-/// point de montage (fonctionne avec l'option `user` de fstab ou un liage).
+/// point de montage (fonctionne avec l'option `user` de fstab ou un liage) ;
+/// `--` sépare les options du chemin, qui pourrait commencer par un tiret.
 pub fn custom_args(target: &str, mounted: bool) -> Vec<String> {
     if mounted {
-        vec!["umount".into(), target.into()]
+        vec!["umount".into(), "--".into(), target.into()]
     } else {
-        vec!["mount".into(), target.into()]
+        vec!["mount".into(), "--".into(), target.into()]
     }
 }
 
@@ -211,6 +214,11 @@ pub struct Vmgr {
     selected: usize,
     expanded: bool,
     last_click: Option<Instant>,
+    /// Dernier relevé d'occupation connu (cible → taux), mesuré en fond.
+    measures: Vec<(String, f32)>,
+    /// Relevé en cours (fil de fond) : un partage réseau injoignable fige le
+    /// relevé, jamais l'interface.
+    rx: Option<Receiver<Vec<(String, f32)>>>,
 }
 
 impl Vmgr {
@@ -225,6 +233,8 @@ impl Vmgr {
             selected: 0,
             expanded: false,
             last_click: None,
+            measures: Vec::new(),
+            rx: None,
         };
         app.refresh();
         app
@@ -245,12 +255,15 @@ impl Vmgr {
             selected: 0,
             expanded: true,
             last_click: None,
+            measures: Vec::new(),
+            rx: None,
         }
     }
 
-    /// Relit la configuration, `/proc/mounts`, `/sys/block` et mesure
-    /// l'occupation des volumes montés.
+    /// Relit la configuration, `/proc/mounts`, `/sys/block` ; l'occupation
+    /// des volumes montés vient du dernier relevé de fond.
     pub fn refresh(&mut self) {
+        self.collect();
         if let Some(fixed) = &self.fixed {
             self.items = fixed.clone();
         } else {
@@ -262,11 +275,52 @@ impl Vmgr {
                 }
             }
             self.items = rows(&vols, &custom, |t| {
-                sources::disk_usage(Path::new(t)).map(|u| u.used_fraction())
+                self.measures.iter().find(|(p, _)| p == t).map(|(_, f)| *f)
             });
+            self.spawn_measure(&vols);
         }
         if self.selected >= self.items.len() {
             self.selected = 0;
+        }
+    }
+
+    /// Lance un relevé d'occupation en fil de fond (un seul à la fois) :
+    /// `statvfs` peut rester bloqué sur un partage NFS/CIFS injoignable,
+    /// l'interface continue de vivre et garde les dernières mesures.
+    fn spawn_measure(&mut self, vols: &[Volume]) {
+        if self.rx.is_some() {
+            return;
+        }
+        let targets: Vec<String> = vols
+            .iter()
+            .filter(|v| v.mounted())
+            .map(|v| v.target.clone())
+            .collect();
+        let (tx, rx) = mpsc::channel();
+        self.rx = Some(rx);
+        thread::spawn(move || {
+            let measures = targets
+                .iter()
+                .filter_map(|t| {
+                    sources::disk_usage(Path::new(t)).map(|u| (t.clone(), u.used_fraction()))
+                })
+                .collect();
+            let _ = tx.send(measures);
+        });
+    }
+
+    /// Récupère le relevé arrivé, s'il y en a un.
+    pub fn collect(&mut self) {
+        let Some(rx) = &self.rx else {
+            return;
+        };
+        let mut fresh = None;
+        while let Ok(m) = rx.try_recv() {
+            fresh = Some(m);
+        }
+        if let Some(m) = fresh {
+            self.measures = m;
+            self.rx = None;
         }
     }
 
@@ -282,30 +336,28 @@ impl Vmgr {
         Some(i as usize)
     }
 
-    /// Monte ou démonte le volume `i` : `udisksctl` pour un volume bloc,
-    /// `mount`/`umount` pour un volume personnalisé, puis relit l'état.
+    /// Monte ou démonte le volume `i` — `udisksctl` pour un volume bloc,
+    /// `mount`/`umount` pour un volume personnalisé — lancé en fil de fond
+    /// (une demande de mot de passe système ne doit pas figer le dock) ;
+    /// l'état est relu au tic suivant.
     pub fn toggle(&mut self, i: usize) -> bool {
         let Some(row) = self.items.get(i) else {
             return false;
         };
-        let ok = match row.kind {
-            Kind::Block => {
-                let args = mounts::udisks_args(&row.device, row.mounted);
-                Command::new("udisksctl")
-                    .args(&args)
-                    .output()
-                    .is_ok_and(|o| o.status.success())
-            }
+        let (program, args) = match row.kind {
+            Kind::Block => (
+                "udisksctl".to_owned(),
+                mounts::udisks_args(&row.device, row.mounted),
+            ),
             Kind::Custom => {
                 let args = custom_args(&row.target, row.mounted);
-                Command::new(&args[0])
-                    .args(&args[1..])
-                    .output()
-                    .is_ok_and(|o| o.status.success())
+                (args[0].clone(), args[1..].to_vec())
             }
         };
-        self.refresh();
-        ok
+        thread::spawn(move || {
+            let _ = Command::new(&program).args(&args).output();
+        });
+        true
     }
 
     /// État affiché (tests, galerie).
@@ -523,11 +575,16 @@ mod tests {
     fn custom_args_follow_the_state() {
         assert_eq!(
             custom_args("/mnt/backup", false),
-            vec!["mount", "/mnt/backup"]
+            vec!["mount", "--", "/mnt/backup"]
         );
         assert_eq!(
             custom_args("/mnt/backup", true),
-            vec!["umount", "/mnt/backup"]
+            vec!["umount", "--", "/mnt/backup"]
+        );
+        assert_eq!(
+            custom_args("-/chemin/étrange", false),
+            vec!["mount", "--", "-/chemin/étrange"],
+            "un chemin en tiret n'est pas pris pour une option"
         );
     }
 
