@@ -45,11 +45,14 @@ use waystep_dockapps::{
     fire::Fire,
     fishtime::FishTime,
     fortune::Fortune,
+    gauge::Gauge,
     life::Life,
     mail::{Mail, MailCounts},
+    matrix::Matrix,
     mixer::{Mixer, Volume},
     monitors::{BatteryApp, Cpu, Disk, Load, Memory, Net, Temperature},
     moon::MoonApp,
+    netmon::{NetMon, State},
     puzzle::Puzzle,
     sources::Sys,
     sun::{Place, SunApp},
@@ -264,6 +267,19 @@ fn main() {
     for _ in 0..12 {
         life.tick();
     }
+    let mut matrix = Matrix::new();
+    for _ in 0..20 {
+        matrix.tick();
+    }
+    let mut gauge = Gauge::new(sys.clone(), None, 0.0, 4.0);
+    let mut netmon = NetMon::preset(vec![
+        State::Up,
+        State::Up,
+        State::Down,
+        State::Up,
+        State::Unknown,
+        State::Up,
+    ]);
     for key in [
         waystep_dockapps::calc::Button::D(1),
         waystep_dockapps::calc::Button::D(2),
@@ -347,6 +363,9 @@ fn main() {
         shot(&mut |p| bubble.draw(p, scale));
         shot(&mut |p| wave.draw(p, scale));
         shot(&mut |p| life.draw(p, scale));
+        shot(&mut |p| matrix.draw(p, scale));
+        shot(&mut |p| gauge.draw(p, scale));
+        shot(&mut |p| netmon.draw(p, scale));
 
         let per_row = 8;
         let rows = tiles.len().div_ceil(per_row) as u32;
