@@ -75,8 +75,8 @@ pub(crate) mod testutil {
     /// Arborescence `/proc` et `/sys` factice dans un dossier temporaire.
     pub fn fixture(name: &str, files: &[(&str, &str)]) -> Sys {
         let n = FIXTURE_N.fetch_add(1, Ordering::Relaxed);
-        let root = std::env::temp_dir()
-            .join(format!("waystep-sys-{name}-{}-{n}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("waystep-sys-{name}-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         for (path, content) in files {
