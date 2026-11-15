@@ -218,6 +218,8 @@ anglais, allemand, italien, espagnol ou portugais selon la locale.
 | `waystep-calclock` | Grand cadran analogique bordé, date en dessous | | wmCalClock |
 | `waystep-smpmon` | Une jauge par cœur, mémoire et swap | | wmSMPmon |
 | `waystep-globe` | Globe stylisé, frontière jour/nuit animée | | wmglobe |
+| `waystep-mounts` | Volumes montés (occupation) et partitions à monter, dock déroulant | Déroule/replie et sélectionne (gauche), monte/démonte (droite) | wmmount |
+| `waystep-volumes [--volume nom=chemin]…` | Gestionnaire de volumes : dock déplié au double clic, taux de remplissage, volumes réseau personnalisés (`--add`, `--remove`, `--list`) | Double clic : déplie/replie ; droite : monte/démonte | wmmount |
 
 La grille du mois de `waystep-date` est conçue pour le HiDPI : à 1× elle
 reste lisible mais petite. `waystep-battery` et `waystep-temp` n'ont été
@@ -269,7 +271,7 @@ Dépendances du test fumée : Xvfb, xdotool, foot, ImageMagick ; en plus pour fe
 | `waystep-render` | Dessin des cadres, tuiles, icônes (tiny-skia, cosmic-text, resvg) | GPL-3.0-or-later |
 | `waystep-protocols` | Liaisons du protocole `waystep-dockapp-v1` | MIT |
 | `waystep-dockapp` | SDK des dock-apps et widgets communs | GPL-3.0-or-later |
-| `waystep-dockapps` (`dockapps/`) | Les trente-quatre dock-apps livrées | GPL-3.0-or-later |
+| `waystep-dockapps` (`dockapps/`) | Les trente-six dock-apps livrées | GPL-3.0-or-later |
 
 ## Limites connues
 

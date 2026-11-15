@@ -54,6 +54,7 @@ use waystep_dockapps::{
     mixer::{Mixer, Volume},
     monitors::{BatteryApp, Cpu, Disk, Load, Memory, Net, Temperature},
     moon::MoonApp,
+    mounts::{Mounts, Volume as MountVolume},
     netmon::{NetMon, State},
     puzzle::Puzzle,
     smpmon::SmpMon,
@@ -64,6 +65,7 @@ use waystep_dockapps::{
     timer::Timer,
     top::Top,
     tz::Tz,
+    volumes::{CustomVol, Vmgr},
     wave::Wave,
     weather::{Report, Weather},
     Lang,
@@ -289,6 +291,44 @@ fn main() {
         smpmon.tick();
     }
     let mut globe = Globe::new();
+    let mut mounts = Mounts::preset(
+        vec![
+            MountVolume {
+                device: "/dev/sda1".into(),
+                target: "/".into(),
+                fstype: "ext4".into(),
+            },
+            MountVolume {
+                device: "/dev/sda2".into(),
+                target: "/home".into(),
+                fstype: "btrfs".into(),
+            },
+            MountVolume {
+                device: "/dev/sdb1".into(),
+                target: String::new(),
+                fstype: String::new(),
+            },
+        ],
+        vec![Some(0.62), Some(0.91), None],
+    );
+    let mut vmgr = Vmgr::preset(
+        vec![MountVolume {
+            device: "/dev/sda1".into(),
+            target: "/".into(),
+            fstype: "ext4".into(),
+        }],
+        vec![
+            CustomVol {
+                name: "nas".into(),
+                target: "//serveur/partage".into(),
+            },
+            CustomVol {
+                name: "sauvegardes".into(),
+                target: "/mnt/backup".into(),
+            },
+        ],
+        vec![("/", 0.62)],
+    );
     for key in [
         waystep_dockapps::calc::Button::D(1),
         waystep_dockapps::calc::Button::D(2),
@@ -378,6 +418,8 @@ fn main() {
         shot(&mut |p| calclock.draw_at(p, scale, moment));
         shot(&mut |p| smpmon.draw(p, scale));
         shot(&mut |p| globe.draw_at(p, scale, moment));
+        shot(&mut |p| mounts.draw(p, scale));
+        shot(&mut |p| vmgr.draw(p, scale));
 
         let per_row = 8;
         let rows = tiles.len().div_ceil(per_row) as u32;
