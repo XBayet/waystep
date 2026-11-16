@@ -1,0 +1,1071 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! System-tray host, shared by the three tray dock-apps (`waystep-docker`,
+//! `waystep-wmsystemtray` and `waystep-wmsystray`).
+//!
+//! # What is a "tray"?
+//!
+//! The original Window Maker dockapps called `docker`, `wmsystemtray` and
+//! `wmsystray` were *containers*: they showed small icons published by other
+//! running programs (chat clients, volume controls, network applets…). On
+//! X11 those programs talked to each other through an old protocol called
+//! XEmbed: the container literally swallowed the child windows of the other
+//! programs. That trick cannot work in a native Wayland dockapp, so we use
+//! the modern replacement: **StatusNotifierItem** (SNI for short), the
+//! protocol invented by KDE and now spoken by almost every Linux desktop.
+//!
+//! # How SNI works, in three sentences
+//!
+//! 1. Every program with a tray icon publishes a small DBus object called a
+//!    *StatusNotifierItem*, with properties such as `Title`, `Status` and
+//!    `IconPixmap` (the icon pixels), plus signals like `NewIcon` that fire
+//!    when something changes.
+//! 2. Exactly one program on the session acts as the *host* (also called the
+//!    *watcher*): it owns the well-known DBus name
+//!    `org.kde.StatusNotifierWatcher` and answers `RegisterStatusNotifierItem`
+//!    calls from the icon publishers.
+//! 3. The host draws the icons wherever it wants — here, inside our dockapp
+//!    tile.
+//!
+//! # How this module is organised
+//!
+//! - A **background thread** owns the DBus connection, plays the watcher
+//!   role, and spawns one thread per tray item to track its properties and
+//!   signals. This follows the same pattern as `netmon` and `mounts`: slow
+//!   work never runs on the drawing thread, results travel through an
+//!   `std::sync::mpsc` channel, and the dockapp only *polls* the channel in
+//!   `tick()`.
+//! - **Pure helper functions** (`parse_icon_pixmap`, `parse_status`,
+//!   `split_service`, the layout functions, `draw_icon`) do all the fiddly
+//!   work without any DBus involved, so they can be unit-tested offline.
+//!
+//! # Notions Rust met en jeu (explained for a newcomer)
+//!
+//! - `std::sync::mpsc`: a *channel*, a one-way pipe between two threads.
+//!   `Sender` pushes values, `Receiver` pulls them with `try_recv()` (never
+//!   blocks) or `recv()` (blocks until one arrives).
+//! - `Arc<Mutex<T>>`: a value shared by several threads (`Arc` = atomic
+//!   reference counting, so the last thread to let go frees it) with a lock
+//!   (`Mutex`) so only one thread at a time can look at or modify it.
+//! - `zbus`: a pure-Rust DBus library. Its `blocking` API blocks the calling
+//!   thread until DBus answers — which is exactly what we want inside
+//!   background threads, and never on the drawing thread.
+//! - `zvariant`: the DBus data model. A `Value` is a tagged union that can
+//!   hold any DBus type (integers, strings, arrays, structures…); we match
+//!   on its variants to decode icon pixmaps by hand.
+//!
+//! # Known limitation (inherent to SNI)
+//!
+//! Only one process on the session can own the watcher name. If you launch
+//! two tray dockapps at once, the second one detects the situation and
+//! switches to a read-only "client mode": it polls the first dockapp's
+//! watcher every few seconds and shows the same icons, without registering
+//! new items itself.
+
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+use waystep_dockapp::tiny_skia::{Pixmap, PremultipliedColorU8};
+use waystep_dockapp::widgets::{color, Area, Painter, INNER};
+use waystep_dockapp::{Align, TextRenderer};
+// The `blocking` API of zbus blocks the calling thread until DBus answers —
+// exactly what we want inside background threads (never on the drawing one).
+use zbus::blocking::Connection;
+use zbus::zvariant::{OwnedValue, Value};
+
+use crate::i18n::Lang;
+
+/// Well-known DBus name of the tray host. Every SNI implementation agrees on
+/// this name; owning it is what makes us "the" tray of the session.
+const WATCHER_NAME: &str = "org.kde.StatusNotifierWatcher";
+
+/// Object path where we serve the watcher interface.
+const WATCHER_PATH: &str = "/StatusNotifierWatcher";
+
+/// DBus interface implemented by tray items (the programs with icons).
+const ITEM_INTERFACE: &str = "org.kde.StatusNotifierItem";
+
+/// Paths an item may use. The spec says the item sends its own path in the
+/// `RegisterStatusNotifierItem` call, but some programs send only their bus
+/// name and park the item at one of these conventional paths.
+const FALLBACK_ITEM_PATHS: [&str; 3] = [
+    "/StatusNotifierItem",
+    "/org/kde/StatusNotifierItem",
+    "/org/freedesktop/StatusNotifierItem",
+];
+
+// ---------------------------------------------------------------------------
+// Data types
+// ---------------------------------------------------------------------------
+
+/// An icon bitmap as sent over DBus, before any scaling.
+///
+/// SNI pixmaps are raw **ARGB8888**: 4 bytes per pixel, in "network" order,
+/// i.e. alpha first, then red, green, blue. This is *not* the RGBA order used
+/// by `tiny-skia`, hence the dedicated type and the byte swapping in
+/// [`draw_icon`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IconPix {
+    /// Width in pixels (already multiplied by the source's device ratio).
+    pub w: i32,
+    /// Height in pixels.
+    pub h: i32,
+    /// `w * h * 4` bytes of ARGB8888 data.
+    pub argb: Vec<u8>,
+}
+
+/// State of a tray item, as advertised by its `Status` property.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrayStatus {
+    /// Normal icon, always shown.
+    Active,
+    /// The program asked to be hidden (e.g. a dormant backend). Standard SNI
+    /// behaviour is to keep passive items out of sight, so we do too.
+    Passive,
+    /// The program wants attention (new message, error…). The tray apps draw
+    /// these with a colored frame.
+    NeedsAttention,
+}
+
+/// One tray icon, the way the dockapps want to see it: everything already
+/// decoded, ready to draw.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrayIcon {
+    /// Identity of the item: `busname/objectpath`, unique on the session.
+    /// Used as a key to merge updates and to detect departures.
+    pub id: String,
+    /// Human-readable name (`Title` property, falling back to `Id`).
+    pub title: String,
+    /// Active / Passive / NeedsAttention.
+    pub status: TrayStatus,
+    /// Tooltip text (`ToolTip` property, description or title part).
+    pub tooltip: Option<String>,
+    /// Decoded icon bitmap, `None` until an `IconPixmap` arrives.
+    pub icon: Option<IconPix>,
+}
+
+impl TrayIcon {
+    /// Items the tray should actually draw: everything except `Passive`.
+    pub fn visible(&self) -> bool {
+        self.status != TrayStatus::Passive
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Pure helpers (unit-tested offline, no DBus involved)
+// ---------------------------------------------------------------------------
+
+/// Splits a `RegisterStatusNotifierItem` argument into `(bus name, path)`.
+///
+/// The argument is either a bare bus name (`org.example.Applet`) — in which
+/// case the item sits at the conventional `/StatusNotifierItem` path — or an
+/// explicit `busname/objectpath` pair (`org.example.Applet/org/example/Path`).
+/// We split at the **first** slash because bus names never contain slashes
+/// while object paths always start with one.
+pub fn split_service(service: &str) -> (String, String) {
+    match service.split_once('/') {
+        Some((bus, path)) => (bus.to_owned(), format!("/{path}")),
+        None => (service.to_owned(), "/StatusNotifierItem".to_owned()),
+    }
+}
+
+/// Decodes the `Status` property string into a [`TrayStatus`].
+///
+/// Anything unknown is treated as `Active`: showing a normal icon is the
+/// least surprising behaviour when a program deviates from the spec.
+pub fn parse_status(status: &str) -> TrayStatus {
+    match status {
+        "Passive" => TrayStatus::Passive,
+        "NeedsAttention" => TrayStatus::NeedsAttention,
+        _ => TrayStatus::Active,
+    }
+}
+
+/// Decodes the `Id` property, which the spec types as an integer but which
+/// several real programs send as a string. We accept both and return the
+/// textual form.
+pub fn parse_id(value: &OwnedValue) -> String {
+    match &**value {
+        Value::Str(s) => s.as_str().to_owned(),
+        Value::I32(i) => i.to_string(),
+        Value::U32(i) => i.to_string(),
+        _ => String::new(),
+    }
+}
+
+/// Decodes the `ToolTip` property, a DBus structure
+/// `(icon_name, icon_pixmaps, title, description)`.
+///
+/// We only keep the text: the tray icons here are square and small, too small
+/// for a second image. The description is preferred, falling back to the
+/// title; empty strings count as absent.
+pub fn parse_tooltip(value: &Value<'_>) -> Option<String> {
+    let Value::Structure(s) = value else {
+        return None;
+    };
+    let f = s.fields();
+    if f.len() < 4 {
+        return None;
+    }
+    let text = |i: usize| match &f[i] {
+        Value::Str(s) if !s.is_empty() => Some(s.as_str().to_owned()),
+        _ => None,
+    };
+    text(3).or_else(|| text(2))
+}
+
+/// Decodes the `IconPixmap` property, of DBus type `a(iiay)`: an array of
+/// `(width, height, ARGB bytes)` triples. Programs may offer several sizes;
+/// we keep the **largest** one, because shrinking loses less detail than
+/// enlarging.
+///
+/// Parsing is done by hand (matching on `Value` variants) instead of asking
+/// zbus to deserialize into `Vec<(i32, i32, Vec<u8>)>`: hand parsing is
+/// tolerant to odd programs that send the wrong integer types, and it is easy
+/// to unit-test with hand-built values.
+pub fn parse_icon_pixmap(value: &Value<'_>) -> Option<IconPix> {
+    let Value::Array(arr) = value else {
+        return None;
+    };
+    let mut best: Option<IconPix> = None;
+    for elem in arr.inner() {
+        let Value::Structure(s) = elem else {
+            continue;
+        };
+        let f = s.fields();
+        if f.len() < 3 {
+            continue;
+        }
+        // Width and height: accept i32 (the spec) and u32.
+        let (Some(w), Some(h)) = (as_i32(&f[0]), as_i32(&f[1])) else {
+            continue;
+        };
+        // Pixel bytes: an array of u8. Any non-u8 element makes the entry
+        // unusable, so we bail out of this one.
+        let Value::Array(bytes) = &f[2] else {
+            continue;
+        };
+        let mut argb = Vec::with_capacity(bytes.inner().len());
+        let mut ok = true;
+        for b in bytes.inner() {
+            match b {
+                Value::U8(b) => argb.push(*b),
+                _ => {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if !ok {
+            continue;
+        }
+        // A pixmap shorter than its declared size would panic later during
+        // blitting; refuse it here instead.
+        if w <= 0 || h <= 0 || argb.len() < w as usize * h as usize * 4 {
+            continue;
+        }
+        let cand = IconPix { w, h, argb };
+        if best.as_ref().is_none_or(|b| cand.w * cand.h > b.w * b.h) {
+            best = Some(cand);
+        }
+    }
+    best
+}
+
+/// Reads a DBus value as an `i32`, accepting the unsigned variant too.
+fn as_i32(v: &Value<'_>) -> Option<i32> {
+    match v {
+        Value::I32(i) => Some(*i),
+        Value::U32(i) => i32::try_from(*i).ok(),
+        _ => None,
+    }
+}
+
+/// Blits an icon onto the tile canvas with **nearest-neighbour** scaling.
+///
+/// Parameters `x`, `y` and `size` are in *logical* points, like every drawing
+/// coordinate in this crate; they are multiplied by `scale` here to land on
+/// real pixels. Nearest neighbour (pick the closest source pixel instead of
+/// averaging) keeps tiny icons crisp, which matters more at tray size than
+/// smooth gradients would.
+///
+/// Fully transparent source pixels are skipped, so the cell background drawn
+/// by the dockapp stays visible around the icon's rounded corners.
+pub fn draw_icon(canvas: &mut Pixmap, scale: f64, icon: &IconPix, x: f32, y: f32, size: f32) {
+    let s = scale as f32;
+    let x0 = (x * s).round() as i32;
+    let y0 = (y * s).round() as i32;
+    let w = (size * s).round().max(1.0) as i32;
+    let h = w; // cells are square, so is the icon
+    let cw = canvas.width() as i32;
+    let ch = canvas.height() as i32;
+    let iw = icon.w.max(1) as usize;
+    let ih = icon.h.max(1) as usize;
+    let pixels = canvas.pixels_mut();
+    for dy in 0..h {
+        let py = y0 + dy;
+        if py < 0 || py >= ch {
+            continue;
+        }
+        // Which source row feeds this destination row? Classic
+        // nearest-neighbour mapping: scale, then clamp into range.
+        let sy = ((dy as usize) * ih / h as usize).min(ih - 1);
+        for dx in 0..w {
+            let px = x0 + dx;
+            if px < 0 || px >= cw {
+                continue;
+            }
+            let sx = ((dx as usize) * iw / w as usize).min(iw - 1);
+            let Some(b) = icon.argb.get((sy * iw + sx) * 4..(sy * iw + sx) * 4 + 4) else {
+                continue;
+            };
+            // ARGB in network order: alpha byte first. Premultiply the RGB
+            // channels by alpha, because `tiny-skia` stores colors
+            // premultiplied (each channel already scaled by the opacity).
+            let (a, r, g, bl) = (b[0], b[1], b[2], b[3]);
+            if a == 0 {
+                continue; // keep the cell background
+            }
+            let premul = |c: u8| ((c as u16 * a as u16 + 127) / 255) as u8;
+            if let Some(c) = PremultipliedColorU8::from_rgba(premul(r), premul(g), premul(bl), a) {
+                pixels[py as usize * cw as usize + px as usize] = c;
+            }
+        }
+    }
+}
+
+/// One square cell of the tray layout, in logical points.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cell {
+    /// Left edge.
+    pub x: f32,
+    /// Top edge.
+    pub y: f32,
+    /// Edge length (cells are square).
+    pub size: f32,
+}
+
+/// Lays out `count` square cells in a single horizontal row, centred in
+/// `area`. `max_cell` caps the cell size so a sparse tray does not grow
+/// giant icons (used by `wmsystray`, which prefers small icons that all fit).
+pub fn row_layout(count: usize, area: Area, max_cell: f32) -> Vec<Cell> {
+    if count == 0 {
+        return Vec::new();
+    }
+    let n = count as f32;
+    let size = (area.w / n).min(area.h).min(max_cell);
+    let total = size * n;
+    let x0 = area.x + (area.w - total) / 2.0;
+    let y0 = area.y + (area.h - size) / 2.0;
+    (0..count)
+        .map(|i| Cell {
+            x: x0 + i as f32 * size,
+            y: y0,
+            size,
+        })
+        .collect()
+}
+
+/// Lays out `count` cells in a grid of `columns` columns, filled row by row
+/// and centred in `area` (used by `wmsystemtray`, whose original shows a
+/// vertical stack).
+pub fn grid_layout(count: usize, columns: usize, area: Area, max_cell: f32) -> Vec<Cell> {
+    if count == 0 {
+        return Vec::new();
+    }
+    let cols = columns.max(1) as f32;
+    let rows = ((count as f32) / cols).ceil().max(1.0);
+    let size = (area.w / cols).min(area.h / rows).min(max_cell);
+    let x0 = area.x + (area.w - size * cols) / 2.0;
+    let y0 = area.y + (area.h - size * rows) / 2.0;
+    (0..count)
+        .map(|i| Cell {
+            x: x0 + (i % columns.max(1)) as f32 * size,
+            y: y0 + (i / columns.max(1)) as f32 * size,
+            size,
+        })
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
+// Shared state between the DBus threads and the drawing thread
+// ---------------------------------------------------------------------------
+
+/// What the DBus threads mutate and what they push to the dockapp.
+struct Shared {
+    /// Current items, in registration order. `TrayIcon` is the decoded,
+    /// drawable form.
+    items: Vec<TrayIcon>,
+    /// Where snapshots are pushed. Sending a *full copy* of the list (rather
+    /// than per-item diffs) keeps the drawing thread dumb: it just replaces
+    /// its whole state with the newest snapshot.
+    tx: Sender<Vec<TrayIcon>>,
+}
+
+impl Shared {
+    /// Pushes a copy of the current list to the dockapp.
+    ///
+    /// `let _ =` ignores a send error: it only happens when the dockapp has
+    /// exited, in which case nobody is listening and that is fine.
+    fn push_snapshot(&self) {
+        let _ = self.tx.send(self.items.clone());
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The watcher (host) side, on the DBus thread
+// ---------------------------------------------------------------------------
+
+/// The `org.freedesktop.StatusNotifierWatcher` interface, served by zbus.
+///
+/// zbus turns the snake_case Rust method names into the PascalCase DBus
+/// names automatically (`registered_status_notifier_items` becomes the
+/// `RegisteredStatusNotifierItems` property), so the names below match the
+/// SNI specification exactly.
+struct Watcher {
+    /// Connection shared with the per-item threads we spawn.
+    conn: Connection,
+    /// State shared with those threads.
+    shared: Arc<Mutex<Shared>>,
+}
+
+#[zbus::interface(name = "org.freedesktop.StatusNotifierWatcher")]
+impl Watcher {
+    /// Names of all registered items, `busname/objectpath`.
+    #[zbus(property)]
+    fn registered_status_notifier_items(&self) -> Vec<String> {
+        self.shared
+            .lock()
+            .unwrap()
+            .items
+            .iter()
+            .map(|i| i.id.clone())
+            .collect()
+    }
+
+    /// Whether a host (us) is present. Always true: items check this before
+    /// bothering to register.
+    #[zbus(property)]
+    fn is_status_notifier_host_registered(&self) -> bool {
+        true
+    }
+
+    /// Protocol version we speak.
+    #[zbus(property)]
+    fn protocol_version(&self) -> i32 {
+        1
+    }
+
+    /// A program announces its tray icon. We reserve a slot immediately
+    /// (so the icon appears even if reading its properties takes a while),
+    /// then spawn a thread to track the item.
+    fn register_status_notifier_item(&self, service: String) {
+        let (bus, path) = split_service(&service);
+        let id = format!("{bus}{path}");
+        {
+            let mut st = self.shared.lock().unwrap();
+            // Already registered: nothing to do (programs sometimes
+            // re-register when they restart their icon).
+            if st.items.iter().any(|i| i.id == id) {
+                return;
+            }
+            st.items.push(TrayIcon {
+                id: id.clone(),
+                title: String::new(),
+                status: TrayStatus::Active,
+                tooltip: None,
+                icon: None,
+            });
+            st.push_snapshot();
+        }
+        let conn = self.conn.clone();
+        let shared = self.shared.clone();
+        // One thread per item: reading properties and waiting for signals
+        // are blocking DBus calls, and one slow item (a program that stopped
+        // answering) must not freeze the others.
+        thread::spawn(move || watch_item(conn, shared, bus, path, id));
+    }
+}
+
+/// Thread body for one tray item: reads its properties, then loops on its
+/// change signals, refreshing the shared state after each one.
+fn watch_item(conn: Connection, shared: Arc<Mutex<Shared>>, bus: String, path: String, id: String) {
+    // Try the announced path first, then the conventional ones.
+    let mut paths = vec![path];
+    for p in FALLBACK_ITEM_PATHS {
+        let p = p.to_owned();
+        if !paths.contains(&p) {
+            paths.push(p);
+        }
+    }
+    let mut proxy = None;
+    for p in paths {
+        // `new_owned` takes ownership of the strings: the proxy can then
+        // outlive this loop iteration (plain `new` would borrow them).
+        let Ok(pr) =
+            zbus::blocking::Proxy::new_owned(conn.clone(), bus.clone(), p.clone(), ITEM_INTERFACE)
+        else {
+            continue;
+        };
+        // A real item always has an `Id` property; use it as the probe that
+        // tells us we found the right object path.
+        if pr.get_property::<OwnedValue>("Id").is_ok() {
+            proxy = Some(pr);
+            break;
+        }
+    }
+    let Some(proxy) = proxy else {
+        // The item never became readable (the program exited right after
+        // registering, or is broken): drop the placeholder slot.
+        let mut st = shared.lock().unwrap();
+        st.items.retain(|i| i.id != id);
+        st.push_snapshot();
+        return;
+    };
+    // Subscribe to the item's signals *before* the first read: a change
+    // happening between the read and the subscription would otherwise be
+    // missed. `receive_all_signals` yields every signal the proxy matches
+    // (NewIcon, NewToolTip, NewStatus…); `next()` blocks until one arrives.
+    let mut signals = proxy.receive_all_signals().ok();
+    loop {
+        let icon = read_item(&proxy, &id);
+        {
+            let mut st = shared.lock().unwrap();
+            match st.items.iter_mut().find(|i| i.id == id) {
+                Some(slot) => *slot = icon,
+                // The item was removed (program exited) while we worked.
+                None => return,
+            }
+            st.push_snapshot();
+        }
+        match signals.as_mut() {
+            // Blocks until the next signal, or `None` when the connection
+            // dies (then this thread simply ends).
+            Some(sigs) => {
+                if sigs.next().is_none() {
+                    return;
+                }
+            }
+            // No signal subscription: fall back to polling.
+            None => thread::sleep(Duration::from_secs(3)),
+        }
+    }
+}
+
+/// Reads every property we care about from one item object.
+fn read_item(proxy: &zbus::blocking::Proxy<'_>, id: &str) -> TrayIcon {
+    let mut icon = TrayIcon {
+        id: id.to_owned(),
+        title: String::new(),
+        status: TrayStatus::Active,
+        tooltip: None,
+        icon: None,
+    };
+    // `Id` is typed as an integer by the spec but often sent as a string;
+    // `Title` is the nicer human-readable name when present.
+    if let Ok(v) = proxy.get_property::<OwnedValue>("Id") {
+        icon.title = parse_id(&v);
+    }
+    if let Ok(v) = proxy.get_property::<OwnedValue>("Title") {
+        if let Value::Str(s) = &*v {
+            if !s.is_empty() {
+                icon.title = s.as_str().to_owned();
+            }
+        }
+    }
+    if let Ok(v) = proxy.get_property::<OwnedValue>("Status") {
+        if let Value::Str(s) = &*v {
+            icon.status = parse_status(s.as_str());
+        }
+    }
+    if let Ok(v) = proxy.get_property::<OwnedValue>("ToolTip") {
+        icon.tooltip = parse_tooltip(&v);
+    }
+    if let Ok(v) = proxy.get_property::<OwnedValue>("IconPixmap") {
+        icon.icon = parse_icon_pixmap(&v);
+    }
+    icon
+}
+
+/// Thread body: watches `NameOwnerChanged` on the DBus bus itself and drops
+/// items whose owning program disappeared.
+///
+/// `NameOwnerChanged(name, old_owner, new_owner)` fires whenever a bus name
+/// appears or vanishes; `new_owner` empty means the name is gone, i.e. the
+/// program exited (or dropped that name).
+fn monitor_removed(conn: Connection, shared: Arc<Mutex<Shared>>) {
+    let Ok(proxy) = zbus::blocking::Proxy::new(
+        &conn,
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+    ) else {
+        return;
+    };
+    let Ok(signals) = proxy.receive_signal("NameOwnerChanged") else {
+        return;
+    };
+    for msg in signals {
+        // Body: three strings (name, old owner, new owner).
+        let Ok((name, _old, new)) = msg.body().deserialize::<(String, String, String)>() else {
+            continue;
+        };
+        if !new.is_empty() {
+            continue; // a name appeared or changed owner: not a removal
+        }
+        let mut st = shared.lock().unwrap();
+        let before = st.items.len();
+        // The bus part of an item id is everything before the first slash.
+        st.items
+            .retain(|i| i.id.split('/').next() != Some(name.as_str()));
+        if st.items.len() != before {
+            st.push_snapshot();
+        }
+    }
+}
+
+/// Spawns the background thread that plays the tray-host role and returns
+/// the channel on which it will push snapshots.
+///
+/// If another tray host already owns the watcher name (you launched two tray
+/// dockapps), this thread switches to read-only *client mode*: it polls the
+/// existing watcher and mirrors its items, without registering anything.
+pub fn spawn_tray() -> Receiver<Vec<TrayIcon>> {
+    let (tx, rx) = mpsc::channel();
+    thread::Builder::new()
+        .name("tray-watcher".into())
+        .spawn(move || {
+            let Ok(conn) = Connection::session() else {
+                // No session bus at all: the channel sender is dropped here,
+                // so the dockapp sees an end-of-stream and shows an empty
+                // tray instead of hanging.
+                return;
+            };
+            // Claim the watcher name. Failing means someone else already is
+            // the watcher — fall back to client mode below.
+            if conn.request_name(WATCHER_NAME).is_ok() {
+                let shared = Arc::new(Mutex::new(Shared {
+                    items: Vec::new(),
+                    tx: tx.clone(),
+                }));
+                let iface = Watcher {
+                    conn: conn.clone(),
+                    shared: shared.clone(),
+                };
+                // Register our interface on the object server. From now on
+                // zbus answers `RegisterStatusNotifierItem` calls on this
+                // thread's behalf (the object server runs its own dispatch).
+                if conn.object_server().at(WATCHER_PATH, iface).is_err() {
+                    return;
+                }
+                let mon_shared = shared.clone();
+                let mon_conn = conn.clone();
+                thread::spawn(move || monitor_removed(mon_conn, mon_shared));
+                // Park forever: the watcher interface and the monitor thread
+                // do the work; this thread just must not exit, or the whole
+                // connection would be dropped.
+                loop {
+                    thread::park();
+                }
+            } else {
+                client_mode(conn, tx);
+            }
+        })
+        .expect("spawning the tray thread");
+    rx
+}
+
+/// Read-only fallback when another process already owns the watcher name:
+/// poll its item list and mirror the icons, so several tray dockapps can
+/// coexist on one session.
+fn client_mode(conn: Connection, tx: Sender<Vec<TrayIcon>>) {
+    let Ok(watcher) = zbus::blocking::Proxy::new_owned(
+        conn.clone(),
+        WATCHER_NAME,
+        WATCHER_PATH,
+        "org.freedesktop.StatusNotifierWatcher",
+    ) else {
+        return;
+    };
+    loop {
+        thread::sleep(Duration::from_secs(3));
+        let Ok(ids) = watcher.get_property::<Vec<String>>("RegisteredStatusNotifierItems") else {
+            continue;
+        };
+        let icons = ids
+            .iter()
+            .filter_map(|id| {
+                let (bus, path) = split_service(id);
+                let pr = zbus::blocking::Proxy::new_owned(conn.clone(), bus, path, ITEM_INTERFACE);
+                Some(read_item(&pr.ok()?, id))
+            })
+            .collect::<Vec<_>>();
+        let _ = tx.send(icons);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tile drawing, shared by the three tray dockapps
+// ---------------------------------------------------------------------------
+
+/// Draws a whole tray tile: the sunken screen, one cell per visible icon,
+/// the icons themselves, and a centered label when the tray is empty.
+///
+/// The layout (which cells where) is decided by the caller with [`row_layout`]
+/// or [`grid_layout`], which is what makes the three dockapps look different
+/// while sharing all the rest.
+///
+/// Drawing happens in two passes on purpose: the `Painter` borrows the canvas
+/// (and the text renderer) to draw the cells, so it must be dropped before we
+/// write icon pixels directly into the same canvas.
+pub fn draw_tray(
+    canvas: &mut Pixmap,
+    scale: f64,
+    text: &mut TextRenderer,
+    icons: &[TrayIcon],
+    cells: &[Cell],
+    empty_label: &str,
+) {
+    // Passive items are hidden: the cells were laid out for the *visible*
+    // count, so filter here too to keep cells and icons aligned.
+    let visible: Vec<&TrayIcon> = icons.iter().filter(|i| i.visible()).collect();
+    // The painter work happens in an inner block: the borrow of `canvas` (and
+    // of `text`) ends with the block, before we write icon pixels directly.
+    {
+        let mut g = Painter::new(canvas, scale, text);
+        g.screen();
+        for (cell, icon) in cells.iter().zip(&visible) {
+            // Recessed cell background, like the other dockapps' gauges.
+            g.rect(cell.x, cell.y, cell.size, cell.size, color::TRACK);
+            if icon.status == TrayStatus::NeedsAttention {
+                // "Needs attention" items get a colored frame, the way the
+                // original trays flashed or tinted urgent icons.
+                g.rect(cell.x, cell.y, cell.size, 1.0, color::AMBER);
+                g.rect(
+                    cell.x,
+                    cell.y + cell.size - 1.0,
+                    cell.size,
+                    1.0,
+                    color::AMBER,
+                );
+            }
+        }
+        if visible.is_empty() {
+            g.text(
+                empty_label,
+                7.0,
+                false,
+                color::DIM,
+                INNER.x,
+                INNER.w,
+                INNER.y + INNER.h / 2.0,
+                Align::Center,
+            );
+        }
+    }
+    // Painter gone: stamp the icons straight into the canvas.
+    for (cell, icon) in cells.iter().zip(&visible) {
+        if let Some(pix) = &icon.icon {
+            // One point of padding on each side, inside the cell frame.
+            draw_icon(
+                canvas,
+                scale,
+                pix,
+                cell.x + 1.0,
+                cell.y + 1.0,
+                cell.size - 2.0,
+            );
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The part the dockapps use on the drawing thread
+// ---------------------------------------------------------------------------
+
+/// Drawing-thread half of the tray: holds the latest snapshot and the channel
+/// to receive newer ones. Mirrors the `rx`/`collect()` pattern of `netmon`
+/// and `mounts`.
+pub struct TrayHost {
+    /// Snapshots pushed by the background thread; `None` in preset mode
+    /// (tests, gallery) where no thread is running.
+    rx: Option<Receiver<Vec<TrayIcon>>>,
+    /// Latest snapshot.
+    icons: Vec<TrayIcon>,
+    /// Language for the empty-tray label.
+    lang: Lang,
+}
+
+impl TrayHost {
+    /// Real mode: spawns the DBus background thread.
+    pub fn new(lang: Lang) -> Self {
+        TrayHost {
+            rx: Some(spawn_tray()),
+            icons: Vec::new(),
+            lang,
+        }
+    }
+
+    /// Preset mode: fixed icons, no background thread (tests, gallery).
+    pub fn preset(icons: Vec<TrayIcon>, lang: Lang) -> Self {
+        TrayHost {
+            rx: None,
+            icons,
+            lang,
+        }
+    }
+
+    /// Drains the channel and returns whether the display changed.
+    pub fn collect(&mut self) -> bool {
+        let mut changed = false;
+        if let Some(rx) = &self.rx {
+            // Keep only the newest snapshot: `try_recv` in a loop, each one
+            // replacing the previous.
+            while let Ok(snapshot) = rx.try_recv() {
+                if snapshot != self.icons {
+                    self.icons = snapshot;
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
+    /// Latest known items (including passive ones; filter when drawing).
+    pub fn icons(&self) -> &[TrayIcon] {
+        &self.icons
+    }
+
+    /// Label shown when no icon is registered.
+    pub fn empty_label(&self) -> &'static str {
+        self.lang.no_tray()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tests (offline: they build DBus values by hand, no bus needed)
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil::{rgb, SCALES};
+    use zbus::zvariant::{Array, Signature, StructureBuilder};
+
+    /// Builds a DBus value of type `a(iiay)` from plain Rust data.
+    fn pixmap_value(entries: &[(i32, i32, Vec<u8>)]) -> Value<'static> {
+        let sig = Signature::try_from("iiay").unwrap();
+        let mut arr = Array::new(&sig);
+        for (w, h, bytes) in entries {
+            let s = StructureBuilder::new()
+                .append_field(Value::I32(*w))
+                .append_field(Value::I32(*h))
+                .append_field(Value::Array(byte_array(bytes)))
+                .build()
+                .unwrap();
+            arr.append(Value::Structure(s)).unwrap();
+        }
+        Value::Array(arr)
+    }
+
+    /// Builds a DBus value of type `ay` (array of bytes).
+    fn byte_array(bytes: &[u8]) -> Array<'static> {
+        let sig = Signature::try_from("y").unwrap();
+        let mut arr = Array::new(&sig);
+        for b in bytes {
+            arr.append(Value::U8(*b)).unwrap();
+        }
+        arr
+    }
+
+    #[test]
+    fn services_are_split_into_bus_and_path() {
+        assert_eq!(
+            split_service("org.example.Applet"),
+            ("org.example.Applet".into(), "/StatusNotifierItem".into())
+        );
+        assert_eq!(
+            split_service("org.example.Applet/org/example/Path"),
+            ("org.example.Applet".into(), "/org/example/Path".into())
+        );
+    }
+
+    #[test]
+    fn statuses_are_parsed() {
+        assert_eq!(parse_status("Active"), TrayStatus::Active);
+        assert_eq!(parse_status("Passive"), TrayStatus::Passive);
+        assert_eq!(parse_status("NeedsAttention"), TrayStatus::NeedsAttention);
+        assert_eq!(parse_status("whatever"), TrayStatus::Active);
+    }
+
+    #[test]
+    fn ids_accept_integers_and_strings() {
+        let s: OwnedValue = Value::from("mon-icone").try_to_owned().unwrap();
+        assert_eq!(parse_id(&s), "mon-icone");
+        let i: OwnedValue = Value::from(42_i32).try_to_owned().unwrap();
+        assert_eq!(parse_id(&i), "42");
+    }
+
+    #[test]
+    fn pixmaps_are_decoded_and_the_largest_wins() {
+        // Two entries: a 1×1 (ignored) and a 2×1 (kept) pixmap.
+        let v = pixmap_value(&[
+            (1, 1, vec![255, 0, 0, 0]),
+            (2, 1, vec![255, 255, 0, 0, 0, 0, 255, 0]),
+        ]);
+        let pix = parse_icon_pixmap(&v).expect("a pixmap should decode");
+        assert_eq!((pix.w, pix.h), (2, 1));
+        assert_eq!(pix.argb, vec![255, 255, 0, 0, 0, 0, 255, 0]);
+    }
+
+    #[test]
+    fn pixmaps_reject_garbage() {
+        // Not an array at all.
+        assert_eq!(parse_icon_pixmap(&Value::from("hello")), None);
+        // Declared size larger than the byte buffer: refused rather than
+        // read out of bounds later.
+        let v = pixmap_value(&[(4, 4, vec![0; 5])]);
+        assert_eq!(parse_icon_pixmap(&v), None);
+        // Negative dimensions.
+        let v = pixmap_value(&[(-1, 4, vec![0; 16])]);
+        assert_eq!(parse_icon_pixmap(&v), None);
+    }
+
+    #[test]
+    fn tooltips_keep_the_text_parts() {
+        // `&'static str` so the built `Structure` owns no borrowed data.
+        let tooltip = |description: &'static str| {
+            StructureBuilder::new()
+                .append_field(Value::from("icon-name"))
+                .append_field(Value::Array(Array::new(
+                    &Signature::try_from("iiay").unwrap(),
+                )))
+                .append_field(Value::from("Titre"))
+                .append_field(Value::from(description))
+                .build()
+                .unwrap()
+        };
+        let v = Value::Structure(tooltip("Une description"));
+        assert_eq!(parse_tooltip(&v), Some("Une description".into()));
+        // Empty description: fall back to the title.
+        let v = Value::Structure(tooltip(""));
+        assert_eq!(parse_tooltip(&v), Some("Titre".into()));
+    }
+
+    #[test]
+    fn passive_icons_are_hidden() {
+        let icon = |status| TrayIcon {
+            id: "x".into(),
+            title: String::new(),
+            status,
+            tooltip: None,
+            icon: None,
+        };
+        assert!(icon(TrayStatus::Active).visible());
+        assert!(icon(TrayStatus::NeedsAttention).visible());
+        assert!(!icon(TrayStatus::Passive).visible());
+    }
+
+    #[test]
+    fn rows_are_laid_out_horizontally() {
+        let cells = row_layout(3, INNER, 24.0);
+        assert_eq!(cells.len(), 3);
+        // All cells same size, left to right, inside the area.
+        for pair in cells.windows(2) {
+            assert_eq!(pair[0].size, pair[1].size);
+            assert!(pair[0].x < pair[1].x);
+        }
+        for c in &cells {
+            assert!(c.x >= INNER.x && c.x + c.size <= INNER.x + INNER.w + 0.01);
+            assert!(c.y >= INNER.y && c.y + c.size <= INNER.y + INNER.h + 0.01);
+        }
+        // The cap limits giant icons when only one is present.
+        let one = row_layout(1, INNER, 16.0);
+        assert_eq!(one[0].size, 16.0);
+    }
+
+    #[test]
+    fn grids_fill_row_by_row() {
+        let cells = grid_layout(5, 2, INNER, 24.0);
+        assert_eq!(cells.len(), 5);
+        // Two per row: cells 0 and 1 share a y, cell 2 starts the next row.
+        assert_eq!(cells[0].y, cells[1].y);
+        assert!(cells[2].y > cells[0].y);
+        for c in &cells {
+            assert!(c.x >= INNER.x && c.x + c.size <= INNER.x + INNER.w + 0.01);
+            assert!(c.y >= INNER.y && c.y + c.size <= INNER.y + INNER.h + 0.01);
+        }
+    }
+
+    #[test]
+    fn icons_are_blitted_with_nearest_neighbour() {
+        // A 2×2 icon: opaque red, transparent, opaque green, opaque blue
+        // (ARGB order: alpha byte first).
+        let icon = IconPix {
+            w: 2,
+            h: 2,
+            argb: vec![
+                255, 255, 0, 0, // red
+                0, 0, 0, 0, // transparent
+                255, 0, 255, 0, // green
+                255, 0, 0, 255, // blue
+            ],
+        };
+        for scale in SCALES {
+            let px = (64.0 * scale).round() as u32;
+            let mut canvas = Pixmap::new(px, px).unwrap();
+            // Blit at logical (10, 10), size 4 pt.
+            draw_icon(&mut canvas, scale, &icon, 10.0, 10.0, 4.0);
+            let s = scale as f32;
+            let x = (10.0 * s).round() as u32;
+            let y = (10.0 * s).round() as u32;
+            let cell = (4.0 * s).round() as u32;
+            // Top-left quadrant: opaque red.
+            assert_eq!(rgb(&canvas, x, y), (255, 0, 0));
+            // Top-right quadrant: transparent — canvas untouched (0, 0, 0)
+            // with alpha 0, which rgb() reports as (0, 0, 0).
+            assert_eq!(rgb(&canvas, x + cell - 1, y), (0, 0, 0));
+            // Bottom-left quadrant: opaque green.
+            assert_eq!(rgb(&canvas, x, y + cell - 1), (0, 255, 0));
+            // Bottom-right quadrant: opaque blue.
+            assert_eq!(rgb(&canvas, x + cell - 1, y + cell - 1), (0, 0, 255));
+        }
+    }
+
+    #[test]
+    fn blitting_stays_inside_the_canvas() {
+        // An icon much larger than the requested cell, blitted partly off
+        // the canvas edge: must not panic.
+        // A flat 64×64 icon, every pixel the same opaque color
+        // (ARGB: alpha 255, then 10, 20, 30).
+        let icon = IconPix {
+            w: 64,
+            h: 64,
+            argb: [255u8, 10, 20, 30].repeat(64 * 64),
+        };
+        for scale in SCALES {
+            let px = (64.0 * scale).round() as u32;
+            let mut canvas = Pixmap::new(px, px).unwrap();
+            draw_icon(&mut canvas, scale, &icon, 60.0, 60.0, 16.0);
+            // Some pixel inside the visible part got painted.
+            assert_eq!(rgb(&canvas, px - 1, px - 1), (10, 20, 30));
+        }
+    }
+
+    #[test]
+    fn the_host_collects_snapshots() {
+        // Preset mode: collect() reports no change and keeps the icons.
+        let icons = vec![TrayIcon {
+            id: "a/b".into(),
+            title: "Test".into(),
+            status: TrayStatus::Active,
+            tooltip: None,
+            icon: None,
+        }];
+        let mut host = TrayHost::preset(icons.clone(), Lang::En);
+        assert!(!host.collect());
+        assert_eq!(host.icons(), icons);
+        assert_eq!(host.empty_label(), "no icon");
+    }
+}

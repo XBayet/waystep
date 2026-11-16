@@ -433,6 +433,18 @@ impl Lang {
         }
     }
 
+    /// No tray icon registered yet (tray dock-apps).
+    pub fn no_tray(self) -> &'static str {
+        match self {
+            Lang::Fr => "aucune icône",
+            Lang::En => "no icon",
+            Lang::De => "kein Symbol",
+            Lang::It => "nessuna icona",
+            Lang::Es => "sin icono",
+            Lang::Pt => "sem ícone",
+        }
+    }
+
     /// No quote available (fortune dock-app).
     pub fn no_fortune(self) -> &'static str {
         match self {

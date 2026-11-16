@@ -1,6 +1,6 @@
 [package]
 name = "waystep-dockapps"
-description = "Dock-apps natives de Waystep : horloge, date, CPU, mémoire, charge, disques, réseau, batterie, température, Lune, Soleil, volume, météo, moniteur système, processus, minuteur, messagerie, fréquence processeur, fuseaux horaires, taquin, calculatrice, feu, poissons, fortunes, bulles, Wi-Fi, jeu de la vie, pluie numérique, jauge générique, surveillance d'hôtes, horloge-calendrier, multiprocesseur, globe, montage des volumes, gestionnaire de volumes"
+description = "Dock-apps natives de Waystep : horloge, date, CPU, mémoire, charge, disques, réseau, batterie, température, Lune, Soleil, volume, météo, moniteur système, processus, minuteur, messagerie, fréquence processeur, fuseaux horaires, taquin, calculatrice, feu, poissons, fortunes, bulles, Wi-Fi, jeu de la vie, pluie numérique, jauge générique, surveillance d'hôtes, horloge-calendrier, multiprocesseur, globe, montage des volumes, gestionnaire de volumes, zone de notification (hôte StatusNotifierItem)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,6 +10,7 @@ rust-version.workspace = true
 waystep-dockapp = { path = "../crates/waystep-dockapp" }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 rustix = { version = "1", features = ["fs"] }
+zbus = "5"
 
 [dev-dependencies]
 waystep-render = { path = "../crates/waystep-render" }

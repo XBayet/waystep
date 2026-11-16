@@ -34,6 +34,7 @@ use std::time::Duration;
 use chrono::NaiveDate;
 use waystep_dockapp::{
     tiny_skia::{Color, Pixmap, PixmapPaint, Transform},
+    widgets::INNER,
     DockApp, TextRenderer,
 };
 use waystep_dockapps::{
@@ -63,6 +64,7 @@ use waystep_dockapps::{
     time::{Clock, Date},
     timer::Timer,
     top::Top,
+    tray::{draw_tray, row_layout, IconPix, TrayHost, TrayIcon, TrayStatus},
     tz::Tz,
     volumes::{CustomVol, Vmgr},
     wave::Wave,
@@ -330,6 +332,31 @@ fn main() {
         ],
         vec![("/", 0.62)],
     );
+    // Zone de notification : deux icônes factices (une application normale,
+    // une demandant l'attention), dessinées à partir de pixels plats.
+    let flat_icon = |argb: [u8; 4]| IconPix {
+        w: 1,
+        h: 1,
+        argb: argb.to_vec(),
+    };
+    let tray_icons = vec![
+        TrayIcon {
+            id: "org.example.mail/org/MailItem".into(),
+            title: "Courriel".into(),
+            status: TrayStatus::Active,
+            tooltip: Some("3 non lus".into()),
+            icon: Some(flat_icon([255, 60, 120, 220])),
+        },
+        TrayIcon {
+            id: "org.example.chat/org/ChatItem".into(),
+            title: "Messagerie".into(),
+            status: TrayStatus::NeedsAttention,
+            tooltip: Some("nouveau message".into()),
+            icon: Some(flat_icon([255, 240, 170, 40])),
+        },
+    ];
+    let tray_host = TrayHost::preset(tray_icons.clone(), lang);
+    let mut tray_text = TextRenderer::new();
     for key in [
         waystep_dockapps::calc::Button::D(1),
         waystep_dockapps::calc::Button::D(2),
@@ -421,6 +448,11 @@ fn main() {
         shot(&mut |p| globe.draw_at(p, scale, moment));
         shot(&mut |p| mounts.draw(p, scale));
         shot(&mut |p| vmgr.draw(p, scale));
+        shot(&mut |p| {
+            let icons = tray_host.icons();
+            let cells = row_layout(icons.iter().filter(|i| i.visible()).count(), INNER, 18.0);
+            draw_tray(p, scale, &mut tray_text, icons, &cells, lang.no_tray());
+        });
 
         // Lay the tiles out on a grid with a `gap` margin around each one,
         // over a neutral background.

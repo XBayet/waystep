@@ -61,6 +61,7 @@ pub mod sysmon;
 pub mod time;
 pub mod timer;
 pub mod top;
+pub mod tray;
 pub mod tz;
 pub mod volumes;
 pub mod wave;
