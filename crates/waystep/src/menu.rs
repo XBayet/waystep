@@ -63,6 +63,7 @@ pub enum WindowOp {
     Maximize,
     MaximizeVertical,
     MaximizeHorizontal,
+    MoveResize,
     Fullscreen,
     Miniaturize,
     Shade,
@@ -694,6 +695,7 @@ impl Waystep {
                         Command::KeepInDock(window.clone()),
                     )
                 },
+                op("Déplacer / redimensionner", WindowOp::MoveResize),
                 op("Fermer", WindowOp::Close),
                 op("Tuer l'application", WindowOp::Kill),
             ],
@@ -1143,6 +1145,7 @@ impl Waystep {
                     WindowOp::KeepOnTop => self.set_stacking(&window, 1),
                     WindowOp::KeepAtBottom => self.set_stacking(&window, -1),
                     WindowOp::Omnipresent => self.toggle_omnipresent(&window),
+                    WindowOp::MoveResize => self.start_key_move(&window),
                     WindowOp::MaximizeVertical => {
                         self.toggle_axis_maximized(&window, crate::layout::MaxAxis::Vertical)
                     }

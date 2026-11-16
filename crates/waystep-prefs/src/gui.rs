@@ -1604,6 +1604,7 @@ fn describe_action(a: &waystep_config::Action) -> String {
         Maximize => "Maximiser / restaurer".into(),
         MaximizeVertical => "Maximiser verticalement / restaurer".into(),
         MaximizeHorizontal => "Maximiser horizontalement / restaurer".into(),
+        MoveResize => "Déplacer / redimensionner au clavier".into(),
         Fullscreen => "Plein écran".into(),
         Miniaturize => "Miniaturiser".into(),
         Workspace(i) => format!("Aller au bureau {}", i + 1),

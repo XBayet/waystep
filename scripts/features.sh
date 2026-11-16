@@ -366,7 +366,8 @@ check "le menu se ferme" "$BG" "$(pixel 63-menu-ferme 600 395)"
 # Window menu: the window (300×200) is at (0,22), title y 0–22; the menu,
 # kept on screen, has its title at y 0–22. Entries: Maximize (32),
 # Fullscreen (52), Miniaturize (72), Shade (92), Move to (112), Snap (132),
-# Options (152), Keep in dock (172), Close (192), Kill application (212).
+# Options (152), Keep in dock (172), Move/resize (192), Close (212), Kill
+# application (232).
 xdotool mousemove 150 11 click 3; sleep 1
 click 150 32
 expect_line "menu de fenêtre : Maximiser" app "^configure 1216 770 maximized=true"
@@ -410,7 +411,7 @@ expect_no_line "les touches du menu ne vont pas à la fenêtre" app "^key "
 # "Kill application" (last entry) cuts the client's connection: the client
 # notices it through a protocol error.
 xdotool mousemove 150 11 click 3; sleep 1
-click 150 212
+click 150 232
 expect_line "menu de fenêtre : Tuer l'application" app "^protocol-error"
 sleep 1
 shot 69b-tuee
@@ -1072,6 +1073,48 @@ expect_line "maximize-horizontal : toute la largeur, même hauteur" mx "^configu
 : >"$OUT/client-mx.log"
 xdotool key --clearmodifiers super+h
 expect_line "… à nouveau : restaurée" mx "^configure 300 200 maximized=false"
+stop
+
+# --- Keyboard move/resize -----------------------------------------------------
+# move-resize (Super+R here): arrows move by 10 points, Ctrl+arrows resize,
+# Return keeps, Escape puts the window back. Cascade placement: content at
+# (48,70), title y 48–70, so (60,59) is on the title bar until the window
+# moves 30 points to the right.
+echo "== Déplacement et redimensionnement au clavier"
+cat >"$OUT/kmove.kdl" <<'KDL'
+terminal "foot"
+placement "cascade"
+balloons #false
+binds {
+    "Ctrl+Alt+Q" { quit; }
+    "Super+R" { move-resize; }
+}
+KDL
+start "$OUT/kmove.kdl" -c true
+client km window --color 3a7d44
+wait_line km "^keyboard-enter" 5 >/dev/null; sleep 1
+xdotool mousemove 900 700
+xdotool key --clearmodifiers super+r; sleep 0.3
+: >"$OUT/client-km.log"
+xdotool key Right Right Right; sleep 0.3
+xdotool key ctrl+Down ctrl+Down ctrl+Down ctrl+Down ctrl+Down; sleep 0.5
+expect_no_line "les flèches ne vont pas à l'application" km "^key "
+expect_line "Ctrl+flèches : redimensionnée (300 × 250)" km "^configure 300 250"
+xdotool key Return; sleep 0.5
+shot 190-deplacee
+check "flèches : déplacée de 30 points" "$BG" "$(pixel 190-deplacee 60 59)"
+check "… son contenu aussi (bord droit passé de 348 à 378)" "$GREEN" "$(pixel 190-deplacee 365 100)"
+# Escape: back where it was.
+xdotool key --clearmodifiers super+r; sleep 0.3
+xdotool key Down Down Down Down Down; sleep 0.5
+shot 191-descendue
+check "… descendue de 50 points (contenu à partir de y 120)" "$BG" "$(pixel 191-descendue 200 95)"
+xdotool key Escape; sleep 0.5
+shot 192-annule
+check "Échap : la fenêtre revient à sa place" "$GREEN" "$(pixel 192-annule 200 95)"
+: >"$OUT/client-km.log"
+xdotool key a; sleep 0.5
+expect_line "… et le clavier retourne à l'application" km "^key "
 stop
 
 # --- Application attributes (app blocks) -------------------------------------

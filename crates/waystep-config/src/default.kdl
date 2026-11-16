@@ -46,6 +46,7 @@ binds {
     "Super+Up" { maximize; }
     "Super+Shift+Up" { maximize-vertical; }
     "Super+Shift+Right" { maximize-horizontal; }
+    "Super+R" { move-resize; }
     "Super+F" { fullscreen; }
     "Super+M" { miniaturize; }
     "Super+1" { workspace 1; }

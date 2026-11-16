@@ -100,6 +100,7 @@ mod hover;
 mod i18n;
 mod input;
 mod ipc;
+mod keymove;
 mod layout;
 mod menu;
 mod output_management;

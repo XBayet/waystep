@@ -224,6 +224,7 @@ fn bind_action(key: &str) -> Option<String> {
         "MaximizeKey" => "maximize".into(),
         "VMaximizeKey" => "maximize-vertical".into(),
         "HMaximizeKey" => "maximize-horizontal".into(),
+        "MoveResizeKey" => "move-resize".into(),
         "NextWorkspaceKey" => "workspace-next".into(),
         "FocusNextKey" => "focus-next".into(),
         "KeepOnTopKey" => "keep-on-top".into(),

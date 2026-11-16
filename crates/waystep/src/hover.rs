@@ -360,7 +360,7 @@ impl Waystep {
     /// Creates the balloon below the described area (above if it would go
     /// off screen), centred horizontally on the pointer and kept inside the
     /// output. `udev::wake` asks idle screens for a new render.
-    fn show_balloon(
+    pub(crate) fn show_balloon(
         &mut self,
         text: String,
         rect: Rectangle<i32, Logical>,

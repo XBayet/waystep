@@ -74,6 +74,8 @@ enum KeyOutcome {
     SwitcherCancel,
     /// Key intended for the open menu (keysym).
     Menu(u32),
+    /// Key for the keyboard move/resize mode: keysym, Ctrl, Shift.
+    KeyMove(u32, bool, bool),
 }
 
 /// Input processing.
@@ -136,6 +138,11 @@ impl Waystep {
                 if let Some(w) = self.focused_window() {
                     let on = !crate::shell::window_data(&w).borrow().maximized;
                     self.set_maximized(&w, on);
+                }
+            }
+            Action::MoveResize => {
+                if let Some(w) = self.focused_window() {
+                    self.start_key_move(&w);
                 }
             }
             Action::MaximizeVertical | Action::MaximizeHorizontal => {
@@ -346,6 +353,13 @@ impl Waystep {
                         if state.is_locked() {
                             return FilterResult::Forward;
                         }
+                        // Keyboard move/resize: it takes every key.
+                        if state.key_move.is_some() {
+                            state.suppressed_keys.insert(keycode);
+                            return FilterResult::Intercept(Some(KeyOutcome::KeyMove(
+                                sym, mods.ctrl, mods.shift,
+                            )));
+                        }
                         // An open menu takes every key.
                         if state.menu_open() {
                             state.suppressed_keys.insert(keycode);
@@ -419,6 +433,9 @@ impl Waystep {
                     Some(Some(KeyOutcome::SwitcherCommit)) => self.switcher_commit(),
                     Some(Some(KeyOutcome::SwitcherCancel)) => self.switcher_cancel(),
                     Some(Some(KeyOutcome::Menu(sym))) => self.menu_key(sym),
+                    Some(Some(KeyOutcome::KeyMove(sym, ctrl, shift))) => {
+                        self.key_move_key(sym, ctrl, shift)
+                    }
                     _ => {}
                 }
             }
@@ -506,8 +523,10 @@ impl Waystep {
             // elements (frames, dock, appicons), then forwarding to the
             // client.
             InputEvent::PointerButton { event, .. } => {
-                // A click clears the help balloon (it will come back on hover).
+                // A click clears the help balloon (it will come back on hover)
+                // and ends a keyboard move/resize, keeping the geometry.
                 self.hide_balloon();
+                self.end_key_move(true);
                 let (Some(pointer), Some(keyboard)) =
                     (self.seat.get_pointer(), self.seat.get_keyboard())
                 else {

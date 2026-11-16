@@ -475,6 +475,16 @@ const TABLE: &[Row] = &[
     ),
     ("Dock", ["Dock", "Dock", "Dock", "Dock", "Dock"]),
     (
+        "Déplacer / redimensionner",
+        [
+            "Move / resize",
+            "Verschieben / Größe ändern",
+            "Sposta / ridimensiona",
+            "Mover / redimensionar",
+            "Mover / redimensionar",
+        ],
+    ),
+    (
         "Maximiser verticalement",
         [
             "Maximize vertically",

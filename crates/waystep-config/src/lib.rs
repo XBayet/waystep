@@ -668,6 +668,8 @@ pub enum Action {
     MaximizeVertical,
     /// Maximizes the width only, or restores it.
     MaximizeHorizontal,
+    /// Moves and resizes the focused window with the keyboard.
+    MoveResize,
     /// Puts the focused window in fullscreen, or takes it out.
     Fullscreen,
     /// Miniaturizes the focused window.
@@ -1508,6 +1510,7 @@ fn parse_action(action: &KdlNode, context: &str) -> Result<Action, ConfigError> 
         "maximize" => Action::Maximize,
         "maximize-vertical" => Action::MaximizeVertical,
         "maximize-horizontal" => Action::MaximizeHorizontal,
+        "move-resize" => Action::MoveResize,
         "fullscreen" => Action::Fullscreen,
         "miniaturize" => Action::Miniaturize,
         "spawn" => Action::Spawn(command_args(action)?),
