@@ -225,6 +225,17 @@ impl ConfigEditor {
         self.put(&name, first_arg, snippet)
     }
 
+    /// Attributes of one application (`app "id" { … }`), replacing the
+    /// block of the same application; an empty set removes the block.
+    pub fn set_app(&mut self, attrs: &crate::AppAttributes) -> Result<(), ConfigError> {
+        if attrs.is_empty() {
+            self.remove("app", Some(&attrs.id));
+            Ok(())
+        } else {
+            self.put("app", Some(&attrs.id), &attrs.to_kdl())
+        }
+    }
+
     /// Shortcut `combo` → `action` (KDL of an action, `workspace 2`) in
     /// the `binds` block, replacing the one with the same combination; the
     /// other shortcuts and the comments stay.
@@ -671,6 +682,31 @@ mod tests {
 
     /// Creating the `hot-corners` block on the fly, adding and removing a
     /// corner, delay, root integer.
+    #[test]
+    fn app_attributes_round_trip() {
+        let mut e = editor("terminal \"foot\"\napp \"gimp\" { omnipresent; }\n");
+        let attrs = crate::AppAttributes {
+            id: "foot".into(),
+            keep_on_top: true,
+            workspace: Some(1),
+            icon: Some("utilities-terminal".into()),
+            ..Default::default()
+        };
+        e.set_app(&attrs).unwrap();
+        let c = e.config().unwrap();
+        assert_eq!(c.app_attributes(["Foot"]), Some(&attrs));
+        assert!(c.app_attributes(["gimp"]).unwrap().omnipresent);
+        // Emptied: the block goes away, the other one stays.
+        e.set_app(&crate::AppAttributes {
+            id: "foot".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        let c = e.config().unwrap();
+        assert!(c.app_attributes(["foot"]).is_none());
+        assert_eq!(c.apps.len(), 1);
+    }
+
     #[test]
     fn hot_corners_and_ints() {
         let mut e = editor("terminal \"foot\"\n");

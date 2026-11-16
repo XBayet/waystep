@@ -130,6 +130,10 @@ pub struct WindowData {
     pub snap: Option<waystep_config::SnapZone>,
     /// Content geometry before maximization, snapping or fullscreen.
     pub restore: Option<Rectangle<i32, Logical>>,
+    /// No titlebar nor resizebar (application attribute, or window menu).
+    pub no_titlebar: bool,
+    /// Left out of the window list menu and of Alt-Tab.
+    pub skip_window_list: bool,
 }
 
 /// Waystep data of a window, created empty on first access.

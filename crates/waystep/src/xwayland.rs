@@ -387,6 +387,8 @@ impl XwmHandler for Waystep {
         let geo = window.geometry();
         let title = self.theme.title_height.round() as i32;
         self.space.map_element(w.clone(), (48, 48 + title), false);
+        // Application attributes, as for Wayland windows (compositor.rs).
+        self.attributes_before_placement(&w);
         if geo.size.w > 0 && geo.size.h > 0 {
             self.place_new_window(&w);
         }
@@ -394,7 +396,9 @@ impl XwmHandler for Waystep {
         if let Some(wm) = self.xstate.wm.as_mut() {
             let _ = wm.raise_window(&window);
         }
-        self.focus_window(Some(&w), SERIAL_COUNTER.next_serial());
+        if self.attributes_after_placement(&w) {
+            self.focus_window(Some(&w), SERIAL_COUNTER.next_serial());
+        }
         self.refresh_pointer_focus();
     }
 

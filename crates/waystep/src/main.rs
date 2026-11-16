@@ -87,6 +87,7 @@
 // `pub`, they stay private to the compositor crate.
 mod appicons;
 mod apps;
+mod attributes;
 mod binds;
 mod cursor;
 mod dock;

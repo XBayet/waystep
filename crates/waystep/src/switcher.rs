@@ -93,7 +93,7 @@ impl Waystep {
             .rev()
             .filter(|w| !window_data(w).borrow().unmanaged)
             .chain(self.miniaturized.iter().map(|m| &m.window))
-            .filter(|w| w.alive())
+            .filter(|w| w.alive() && !window_data(w).borrow().skip_window_list)
             .cloned()
             .collect()
     }

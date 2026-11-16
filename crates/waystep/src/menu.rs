@@ -69,6 +69,10 @@ pub enum WindowOp {
     KeepOnTop,
     KeepAtBottom,
     Omnipresent,
+    NoTitlebar,
+    SkipWindowList,
+    RememberAttributes,
+    ForgetAttributes,
 }
 
 // Each variant carries what it needs to run later, when the entry is
@@ -454,10 +458,13 @@ impl Waystep {
             }
         };
         // Windows of the current workspace, from the top of the stack down.
+        // Windows marked "skip window list" (application attribute) are left out.
+        let listed = |w: &Window| !window_data(w).borrow().skip_window_list;
         let mut entries: Vec<Entry> = self
             .space
             .elements()
             .rev()
+            .filter(|w| listed(w))
             .map(|w| command(label(w), Command::Focus(w.clone())))
             .collect();
         // Windows of the other workspaces.
@@ -465,19 +472,30 @@ impl Waystep {
             if i == self.current_workspace {
                 continue;
             }
-            entries.extend(ws.windows.iter().rev().map(|(w, _)| {
-                command(
-                    format!("{} ({})", label(w), workspace_name(&ws.name)),
-                    Command::Focus(w.clone()),
-                )
-            }));
+            entries.extend(
+                ws.windows
+                    .iter()
+                    .rev()
+                    .filter(|(w, _)| listed(w))
+                    .map(|(w, _)| {
+                        command(
+                            format!("{} ({})", label(w), workspace_name(&ws.name)),
+                            Command::Focus(w.clone()),
+                        )
+                    }),
+            );
         }
-        entries.extend(self.miniaturized.iter().map(|m| {
-            command(
-                format!("{} {}", label(&m.window), tr("(miniaturisée)")),
-                Command::Focus(m.window.clone()),
-            )
-        }));
+        entries.extend(
+            self.miniaturized
+                .iter()
+                .filter(|m| listed(&m.window))
+                .map(|m| {
+                    command(
+                        format!("{} {}", label(&m.window), tr("(miniaturisée)")),
+                        Command::Focus(m.window.clone()),
+                    )
+                }),
+        );
         if entries.is_empty() {
             entries.push(Entry {
                 label: tr("Aucune fenêtre").into(),
@@ -610,6 +628,31 @@ impl Waystep {
                                 data.omnipresent,
                                 Command::Window(WindowOp::Omnipresent, window.clone()),
                             ),
+                            toggle(
+                                tr("Sans barre de titre"),
+                                data.no_titlebar,
+                                Command::Window(WindowOp::NoTitlebar, window.clone()),
+                            ),
+                            toggle(
+                                tr("Hors de la liste des fenêtres"),
+                                data.skip_window_list,
+                                Command::Window(WindowOp::SkipWindowList, window.clone()),
+                            ),
+                            command(
+                                tr("Retenir pour cette application"),
+                                Command::Window(WindowOp::RememberAttributes, window.clone()),
+                            ),
+                            if self.attributes_of(window).is_some() {
+                                command(
+                                    tr("Oublier les attributs de l'application"),
+                                    Command::Window(WindowOp::ForgetAttributes, window.clone()),
+                                )
+                            } else {
+                                Entry {
+                                    label: tr("Oublier les attributs de l'application").into(),
+                                    kind: EntryKind::Disabled,
+                                }
+                            },
                         ],
                     }),
                 },
@@ -1073,6 +1116,10 @@ impl Waystep {
                     WindowOp::KeepOnTop => self.set_stacking(&window, 1),
                     WindowOp::KeepAtBottom => self.set_stacking(&window, -1),
                     WindowOp::Omnipresent => self.toggle_omnipresent(&window),
+                    WindowOp::NoTitlebar => self.toggle_titlebar(&window),
+                    WindowOp::SkipWindowList => self.toggle_skip_window_list(&window),
+                    WindowOp::RememberAttributes => self.remember_attributes(&window),
+                    WindowOp::ForgetAttributes => self.forget_attributes(&window),
                     WindowOp::Close => crate::shell::close_window(&window),
                     WindowOp::Kill => {
                         // Like XKillClient: the client's connection is cut.

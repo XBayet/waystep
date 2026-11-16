@@ -8,12 +8,12 @@ A Wayland compositor written in Rust, in the spirit of Window Maker: a dock, app
 
 | Area | Features |
 | --- | --- |
-| Windows | Window Maker title bars (minimize, title, close), resize handles, smart placement outside the dock (or cascading/centered), maximize within the usable area, edge tiling (half-screen at the left/right edge, quarter-screen in a corner, full-screen at the top), fullscreen above the dock, application menus, and focus on open. Edge resistance snaps moving windows to screen and window edges; pushing a window to an edge can switch workspaces. Window menus include always-on-top, always-on-bottom, and show-on-all-workspaces options. |
+| Windows | Window Maker title bars (minimize, title, close), resize handles, smart placement outside the dock (or cascading/centered), maximize within the usable area, edge tiling (half-screen at the left/right edge, quarter-screen in a corner, full-screen at the top), fullscreen above the dock, application menus, and focus on open. Edge resistance snaps moving windows to screen and window edges; pushing a window to an edge can switch workspaces. Window menus include always-on-top, always-on-bottom, show-on-all-workspaces, no-titlebar and skip-window-list options. **Per-application attributes** (`app` blocks, like Window Maker's Attributes inspector) apply these options, an initial workspace, starting maximized or miniaturized, no appicon or a chosen icon to every window of an application; the window menu can remember a window's options for its application. |
 | Focus | Click-to-focus or sloppy focus (`focus-mode "sloppy"`) with delayed raise (`raise-delay`); Alt-Tab window switcher with icons and titles (Alt+Shift+Tab to go back, Esc to cancel); hot corners and tooltips for icons and truncated titles. |
 | Menus | Right-click the desktop for a configurable root menu with submenus and installed applications grouped by category from `.desktop` files. Middle-click lists windows. Right-click a title bar for window actions. Menus support mouse and keyboard navigation and scroll when taller than the screen. |
 | Workspaces | Named virtual workspaces; a Window Maker-style Clip below the dock logo with workspace navigation and per-workspace icons; shortcuts for switching and moving windows; a window list spanning all workspaces. |
 | Dock | Right-edge columns, added when the screen fills; header tile, launchers, freedesktop theme icons and `.desktop` entries. Drag appicons onto the dock to pin apps; drag tiles to rearrange them. Context menus, launch-state indicators, and expandable drawers are supported. Dock state persists separately from the main configuration. |
-| Window Maker | `waystep import-wmaker` imports `~/GNUstep/Defaults` settings, including placement, focus, edge resistance, linked workspaces, shortcuts, root menu, dock, Clip, and workspace names. Import is automatic on first launch if no configuration exists; the Window Maker files are never modified. |
+| Window Maker | `waystep import-wmaker` imports `~/GNUstep/Defaults` settings, including placement, focus, edge resistance, linked workspaces, shortcuts, root menu, dock, Clip, workspace names, and per-application attributes (`WMWindowAttributes`). Import is automatic on first launch if no configuration exists; the Window Maker files are never modified. |
 | Security | `wp-security-context-v1`: sandboxed applications (Flatpak) cannot access session locking, screen capture or configuration, layer-shell, task bars, or dockapps. Non-sandboxed applications are trusted, like in niri. |
 | Appicons | One appicon per running application without a dock tile. Double-click to raise; right-click for launch, hide/show, hide others, pin to dock, or close windows. Drag appicons to the dock, Clip, or a drawer. Minimized windows appear as appicons. |
 | Layer shell | `wlr-layer-shell` supports panels (e.g. waybar) with exclusive zones, wallpapers (swaybg), notifications, and launchers (fuzzel, wofi) with exclusive keyboard input. Panels can also provide window menus. |
@@ -118,6 +118,13 @@ hot-corners {
     top-left { focus-next; }
     bottom-right { spawn "swaylock"; }
 }
+
+// Per-application attributes (Window Maker's "Attributes" inspector):
+// no-titlebar, keep-on-top, keep-at-bottom, omnipresent, workspace N,
+// start-maximized, start-miniaturized, skip-window-list, no-appicon, icon.
+// Window menu → Options → "Remember for this application" writes one.
+app "firefox" { workspace 2; }
+app "foot" { no-titlebar; icon "utilities-terminal"; }
 
 // Root menu: item, submenu, applications (.desktop files), windows.
 menu "Waystep" {

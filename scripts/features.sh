@@ -1038,6 +1038,61 @@ click $((WX + 60)) $((WY - 11 + 161))
 check "menu de fenêtre : Garder dans le dock" 1 "$(grep -c 'waystep-testclient' "$STATE")"
 stop
 
+# --- Application attributes (app blocks) -------------------------------------
+# `app "waystep-testclient" { … }` applies to the test client's windows when
+# they appear. With cascade placement, a decorated window has its content at
+# (48,70) and its title at y 48–70; without a titlebar, the content starts
+# at (48,48), so the pixel (60,59) shows the window's own color.
+echo "== Attributs des applications"
+cat >"$OUT/attrs.kdl" <<'KDL'
+terminal "foot"
+placement "cascade"
+balloons #false
+workspaces "Un" "Deux"
+binds {
+    "Ctrl+Alt+Q" { quit; }
+    "Ctrl+Alt+2" { workspace 2; }
+}
+app "waystep-testclient" {
+    no-titlebar
+}
+KDL
+start "$OUT/attrs.kdl" -c true
+client at1 window --color 3a7d44
+wait_line at1 "^configure" 5 >/dev/null; sleep 1
+shot 180-sans-titre
+check "no-titlebar : pas de barre de titre" "$GREEN" "$(pixel 180-sans-titre 60 59)"
+stop
+# workspace 2: the window opens on the second workspace, without focus.
+sed -i 's/    no-titlebar/    workspace 2/' "$OUT/attrs.kdl"
+start "$OUT/attrs.kdl" -c true
+client at2 window --color 3a7d44
+wait_line at2 "^configure" 5 >/dev/null; sleep 1
+shot 181-autre-bureau
+check "workspace 2 : la fenêtre n'est pas sur le bureau courant" "$BG" "$(pixel 181-autre-bureau 100 150)"
+xdotool key --clearmodifiers ctrl+alt+2; sleep 1
+shot 182-bureau-2
+check "… mais sur le bureau 2" "$GREEN" "$(pixel 182-bureau-2 100 150)"
+stop
+# Window menu → Options: "Always on top", then "Remember for this
+# application" writes the app block. Options is the 7th entry of the window
+# menu; in its submenu, "Remember" is the 6th.
+sed -i '/^app /,/^}/d' "$OUT/attrs.kdl"
+start "$OUT/attrs.kdl" -c true
+client at3 window --color 3a7d44
+wait_line at3 "^keyboard-enter" 5 >/dev/null; sleep 1
+xdotool mousemove 150 59 click 3; sleep 0.8
+xdotool mousemove 900 700; sleep 0.3
+xdotool key Down Down Down Down Down Down Down Right; sleep 0.4
+xdotool key Return; sleep 0.8
+xdotool mousemove 150 59 click 3; sleep 0.8
+xdotool mousemove 900 700; sleep 0.3
+xdotool key Down Down Down Down Down Down Down Right; sleep 0.4
+xdotool key Down Down Down Down Down Return; sleep 1
+check "« Retenir pour cette application » écrit le bloc app" 1 \
+    "$(sed -n '/^app "\?waystep-testclient/,/^}/p' "$OUT/attrs.kdl" | grep -c 'keep-on-top')"
+stop
+
 # --- Themes ------------------------------------------------------------------
 # Each of the 8 built-in themes is picked from the root menu, by keyboard.
 # We check that it is written to the configuration and, for three of them,

@@ -587,7 +587,7 @@ where
                     .map(|w| {
                         let (title, app_id) = title_and_app_id(w);
                         let source = TileSource::App {
-                            icon: None,
+                            icon: state.app_icon_name(&app_id),
                             fallback: if app_id.is_empty() { title } else { app_id },
                         };
                         tile_pixmap(state, source, scale)
@@ -832,7 +832,7 @@ where
                     let source = match item {
                         crate::rows::RowItem::Launcher(l) => launcher_source(l),
                         crate::rows::RowItem::Attracted(id) => TileSource::App {
-                            icon: None,
+                            icon: state.app_icon_name(id),
                             fallback: id.clone(),
                         },
                     };
@@ -872,7 +872,7 @@ where
                 let mut p = tile_pixmap(
                     state,
                     TileSource::App {
-                        icon: None,
+                        icon: state.app_icon_name(&id),
                         fallback: id.clone(),
                     },
                     scale,
@@ -907,7 +907,7 @@ where
             if stale {
                 let (title, app_id) = title_and_app_id(&state.miniaturized[i].window);
                 let source = TileSource::App {
-                    icon: None,
+                    icon: state.app_icon_name(&app_id),
                     fallback: if app_id.is_empty() { title } else { app_id },
                 };
                 let p = tile_pixmap(state, source, scale);

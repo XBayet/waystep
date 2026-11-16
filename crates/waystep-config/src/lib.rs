@@ -112,10 +112,94 @@ pub struct Config {
     pub balloons: bool,
     /// The Clip attracts the appicons of applications launched on its workspace.
     pub clip_attract: bool,
+    /// Per-application attributes (Window Maker's "Attributes" inspector),
+    /// in file order.
+    pub apps: Vec<AppAttributes>,
     /// Language of Waystep's user interface.
     pub language: Language,
     /// Locale passed to the programs launched by Waystep.
     pub locale: Locale,
+}
+
+/// Attributes of one application, applied to each of its windows when it
+/// appears — the equivalent of Window Maker's "Attributes" inspector.
+///
+/// `id` is compared, ignoring case, with the window's identifier: the
+/// `app_id` of a Wayland window, the class (or instance) of an X11 window.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AppAttributes {
+    pub id: String,
+    /// Neither titlebar nor resizebar drawn by Waystep.
+    pub no_titlebar: bool,
+    pub keep_on_top: bool,
+    pub keep_at_bottom: bool,
+    /// Shown on every workspace.
+    pub omnipresent: bool,
+    /// Workspace where the windows open (from 0; written from 1).
+    pub workspace: Option<usize>,
+    pub start_miniaturized: bool,
+    pub start_maximized: bool,
+    /// Left out of the window list menu and of the Alt-Tab switcher.
+    pub skip_window_list: bool,
+    /// No application appicon at the bottom of the screen.
+    pub no_appicon: bool,
+    /// Icon name used for the appicons of this application.
+    pub icon: Option<String>,
+}
+
+impl AppAttributes {
+    /// Nothing set: the block can be removed.
+    pub fn is_empty(&self) -> bool {
+        *self
+            == AppAttributes {
+                id: self.id.clone(),
+                ..Default::default()
+            }
+    }
+
+    /// KDL block, as written in `waystep.kdl`.
+    pub fn to_kdl(&self) -> String {
+        let mut lines = Vec::new();
+        for (on, name) in [
+            (self.no_titlebar, "no-titlebar"),
+            (self.keep_on_top, "keep-on-top"),
+            (self.keep_at_bottom, "keep-at-bottom"),
+            (self.omnipresent, "omnipresent"),
+            (self.start_miniaturized, "start-miniaturized"),
+            (self.start_maximized, "start-maximized"),
+            (self.skip_window_list, "skip-window-list"),
+            (self.no_appicon, "no-appicon"),
+        ] {
+            if on {
+                lines.push(name.to_owned());
+            }
+        }
+        if let Some(w) = self.workspace {
+            lines.push(format!("workspace {}", w + 1));
+        }
+        if let Some(i) = &self.icon {
+            lines.push(format!("icon {}", edit::quote(i)));
+        }
+        let mut text = format!("app {} {{\n", edit::quote(&self.id));
+        for l in lines {
+            text += &format!("    {l}\n");
+        }
+        text + "}"
+    }
+}
+
+impl Config {
+    /// Attributes of the application with identifier `id` (any of the
+    /// identifiers of a window: `app_id`, X11 class or instance).
+    pub fn app_attributes<'a>(
+        &self,
+        ids: impl IntoIterator<Item = &'a str>,
+    ) -> Option<&AppAttributes> {
+        let ids: Vec<&str> = ids.into_iter().filter(|i| !i.is_empty()).collect();
+        self.apps
+            .iter()
+            .find(|a| ids.iter().any(|i| a.id.eq_ignore_ascii_case(i)))
+    }
 }
 
 /// Language of Waystep's user interface.
@@ -857,6 +941,7 @@ impl Config {
             hot_corners: HotCorners::default(),
             balloons: true,
             clip_attract: false,
+            apps: Vec::new(),
             language: Language::default(),
             locale: Locale::default(),
         };
@@ -990,6 +1075,14 @@ impl Config {
                 "balloons" => config.balloons = single_bool(node)?,
                 "clip-attract" => config.clip_attract = single_bool(node)?,
                 "hot-corners" => config.hot_corners = parse_hot_corners(node)?,
+                "app" => {
+                    let attrs = parse_app(node)?;
+                    // A second block for the same application replaces the first.
+                    config
+                        .apps
+                        .retain(|a| !a.id.eq_ignore_ascii_case(&attrs.id));
+                    config.apps.push(attrs);
+                }
                 // `menu "Title" { … }`: the title as argument, the entries
                 // as children (read recursively).
                 "menu" => {
@@ -1332,6 +1425,57 @@ fn parse_hot_corners(node: &KdlNode) -> Result<HotCorners, ConfigError> {
     Ok(hc)
 }
 
+/// `app "id" { … }`: attributes of one application. A flag written alone
+/// (`keep-on-top`) means `#true`; `keep-on-top #false` is accepted too.
+fn parse_app(node: &KdlNode) -> Result<AppAttributes, ConfigError> {
+    let id = single_string(node)?;
+    if id.trim().is_empty() {
+        return Err(invalid("app", "identifiant d'application vide"));
+    }
+    let mut a = AppAttributes {
+        id,
+        ..Default::default()
+    };
+    for child in node.children().map(|c| c.nodes()).unwrap_or_default() {
+        let name = child.name().value();
+        // A flag: no argument, or a single boolean.
+        let flag = || -> Result<bool, ConfigError> {
+            if child.entries().is_empty() {
+                Ok(true)
+            } else {
+                single_bool(child)
+            }
+        };
+        match name {
+            "no-titlebar" => a.no_titlebar = flag()?,
+            "keep-on-top" => a.keep_on_top = flag()?,
+            "keep-at-bottom" => a.keep_at_bottom = flag()?,
+            "omnipresent" => a.omnipresent = flag()?,
+            "start-miniaturized" => a.start_miniaturized = flag()?,
+            "start-maximized" => a.start_maximized = flag()?,
+            "skip-window-list" => a.skip_window_list = flag()?,
+            "no-appicon" => a.no_appicon = flag()?,
+            "workspace" => a.workspace = Some(single_int(child, 1, 64)? as usize - 1),
+            "icon" => a.icon = Some(single_string(child)?),
+            other => {
+                return Err(invalid(
+                    other,
+                    "attribut inconnu : no-titlebar, keep-on-top, keep-at-bottom, omnipresent, \
+                     workspace, start-miniaturized, start-maximized, skip-window-list, \
+                     no-appicon ou icon",
+                ))
+            }
+        }
+    }
+    if a.keep_on_top && a.keep_at_bottom {
+        return Err(invalid(
+            "app",
+            "keep-on-top et keep-at-bottom ne vont pas ensemble",
+        ));
+    }
+    Ok(a)
+}
+
 /// Single boolean argument of a node: `#true` or `#false` (KDL 2 syntax).
 fn single_bool(node: &KdlNode) -> Result<bool, ConfigError> {
     match node.entries() {
@@ -1473,6 +1617,27 @@ pub fn parse_combo(combo: &str) -> Result<(Modifiers, String), ConfigError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn app_blocks() {
+        let c = Config::parse(
+            r#"app "Firefox" { keep-on-top; workspace 2; skip-window-list #true; }
+               app "foot" { no-titlebar; icon "utilities-terminal"; }
+               app "foot" { omnipresent; }"#,
+        )
+        .unwrap();
+        let ff = c.app_attributes(["firefox"]).unwrap();
+        assert!(ff.keep_on_top && ff.skip_window_list && !ff.no_titlebar);
+        assert_eq!(ff.workspace, Some(1));
+        // The second block for foot replaces the first.
+        let foot = c.app_attributes(["", "FOOT"]).unwrap();
+        assert!(foot.omnipresent && !foot.no_titlebar && foot.icon.is_none());
+        assert_eq!(Config::parse(&ff.to_kdl()).unwrap().apps[0], *ff);
+        assert!(Config::parse(r#"app "x" { keep-on-top; keep-at-bottom; }"#).is_err());
+        assert!(Config::parse(r#"app "x" { workspace 0; }"#).is_err());
+        assert!(Config::parse(r#"app "x" { flying; }"#).is_err());
+        assert!(Config::parse(r#"app "" { omnipresent; }"#).is_err());
+    }
 
     /// The embedded configuration parses without error (otherwise
     /// `Config::default()` would panic at startup) and allows quitting.

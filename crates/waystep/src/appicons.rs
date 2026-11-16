@@ -161,6 +161,8 @@ impl Waystep {
         };
         // Step 3: attracted applications leave the bottom row.
         running.retain(|id| !attracted.contains(id));
+        // Applications whose `app` block says `no-appicon`.
+        running.retain(|id| !self.attributes_for_id(id).is_some_and(|a| a.no_appicon));
         let changed_attracted = attracted != self.clip_attracted;
         self.clip_attracted = attracted;
         // Step 4: update `app_icons` while keeping the existing entries (and

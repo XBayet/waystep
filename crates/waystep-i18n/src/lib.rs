@@ -474,6 +474,46 @@ const TABLE: &[Row] = &[
         ],
     ),
     ("Dock", ["Dock", "Dock", "Dock", "Dock", "Dock"]),
+    (
+        "Sans barre de titre",
+        [
+            "No titlebar",
+            "Ohne Titelleiste",
+            "Senza barra del titolo",
+            "Sin barra de título",
+            "Sem barra de título",
+        ],
+    ),
+    (
+        "Hors de la liste des fenêtres",
+        [
+            "Skip window list",
+            "Nicht in der Fensterliste",
+            "Escludi dall'elenco finestre",
+            "Fuera de la lista de ventanas",
+            "Fora da lista de janelas",
+        ],
+    ),
+    (
+        "Retenir pour cette application",
+        [
+            "Remember for this application",
+            "Für diese Anwendung merken",
+            "Ricorda per questa applicazione",
+            "Recordar para esta aplicación",
+            "Lembrar para esta aplicação",
+        ],
+    ),
+    (
+        "Oublier les attributs de l'application",
+        [
+            "Forget application attributes",
+            "Anwendungsattribute vergessen",
+            "Dimentica gli attributi dell'applicazione",
+            "Olvidar los atributos de la aplicación",
+            "Esquecer os atributos da aplicação",
+        ],
+    ),
     ("Thèmes", ["Themes", "Themen", "Temi", "Temas", "Temas"]),
     (
         "Métal brossé (Enlightenment)",

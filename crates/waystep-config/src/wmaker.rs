@@ -66,6 +66,8 @@ pub struct Import {
     pub clip: Option<Vec<Vec<Launcher>>>,
     /// Simple settings (complete root KDL node: `focus-mode "sloppy"`).
     pub settings: Vec<String>,
+    /// Per-application attributes (`WMWindowAttributes`).
+    pub apps: Vec<crate::AppAttributes>,
     /// Files read.
     pub read: Vec<PathBuf>,
     /// What was not carried over, and why.
@@ -90,7 +92,7 @@ pub fn defaults_dir() -> Option<PathBuf> {
 /// Used on first launch to decide on an automatic import: it is enough
 /// for one of the three files to exist.
 pub fn present(dir: &Path) -> bool {
-    ["WindowMaker", "WMRootMenu", "WMState"]
+    ["WindowMaker", "WMRootMenu", "WMState", "WMWindowAttributes"]
         .iter()
         .any(|f| dir.join(f).is_file())
 }
@@ -132,7 +134,77 @@ pub fn import(dir: &Path) -> Result<Import, ConfigError> {
     if let Some(state) = read(dir, "WMState", &mut im)? {
         import_state(&state, &mut im);
     }
+    // After WMState: workspace names given by name in StartWorkspace are
+    // resolved against the imported workspaces.
+    if let Some(attrs) = read(dir, "WMWindowAttributes", &mut im)? {
+        import_window_attributes(&attrs, &mut im);
+    }
     Ok(im)
+}
+
+// --- WMWindowAttributes ------------------------------------------------------
+
+/// Translates `WMWindowAttributes`, the file written by Window Maker's
+/// "Attributes" inspector: one dictionary per window, keyed by
+/// `instance.class`, `class` or `instance`, into `app` blocks.
+///
+/// Waystep matches an `app` block against the `app_id` or the X11 class
+/// or instance, so `instance.class` keeps the class only. The special
+/// keys (`*`, `Logo.WMDock`…) describe Window Maker itself and are skipped.
+/// Icons are image files (TIFF, XPM) in Window Maker, whereas Waystep
+/// takes icon theme names: they are not carried over, which the report
+/// says.
+fn import_window_attributes(d: &Plist, im: &mut Import) {
+    let Plist::Dict(pairs) = d else {
+        return;
+    };
+    let mut icons = 0;
+    for (key, value) in pairs {
+        if key == "*" || key.starts_with("Logo.") || key.starts_with("WM") {
+            continue;
+        }
+        let id = key.rsplit('.').next().unwrap_or(key).to_owned();
+        if id.is_empty() {
+            continue;
+        }
+        let mut a = crate::AppAttributes {
+            id,
+            no_titlebar: value.bool_of("NoTitlebar"),
+            keep_on_top: value.bool_of("KeepOnTop"),
+            keep_at_bottom: value.bool_of("KeepOnBottom"),
+            omnipresent: value.bool_of("Omnipresent"),
+            start_miniaturized: value.bool_of("StartMiniaturized"),
+            start_maximized: value.bool_of("StartMaximized"),
+            skip_window_list: value.bool_of("SkipWindowList"),
+            no_appicon: value.bool_of("NoAppIcon"),
+            ..Default::default()
+        };
+        if a.keep_on_top && a.keep_at_bottom {
+            a.keep_at_bottom = false;
+        }
+        // StartWorkspace: a number counted from 1, or a workspace name.
+        if let Some(ws) = value.str_of("StartWorkspace") {
+            a.workspace = match ws.trim().parse::<usize>() {
+                Ok(n) if (1..=64).contains(&n) => Some(n - 1),
+                _ => im
+                    .workspaces
+                    .as_ref()
+                    .and_then(|names| names.iter().position(|n| n == ws)),
+            };
+        }
+        if value.get("Icon").is_some() {
+            icons += 1;
+        }
+        if !a.is_empty() {
+            im.apps.retain(|b| !b.id.eq_ignore_ascii_case(&a.id));
+            im.apps.push(a);
+        }
+    }
+    if icons > 0 {
+        im.skipped.push(format!(
+            "{icons} icône(s) d'application (fichiers d'image Window Maker) : à choisir avec icon dans les blocs app"
+        ));
+    }
 }
 
 // --- WindowMaker -------------------------------------------------------------
@@ -649,6 +721,7 @@ impl Import {
             && self.launchers.is_none()
             && self.clip.is_none()
             && self.settings.is_empty()
+            && self.apps.is_empty()
     }
 
     /// Writes the import into the configuration (`editor`) and the state
@@ -671,6 +744,9 @@ impl Import {
         }
         for s in &self.settings {
             editor.put_node(None, s)?;
+        }
+        for a in &self.apps {
+            editor.set_app(a)?;
         }
         if let Some(c) = &self.clip {
             state.clip = c.clone();
@@ -717,6 +793,9 @@ impl Import {
                 "Clip : {} icône(s) retenue(s)\n",
                 c.iter().map(Vec::len).sum::<usize>()
             );
+        }
+        if !self.apps.is_empty() {
+            r += &format!("attributs de {} application(s) repris\n", self.apps.len());
         }
         if self.menu.is_some() {
             r += "menu racine repris\n";
@@ -835,6 +914,14 @@ mod tests {
                     ); };
                     Workspaces = ( { Name = "Main"; }, { Name = Web; Clip = { Applications = ( { Command = x; } ); }; } ); }"###,
             ),
+            (
+                "WMWindowAttributes",
+                r###"{ "*" = { Icon = defaultAppIcon.tiff; };
+                     Logo.WMDock = { Icon = GNUstepGlow.tiff; };
+                     xterm.XTerm = { NoTitlebar = Yes; KeepOnTop = YES; StartWorkspace = 2; Icon = xterm.xpm; };
+                     Navigator.firefox = { StartWorkspace = Web; SkipWindowList = Yes; };
+                     gimp = { Omnipresent = No; }; }"###,
+            ),
         ]);
         let im = import(&dir).unwrap();
         assert_eq!(im.placement, Some(Placement::Cascade));
@@ -870,6 +957,15 @@ mod tests {
         assert_eq!(config.edge_resistance, 30);
         assert_eq!(config.edge_workspace_delay, 300);
         assert_eq!(state.clip[1].len(), 1);
+        let xterm = config.app_attributes(["xterm"]).unwrap();
+        assert!(xterm.no_titlebar && xterm.keep_on_top);
+        assert_eq!(xterm.workspace, Some(1));
+        let ff = config.app_attributes(["firefox"]).unwrap();
+        assert!(ff.skip_window_list);
+        assert_eq!(ff.workspace, Some(1));
+        // Nothing set for gimp: no block.
+        assert!(config.app_attributes(["gimp"]).is_none());
+        assert!(im.skipped.iter().any(|s| s.contains("icône")));
         assert_eq!(config.menu.title, "Applications");
         assert_eq!(config.workspaces.len(), 2);
         assert_eq!(config.autostart, [vec!["firefox".to_owned()]]);

@@ -134,3 +134,19 @@ dock {
 //   position   top-left corner in the global space, in points
 // output "DP-1" { mode "2560x1440@144"; scale 1.25; position x=0 y=0; }
 // output "HDMI-A-1" { mode "1920x1080"; transform "90"; position x=2048 y=0; }
+
+// Per-application attributes (Window Maker's "Attributes" inspector),
+// applied to each window of the application when it appears. The name is
+// the app_id of a Wayland window, or the class (or instance) of an X11
+// window, ignoring case. Window menu → Options → "Retenir pour cette
+// application" writes such a block from the window's current options.
+//   no-titlebar         neither titlebar nor resizebar
+//   keep-on-top / keep-at-bottom
+//   omnipresent         shown on every workspace
+//   workspace N         opens on workspace N (from 1)
+//   start-maximized / start-miniaturized
+//   skip-window-list    not in the window list nor in Alt-Tab
+//   no-appicon          no application icon at the bottom of the screen
+//   icon "name"         icon (theme name) of its appicons
+// app "firefox" { workspace 2; }
+// app "foot" { no-titlebar; keep-on-top; icon "utilities-terminal"; }

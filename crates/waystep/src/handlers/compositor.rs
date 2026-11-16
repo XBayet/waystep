@@ -109,8 +109,17 @@ impl CompositorHandler for Waystep {
                 let window = self.window_for(&root).filter(|w| w.geometry().size.w > 0);
                 if let Some(window) = window {
                     self.pending_focus.swap_remove(idx);
+                    // Application attributes (`app` blocks): those that
+                    // change the frame before placing, those that move the
+                    // window after; a window sent elsewhere takes no focus.
+                    self.attributes_before_placement(&window);
                     self.place_new_window(&window);
-                    self.focus_window(Some(&window), smithay::utils::SERIAL_COUNTER.next_serial());
+                    if self.attributes_after_placement(&window) {
+                        self.focus_window(
+                            Some(&window),
+                            smithay::utils::SERIAL_COUNTER.next_serial(),
+                        );
+                    }
                     self.refresh_pointer_focus();
                 }
             }

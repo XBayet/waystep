@@ -269,7 +269,8 @@ impl Waystep {
 
     /// Does Waystep draw this window's frame?
     pub fn decorated(&self, window: &Window) -> bool {
-        has_ssd(window) && window_data(window).borrow().fullscreen.is_none()
+        let data = window_data(window).borrow();
+        has_ssd(window) && data.fullscreen.is_none() && !data.no_titlebar
     }
 
     /// Like [`Self::decorated`], but based on the state that will be sent to
@@ -277,7 +278,10 @@ impl Waystep {
     fn will_be_decorated(&self, window: &Window) -> bool {
         window.toplevel().is_some_and(|t| {
             t.with_pending_state(|s| s.decoration_mode) == Some(DecorationMode::ServerSide)
-        }) && window_data(window).borrow().fullscreen.is_none()
+        }) && {
+            let data = window_data(window).borrow();
+            data.fullscreen.is_none() && !data.no_titlebar
+        }
     }
 
     /// Rectangle of a window including its frame (titlebar only if shaded).
