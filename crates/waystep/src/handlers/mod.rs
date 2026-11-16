@@ -95,8 +95,12 @@ use smithay::wayland::selection::data_device::{
     set_data_device_focus, ClientDndGrabHandler, DataDeviceHandler, DataDeviceState,
     ServerDndGrabHandler,
 };
-use smithay::wayland::selection::SelectionHandler;
-use smithay::{delegate_data_device, delegate_output, delegate_seat};
+use smithay::wayland::selection::primary_selection::{
+    set_primary_focus, PrimarySelectionHandler, PrimarySelectionState,
+};
+use smithay::wayland::selection::{SelectionHandler, SelectionSource, SelectionTarget};
+use smithay::{delegate_data_device, delegate_output, delegate_primary_selection, delegate_seat};
+use std::os::fd::OwnedFd;
 
 /// Waystep's reactions to seat events.
 ///
@@ -139,7 +143,8 @@ impl SeatHandler for Waystep {
         let client = focused
             .and_then(|f| f.surface())
             .and_then(|s| dh.get_client(s.id()).ok());
-        set_data_device_focus(dh, seat, client);
+        set_data_device_focus(dh, seat, client.clone());
+        set_primary_focus(dh, seat, client);
     }
 }
 
@@ -149,17 +154,71 @@ impl SeatHandler for Waystep {
 delegate_seat!(Waystep);
 
 //
-// Wl Data Device
+// Wl Data Device and primary selection
 //
-// Copy-paste and drag-and-drop between applications. Smithay does all the
-// work; the traits below add nothing to the default behavior.
+// Copy-paste and drag-and-drop between applications. Between Wayland
+// clients, Smithay does all the work. The two selections are the
+// clipboard (Ctrl+C / Ctrl+V) and the "primary" selection (select text,
+// paste with the middle button), carried by `zwp_primary_selection_v1`.
+//
+// The methods below are the bridge to X11 (XWayland) applications: X11
+// has its own selections, owned by X clients. When a Wayland client
+// copies, the X11 window manager (`X11Wm`) is told to take ownership of
+// the X selection on its behalf; when an X client pastes, Smithay calls
+// `XwmHandler::send_selection` (see `xwayland.rs`) and we ask the Wayland
+// client to write the data. The other direction goes through
+// `XwmHandler::new_selection`.
 //
 
 /// Selection (clipboard): no Waystep-specific data is attached to
 /// selections, hence the type `()` ("unit", the equivalent of `void`).
 impl SelectionHandler for Waystep {
     type SelectionUserData = ();
+
+    /// A Wayland client set (or cleared) a selection: the X11 side mirrors
+    /// it, so that X11 applications can paste it. `source.mime_types()`
+    /// lists the formats the client offers (`text/plain;charset=utf-8`,
+    /// `image/png`…); `None` means the selection was cleared.
+    fn new_selection(
+        &mut self,
+        ty: SelectionTarget,
+        source: Option<SelectionSource>,
+        _seat: Seat<Self>,
+    ) {
+        if let Some(xwm) = self.xstate.wm.as_mut() {
+            if let Err(err) = xwm.new_selection(ty, source.map(|s| s.mime_types())) {
+                tracing::warn!(?err, ?ty, "sélection non transmise à X11");
+            }
+        }
+    }
+
+    /// A Wayland client pastes a selection that Waystep set itself, i.e.
+    /// one copied from an X11 application: the X11 owner is asked to write
+    /// the data into `fd` (a pipe whose other end the Wayland client reads).
+    fn send_selection(
+        &mut self,
+        ty: SelectionTarget,
+        mime_type: String,
+        fd: OwnedFd,
+        _seat: Seat<Self>,
+        _user_data: &(),
+    ) {
+        if let Some(xwm) = self.xstate.wm.as_mut() {
+            if let Err(err) = xwm.send_selection(ty, mime_type, fd, self.loop_handle.clone()) {
+                tracing::warn!(?err, ?ty, "sélection X11 illisible");
+            }
+        }
+    }
 }
+
+/// Access to the primary-selection state kept by Smithay.
+impl PrimarySelectionHandler for Waystep {
+    fn primary_selection_state(&self) -> &PrimarySelectionState {
+        &self.primary_selection_state
+    }
+}
+
+delegate_primary_selection!(Waystep);
 
 /// Access to the `wl_data_device` state kept by Smithay.
 impl DataDeviceHandler for Waystep {

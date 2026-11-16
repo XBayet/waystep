@@ -733,6 +733,35 @@ K
             "$(grep -o 'keysym 0x6[12], [ab]' "$OUT/xev.log" | awk '{print $3}' | uniq | xargs)"
         kill $XEV 2>/dev/null
     fi
+    # Clipboard bridge between Wayland and X11 clients. An X client may
+    # only read the selection while an X11 window has the keyboard focus
+    # (xev provides one); with a Wayland window focused, the read fails.
+    if command -v xclip >/dev/null && command -v wl-copy >/dev/null && command -v xev >/dev/null; then
+        DISPLAY=":$XDISP" xev -event keyboard >/dev/null 2>&1 &
+        XEV=$!
+        sleep 3
+        echo bonjour-wl | WAYLAND_DISPLAY=$(socket) timeout 5 wl-copy
+        sleep 1
+        check "presse-papiers : copié côté Wayland, collé côté X11" bonjour-wl \
+            "$(DISPLAY=":$XDISP" timeout 5 xclip -o -selection clipboard 2>/dev/null)"
+        echo bonjour-x | DISPLAY=":$XDISP" timeout 5 xclip -selection clipboard
+        sleep 1
+        check "presse-papiers : copié côté X11, collé côté Wayland" bonjour-x \
+            "$(WAYLAND_DISPLAY=$(socket) timeout 5 wl-paste -n 2>/dev/null)"
+        echo bonjour-primaire | DISPLAY=":$XDISP" timeout 5 xclip -selection primary
+        sleep 1
+        check "sélection primaire : X11 → Wayland" bonjour-primaire \
+            "$(WAYLAND_DISPLAY=$(socket) timeout 5 wl-paste -p -n 2>/dev/null)"
+        kill $XEV 2>/dev/null
+        client clipwl window
+        wait_line clipwl "^keyboard-enter" 5 >/dev/null
+        echo secret | WAYLAND_DISPLAY=$(socket) timeout 5 wl-copy
+        sleep 1
+        check "… copié côté Wayland, une fenêtre Wayland au premier plan" secret \
+            "$(WAYLAND_DISPLAY=$(socket) timeout 5 wl-paste -n 2>/dev/null)"
+        check "… une application X11 en arrière-plan ne lit pas le presse-papiers" "" \
+            "$(DISPLAY=":$XDISP" timeout 5 xclip -o -selection clipboard 2>/dev/null)"
+    fi
     stop
 else
     echo "skip Xwayland ou xeyes absent"

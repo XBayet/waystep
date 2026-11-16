@@ -112,6 +112,9 @@ pub struct Waystep {
     pub output_manager_state: OutputManagerState,
     pub seat_state: SeatState<Waystep>,
     pub data_device_state: DataDeviceState,
+    /// Primary selection (select, then paste with the middle button).
+    pub primary_selection_state:
+        smithay::wayland::selection::primary_selection::PrimarySelectionState,
     pub popups: PopupManager,
 
     /// The single seat (`seat0`): one keyboard and one pointer.
@@ -308,6 +311,8 @@ impl Waystep {
         let output_manager_state = OutputManagerState::new_with_xdg_output::<Self>(&dh);
         let mut seat_state = SeatState::new();
         let data_device_state = DataDeviceState::new::<Self>(&dh);
+        let primary_selection_state =
+            smithay::wayland::selection::primary_selection::PrimarySelectionState::new::<Self>(&dh);
         let popups = PopupManager::default();
         let xdg_decoration_state = XdgDecorationState::new::<Self>(&dh);
         let fractional_scale_state = FractionalScaleManagerState::new::<Self>(&dh);
@@ -391,6 +396,7 @@ impl Waystep {
             output_manager_state,
             seat_state,
             data_device_state,
+            primary_selection_state,
             popups,
             seat,
 

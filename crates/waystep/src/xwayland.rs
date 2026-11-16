@@ -48,6 +48,7 @@ use smithay::{
         wayland_server::protocol::wl_surface::WlSurface,
     },
     utils::{Logical, Rectangle, SERIAL_COUNTER},
+    wayland::selection::SelectionTarget,
     wayland::xwayland_shell::{XWaylandShellHandler, XWaylandShellState},
     xwayland::{
         xwm::{Reorder, ResizeEdge as X11ResizeEdge, WmWindowProperty, XwmId},
@@ -575,6 +576,89 @@ impl XwmHandler for Waystep {
         if !pointer.is_grabbed() {
             let pos = pointer.current_location();
             self.start_move(w, pos, button, SERIAL_COUNTER.next_serial());
+        }
+    }
+
+    // --- Clipboard bridge (X11 → Wayland) -----------------------------------
+    //
+    // The Wayland → X11 direction is in `handlers/mod.rs`
+    // (`SelectionHandler`).
+
+    /// May an X client read the current (Wayland) selection? Only while an
+    /// X11 window has the keyboard focus, as for Wayland clients: when a
+    /// Wayland window is in front, a background X program cannot read what
+    /// was just copied there. (Smithay does not tell which X client asks,
+    /// hence "an X11 window" rather than "this X11 window".)
+    fn allow_selection_access(&mut self, xwm: XwmId, selection: SelectionTarget) -> bool {
+        let focus = self.seat.get_keyboard().and_then(|k| k.current_focus());
+        let allowed =
+            matches!(focus, Some(crate::focus::FocusTarget::X11(s)) if s.xwm_id() == Some(xwm));
+        tracing::debug!(?selection, allowed, "lecture de la sélection par X11");
+        allowed
+    }
+
+    /// An X client pastes: the current (Wayland) selection owner writes the
+    /// data into `fd`, which Smithay hands back to the X client.
+    fn send_selection(
+        &mut self,
+        _: XwmId,
+        selection: SelectionTarget,
+        mime_type: String,
+        fd: std::os::fd::OwnedFd,
+    ) {
+        use smithay::wayland::selection::{
+            data_device::request_data_device_client_selection,
+            primary_selection::request_primary_client_selection,
+        };
+        let result = match selection {
+            SelectionTarget::Clipboard => {
+                request_data_device_client_selection(&self.seat, mime_type, fd)
+                    .map_err(|e| e.to_string())
+            }
+            SelectionTarget::Primary => request_primary_client_selection(&self.seat, mime_type, fd)
+                .map_err(|e| e.to_string()),
+        };
+        if let Err(err) = result {
+            tracing::warn!(%err, ?selection, "sélection Wayland illisible depuis X11");
+        }
+    }
+
+    /// An X client copied: Waystep becomes the owner of the Wayland
+    /// selection, offering the same formats. When a Wayland client pastes,
+    /// `SelectionHandler::send_selection` fetches the data from X11.
+    fn new_selection(&mut self, _: XwmId, selection: SelectionTarget, mime_types: Vec<String>) {
+        use smithay::wayland::selection::{
+            data_device::set_data_device_selection, primary_selection::set_primary_selection,
+        };
+        let dh = self.display_handle.clone();
+        match selection {
+            SelectionTarget::Clipboard => {
+                set_data_device_selection(&dh, &self.seat, mime_types, ())
+            }
+            SelectionTarget::Primary => set_primary_selection(&dh, &self.seat, mime_types, ()),
+        }
+    }
+
+    /// The X selection owner went away (the X client exited or cleared its
+    /// selection): if the Wayland selection still came from X11 (it carries
+    /// our `()` user data), it is cleared too.
+    fn cleared_selection(&mut self, _: XwmId, selection: SelectionTarget) {
+        use smithay::wayland::selection::{
+            data_device::{clear_data_device_selection, current_data_device_selection_userdata},
+            primary_selection::{clear_primary_selection, current_primary_selection_userdata},
+        };
+        let dh = self.display_handle.clone();
+        match selection {
+            SelectionTarget::Clipboard => {
+                if current_data_device_selection_userdata(&self.seat).is_some() {
+                    clear_data_device_selection(&dh, &self.seat);
+                }
+            }
+            SelectionTarget::Primary => {
+                if current_primary_selection_userdata(&self.seat).is_some() {
+                    clear_primary_selection(&dh, &self.seat);
+                }
+            }
         }
     }
 
