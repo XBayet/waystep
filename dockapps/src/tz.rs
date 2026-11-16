@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Heures du monde, d'après wmtz : plusieurs fuseaux à décalage fixe. Un
-//! `--zone "Tokyo=9"` ajoute un fuseau (décalage en heures, fractionnaire
-//! possible) ; sans argument, trois fuseaux par défaut.
+//! World clocks, inspired by wmtz: several fixed-offset time zones. A
+//! `--zone "Tokyo=9"` argument adds a zone (offset in hours, which may be
+//! fractional); without arguments, three default zones are used.
 
 use std::time::Duration;
 
@@ -12,7 +12,7 @@ use waystep_dockapp::{
     Align, DockApp, Rgba, TextRenderer,
 };
 
-/// Fuseaux par défaut : UTC, New York (heure d'hiver), Tokyo.
+/// Default zones: UTC, New York (winter time), Tokyo.
 pub fn default_zones() -> Vec<(String, f64)> {
     vec![
         ("UTC".into(), 0.0),
@@ -21,7 +21,7 @@ pub fn default_zones() -> Vec<(String, f64)> {
     ]
 }
 
-/// « Tokyo=9 », « Kolkata=5.5 » : nom et décalage en heures.
+/// “Tokyo=9”, “Kolkata=5.5”: name and offset in hours.
 pub fn parse_zone(s: &str) -> Option<(String, f64)> {
     let (name, offset) = s.split_once('=')?;
     let offset: f64 = offset.trim().parse().ok()?;
@@ -29,7 +29,7 @@ pub fn parse_zone(s: &str) -> Option<(String, f64)> {
     (!name.is_empty() && offset.abs() <= 14.0).then(|| (name.to_owned(), offset))
 }
 
-/// Fuseaux d'après les arguments (`--zone`, cumulable), sinon les défauts.
+/// Get zones from the (repeatable) `--zone` arguments, or use the defaults.
 pub fn zones_from_args(args: &[String]) -> Vec<(String, f64)> {
     let mut zones = Vec::new();
     for (i, a) in args.iter().enumerate() {
@@ -47,15 +47,15 @@ pub fn zones_from_args(args: &[String]) -> Vec<(String, f64)> {
     }
 }
 
-/// Instant local d'un fuseau : UTC + décalage.
+/// Local time in a zone: UTC + offset.
 pub fn shifted(now: NaiveDateTime, offset_hours: f64) -> NaiveDateTime {
     now + TimeDelta::seconds((offset_hours * 3600.0).round() as i64)
 }
 
-/// Couleur des heures.
+/// Time color.
 const INK: Rgba = Rgba::rgb(130, 220, 255);
 
-/// Affiche l'heure de plusieurs fuseaux, quatre au plus.
+/// Displays the time in up to four time zones.
 pub struct Tz {
     text: TextRenderer,
     zones: Vec<(String, f64)>,
@@ -71,7 +71,7 @@ impl Tz {
         }
     }
 
-    /// Dessin à un instant donné (tests, galerie).
+    /// Draw at a given instant (for tests and the gallery).
     pub fn draw_at(&mut self, canvas: &mut Pixmap, scale: f64, now: NaiveDateTime) {
         let mut g = Painter::new(canvas, scale, &mut self.text);
         g.screen();

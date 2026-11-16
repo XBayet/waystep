@@ -1,96 +1,80 @@
 # Waystep
 
-Compositeur Wayland en Rust dans l'esprit de Window Maker : dock, appicons,
-barres de titre NeXTSTEP, net de 1× à 3× (4K), dock-apps natives HiDPI.
+A Wayland compositor written in Rust, in the spirit of Window Maker: a dock, appicons, NeXTSTEP title bars, crisp rendering from 1× to 3× (up to 4K), and native HiDPI dockapps.
 
-**État : jalon M2.** Utilisable en mode imbriqué ; le mode TTY (plein écran,
-sans autre session) est écrit mais **pas encore testé sur du vrai matériel**.
+**Status: M2 milestone.** Usable as a nested compositor. The TTY backend (full-screen, without another session) is implemented but **has not yet been tested on real hardware**.
 
-## Fonctionnalités
+## Features
 
-| Domaine | Ce qui marche |
+| Area | Features |
 | --- | --- |
-| Fenêtres | Barre de titre Window Maker (miniaturiser, titre, fermer), barre de redimensionnement à poignées, placement intelligent hors du dock (ou cascade, centré), maximisation dans la zone utile, **ancrage aux bords (edge tiling)** : une fenêtre lâchée contre le bord gauche ou droit prend la moitié de l'écran, dans un coin le quart, en haut tout l'écran (aperçu pendant le glisser, bords « tuilés » signalés au client, taille d'origine rendue dès qu'on la redéplace ; aussi au clavier `snap "left"`… et dans le menu de fenêtre « Ancrer » ; désactivable : `edge-snapping #false`), plein écran par-dessus le dock, menus des applications (popup grabs), focus à l'ouverture ; **attraction des bords** (une fenêtre déplacée se colle aux bords de l'écran et des autres fenêtres, `edge-resistance`) et **changement de bureau en poussant une fenêtre au bord** (`edge-workspace-delay`) ; menu de fenêtre « Options » : toujours au-dessus, toujours en dessous, sur tous les bureaux |
-| Focus | Au clic ou **au survol** (`focus-mode "sloppy"`, premier plan différé `raise-delay`), **Alt-Tab** : sélecteur de fenêtres (icônes et titre, Alt+Maj+Tab en arrière, Échap annule) ; **coins actifs** (`hot-corners`) ; **bulles d'aide** au survol des icônes et des titres tronqués |
-| Menus | **Clic droit sur le bureau : menu racine** (configurable, sous-menus, applications installées par catégorie d'après les fichiers `.desktop`), **clic du milieu : liste des fenêtres**, clic droit sur une barre de titre : menu de fenêtre (maximiser, plein écran, miniaturiser, enrouler, fermer, tuer) ; souris ou clavier (flèches, Entrée, Échap) ; un menu plus haut que l'écran défile (flèches survolées, molette, clavier) |
-| Bureaux | Bureaux virtuels nommés, Clip (sous le logo du dock : numéro et nom du bureau, coins fléchés vers les bureaux voisins, clic droit : menu des bureaux ; **icônes retenues par bureau**, à sa gauche — y glisser une appicon ou une tuile —, double-clic pour les replier, option « Attirer les icônes » des applications ouvertes sur le bureau), raccourcis `workspace N` / `move-to-workspace N` / `workspace-next` / `workspace-previous`, « Déplacer vers » dans le menu de fenêtre, liste des fenêtres de tous les bureaux |
-| Souris | Glisser la barre de titre, **double-clic = enrouler (shade)**, Alt + glisser n'importe où, redimensionner par les poignées |
-| Dock | Colonne au bord droit (nouvelle colonne quand l'écran est plein), tuile d'en-tête, lanceurs (double-clic), icônes du thème freedesktop et des fichiers `.desktop` ; **interactif** : glisser une appicon sur le dock (ou « Garder dans le dock » du menu de fenêtre) ancre l'application, glisser une tuile la déplace, hors du dock la retire, clic droit : Lancer / Cacher / Retirer ; témoin « lancée » ; **tiroirs** (clic droit → « Nouveau tiroir », clic pour ouvrir la rangée de ses lanceurs, y glisser des icônes) ; contenu, Clip et bureau courant retenus dans `state.kdl` |
-| Window Maker | **`waystep import-wmaker`** reprend `~/GNUstep/Defaults` (placement, focus, attraction des bords, bureaux liés, raccourcis, menu racine, dock, Clip, noms des bureaux), automatiquement au premier lancement s'il n'y a pas encore de configuration ; les fichiers de Window Maker ne sont jamais modifiés |
-| Sécurité | `wp-security-context-v1` : les applications isolées (Flatpak) ne voient ni le verrouillage, ni les captures d'écran, ni le réglage des écrans, ni layer-shell, ni les barres des tâches, ni les dock-apps ; les programmes non isolés sont de confiance (même modèle que niri) |
-| Appicons | **Une par application lancée sans tuile** (double-clic : au premier plan ; clic droit : Lancer, Cacher / Montrer, Cacher les autres, Garder dans le dock, Fermer les fenêtres ; à glisser sur le dock, le Clip ou un tiroir), puis les fenêtres miniaturisées, en bas à gauche, double-clic pour restaurer ; le bouton « réduire » des applications GTK y mène aussi |
-| Layer-shell | `wlr-layer-shell` : barres (waybar) dont la zone exclusive réduit la zone utile et décale le dock, fonds d'écran (swaybg), notifications, lanceurs (fuzzel, wofi) avec clavier exclusif, menus des barres |
-| Session | Verrouillage `ext-session-lock` (swaylock) : rien d'autre n'est affiché ni ne reçoit d'entrées, raccourcis inactifs, l'écran reste masqué si le verrouilleur meurt ; inactivité `ext-idle-notify` (swayidle) ; inhibition de la veille `idle-inhibit` ; captures `wlr-screencopy` (grim, y compris une zone ; refusées pendant le verrouillage) ; barres des tâches `wlr-foreign-toplevel-management` (waybar : activer, fermer, miniaturiser, maximiser, plein écran) et `ext-foreign-toplevel-list` ; réglage des écrans `wlr-output-management` (wlr-randr, kanshi : résolution propre à chaque écran, rotation paysage/portrait, échelle, position ; extinction d'un écran pas encore prise en charge) et mêmes réglages dans la configuration |
-| XWayland | Applications X11 gérées comme les autres (cadre, placement, focus clavier, maximisation, plein écran, bureaux, barres des tâches), menus X11 ; **dock-apps Window Maker d'origine** (wmclock…) rangées dans le dock comme les natives |
-| Préférences | **`waystep-prefs`** (l'équivalent de WPrefs.app, menu racine → Préférences) : écrans (résolution, orientation paysage/portrait, échelle, position — appliqués avec retour automatique sans confirmation sous 15 s), clavier (dispositions et variantes XKB, disposition secondaire, Compose, répétition), langue de Waystep et locale des applications (LANG, LC_*), imprimantes (CUPS : liste, imprimante par défaut, ouverture de l'outil du système), placement, bureaux, dock, terminal, thème d'icônes, thème d'apparence (métal brossé d'Enlightenment DR16), XWayland. Tout est enregistré dans `waystep.kdl` (commentaires conservés) et appliqué à chaud ; aussi en ligne de commande (`waystep-prefs set keyboard.layout fr`) |
-| Dock-apps | Protocole `waystep-dockapp-v1`, SDK `waystep-dockapp`, trente-quatre dock-apps livrées (voir plus bas) |
-| Dock-apps | Protocole `waystep-dockapp-v1`, SDK `waystep-dockapp`, trente et une dock-apps livrées (voir plus bas) |
-| Dock-apps | Protocole `waystep-dockapp-v1`, SDK `waystep-dockapp`, vingt-huit dock-apps livrées (voir plus bas) |
-| Thèmes | NeXT (défaut), métal brossé (Enlightenment DR16), et aux couleurs de **Fedora, Debian, Ubuntu, Linux Mint, Manjaro, Arch Linux** (palettes inspirées de leurs sites et chartes ; la tuile d'en-tête du dock montre le logo de la distribution **tel qu'installé sur le système** — aucun logo n'est livré avec Waystep —, sinon celui de Waystep). Choix dans le menu racine → Réglages → Thèmes ou dans `waystep-prefs`, **appliqué aussitôt**, sans redémarrer la session |
-| Préférences | **`waystep-prefs`** (l'équivalent de WPrefs.app, menu racine → Réglages → Préférences) : écrans (résolution, orientation paysage/portrait, échelle, position — appliqués avec retour automatique sans confirmation sous 15 s), clavier (dispositions et variantes XKB, disposition secondaire, Compose, répétition), langue de Waystep et locale des applications (LANG, LC_*), imprimantes (CUPS : liste, imprimante par défaut, ouverture de l'outil du système), placement, bureaux, dock, terminal, thème d'icônes, thème d'apparence, XWayland. Tout est enregistré dans `waystep.kdl` (commentaires conservés) et appliqué à chaud ; aussi en ligne de commande (`waystep-prefs set keyboard.layout fr`) |
-| Dock-apps | Protocole `waystep-dockapp-v1`, SDK `waystep-dockapp`, dix-neuf dock-apps livrées (voir plus bas) |
-| Clavier | Disposition XKB et répétition configurables |
-| HiDPI | Scale par sortie (entier ou fractionnaire), scale automatique selon la densité en TTY |
-| Backends | `winit` (imbriqué, testé), `tty` (DRM/KMS + libinput + libseat, non testé sur matériel) |
+| Windows | Window Maker title bars (minimize, title, close), resize handles, smart placement outside the dock (or cascading/centered), maximize within the usable area, edge tiling (half-screen at the left/right edge, quarter-screen in a corner, full-screen at the top), fullscreen above the dock, application menus, and focus on open. Edge resistance snaps moving windows to screen and window edges; pushing a window to an edge can switch workspaces. Window menus include always-on-top, always-on-bottom, and show-on-all-workspaces options. |
+| Focus | Click-to-focus or sloppy focus (`focus-mode "sloppy"`) with delayed raise (`raise-delay`); Alt-Tab window switcher with icons and titles (Alt+Shift+Tab to go back, Esc to cancel); hot corners and tooltips for icons and truncated titles. |
+| Menus | Right-click the desktop for a configurable root menu with submenus and installed applications grouped by category from `.desktop` files. Middle-click lists windows. Right-click a title bar for window actions. Menus support mouse and keyboard navigation and scroll when taller than the screen. |
+| Workspaces | Named virtual workspaces; a Window Maker-style Clip below the dock logo with workspace navigation and per-workspace icons; shortcuts for switching and moving windows; a window list spanning all workspaces. |
+| Dock | Right-edge columns, added when the screen fills; header tile, launchers, freedesktop theme icons and `.desktop` entries. Drag appicons onto the dock to pin apps; drag tiles to rearrange them. Context menus, launch-state indicators, and expandable drawers are supported. Dock state persists separately from the main configuration. |
+| Window Maker | `waystep import-wmaker` imports `~/GNUstep/Defaults` settings, including placement, focus, edge resistance, linked workspaces, shortcuts, root menu, dock, Clip, and workspace names. Import is automatic on first launch if no configuration exists; the Window Maker files are never modified. |
+| Security | `wp-security-context-v1`: sandboxed applications (Flatpak) cannot access session locking, screen capture or configuration, layer-shell, task bars, or dockapps. Non-sandboxed applications are trusted, like in niri. |
+| Appicons | One appicon per running application without a dock tile. Double-click to raise; right-click for launch, hide/show, hide others, pin to dock, or close windows. Drag appicons to the dock, Clip, or a drawer. Minimized windows appear as appicons. |
+| Layer shell | `wlr-layer-shell` supports panels (e.g. waybar) with exclusive zones, wallpapers (swaybg), notifications, and launchers (fuzzel, wofi) with exclusive keyboard input. Panels can also provide window menus. |
+| Session | `ext-session-lock` (e.g. swaylock): nothing else is displayed or receives input while locked; shortcuts are disabled, and the screen stays hidden if the locker exits. Also supports `ext-idle-notify` (swayidle), idle inhibition, and `wlr-screencopy` (grim), including zones; capture is denied while locked. Foreign toplevel management lets panels activate, close, minimize, maximize, or fullscreen windows. Output management supports per-screen modes, rotation, scale, and position. |
+| XWayland | X11 applications are managed like native windows, with decorations, placement, keyboard focus, maximize/fullscreen, workspaces, task bars, and X11 menus. Original Window Maker dockapps (e.g. wmclock) can run in the dock. |
+| Preferences | `waystep-prefs`, equivalent to WPrefs.app, is available from the root menu. Configure displays, keyboard and XKB, Waystep/application languages, printers, placement, workspaces, dock, terminal, icon and appearance themes, and XWayland. Changes are saved to `waystep.kdl` (comments preserved) and applied immediately; display changes are automatically reverted after 15 seconds unless confirmed. |
+| Dockapps | `waystep-dockapp-v1` protocol, `waystep-dockapp` SDK, and 36 included dockapps (see below). |
+| Themes | NeXT (default), Enlightenment DR16 brushed metal, and palettes inspired by Fedora, Debian, Ubuntu, Linux Mint, Manjaro, and Arch Linux. The header tile displays the installed distribution's logo when available. Choose in the root menu or `waystep-prefs`; changes apply immediately. |
+| Keyboard | Configurable XKB layout and repeat settings. |
+| HiDPI | Per-output integer or fractional scale; automatic scale based on pixel density in TTY mode. |
+| Backends | `winit` (nested, tested); `tty` (DRM/KMS + libinput + libseat, not tested on hardware). |
 
-Les applications qui gèrent `xdg-decoration` (foot, Qt, Firefox…) reçoivent
-les décorations Waystep ; les autres (GTK) gardent les leurs.
+Applications that support `xdg-decoration` (foot, Qt, Firefox, etc.) receive Waystep decorations; others (GTK) keep their own.
 
-## Compiler
+## Build
 
-Arch Linux :
+Arch Linux:
 
 ```sh
 sudo pacman -S --needed rust wayland libxkbcommon libinput mesa seatd systemd-libs gtk4 libadwaita
 cargo build --release
 ```
 
-Debian / Ubuntu : `libwayland-dev libxkbcommon-dev libudev-dev libinput-dev libgbm-dev libseat-dev libegl-dev libgles-dev libgtk-4-dev libadwaita-1-dev`.
-Facultatif à l'exécution : `xwayland` (applications X11), `cups` (imprimantes).
+Debian / Ubuntu dependencies: `libwayland-dev libxkbcommon-dev libudev-dev libinput-dev libgbm-dev libseat-dev libegl-dev libgles-dev libgtk-4-dev libadwaita-1-dev`.
+Optional at runtime: `xwayland` (X11 applications), `cups` (printers).
 
-Les binaires produits : `target/release/waystep` (compositeur), l'outil de
-préférences `target/release/waystep-prefs` et les dock-apps
-`target/release/waystep-*`. Waystep cherche ses dock-apps d'abord à
-côté de son exécutable, puis dans le `PATH`.
+The build produces `target/release/waystep` (compositor), `target/release/waystep-prefs` (preferences), and `target/release/waystep-*` (dockapps). Waystep looks for dockapps beside its executable first, then in `PATH`.
 
-## Préférences
+## Preferences
 
-`waystep-prefs` ouvre la fenêtre des préférences (aussi dans le menu racine).
-En ligne de commande :
+`waystep-prefs` opens the preferences window (also available from the root menu). Command-line examples:
 
 ```sh
-waystep-prefs list outputs              # écrans, modes, rotation
+waystep-prefs list outputs              # displays, modes, rotation
 waystep-prefs set output.HDMI-A-1.transform 90
 waystep-prefs set keyboard.layout fr,us
 waystep-prefs set locale.lang fr_FR.UTF-8
-waystep msg reload                      # relire waystep.kdl après une modification à la main
+waystep msg reload                      # reload waystep.kdl after manual edits
 ```
 
-## Lancer
+## Run
 
-**Imbriqué**, dans une session X11 ou Wayland existante (le plus sûr pour essayer) :
+**Nested**, inside an existing X11 or Wayland session (the safest way to try Waystep):
 
 ```sh
 ./target/release/waystep
 ```
 
-**Plein écran**, depuis une console texte (Ctrl+Alt+F3, connecté) :
+**Fullscreen**, from a text console (Ctrl+Alt+F3, logged in):
 
 ```sh
 ./target/release/waystep --backend tty
 ```
 
-Requis : `XDG_RUNTIME_DIR` (session logind) et l'accès au siège (logind ou
-`seatd`, utilisateur dans le groupe `seat` avec seatd). Ctrl+Alt+F1…F12 change
-de console ; `Super+Shift+E` quitte. Variables utiles : `WAYSTEP_DRM_DEVICE`
-(GPU à utiliser), `XCURSOR_THEME`, `XCURSOR_SIZE`, `RUST_LOG=waystep=debug`.
+Requires `XDG_RUNTIME_DIR` (logind session) and seat access (logind or `seatd`; with seatd, the user must be in the `seat` group). Ctrl+Alt+F1…F12 switches consoles; `Super+Shift+E` exits. Useful variables: `WAYSTEP_DRM_DEVICE` (GPU to use), `XCURSOR_THEME`, `XCURSOR_SIZE`, `RUST_LOG=waystep=debug`.
 
-Autres options : `--check-config`, `-c <programme>`, `--config <fichier>`.
+Other options: `--check-config`, `-c <program>`, `--config <file>`.
 
 ## Configuration
 
-`~/.config/waystep/waystep.kdl`. Sans fichier, la configuration par défaut
-[`default.kdl`](crates/waystep-config/src/default.kdl) s'applique.
+Configuration file: `~/.config/waystep/waystep.kdl`. If it does not exist, [`default.kdl`](crates/waystep-config/src/default.kdl) is used.
 
 ```kdl
 terminal "foot"
@@ -103,29 +87,29 @@ keyboard {
 }
 icon-theme "Papirus"
 theme "arch"                // next, brushed-metal, fedora, debian, ubuntu, mint, manjaro, arch
-placement "smart"   // ou "cascade", "center"
-workspaces "Principal" "Web" "Code"   // ou un nombre : workspaces 4
+placement "smart"            // or "cascade", "center"
+workspaces "Main" "Web" "Code" // or a number: workspaces 4
 
 binds {
     "Super+Return" { terminal; }
     "Super+Q" { close; }
     "Super+Shift+E" { quit; }
-    "Super+Up" { maximize; }      // bascule
-    "Super+F" { fullscreen; }     // bascule
+    "Super+Up" { maximize; }      // toggle
+    "Super+F" { fullscreen; }     // toggle
     "Super+M" { miniaturize; }
     "Super+2" { workspace 2; }
     "Super+Shift+2" { move-to-workspace 2; }
     "Super+Right" { workspace-next; }
     "Super+B" { spawn "firefox"; }
-    "Alt+Tab" { focus-next; }          // sélecteur, tant qu'Alt est tenu
+    "Alt+Tab" { focus-next; }          // switcher while Alt is held
     "Alt+Shift+Tab" { focus-previous; }
-    "Super+T" { keep-on-top; }         // aussi keep-at-bottom, omnipresent
+    "Super+T" { keep-on-top; }         // also keep-at-bottom, omnipresent
 }
 
-focus-mode "sloppy"        // "click" par défaut
-raise-delay 300            // ms ; 0 : le survol ne fait pas passer devant
-edge-resistance 10         // pt ; 0 : pas d'attraction
-edge-workspace-delay 300   // ms contre le bord gauche/droit ; 0 (défaut) : jamais
+focus-mode "sloppy"        // "click" is the default
+raise-delay 300             // ms; 0: hovering does not raise windows
+edge-resistance 10          // points; 0: no snapping
+edge-workspace-delay 300    // ms at left/right edges; 0 (default): disabled
 balloons #true
 clip-attract #false
 hot-corners {
@@ -134,15 +118,15 @@ hot-corners {
     bottom-right { spawn "swaylock"; }
 }
 
-// Menu racine : item, submenu, applications (fichiers .desktop), windows.
+// Root menu: item, submenu, applications (.desktop files), windows.
 menu "Waystep" {
     item "Terminal" { terminal; }
-    item "Navigateur" { spawn "firefox"; }
+    item "Browser" { spawn "firefox"; }
     applications
     windows
     workspaces
     submenu "Session" {
-        item "Quitter Waystep" { quit; }
+        item "Quit Waystep" { quit; }
     }
 }
 
@@ -154,146 +138,117 @@ dock {
     dockapp "waystep-disk" "/" "/home"
 }
 
-// Par sortie : échelle, résolution, rotation, position ; "winit" = la fenêtre
-// en mode imbriqué. Ici un écran paysage et un écran portrait côte à côte.
+// Per-output scale, resolution, rotation and position; "winit" is the
+// nested host window. Here, a landscape and portrait display sit side by side.
 output "DP-1" { mode "2560x1440@144"; scale 1.25; position x=0 y=0; }
 output "HDMI-A-1" { mode "1920x1080"; transform "90"; position x=2048 y=0; }
 ```
 
-Le bloc `dock` de `waystep.kdl` ne sert qu'à remplir le dock la première
-fois : ensuite, c'est `state.kdl` (à côté de `waystep.kdl`, écrit par Waystep
-et par la page Dock de `waystep-prefs`) qui fait foi, comme le `WMState` de
-Window Maker. Un lanceur peut préciser `app-id="…"` (app_id Wayland ou classe
-X11) pour le témoin « lancée ».
+The `dock` block in `waystep.kdl` is used only to populate the dock the first time. After that, `state.kdl` (beside `waystep.kdl`, written by Waystep and the Dock page in `waystep-prefs`) is authoritative, like Window Maker's `WMState`. A launcher can specify `app-id="…"` (Wayland app_id or X11 class) for its running indicator.
 
 ```sh
-waystep import-wmaker --dry-run   # affiche ce qui serait écrit
-waystep import-wmaker             # écrit waystep.kdl (ancien gardé en .avant-import) et state.kdl
+waystep import-wmaker --dry-run   # show what would be written
+waystep import-wmaker             # writes waystep.kdl (backs up the old file as .avant-import) and state.kdl
 ```
 
-Sans bloc `keyboard`, la disposition vient de `XKB_DEFAULT_LAYOUT` et
-`XKB_DEFAULT_VARIANT`, sinon c'est « us ». En mode imbriqué, la session hôte
-peut capter certains raccourcis `Super` : utilisez alors des combinaisons `Ctrl+Alt`.
+Without a `keyboard` block, the layout comes from `XKB_DEFAULT_LAYOUT` and `XKB_DEFAULT_VARIANT`, or defaults to `us`. In nested mode, the host session may intercept some `Super` shortcuts; use `Ctrl+Alt` combinations instead.
 
-## Dock-apps livrées
+## Included dockapps
 
-Réécritures en Rust, dessinées en vectoriel, des dock-apps les plus utiles de
-[dockapps.net](https://www.dockapps.net/). Chacune occupe une tuile, dans
-l'ordre des lignes `dockapp` de la configuration. Libellés en français,
-anglais, allemand, italien, espagnol ou portugais selon la locale.
+Original Rust rewrites with vector rendering, inspired by useful dockapps from [dockapps.net](https://www.dockapps.net/). Each occupies one tile, in the order of the `dockapp` entries in the configuration. Labels are localized in French, English, German, Italian, Spanish, or Portuguese.
 
-| Dock-app | Affiche | Clic | Inspirée de |
+| Dockapp | Display | Click | Inspired by |
 | --- | --- | --- | --- |
-| `waystep-clock [--analog]` | Heure et date | Chiffres ↔ aiguilles | wmclock, wmtime |
-| `waystep-binclock [--horizontal]` | Heure en binaire | Colonnes par chiffre ↔ rangées en binaire pur | wmbinclock |
-| `waystep-date [--month]` | Éphéméride | Jour ↔ grille du mois | wmcalendar, hvclock |
-| `waystep-cpu` | Occupation du processeur, historique | Historique ↔ une jauge par cœur | wmcpuload, wmcore |
-| `waystep-mem` | Mémoire et swap | | wmmemload |
-| `waystep-load` | Charge moyenne 1, 5, 15 min | | wmmon |
-| `waystep-disk [montages…]` | Occupation et espace libre | Point de montage suivant | wmfsm |
-| `waystep-net [interface]` | Débits descendant et montant | Interface suivante | wmnet, wmnd |
-| `waystep-battery` | Niveau et état de la batterie | | wmbattery |
-| `waystep-temp` | Température du processeur | | wmgtemp |
-| `waystep-moon` | Phase de la Lune (éclairement, âge) | Éclairement ↔ âge de la lunaison | wmMoonClock |
-| `waystep-sun [--lat D] [--lon D]` | Lever et coucher du Soleil sur un arc de ciel | | wmsun |
-| `waystep-mixer` | Volume audio | Sourdine ; +5 % (droite), −5 % (milieu) | wmix |
-| `waystep-weather [--lat D] [--lon D] [--city N]` | Météo du jour (open-meteo) | Rafraîchit les relevés | wmforecast |
-| `waystep-sysmon` | Uptime, mémoire, swap, interruptions, charge | | wmsysmon |
-| `waystep-top` | Trois processus les plus gourmands | Tri CPU ↔ mémoire | wmtop |
-| `waystep-timer [--minutes N] [--seconds N]` | Chronomètre ou compte à rebours | Démarrer/pause (gauche), remise à zéro (droite) | wmtimer |
-| `waystep-mail [--mbox F] [--maildir D]` | Messages non lus (mbox ou Maildir) | Relève la boîte | wmbiff |
-| `waystep-cpufreq` | Fréquence du processeur (actuelle, min, max) | | wmcpufreq |
-| `waystep-tz [--zone "Nom=décalage"]…` | Heure de plusieurs fuseaux (UTC, New York, Tokyo par défaut) | | wmtz |
-| `waystep-puzzle` | Taquin 4×4 mélangé, compteur vert une fois résolu | Glisse la tuile cliquée | wmpuzzle |
-| `waystep-calc` | Calculatrice à quatre opérations | Touches du pavé ; afficheur = remise à zéro | wmcalc |
-| `waystep-fire` | Feu animé | | wmfire |
-| `waystep-fishtime` | Horloge analogique entourée de poissons | | wmfishtime |
-| `waystep-fortune [--file F]` | Fortune tirée d'un fichier classique | Fortune suivante | wmfortune |
-| `waystep-bubble` | Mémoire et swap en bouteille, bulles d'activité, canard en surface | | bubblemon |
-| `waystep-wave [interface]` | Qualité du signal Wi-Fi (graphe et jauge) | Interface suivante | wmWave |
-| `waystep-life` | Jeu de la vie animé | Soupe aléatoire (gauche), pause (droite) | wmlife |
-| `waystep-matrix` | Pluie numérique de glyphes qui tombent | Relance les colonnes | wmMatrix |
-| `waystep-gauge [--file F] [--min N] [--max N]` | Jauge à aiguille d'une valeur lue dans un fichier | | wmGauge |
-| `waystep-netmon [--host H:P]…` | Disponibilité d'hôtes (lumières verte/rouge) | Relance la vérification | wmnetmon |
-| `waystep-calclock` | Grand cadran analogique bordé, date en dessous | | wmCalClock |
-| `waystep-smpmon` | Une jauge par cœur, mémoire et swap | | wmSMPmon |
-| `waystep-globe` | Globe stylisé, frontière jour/nuit animée | | wmglobe |
-| `waystep-mounts` | Volumes montés (occupation) et partitions à monter, dock déroulant | Déroule/replie et sélectionne (gauche), monte/démonte (droite) | wmmount |
-| `waystep-volumes [--volume nom=chemin]…` | Gestionnaire de volumes : dock déplié au double clic, taux de remplissage, volumes réseau personnalisés (`--add`, `--remove`, `--list`) | Double clic : déplie/replie ; droite : monte/démonte | wmmount |
+| `waystep-clock [--analog]` | Time and date | Digital ↔ analog | wmclock, wmtime |
+| `waystep-binclock [--horizontal]` | Binary clock | Digit columns ↔ pure binary rows | wmbinclock |
+| `waystep-date [--month]` | Calendar | Day ↔ month grid | wmcalendar, hvclock |
+| `waystep-cpu` | CPU usage and history | History ↔ one gauge per core | wmcpuload, wmcore |
+| `waystep-mem` | Memory and swap | | wmmemload |
+| `waystep-load` | 1, 5, and 15-minute load averages | | wmmon |
+| `waystep-disk [mounts…]` | Disk usage and free space | Next mount point | wmfsm |
+| `waystep-net [interface]` | Download and upload rates | Next interface | wmnet, wmnd |
+| `waystep-battery` | Battery level and status | | wmbattery |
+| `waystep-temp` | CPU temperature | | wmgtemp |
+| `waystep-moon` | Moon phase (illumination, age) | Illumination ↔ lunar age | wmMoonClock |
+| `waystep-sun [--lat D] [--lon D]` | Sunrise and sunset on a sky arc | | wmsun |
+| `waystep-mixer` | Audio volume | Mute; +5% (right), −5% (middle) | wmix |
+| `waystep-weather [--lat D] [--lon D] [--city N]` | Today's weather (open-meteo) | Refresh | wmforecast |
+| `waystep-sysmon` | Uptime, memory, swap, interrupts, load | | wmsysmon |
+| `waystep-top` | Three most resource-intensive processes | Sort by CPU ↔ memory | wmtop |
+| `waystep-timer [--minutes N] [--seconds N]` | Stopwatch or countdown | Start/pause (left), reset (right) | wmtimer |
+| `waystep-mail [--mbox F] [--maildir D]` | Unread messages (mbox or Maildir) | Check mailbox | wmbiff |
+| `waystep-cpufreq` | CPU frequency (current, min, max) | | wmcpufreq |
+| `waystep-tz [--zone "Name=offset"]…` | Multiple time zones (UTC, New York, Tokyo by default) | | wmtz |
+| `waystep-puzzle` | Shuffled 4×4 sliding puzzle; counter turns green when solved | Slide clicked tile | wmpuzzle |
+| `waystep-calc` | Four-function calculator | Keypad; display resets | wmcalc |
+| `waystep-fire` | Animated fire | | wmfire |
+| `waystep-fishtime` | Analog clock surrounded by fish | | wmfishtime |
+| `waystep-fortune [--file F]` | Fortune from a traditional fortune file | Next fortune | wmfortune |
+| `waystep-bubble` | Memory and swap bottle, activity bubbles, duck on the surface | | bubblemon |
+| `waystep-wave [interface]` | Wi-Fi signal quality (graph and gauge) | Next interface | wmWave |
+| `waystep-life` | Animated Game of Life | Random soup (left), pause (right) | wmlife |
+| `waystep-matrix` | Falling digital glyphs | Restart columns | wmMatrix |
+| `waystep-gauge [--file F] [--min N] [--max N]` | Needle gauge reading a value from a file | | wmGauge |
+| `waystep-netmon [--host H:P]…` | Host availability (green/red lights) | Retry check | wmnetmon |
+| `waystep-calclock` | Large bordered analog clock, date below | | wmCalClock |
+| `waystep-smpmon` | Per-core gauges, memory and swap | | wmSMPmon |
+| `waystep-globe` | Stylized globe with animated day/night boundary | | wmglobe |
+| `waystep-mounts` | Mounted volumes and unmounted partitions, expandable dock | Expand/collapse and select (left), mount/unmount (right) | wmmount |
+| `waystep-volumes [--volume name=path]…` | Volume manager with usage and custom network volumes (`--add`, `--remove`, `--list`) | Double-click to expand/collapse; right-click to mount/unmount | wmmount |
 
-La grille du mois de `waystep-date` est conçue pour le HiDPI : à 1× elle
-reste lisible mais petite. `waystep-battery` et `waystep-temp` n'ont été
-vérifiées que sur des données de test (pas de batterie ni de sonde sur la
-machine de développement).
+The month grid in `waystep-date` is designed for HiDPI; at 1× it remains legible but is small. `waystep-battery` and `waystep-temp` have only been checked with test data (the development machine has no battery or sensor).
 
-Aperçu de toutes les dock-apps : `cargo run -p waystep-dockapps --example gallery -- .`
+Preview all dockapps: `cargo run -p waystep-dockapps --example gallery -- .`
 
-## Écrire une dock-app
+## Writing a dockapp
 
 ```rust
 use std::time::Duration;
 use waystep_dockapp::{tiny_skia::{Color, Pixmap}, DockApp};
 
-struct Gris;
-impl DockApp for Gris {
-    fn app_id(&self) -> String { "gris".into() }
+struct Gray;
+impl DockApp for Gray {
+    fn app_id(&self) -> String { "gray".into() }
     fn draw(&mut self, canvas: &mut Pixmap, _scale: f64) {
         canvas.fill(Color::from_rgba8(90, 90, 90, 255));
     }
     fn interval(&self) -> Option<Duration> { Some(Duration::from_secs(5)) }
 }
-fn main() { waystep_dockapp::run(Gris).unwrap(); }
+fn main() { waystep_dockapp::run(Gray).unwrap(); }
 ```
 
-Le pixmap est fourni à la résolution physique (128×128 à 2×) : dessinez en
-vectoriel avec `scale`, rien n'est agrandi après coup. Le module
-`waystep_dockapp::widgets` fournit l'écran LCD, le texte, les jauges et les
-graphes d'historique en points, alignés sur les pixels ; `tick()` est appelé à
-chaque intervalle pour relever les mesures et dire s'il faut redessiner. Le protocole est sous
-licence MIT ([`protocols/waystep-dockapp-v1.xml`](protocols/waystep-dockapp-v1.xml)).
+The pixmap is provided at physical resolution (128×128 at 2×): draw vectorially using `scale`; nothing is enlarged afterward. `waystep_dockapp::widgets` provides an LCD screen, text, gauges, and pixel-aligned point-history graphs. `tick()` is called at each interval to sample data and indicate whether a redraw is needed. The protocol is MIT-licensed ([`protocols/waystep-dockapp-v1.xml`](protocols/waystep-dockapp-v1.xml)).
 
 ## Tests
 
 ```sh
 cargo test --workspace
-scripts/smoke.sh    # 44 vérifications de bout en bout sous Xvfb, scale 1 et 2
-scripts/features.sh # 239 vérifications : menus, placement, layer-shell, bureaux, session… (client de test, swayidle, grim, wlrctl, wlr-randr)
+scripts/smoke.sh    # 44 end-to-end checks under Xvfb, scale 1 and 2
+scripts/features.sh # 239 checks: menus, placement, layer-shell, workspaces, session… (test client, swayidle, grim, wlrctl, wlr-randr)
 ```
 
-Dépendances du test fumée : Xvfb, xdotool, foot, ImageMagick ; en plus pour features.sh : tesseract-ocr (repérage des libellés de waystep-prefs).
+Smoke-test dependencies: Xvfb, xdotool, foot, ImageMagick. `features.sh` additionally requires tesseract-ocr (to locate waystep-prefs labels).
 
-## Structure
+## Workspace crates
 
-| Crate | Rôle | Licence |
+| Crate | Role | License |
 | --- | --- | --- |
-| `waystep` | Le compositeur | GPL-3.0-or-later |
-| `waystep-config` | Configuration KDL | GPL-3.0-or-later |
-| `waystep-render` | Dessin des cadres, tuiles, icônes (tiny-skia, cosmic-text, resvg) | GPL-3.0-or-later |
-| `waystep-protocols` | Liaisons du protocole `waystep-dockapp-v1` | MIT |
-| `waystep-dockapp` | SDK des dock-apps et widgets communs | GPL-3.0-or-later |
-| `waystep-dockapps` (`dockapps/`) | Les trente-six dock-apps livrées | GPL-3.0-or-later |
+| `waystep` | Compositor | GPL-3.0-or-later |
+| `waystep-config` | KDL configuration | GPL-3.0-or-later |
+| `waystep-render` | Window frames, tiles, and icons (tiny-skia, cosmic-text, resvg) | GPL-3.0-or-later |
+| `waystep-protocols` | Bindings for `waystep-dockapp-v1` | MIT |
+| `waystep-dockapp` | Dockapp SDK and shared widgets | GPL-3.0-or-later |
+| `waystep-dockapps` (`dockapps/`) | 36 included dockapps | GPL-3.0-or-later |
 
-## Limites connues
+## Known limitations
 
-- Le Clip est intégré au dock (sous le logo) au lieu d'être une tuile isolée en
-  haut à gauche comme dans Window Maker : ses icônes s'alignent à gauche du
-  dock, de même que celles d'un tiroir ouvert (un seul à la fois).
-- Changement de bureau au bord : si l'ancrage aux bords est actif, lâcher la
-  fenêtre contre le bord l'ancre aussi sur le nouveau bureau.
-- Import Window Maker : les actions des coins actifs (commandes) ne sont pas
-  reprises.
-- Import Window Maker : ni thèmes (`.themed`, styles), ni ancien format de menu
-  (préprocesseur cpp), ni entrées de menu à saisie (`%a`, `%s`) ; le rapport
-  d'import liste ce qui n'est pas repris.
-- Applications X11 : rendues à l'échelle 1 puis agrandies sur un écran HiDPI
-  (floues) ; presse-papiers non partagé entre X11 et Wayland.
-- Dock-apps X11 : la forme (SHAPE) n'est pas appliquée, le fond de la fenêtre
-  masque la tuile ; une fenêtre-icône fille de la fenêtre principale n'a pas
-  de surface propre sous XWayland, c'est la fenêtre principale qui est
-  affichée (identique pour les dock-apps wmgeneral).
-- Le backend `tty` n'a jamais tourné sur du vrai matériel.
+- The Clip is integrated into the dock below its logo rather than appearing as a separate tile in the top-left as in Window Maker. Its icons, like those in an open drawer (only one at a time), line up to the left of the dock.
+- When edge snapping is active, dropping a window at the edge while changing workspaces also snaps it to that edge on the new workspace.
+- Window Maker import does not import hot-corner commands, themes (`.themed`, styles), the legacy menu format (cpp preprocessor), or menu entries requiring input (`%a`, `%s`). The import report lists skipped items.
+- X11 applications render at scale 1 and are then enlarged on HiDPI displays (blurry); the clipboard is not shared between X11 and Wayland.
+- X11 dockapp shapes (SHAPE) are not applied, so the window background covers the tile. Under XWayland an icon window that is a child of the main window has no independent surface, so the main window is displayed instead (the same applies to wmgeneral dockapps).
+- The `tty` backend has never been run on real hardware.
 
-## Licence
+## License
 
-GPL-3.0-or-later, sauf `waystep-protocols` (MIT). Le compositeur dérive de
-l'exemple `smallvil` et du backend `udev` d'anvil (Smithay, MIT) : voir [NOTICE](NOTICE).
+GPL-3.0-or-later, except `waystep-protocols` (MIT). The compositor is derived from the `smallvil` example and the `udev` backend in anvil (Smithay, MIT); see [NOTICE](NOTICE).

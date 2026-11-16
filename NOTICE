@@ -1,13 +1,13 @@
 Waystep
-Copyright (C) 2026 Xavier Bayet et les contributeurs de Waystep
-Distribué sous GPL-3.0-or-later (voir LICENSE).
+Copyright (C) 2026 Xavier Bayet and the Waystep contributors
+Distributed under GPL-3.0-or-later (see LICENSE).
 
-Code tiers
-----------
+Third-party code
+----------------
 
-crates/waystep/src/ dérive de l'exemple « smallvil » et du backend « udev » d'anvil,
-de Smithay v0.7.0
-(https://github.com/Smithay/smithay), distribué sous la licence MIT :
+crates/waystep/src/ is derived from the “smallvil” example and the “udev” backend
+of anvil, from Smithay v0.7.0
+(https://github.com/Smithay/smithay), distributed under the MIT license:
 
   MIT License
 
@@ -31,11 +31,11 @@ de Smithay v0.7.0
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
   SOFTWARE.
 
-Dock-apps
----------
+Dockapps
+--------
 
-Les dock-apps de dockapps/ sont des réécritures originales en Rust. Elles
-reprennent les fonctions, pas le code, de dock-apps de Window Maker archivées
-sur https://www.dockapps.net/ : wmclock, wmtime, wmbinclock, hvclock, wmcalendar,
-wmcpuload, wmcore, wmmemload, wmmon, wmfsm, wmnet, wmnd, wmbattery, wmgtemp.
-Merci à leurs auteurs.
+The dockapps in dockapps/ are original Rust rewrites. They reuse the
+functionality, not the code, of archived Window Maker dockapps from
+https://www.dockapps.net/: wmclock, wmtime, wmbinclock, hvclock, wmcalendar,
+wmcpuload, wmcore, wmmemload, wmmon, wmfsm, wmnet, wmnd, wmbattery, and wmgtemp.
+Thanks to their authors.
