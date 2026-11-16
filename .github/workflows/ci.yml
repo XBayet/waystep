@@ -13,6 +13,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Le workspace compile désormais ~40 binaires plus la pile DBus de
+      # zbus : le disque du runner (environ 14 Go utiles) déborde si on ne
+      # retire pas les toolchains préinstallées inutiles (Android, .NET,
+      # Haskell, CodeQL…), qui occupent plusieurs Go.
+      - name: Libération d'espace disque
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
+            /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift \
+            /usr/local/share/boost /usr/share/miniconda
+          sudo docker image prune -af || true
+          df -h /
+
       - name: Dépendances système
         run: |
           sudo apt-get update
