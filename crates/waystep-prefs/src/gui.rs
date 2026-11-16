@@ -363,7 +363,15 @@ fn scrolled(page: adw::PreferencesPage) -> gtk::Widget {
 }
 
 // ── Écrans ────────────────────────────────────────────────────────────────
+//
+// Les réglages d'écran ne sont pas enregistrés à chaque modification : on
+// les applique à la session par le protocole `wlr-output-management`
+// (module `outputs`) sur un clic « Appliquer », puis un dialogue demande
+// confirmation. Sans réponse en 15 s, les réglages précédents reviennent,
+// pour qu'un mode qui n'affiche plus rien ne laisse pas l'utilisateur
+// sans écran. Seuls les réglages confirmés sont écrits dans le fichier.
 
+/// Orientations proposées : libellé et rotation correspondante.
 const ROTATIONS: [(&str, outputs::Transform); 4] = [
     ("Paysage", outputs::Transform::Normal),
     ("Portrait (90°)", outputs::Transform::_90),
@@ -371,6 +379,8 @@ const ROTATIONS: [(&str, outputs::Transform); 4] = [
     ("Portrait (270°)", outputs::Transform::_270),
 ];
 
+/// Un écran tel que lu à l'ouverture de la page, et les widgets qui le
+/// règlent. La page en garde la liste pour construire les réglages au clic.
 struct ScreenRows {
     head: outputs::Head,
     mode: adw::ComboRow,
@@ -381,6 +391,8 @@ struct ScreenRows {
 }
 
 impl ScreenRows {
+    /// Réglages choisis dans les widgets. `copied()` transforme
+    /// l'`Option<&Mode>` en `Option<Mode>` (le type est `Copy`).
     fn setting(&self) -> outputs::Setting {
         let mode = self.head.modes.get(self.mode.selected() as usize).copied();
         outputs::Setting {
@@ -394,6 +406,8 @@ impl ScreenRows {
         }
     }
 
+    /// Réglages de l'écran tels qu'ils étaient à l'ouverture de la page,
+    /// pour pouvoir y revenir.
     fn previous(&self) -> outputs::Setting {
         outputs::Setting {
             name: self.head.name.clone(),
@@ -405,8 +419,12 @@ impl ScreenRows {
     }
 }
 
+/// Page « Écrans » : un groupe par écran (résolution, orientation,
+/// échelle, position) et les boutons Actualiser / Appliquer.
 fn screens_page(p: &Rc<Prefs>) -> gtk::Widget {
     let page = adw::PreferencesPage::new();
+    // Étape 1 : lire les écrans. En cas d'échec (compositeur sans le
+    // protocole, pas de session Wayland), la page n'affiche que l'erreur.
     let heads = match outputs::list() {
         Ok(h) => h,
         Err(err) => {
@@ -418,6 +436,10 @@ fn screens_page(p: &Rc<Prefs>) -> gtk::Widget {
             return scrolled(page);
         }
     };
+    // Étape 2 : un groupe de widgets par écran, préremplis avec l'état
+    // actuel. `into_iter().map(…).collect()` transforme chaque `Head` en
+    // `ScreenRows` (le `Head` y est déplacé). Le tout est mis dans un `Rc`
+    // pour être partagé avec le gestionnaire du bouton « Appliquer ».
     let rows: Rc<Vec<ScreenRows>> = Rc::new(
         heads
             .into_iter()
@@ -463,6 +485,9 @@ fn screens_page(p: &Rc<Prefs>) -> gtk::Widget {
                     head.position.1 as f64,
                     0,
                 );
+                // `upcast_ref` voit chaque ligne comme un `gtk::Widget` pour
+                // les ranger dans un même tableau (les éléments d'un tableau
+                // doivent avoir le même type).
                 for r in [
                     mode.upcast_ref::<gtk::Widget>(),
                     rotation.upcast_ref(),
@@ -485,6 +510,7 @@ fn screens_page(p: &Rc<Prefs>) -> gtk::Widget {
             .collect(),
     );
 
+    // Étape 3 : boutons d'action.
     let actions = group(
         "",
         Some("Les réglages s'appliquent tout de suite ; sans confirmation dans les 15 secondes, les précédents reviennent."),
@@ -499,6 +525,10 @@ fn screens_page(p: &Rc<Prefs>) -> gtk::Widget {
     actions.add(&buttons);
     page.add(&actions);
 
+    // Étape 4 : signaux. Chaque fermeture reçoit son propre clone du
+    // `Rc<Prefs>` (`pr`, `pa`) ; `rows` est déplacé dans la seconde. Au
+    // clic sur « Appliquer » : application immédiate, puis dialogue de
+    // confirmation avec les réglages voulus et précédents.
     let pr = p.clone();
     refresh.connect_clicked(move |_| rebuild(&pr, "screens"));
     let pa = p.clone();
@@ -515,6 +545,12 @@ fn screens_page(p: &Rc<Prefs>) -> gtk::Widget {
 }
 
 /// « Garder ces réglages ? » — retour automatique au bout de 15 s.
+///
+/// Deux sources d'événements coopèrent : un minuteur GLib qui décompte
+/// chaque seconde, et le signal `response` du dialogue. Elles partagent
+/// deux petites valeurs, `remaining` (secondes restantes) et `decided`
+/// (l'utilisateur a répondu), dans des `Rc<Cell<…>>` : partagées entre
+/// deux fermetures et modifiables, sans emprunt à gérer.
 fn confirm_screens(p: &Rc<Prefs>, wanted: Vec<outputs::Setting>, previous: Vec<outputs::Setting>) {
     let dialog = adw::AlertDialog::new(
         Some("Garder ces réglages d'écran ?"),
@@ -524,6 +560,11 @@ fn confirm_screens(p: &Rc<Prefs>, wanted: Vec<outputs::Setting>, previous: Vec<o
     dialog.set_response_appearance("keep", adw::ResponseAppearance::Suggested);
     dialog.set_default_response(Some("revert"));
     dialog.set_close_response("revert");
+    // Étape 1 : décompte. `timeout_add_seconds_local` appelle la fermeture
+    // toutes les secondes sur le thread principal, tant qu'elle renvoie
+    // `ControlFlow::Continue`. Le bloc `{ … }` crée des clones locaux, à
+    // déplacer dans la fermeture, sans masquer les originaux utilisés
+    // ensuite.
     let remaining = Rc::new(std::cell::Cell::new(15));
     let decided = Rc::new(std::cell::Cell::new(false));
     {
@@ -546,6 +587,8 @@ fn confirm_screens(p: &Rc<Prefs>, wanted: Vec<outputs::Setting>, previous: Vec<o
             glib::ControlFlow::Continue
         });
     }
+    // Étape 2 : réponse (bouton, Échap, fermeture ou fin du décompte).
+    // `None` : on écoute toutes les réponses, pas une seule.
     let pc = p.clone();
     dialog.connect_response(None, move |_, response| {
         decided.set(true);
@@ -556,7 +599,13 @@ fn confirm_screens(p: &Rc<Prefs>, wanted: Vec<outputs::Setting>, previous: Vec<o
             previous.clone(),
             response == "keep",
         );
+        // `idle_add_local_once` remet le travail à plus tard, quand la boucle
+        // principale sera inoccupée : on ne détruit pas la page (et ses
+        // widgets) pendant que le dialogue émet encore son signal.
         glib::idle_add_local_once(move || {
+            // Garder : on enregistre dans le fichier chaque écran réglé, en
+            // partant de son bloc existant. Revenir : on réapplique les
+            // réglages précédents à la session, sans rien écrire.
             if keep {
                 let saved = pc.commit(|e| {
                     for s in &wanted {
@@ -577,11 +626,16 @@ fn confirm_screens(p: &Rc<Prefs>, wanted: Vec<outputs::Setting>, previous: Vec<o
             rebuild(&pc, "screens");
         });
     });
+    // Étape 3 : afficher le dialogue au-dessus de la fenêtre.
     if let Some(w) = p.window.borrow().as_ref() {
         dialog.present(Some(w));
     }
 }
 
+/// Traduit un réglage appliqué (`outputs::Setting`, vocabulaire du
+/// protocole) en bloc `output` de la configuration (`OutputConfig`), en
+/// partant du bloc existant s'il y en a un. La rotation passe par son nom
+/// textuel, commun aux deux représentations.
 fn output_config(s: &outputs::Setting, current: Option<OutputConfig>) -> OutputConfig {
     let mut o = current.unwrap_or(OutputConfig {
         name: s.name.clone(),
@@ -607,14 +661,26 @@ fn output_config(s: &outputs::Setting, current: Option<OutputConfig>) -> OutputC
 
 // ── Clavier ───────────────────────────────────────────────────────────────
 
+/// Groupes d'options XKB proposés, chacun en liste déroulante : préfixe
+/// du nom d'option (`grp:…`) et titre.
 const OPTION_GROUPS: [(&str, &str); 3] = [
     ("grp", "Changer de disposition"),
     ("compose", "Touche Compose"),
     ("caps", "Verrouillage majuscules"),
 ];
 
+/// Page « Clavier » : disposition principale et variante, disposition
+/// secondaire, options courantes, répétition des touches, et un champ
+/// pour essayer.
+///
+/// La configuration stocke tout dans des chaînes séparées par des
+/// virgules (`layout "fr,us"`, `variant "oss,"`, `options "…"`). La page
+/// les découpe pour préremplir les widgets, et une seule fermeture `save`
+/// recompose le tout à chaque changement.
 fn keyboard_page(p: &Rc<Prefs>) -> gtk::Widget {
     let page = adw::PreferencesPage::new();
+    // Étape 1 : registre XKB (partagé par `Rc` avec plusieurs fermetures)
+    // et découpage des réglages actuels.
     let reg = Rc::new(xkb::Registry::load());
     let kb = p.config().keyboard;
     let layouts: Vec<&str> = kb.layout.split(',').map(str::trim).collect();
@@ -628,6 +694,10 @@ fn keyboard_page(p: &Rc<Prefs>) -> gtk::Widget {
         .filter(|s| !s.is_empty())
         .collect();
 
+    // Étape 2 : listes des dispositions. La secondaire commence par
+    // « Aucune », d'où le décalage d'indice de 1. `index_of` est une
+    // fermeture qui emprunte `reg` : elle n'est utilisée que pendant la
+    // construction, pas dans un signal.
     let layout_labels: Vec<String> = reg.layouts.iter().map(|l| l.description.clone()).collect();
     let index_of = |name: &str| reg.layouts.iter().position(|l| l.name == name);
 
@@ -656,6 +726,13 @@ fn keyboard_page(p: &Rc<Prefs>) -> gtk::Widget {
     g.add(&second);
     page.add(&g);
 
+    // Étape 3 : `fill_variants` remplit la liste des variantes pour une
+    // disposition donnée et renvoie leurs noms techniques (l'indice dans
+    // la liste affichée correspond à l'indice dans ce vecteur ; 0 = « Par
+    // défaut », nom vide). Le bloc `{ … }` prépare les clones capturés par
+    // la fermeture `move`. Les noms sont gardés dans un `Rc<RefCell<…>>`
+    // car ils changent avec la disposition principale et sont lus par
+    // `save`.
     let fill_variants = {
         let reg = reg.clone();
         let variant = variant.clone();
@@ -679,6 +756,9 @@ fn keyboard_page(p: &Rc<Prefs>) -> gtk::Widget {
         variants.first().copied().unwrap_or(""),
     )));
 
+    // Étape 4 : une liste par groupe d'options, avec les options XKB dont
+    // le nom commence par le préfixe du groupe. On retient pour chacune la
+    // ligne et les noms techniques correspondants.
     let og = group("Options", None);
     let mut option_rows = Vec::new();
     for (grp, title) in OPTION_GROUPS {
@@ -701,6 +781,9 @@ fn keyboard_page(p: &Rc<Prefs>) -> gtk::Widget {
     }
     page.add(&og);
 
+    // Étape 5 : répétition des touches et champ d'essai. Le champ d'essai
+    // n'est relié à rien : il sert seulement à taper avec la disposition
+    // qui vient d'être appliquée.
     let rg = group("Répétition", None);
     let delay = spin(
         "Délai avant répétition (ms)",
@@ -736,6 +819,11 @@ fn keyboard_page(p: &Rc<Prefs>) -> gtk::Widget {
         })
         .cloned()
         .collect();
+    // Étape 6 : la fermeture `save`, partagée par tous les signaux de la
+    // page, d'où `Rc::new(move || …)` : chaque signal en reçoit un clone.
+    // Elle relit l'état de tous les widgets et recompose le bloc
+    // `keyboard`. Avec une disposition secondaire, la variante devient
+    // `"variante_principale,"` (aucune variante pour la seconde).
     let option_rows = Rc::new(option_rows);
     let save = {
         let (p, reg, main, variant, second, delay, rate, option_rows, variant_names) = (
@@ -789,6 +877,9 @@ fn keyboard_page(p: &Rc<Prefs>) -> gtk::Widget {
             p.commit(|e| e.set_keyboard(&kb));
         })
     };
+    // Étape 7 : branchement des signaux, après le préremplissage. Changer
+    // de disposition principale remplace d'abord la liste des variantes
+    // (nouvelle disposition, variante par défaut), puis enregistre.
     {
         let (save, fill, names) = (save.clone(), fill_variants.clone(), variant_names.clone());
         main.connect_selected_notify(move |row| {
@@ -817,6 +908,8 @@ fn keyboard_page(p: &Rc<Prefs>) -> gtk::Widget {
 
 // ── Langue et région ──────────────────────────────────────────────────────
 
+/// Catégories de locale réglables séparément : clé de configuration et
+/// libellé.
 const FORMATS: [(&str, &str); 5] = [
     ("time", "Dates et heures"),
     ("numeric", "Nombres"),
@@ -825,11 +918,15 @@ const FORMATS: [(&str, &str); 5] = [
     ("measurement", "Unités de mesure"),
 ];
 
+/// Page « Langue et région » : langue de l'interface de Waystep, puis
+/// locale des applications (langue générale et formats par catégorie).
 fn language_page(p: &Rc<Prefs>) -> gtk::Widget {
     let page = adw::PreferencesPage::new();
     let config = p.config();
     let available = Rc::new(locales::available());
 
+    // Étape 1 : langue de Waystep. L'ordre de la liste et celui des deux
+    // `match` (lecture et écriture) doivent correspondre.
     let g = group("Waystep", None);
     let ui = combo(
         "Langue de Waystep",
@@ -868,6 +965,10 @@ fn language_page(p: &Rc<Prefs>) -> gtk::Widget {
         pc.commit(|e| e.set_language(l));
     });
 
+    // Étape 2 : locales des applications. Chaque liste commence par un
+    // choix « hérité » (indice 0 = pas de valeur dans la configuration),
+    // suivi des locales installées. `row_for` est une fermeture locale de
+    // fabrication de ces lignes.
     let desc = if available.is_empty() {
         "Aucune locale UTF-8 n'est installée (voir locale-gen ou le paquet de langues de la distribution)."
     } else {
@@ -898,6 +999,9 @@ fn language_page(p: &Rc<Prefs>) -> gtk::Widget {
     }
     lg.add(&formats);
     page.add(&lg);
+    // Étape 3 : un signal par ligne. La clé (`lang`, `time`…) est capturée
+    // par la fermeture ; la locale est relue de la configuration au moment
+    // du changement, pour ne modifier qu'une catégorie.
     for (key, row) in rows {
         let (pc, available) = (p.clone(), available.clone());
         row.connect_selected_notify(move |row| {
@@ -914,8 +1018,12 @@ fn language_page(p: &Rc<Prefs>) -> gtk::Widget {
 
 // ── Imprimantes ───────────────────────────────────────────────────────────
 
+/// Page « Imprimantes » : liste des imprimantes CUPS, choix de
+/// l'imprimante par défaut de l'utilisateur, accès à l'outil du système.
 fn printers_page(p: &Rc<Prefs>) -> gtk::Widget {
     let page = adw::PreferencesPage::new();
+    // Étape 1 : bouton « Gérer… », présent dans tous les cas. Si CUPS ne
+    // tourne pas, la page s'arrête à un message d'aide.
     let manage = gtk::Button::with_label("Gérer les imprimantes…");
     let pm = p.clone();
     manage.connect_clicked(move |_| match printers::open_manager() {
@@ -931,6 +1039,7 @@ fn printers_page(p: &Rc<Prefs>) -> gtk::Widget {
         page.add(&g);
         return scrolled(page);
     }
+    // Étape 2 : liste et boutons d'en-tête.
     let list = printers::list();
     let g = group(
         "Imprimantes",
@@ -948,6 +1057,11 @@ fn printers_page(p: &Rc<Prefs>) -> gtk::Widget {
     g.set_header_suffix(Some(&actions));
     let pr = p.clone();
     refresh.connect_clicked(move |_| rebuild(&pr, "printers"));
+    // Étape 3 : une ligne par imprimante, avec une case à cocher. Toutes
+    // les cases sont mises dans le groupe de la première (`set_group`), ce
+    // qui les rend exclusives comme des boutons radio. Le signal `toggled`
+    // est émis pour la case cochée et pour celle qui se décoche ; seule la
+    // première déclenche `lpoptions`.
     let mut first: Option<gtk::CheckButton> = None;
     for printer in list {
         let row = adw::ActionRow::builder()
@@ -983,9 +1097,15 @@ fn printers_page(p: &Rc<Prefs>) -> gtk::Widget {
 
 // ── Fenêtres et bureaux ───────────────────────────────────────────────────
 
+/// Page « Fenêtres et bureaux » : thème, placement et ancrage des
+/// nouvelles fenêtres, focus et déplacement, coins actifs, noms des
+/// bureaux.
 fn windows_page(p: &Rc<Prefs>) -> gtk::Widget {
     let page = adw::PreferencesPage::new();
     let config = p.config();
+    // Thème : la table `THEMES` fournit à la fois les libellés affichés et
+    // les noms écrits dans la configuration (`next` par défaut). C'est un
+    // tableau constant, copié dans la fermeture par `move`.
     let g = group("Apparence", None);
     let themes = waystep_config::THEMES;
     let theme = combo(
@@ -1012,6 +1132,7 @@ fn windows_page(p: &Rc<Prefs>) -> gtk::Widget {
         pc.commit(|e| e.set_strings("theme", &[t.into()]));
     });
 
+    // Placement et ancrage aux bords.
     let g = group("Nouvelles fenêtres", None);
     let placement = combo(
         "Placement",
@@ -1052,6 +1173,8 @@ fn windows_page(p: &Rc<Prefs>) -> gtk::Widget {
     focus_group(p, &page, &config);
     hot_corners_group(p, &page, &config);
 
+    // Noms des bureaux : validés par le bouton d'application du champ
+    // (signal `apply`), pas à chaque frappe. Une liste vide est refusée.
     let wg = group(
         "Bureaux virtuels",
         Some("Un nom par bureau. Les fenêtres d'un bureau retiré passent sur le dernier."),
@@ -1081,11 +1204,16 @@ fn windows_page(p: &Rc<Prefs>) -> gtk::Widget {
 }
 
 /// Focus, déplacement des fenêtres, bulles, Clip.
+///
+/// Ajoute son groupe à `page`. Les trois réglages numériques et les deux
+/// interrupteurs sont branchés en boucle : seule la clé de configuration
+/// change d'une ligne à l'autre, et chaque fermeture capture la sienne.
 fn focus_group(p: &Rc<Prefs>, page: &adw::PreferencesPage, config: &waystep_config::Config) {
     let g = group("Focus et déplacement", None);
     let focus = combo(
         "Focus",
         &["Au clic".into(), "Au survol".into()],
+        // Un booléen converti en entier (0 ou 1) donne directement l'indice.
         (config.focus_mode == waystep_config::FocusMode::Sloppy) as usize,
     );
     g.add(&focus);
@@ -1164,6 +1292,12 @@ fn focus_group(p: &Rc<Prefs>, page: &adw::PreferencesPage, config: &waystep_conf
 }
 
 /// Coins actifs : une action par coin, parmi les plus courantes.
+///
+/// Les actions proposées sont des valeurs de l'`enum` `Action` de
+/// `waystep-config`, pour les comparer à la configuration lue, et leur nom
+/// KDL pour l'écriture (`kdl`). Une action réglée à la main qui n'est pas
+/// dans la liste est ajoutée en dernière position ; la choisir à nouveau
+/// ne change rien.
 fn hot_corners_group(p: &Rc<Prefs>, page: &adw::PreferencesPage, config: &waystep_config::Config) {
     use waystep_config::{Action, HotCorners};
     let g = group(
@@ -1194,6 +1328,8 @@ fn hot_corners_group(p: &Rc<Prefs>, page: &adw::PreferencesPage, config: &wayste
         "En bas à gauche",
         "En bas à droite",
     ];
+    // L'ordre des titres suit celui de `HotCorners::NAMES` et de
+    // `hot_corners.actions` : l'indice `c` désigne le même coin partout.
     for (c, title) in titles.into_iter().enumerate() {
         let current = &config.hot_corners.actions[c];
         let mut items: Vec<String> = presets.iter().map(|(l, _)| (*l).to_owned()).collect();
@@ -1236,8 +1372,20 @@ fn hot_corners_group(p: &Rc<Prefs>, page: &adw::PreferencesPage, config: &wayste
 }
 
 // ── Dock ──────────────────────────────────────────────────────────────────
+//
+// Le contenu du dock (lanceurs et dock-apps) n'est pas dans waystep.kdl
+// mais dans `state.kdl`, que le compositeur met aussi à jour quand on
+// réarrange le dock à la souris. La page lit et écrit donc ce fichier
+// (`Prefs::dock`, `Prefs::commit_dock`) et se reconstruit après chaque
+// changement.
 
 /// Découpe une commande saisie : espaces, guillemets simples ou doubles.
+///
+/// Petit automate : `quote` retient le guillemet ouvert (ou `None`), `cur`
+/// le mot en cours. `any` note qu'un guillemet a été vu dans le mot, pour
+/// conserver un argument vide écrit `""`. Il n'y a pas de caractère
+/// d'échappement. Le `match` porte sur le couple (état, caractère) ; les
+/// gardes `if c == q` affinent les motifs.
 pub fn split_command(s: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
@@ -1253,6 +1401,8 @@ pub fn split_command(s: &str) -> Vec<String> {
             }
             (None, c) if c.is_whitespace() => {
                 if any || !cur.is_empty() {
+                    // `mem::take` rend le contenu de `cur` et le remplace par
+                    // une chaîne vide, sans copie.
                     out.push(std::mem::take(&mut cur));
                     any = false;
                 }
@@ -1267,6 +1417,13 @@ pub fn split_command(s: &str) -> Vec<String> {
 }
 
 /// Dock-apps de Waystep installées (waystep-clock…).
+///
+/// Repère dans chaque dossier du `PATH` les exécutables dont le nom
+/// commence par `waystep-`, sauf l'outil de préférences et le client de
+/// test. Les deux `flatten()` successifs aplatissent d'abord les dossiers
+/// en leurs entrées, puis écartent les entrées illisibles (`Result` en
+/// erreur). Le compositeur lui-même s'appelant `waystep`, sans tiret, il
+/// n'est pas retenu.
 fn installed_dockapps() -> Vec<String> {
     let mut found: Vec<String> = std::env::var_os("PATH")
         .map(|path| {
@@ -1287,10 +1444,18 @@ fn installed_dockapps() -> Vec<String> {
     found
 }
 
+/// Page « Dock » : lanceurs (liste, retrait, ajout par commande) et
+/// dock-apps (liste, retrait, ajout depuis les dock-apps installées ou par
+/// commande).
+///
+/// Chaque gestionnaire relit le dock au moment du clic (`pc.dock()`), le
+/// modifie, l'enregistre, puis reconstruit la page. Les boutons de retrait
+/// capturent l'indice de leur ligne (`i`).
 fn dock_page(p: &Rc<Prefs>) -> gtk::Widget {
     let page = adw::PreferencesPage::new();
     let (launchers, dockapps) = p.dock();
 
+    // Lanceurs.
     let lg = group(
         "Lanceurs",
         Some("Double-clic sur une tuile pour lancer. Dans le dock même : glisser une tuile pour la déplacer, hors du dock pour la retirer, une appicon dessus pour l'ancrer."),
@@ -1339,6 +1504,7 @@ fn dock_page(p: &Rc<Prefs>) -> gtk::Widget {
         rebuild(&pc, "dock");
     });
 
+    // Dock-apps.
     let dg = group(
         "Dock-apps",
         Some("Petites applications dans les tuiles du dock. Ajouts et retraits prennent effet au prochain démarrage de Waystep."),
@@ -1361,6 +1527,9 @@ fn dock_page(p: &Rc<Prefs>) -> gtk::Widget {
             rebuild(&pc, "dock");
         });
     }
+    // Liste des dock-apps installées : l'entrée 0 n'est qu'une invite ;
+    // choisir une autre entrée ajoute la dock-app. `installed` est déplacé
+    // dans la fermeture.
     let installed = installed_dockapps();
     if !installed.is_empty() {
         let mut items = vec!["Ajouter une dock-app…".to_owned()];
@@ -1403,6 +1572,8 @@ fn dock_page(p: &Rc<Prefs>) -> gtk::Widget {
 
 // ── Général ───────────────────────────────────────────────────────────────
 
+/// Thèmes d'icônes installés (système et utilisateur) : dossiers contenant
+/// un `index.theme`, sauf `default` et `hicolor` (thème de repli commun).
 fn icon_themes() -> Vec<String> {
     let mut dirs = vec![std::path::PathBuf::from("/usr/share/icons")];
     if let Some(home) = std::env::var_os("HOME") {
@@ -1422,6 +1593,13 @@ fn icon_themes() -> Vec<String> {
     themes
 }
 
+/// Libellé français d'une action de la configuration, pour les coins
+/// actifs et la liste des raccourcis.
+///
+/// `use Action::*` importe les variantes pour les écrire sans préfixe. Le
+/// `match` couvre toutes les variantes, sans bras `_` : si une action est
+/// ajoutée à `waystep-config`, la compilation échoue ici tant qu'elle n'a
+/// pas de libellé.
 fn describe_action(a: &waystep_config::Action) -> String {
     use waystep_config::Action::*;
     match a {
@@ -1458,10 +1636,17 @@ fn describe_action(a: &waystep_config::Action) -> String {
     }
 }
 
+/// Page « Général » : terminal, thème d'icônes du dock, XWayland, liste
+/// des raccourcis clavier (en lecture seule) et accès au fichier de
+/// configuration.
 fn general_page(p: &Rc<Prefs>) -> gtk::Widget {
     let page = adw::PreferencesPage::new();
     let config = p.config();
 
+    // Applications : terminal (validé par le bouton du champ), thème
+    // d'icônes (« Automatique » retire le réglage), XWayland. XWayland est
+    // le serveur X11 lancé par le compositeur pour les anciennes
+    // applications X11 ; il ne se démarre qu'à l'ouverture de session.
     let g = group("Applications", None);
     let terminal = adw::EntryRow::builder()
         .title("Terminal")
@@ -1514,6 +1699,8 @@ fn general_page(p: &Rc<Prefs>) -> gtk::Widget {
     });
     page.add(&g);
 
+    // Raccourcis : affichage seul, combinaison reconstituée à partir des
+    // modificateurs (`+=` ajoute à la fin d'une `String`).
     let bg = group(
         "Raccourcis clavier",
         Some("À modifier dans le fichier de configuration (section binds)."),
@@ -1541,6 +1728,10 @@ fn general_page(p: &Rc<Prefs>) -> gtk::Widget {
     }
     page.add(&bg);
 
+    // Fichier de configuration : ouvert avec l'application associée par
+    // défaut (via GIO, la couche système de GLib). Le chemin est copié
+    // (`to_path_buf`) pour être déplacé dans la fermeture : on ne garde pas
+    // d'emprunt de l'éditeur au-delà de cette ligne.
     let fg = group("Fichier de configuration", None);
     let path = p.editor.borrow().path().to_path_buf();
     let row = adw::ActionRow::builder()
@@ -1563,10 +1754,13 @@ fn general_page(p: &Rc<Prefs>) -> gtk::Widget {
     scrolled(page)
 }
 
+/// Tests des parties sans interface graphique de ce module.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Découpage de commandes : mots simples, guillemets doubles et simples
+    /// gardant les espaces, argument vide `""` conservé, saisie vide.
     #[test]
     fn command_splitting() {
         assert_eq!(split_command("foot -e htop"), ["foot", "-e", "htop"]);

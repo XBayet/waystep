@@ -1,6 +1,36 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Applications installées, d'après les fichiers `.desktop` (spécification
 //! freedesktop « Desktop Entry »), pour le sous-menu « Applications ».
+//!
+//! # Place dans l'ensemble
+//!
+//! Module sans dépendance au compositeur : il lit des fichiers texte et
+//! rend des valeurs simples, ce qui le rend facile à tester. Il sert à deux
+//! endroits :
+//!
+//! - `menu.rs` construit le sous-menu « Applications » avec [`scan`] et
+//!   [`by_category`] ;
+//! - `dock.rs` retrouve, pour une fenêtre qu'on attache au dock, la
+//!   commande de son application ([`App::matches`]).
+//!
+//! # Format `.desktop` en bref
+//!
+//! Fichier texte en sections `[Nom]` et lignes `Clé=Valeur`. Seule la
+//! section `[Desktop Entry]` nous intéresse : `Type`, `Name` (et ses
+//! traductions `Name[fr]`…), `Exec` (la commande), `Categories`, `Icon`,
+//! etc. Les fichiers sont cherchés dans les dossiers `applications/` des
+//! répertoires de données XDG, du plus prioritaire au moins prioritaire.
+//!
+//! # Notions Rust rencontrées
+//!
+//! - `&'static str` : chaîne dont la durée de vie est celle du programme
+//!   (ici, les libellés de catégorie écrits en dur), qu'on peut donc
+//!   conserver partout sans copie.
+//! - Itérateurs chaînés (`filter_map`, `find_map`, `chain`…) et `Option`
+//!   comme valeur « peut-être absente ».
+//! - `BTreeMap` (dictionnaire trié) et `HashSet` (ensemble sans doublons).
+//! - Analyse caractère par caractère avec `chars()` et `peekable()`.
+//! - Récursion (parcours de dossiers), tests unitaires `#[cfg(test)]`.
 
 use std::{
     collections::{BTreeMap, HashSet},
@@ -8,6 +38,9 @@ use std::{
 };
 
 /// Une application lançable.
+///
+/// `#[derive(Debug, Clone, PartialEq, Eq)]` : affichage de débogage, copie
+/// profonde avec `.clone()`, comparaison avec `==` (utile dans les tests).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct App {
     pub name: String,
@@ -29,6 +62,11 @@ pub struct App {
 impl App {
     /// Cette application ouvre-t-elle les fenêtres d'identifiant `window_id`
     /// (app_id Wayland ou classe X11) ?
+    ///
+    /// Comparaison sans tenir compte de la casse, par trois voies : identifiant
+    /// complet du `.desktop`, `StartupWMClass`, ou dernier segment de
+    /// l'identifiant (`org.gnome.Nautilus` correspond à `nautilus`). Un
+    /// identifiant de fenêtre vide ne correspond à rien.
     pub fn matches(&self, window_id: &str) -> bool {
         let w = window_id.to_lowercase();
         let id = self.id.to_lowercase();
@@ -43,6 +81,9 @@ impl App {
 }
 
 /// Catégories principales freedesktop → libellés du menu.
+///
+/// Tableau constant de couples (`&[(…)]` : tranche de tuples), parcouru
+/// dans l'ordre ; plusieurs catégories peuvent partager un libellé.
 const CATEGORIES: &[(&str, &str)] = &[
     ("AudioVideo", "Multimédia"),
     ("Audio", "Multimédia"),
@@ -58,9 +99,14 @@ const CATEGORIES: &[(&str, &str)] = &[
     ("System", "Système"),
     ("Utility", "Accessoires"),
 ];
+/// Libellé des applications sans catégorie principale reconnue.
 const OTHER: &str = "Autres";
 
 /// Dossiers `applications/` par ordre de priorité ($XDG_DATA_HOME d'abord).
+///
+/// Suit la spécification XDG Base Directory : `XDG_DATA_HOME` (s'il est
+/// absolu) ou `~/.local/share`, puis chaque dossier de `XDG_DATA_DIRS`
+/// (par défaut `/usr/local/share:/usr/share`).
 pub fn application_dirs() -> Vec<PathBuf> {
     let home = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
@@ -70,6 +116,8 @@ pub fn application_dirs() -> Vec<PathBuf> {
         .ok()
         .filter(|d| !d.is_empty())
         .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    // `Option::into_iter` donne 0 ou 1 élément : le dossier personnel, s'il
+    // existe, passe en tête de la liste.
     home.into_iter()
         .chain(dirs.split(':').filter(|d| !d.is_empty()).map(PathBuf::from))
         .map(|d| d.join("applications"))
@@ -77,6 +125,10 @@ pub fn application_dirs() -> Vec<PathBuf> {
 }
 
 /// Langue des messages (`fr_FR.UTF-8` → `fr_FR`), pour les clés `Name[xx]`.
+///
+/// Première variable non vide parmi `LC_ALL`, `LC_MESSAGES`, `LANG` ; les
+/// locales neutres `C` et `POSIX` sont ignorées. Le jeu de caractères
+/// (`.UTF-8`) et le modificateur (`@euro`) sont retirés.
 pub fn locale() -> Option<String> {
     ["LC_ALL", "LC_MESSAGES", "LANG"]
         .iter()
@@ -87,6 +139,12 @@ pub fn locale() -> Option<String> {
 
 /// Toutes les applications visibles, triées par nom. Un même identifiant
 /// (`org.example.App.desktop`) n'est retenu que dans le dossier le plus prioritaire.
+///
+/// Les dossiers sont lus dans l'ordre donné ; `seen` mémorise les
+/// identifiants déjà rencontrés (`insert` renvoie `false` pour un doublon).
+/// Un fichier illisible ou à masquer est simplement ignoré, mais son
+/// identifiant reste « vu » : il masque les fichiers de même nom des
+/// dossiers moins prioritaires, comme le veut la spécification.
 pub fn scan(dirs: &[PathBuf], locale: Option<&str>) -> Vec<App> {
     let mut seen = HashSet::new();
     let mut apps = Vec::new();
@@ -112,9 +170,16 @@ pub fn scan(dirs: &[PathBuf], locale: Option<&str>) -> Vec<App> {
 }
 
 /// Applications rangées par catégorie (ordre alphabétique, « Autres » en dernier).
+///
+/// La clé de tri est le couple (« est-ce Autres ? », libellé) : `false`
+/// se classant avant `true`, « Autres » passe après toutes les catégories,
+/// et un `BTreeMap` garde ses clés triées. L'ordre des libellés est celui
+/// des octets UTF-8 (une initiale accentuée se classe après les lettres
+/// sans accent). Les applications gardent l'ordre de la liste reçue.
 pub fn by_category(apps: Vec<App>) -> Vec<(&'static str, Vec<App>)> {
     let mut map: BTreeMap<(bool, &'static str), Vec<App>> = BTreeMap::new();
     for app in apps {
+        // `entry(…).or_default()` : liste de la catégorie, créée vide au besoin.
         map.entry((app.category == OTHER, app.category))
             .or_default()
             .push(app);
@@ -122,10 +187,16 @@ pub fn by_category(apps: Vec<App>) -> Vec<(&'static str, Vec<App>)> {
     map.into_iter().map(|((_, c), apps)| (c, apps)).collect()
 }
 
+/// Ajoute à `out` les fichiers `.desktop` de `dir` et de ses sous-dossiers,
+/// avec leur identifiant freedesktop (calculé par rapport à `root`).
+///
+/// Les erreurs de lecture (dossier absent, droits) sont silencieuses :
+/// un dossier XDG inexistant est un cas normal.
 fn collect_desktop_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
+    // `flatten()` saute les entrées illisibles (`Err`) de l'itérateur.
     for entry in entries.flatten() {
         let path = entry.path();
         // Sous-dossiers réels seulement, sur 4 niveaux : un lien symbolique
@@ -149,9 +220,17 @@ fn collect_desktop_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf
 }
 
 /// Interprète un fichier `.desktop` ; `None` s'il ne doit pas figurer au menu.
+///
+/// Exclus : tout ce qui n'est pas `Type=Application` (liens, dossiers),
+/// `NoDisplay=true` ou `Hidden=true`, les entrées réservées à certains
+/// environnements (`OnlyShowIn`), un `TryExec` introuvable, une commande
+/// vide ou l'absence de nom. L'`id` est laissé vide : c'est [`scan`] qui
+/// le remplit d'après le nom du fichier.
 pub fn parse_desktop(text: &str, locale: Option<&str>) -> Option<App> {
     let mut in_entry = false;
     let mut name = None;
+    // Meilleur nom traduit trouvé : (rang dans `wanted`, texte). Un rang
+    // plus petit est une correspondance plus précise.
     let mut localized: Option<(usize, String)> = None;
     let mut exec = None;
     let mut terminal = false;
@@ -162,6 +241,7 @@ pub fn parse_desktop(text: &str, locale: Option<&str>) -> Option<App> {
     let mut wm_class = None;
 
     // Clés localisées acceptées, de la plus précise à la moins précise.
+    // Pour `fr_CA` : `Name[fr_CA]`, puis `Name[fr]`.
     let wanted: Vec<String> = locale
         .map(|l| {
             let mut v = vec![l.to_owned()];
@@ -172,6 +252,9 @@ pub fn parse_desktop(text: &str, locale: Option<&str>) -> Option<App> {
         })
         .unwrap_or_default();
 
+    // Lecture ligne par ligne. Un en-tête `[…]` change de section ; seules
+    // les lignes de `[Desktop Entry]` comptent (les sections `[Desktop
+    // Action …]` décrivent des actions secondaires, ignorées ici).
     for line in text.lines() {
         let line = line.trim();
         if line.starts_with('[') {
@@ -185,6 +268,9 @@ pub fn parse_desktop(text: &str, locale: Option<&str>) -> Option<App> {
             continue;
         };
         let (key, value) = (key.trim(), unescape(value.trim()));
+        // Un `match` sur des chaînes : chaque clé connue remplit sa variable.
+        // La branche `"NoDisplay" | "Hidden" if …` combine deux motifs et une
+        // garde ; si la garde est fausse, on passe aux branches suivantes.
         match key {
             "Type" => is_app = value == "Application",
             "Name" => name = Some(value),
@@ -208,6 +294,8 @@ pub fn parse_desktop(text: &str, locale: Option<&str>) -> Option<App> {
             }
         }
     }
+    // Contrôles finaux, puis assemblage. `exec?` et le `?` final sur le nom
+    // font renvoyer `None` si la clé correspondante manquait.
     if !is_app {
         return None;
     }
@@ -218,6 +306,7 @@ pub fn parse_desktop(text: &str, locale: Option<&str>) -> Option<App> {
     if exec.is_empty() {
         return None;
     }
+    // Première catégorie de la liste qui soit une catégorie principale connue.
     let category = categories
         .split(';')
         .find_map(|c| CATEGORIES.iter().find(|(k, _)| *k == c).map(|(_, l)| *l))
@@ -234,6 +323,10 @@ pub fn parse_desktop(text: &str, locale: Option<&str>) -> Option<App> {
 }
 
 /// Échappements des valeurs chaînes : `\s`, `\n`, `\t`, `\r`, `\\`.
+///
+/// Un échappement inconnu est conservé tel quel (barre oblique comprise),
+/// ce qui laisse à [`parse_exec`] les échappements propres à `Exec`
+/// (`\"`, `\$`…).
 fn unescape(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     let mut chars = value.chars();
@@ -261,6 +354,12 @@ fn unescape(value: &str) -> String {
 /// Découpe une ligne `Exec=` en arguments : guillemets doubles, échappements
 /// `\"`, `` \` ``, `\$`, `\\` entre guillemets ; codes de champ retirés,
 /// `%%` → `%`.
+///
+/// Petit automate : `quoted` dit si l'on est entre guillemets, `current`
+/// accumule l'argument en cours, `has_arg` dit s'il faut le garder même
+/// vide (cas de `""`). Un blanc hors guillemets termine l'argument. Aucun
+/// shell n'est invoqué : la commande est lancée directement avec ces
+/// arguments.
 pub fn parse_exec(exec: &str) -> Vec<String> {
     let mut args = Vec::new();
     let mut current = String::new();
@@ -280,6 +379,8 @@ pub fn parse_exec(exec: &str) -> Vec<String> {
             }
             ' ' | '\t' if !quoted => {
                 if has_arg {
+                    // `mem::take` rend la chaîne en cours et laisse une
+                    // chaîne vide à sa place, sans copie.
                     args.push(std::mem::take(&mut current));
                     has_arg = false;
                 }
@@ -305,6 +406,9 @@ pub fn parse_exec(exec: &str) -> Vec<String> {
 }
 
 /// Le programme existe-t-il (chemin absolu, ou dans le PATH) ?
+///
+/// Sert au contrôle `TryExec`. Un nom contenant `/` est testé tel quel ;
+/// sinon on cherche un fichier de ce nom dans chaque dossier du `PATH`.
 fn in_path(program: &str) -> bool {
     if program.contains('/') {
         return Path::new(program).exists();
@@ -313,10 +417,15 @@ fn in_path(program: &str) -> bool {
         .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(program).is_file()))
 }
 
+/// Tests du module : découpage des commandes, lecture des fichiers
+/// `.desktop`, et parcours de dossiers réels créés dans le dossier
+/// temporaire.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Découpage `Exec` : codes de champ retirés, guillemets et échappements,
+    /// `%%`, chemin avec espace, ligne vide.
     #[test]
     fn exec_lines() {
         assert_eq!(parse_exec("firefox %u"), ["firefox"]);
@@ -333,6 +442,9 @@ mod tests {
         assert!(parse_exec("   ").is_empty());
     }
 
+    /// Choix du nom traduit le plus précis, section d'action ignorée,
+    /// catégorie principale, et cas d'exclusion (masquée, lien, réservée à
+    /// GNOME, `TryExec` absent).
     #[test]
     fn desktop_entries() {
         let text = "\
@@ -370,6 +482,9 @@ Exec=gedit --new-window
         assert_eq!(htop.category, "Autres");
     }
 
+    /// Garantit que le dossier prioritaire masque le même identifiant d'un
+    /// dossier moins prioritaire, que les sous-dossiers sont parcourus, que
+    /// le tri par nom ignore la casse, et que « Autres » vient en dernier.
     #[test]
     fn scan_dedupes_and_groups() {
         let tmp = std::env::temp_dir().join(format!("waystep-apps-{}", std::process::id()));
