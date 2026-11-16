@@ -138,6 +138,16 @@ impl Waystep {
                     self.set_maximized(&w, on);
                 }
             }
+            Action::MaximizeVertical | Action::MaximizeHorizontal => {
+                if let Some(w) = self.focused_window() {
+                    let axis = if action == Action::MaximizeVertical {
+                        crate::layout::MaxAxis::Vertical
+                    } else {
+                        crate::layout::MaxAxis::Horizontal
+                    };
+                    self.toggle_axis_maximized(&w, axis);
+                }
+            }
             Action::Fullscreen => {
                 if let Some(w) = self.focused_window() {
                     let on = crate::shell::window_data(&w).borrow().fullscreen.is_none();

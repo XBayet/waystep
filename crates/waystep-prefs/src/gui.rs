@@ -1602,6 +1602,8 @@ fn describe_action(a: &waystep_config::Action) -> String {
         Close => "Fermer la fenêtre".into(),
         Quit => "Quitter Waystep".into(),
         Maximize => "Maximiser / restaurer".into(),
+        MaximizeVertical => "Maximiser verticalement / restaurer".into(),
+        MaximizeHorizontal => "Maximiser horizontalement / restaurer".into(),
         Fullscreen => "Plein écran".into(),
         Miniaturize => "Miniaturiser".into(),
         Workspace(i) => format!("Aller au bureau {}", i + 1),

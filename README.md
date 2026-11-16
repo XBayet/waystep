@@ -8,7 +8,7 @@ A Wayland compositor written in Rust, in the spirit of Window Maker: a dock, app
 
 | Area | Features |
 | --- | --- |
-| Windows | Window Maker title bars (minimize, title, close), resize handles, smart placement outside the dock (or cascading/centered), maximize within the usable area, edge tiling (half-screen at the left/right edge, quarter-screen in a corner, full-screen at the top), fullscreen above the dock, application menus, and focus on open. Edge resistance snaps moving windows to screen and window edges; pushing a window to an edge can switch workspaces. Window menus include always-on-top, always-on-bottom, show-on-all-workspaces, no-titlebar and skip-window-list options. **Per-application attributes** (`app` blocks, like Window Maker's Attributes inspector) apply these options, an initial workspace, starting maximized or miniaturized, no appicon or a chosen icon to every window of an application; the window menu can remember a window's options for its application. |
+| Windows | Window Maker title bars (minimize, title, close), resize handles, smart placement outside the dock (or cascading/centered), maximize within the usable area (also vertically or horizontally only, like Window Maker's "Other maximization"), edge tiling (half-screen at the left/right edge, quarter-screen in a corner, full-screen at the top), fullscreen above the dock, application menus, and focus on open. Edge resistance snaps moving windows to screen and window edges; pushing a window to an edge can switch workspaces. Window menus include always-on-top, always-on-bottom, show-on-all-workspaces, no-titlebar and skip-window-list options. **Per-application attributes** (`app` blocks, like Window Maker's Attributes inspector) apply these options, an initial workspace, starting maximized or miniaturized, no appicon or a chosen icon to every window of an application; the window menu can remember a window's options for its application. |
 | Focus | Click-to-focus or sloppy focus (`focus-mode "sloppy"`) with delayed raise (`raise-delay`); Alt-Tab window switcher with icons and titles (Alt+Shift+Tab to go back, Esc to cancel); hot corners and tooltips for icons and truncated titles. |
 | Menus | Right-click the desktop for a configurable root menu with submenus and installed applications grouped by category from `.desktop` files. Middle-click lists windows. Right-click a title bar for window actions. Menus support mouse and keyboard navigation and scroll when taller than the screen. |
 | Workspaces | Named virtual workspaces; a Window Maker-style Clip below the dock logo with workspace navigation and per-workspace icons; shortcuts for switching and moving windows; a window list spanning all workspaces. |
@@ -96,6 +96,8 @@ binds {
     "Super+Q" { close; }
     "Super+Shift+E" { quit; }
     "Super+Up" { maximize; }      // toggle
+    "Super+Shift+Up" { maximize-vertical; }       // height only
+    "Super+Shift+Right" { maximize-horizontal; }  // width only
     "Super+F" { fullscreen; }     // toggle
     "Super+M" { miniaturize; }
     "Super+2" { workspace 2; }

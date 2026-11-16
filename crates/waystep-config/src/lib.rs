@@ -663,6 +663,11 @@ pub enum Action {
     Quit,
     /// Maximizes the focused window, or restores it.
     Maximize,
+    /// Maximizes the height only (Window Maker's "Maximize vertically"),
+    /// or restores it.
+    MaximizeVertical,
+    /// Maximizes the width only, or restores it.
+    MaximizeHorizontal,
     /// Puts the focused window in fullscreen, or takes it out.
     Fullscreen,
     /// Miniaturizes the focused window.
@@ -1501,6 +1506,8 @@ fn parse_action(action: &KdlNode, context: &str) -> Result<Action, ConfigError> 
         "close" => Action::Close,
         "quit" => Action::Quit,
         "maximize" => Action::Maximize,
+        "maximize-vertical" => Action::MaximizeVertical,
+        "maximize-horizontal" => Action::MaximizeHorizontal,
         "fullscreen" => Action::Fullscreen,
         "miniaturize" => Action::Miniaturize,
         "spawn" => Action::Spawn(command_args(action)?),

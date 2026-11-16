@@ -61,6 +61,8 @@ use crate::{
 /// resource); `PartialEq, Eq` allow `==`.
 pub enum WindowOp {
     Maximize,
+    MaximizeVertical,
+    MaximizeHorizontal,
     Fullscreen,
     Miniaturize,
     Shade,
@@ -338,7 +340,12 @@ fn toggle(label: &str, on: bool, cmd: Command) -> Entry {
 }
 
 /// Entries of a window's "Ancrer" (snap) submenu (current zone greyed out).
-fn snap_entries(window: &Window, current: Option<SnapZone>) -> Vec<Entry> {
+fn snap_entries(
+    window: &Window,
+    current: Option<SnapZone>,
+    axis: Option<crate::layout::MaxAxis>,
+) -> Vec<Entry> {
+    use crate::layout::MaxAxis;
     let zones = [
         ("Moitié gauche", SnapZone::Left),
         ("Moitié droite", SnapZone::Right),
@@ -352,17 +359,37 @@ fn snap_entries(window: &Window, current: Option<SnapZone>) -> Vec<Entry> {
     // Each zone becomes an entry; the zone where the window is already
     // snapped is greyed out. "Libérer" (release) only appears if it is
     // snapped.
-    let mut entries: Vec<Entry> = zones
-        .into_iter()
-        .map(|(label, zone)| Entry {
-            label: tr(label).into(),
-            kind: if current == Some(zone) {
-                EntryKind::Disabled
-            } else {
-                EntryKind::Command(Command::Snap(window.clone(), Some(zone)))
-            },
-        })
-        .collect();
+    // First the partial maximizations (Window Maker's "Other
+    // maximization"), checked when active; then the snap zones.
+    let mut entries: Vec<Entry> = [
+        (
+            "Maximiser verticalement",
+            MaxAxis::Vertical,
+            WindowOp::MaximizeVertical,
+        ),
+        (
+            "Maximiser horizontalement",
+            MaxAxis::Horizontal,
+            WindowOp::MaximizeHorizontal,
+        ),
+    ]
+    .into_iter()
+    .map(|(label, a, op)| {
+        toggle(
+            tr(label),
+            axis == Some(a),
+            Command::Window(op, window.clone()),
+        )
+    })
+    .collect();
+    entries.extend(zones.into_iter().map(|(label, zone)| Entry {
+        label: tr(label).into(),
+        kind: if current == Some(zone) {
+            EntryKind::Disabled
+        } else {
+            EntryKind::Command(Command::Snap(window.clone(), Some(zone)))
+        },
+    }));
     if current.is_some() {
         entries.push(command(tr("Libérer"), Command::Snap(window.clone(), None)));
     }
@@ -605,7 +632,7 @@ impl Waystep {
                     label: tr("Ancrer").into(),
                     kind: EntryKind::Submenu(Menu {
                         title: tr("Ancrer").into(),
-                        entries: snap_entries(window, data.snap),
+                        entries: snap_entries(window, data.snap, data.axis_max),
                     }),
                 },
                 Entry {
@@ -1116,6 +1143,12 @@ impl Waystep {
                     WindowOp::KeepOnTop => self.set_stacking(&window, 1),
                     WindowOp::KeepAtBottom => self.set_stacking(&window, -1),
                     WindowOp::Omnipresent => self.toggle_omnipresent(&window),
+                    WindowOp::MaximizeVertical => {
+                        self.toggle_axis_maximized(&window, crate::layout::MaxAxis::Vertical)
+                    }
+                    WindowOp::MaximizeHorizontal => {
+                        self.toggle_axis_maximized(&window, crate::layout::MaxAxis::Horizontal)
+                    }
                     WindowOp::NoTitlebar => self.toggle_titlebar(&window),
                     WindowOp::SkipWindowList => self.toggle_skip_window_list(&window),
                     WindowOp::RememberAttributes => self.remember_attributes(&window),

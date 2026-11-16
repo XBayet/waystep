@@ -144,6 +144,35 @@ pub fn snap_rect(area: Rectangle<i32, Logical>, zone: SnapZone) -> Rectangle<i32
     Rectangle::new((x, y).into(), (w, h).into())
 }
 
+/// Axis of a partial maximization (Window Maker's "Maximize vertically" and
+/// "Maximize horizontally").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MaxAxis {
+    /// Full height of the usable area; the width stays.
+    Vertical,
+    /// Full width of the usable area; the height stays.
+    Horizontal,
+}
+
+/// Rectangle of a window maximized along `axis`: the usable `area` along
+/// that axis, the free geometry `free` along the other.
+pub fn axis_rect(
+    area: Rectangle<i32, Logical>,
+    free: Rectangle<i32, Logical>,
+    axis: MaxAxis,
+) -> Rectangle<i32, Logical> {
+    match axis {
+        MaxAxis::Vertical => Rectangle::new(
+            (free.loc.x, area.loc.y).into(),
+            (free.size.w, area.size.h).into(),
+        ),
+        MaxAxis::Horizontal => Rectangle::new(
+            (area.loc.x, free.loc.y).into(),
+            (area.size.w, free.size.h).into(),
+        ),
+    }
+}
+
 /// What happens to a window dropped against a screen edge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DropZone {
@@ -429,14 +458,14 @@ impl Waystep {
                 .output_geometry(&output)
                 .or_else(|| self.space.output_geometry(&self.output_of(window)?));
         }
-        let snap = window_data(window).borrow().snap;
-        if !maximized && snap.is_none() {
+        let (snap, axis, restore) = {
+            let data = window_data(window).borrow();
+            (data.snap, data.axis_max, data.restore)
+        };
+        if !maximized && snap.is_none() && axis.is_none() {
             return None;
         }
         let mut area = self.usable_area(&self.output_of(window)?)?;
-        if let (false, Some(zone)) = (maximized, snap) {
-            area = snap_rect(area, zone);
-        }
         let (th, rh) = if self.will_be_decorated(window) {
             (
                 self.theme.title_height.round() as i32,
@@ -445,6 +474,24 @@ impl Waystep {
         } else {
             (0, 0)
         };
+        if let (false, Some(zone)) = (maximized, snap) {
+            area = snap_rect(area, zone);
+        } else if let (false, None, Some(axis)) = (maximized, snap, axis) {
+            // Partial maximization: the free geometry (frame included)
+            // along the other axis; without one, the current geometry.
+            let free = restore
+                .or_else(|| {
+                    let loc = self.space.element_location(window)?;
+                    Some(Rectangle::new(loc, window.geometry().size))
+                })
+                .map(|r| {
+                    Rectangle::new(
+                        (r.loc.x, r.loc.y - th).into(),
+                        (r.size.w, r.size.h + th + rh).into(),
+                    )
+                })?;
+            area = axis_rect(area, free, axis);
+        }
         Some(Rectangle::new(
             (area.loc.x, area.loc.y + th).into(),
             (area.size.w, (area.size.h - th - rh).max(1)).into(),
@@ -485,11 +532,17 @@ impl Waystep {
         let imposed = self.imposed_geometry(window);
         // Snapped window: the edges stuck to the screen are "tiled" (the
         // client removes shadows and rounded corners there).
-        let (tl, tr, tt, tb) = window_data(window)
-            .borrow()
-            .snap
-            .filter(|_| !maximized && !fullscreen)
-            .map_or((false, false, false, false), SnapZone::edges);
+        let (tl, tr, tt, tb) = {
+            let data = window_data(window).borrow();
+            match (data.snap, data.axis_max) {
+                _ if maximized || fullscreen => (false, false, false, false),
+                (Some(zone), _) => zone.edges(),
+                // Partial maximization: the two edges against the screen.
+                (None, Some(MaxAxis::Vertical)) => (false, false, true, true),
+                (None, Some(MaxAxis::Horizontal)) => (true, true, false, false),
+                (None, None) => (false, false, false, false),
+            }
+        };
         toplevel.with_pending_state(|s| {
             for (state, on) in [
                 (xdg_toplevel::State::Fullscreen, fullscreen),
@@ -522,7 +575,11 @@ impl Waystep {
     /// free geometry remembered the first time.
     fn save_restore_geometry(&self, window: &Window) {
         let mut data = window_data(window).borrow_mut();
-        if data.maximized || data.fullscreen.is_some() || data.snap.is_some() {
+        if data.maximized
+            || data.fullscreen.is_some()
+            || data.snap.is_some()
+            || data.axis_max.is_some()
+        {
             return;
         }
         data.restore = self
@@ -572,12 +629,54 @@ impl Waystep {
                 // Maximizing a snapped window: restoring it afterwards gives
                 // back its free geometry, not the snap.
                 data.snap = None;
+                data.axis_max = None;
             }
         }
         if on || window_data(window).borrow().fullscreen.is_some() {
             self.apply_geometry(window);
         } else {
             self.restore_geometry(window);
+        }
+        self.refresh_pointer_focus();
+    }
+
+    /// Maximizes a window along one axis, or restores it (Window Maker's
+    /// "Maximize vertically / horizontally").
+    ///
+    /// Already maximized along that axis: restored. Maximized along the
+    /// other axis: becomes fully maximized (both axes). Fully maximized:
+    /// restored. Snapped: the snap is dropped first (the free geometry
+    /// comes back along the other axis).
+    pub fn toggle_axis_maximized(&mut self, window: &Window, axis: MaxAxis) {
+        let (maximized, current, fullscreen) = {
+            let data = window_data(window).borrow();
+            (data.maximized, data.axis_max, data.fullscreen.is_some())
+        };
+        if fullscreen {
+            return;
+        }
+        if maximized {
+            self.set_maximized(window, false);
+            return;
+        }
+        match current {
+            Some(a) if a == axis => {
+                window_data(window).borrow_mut().axis_max = None;
+                self.restore_geometry(window);
+            }
+            Some(_) => self.set_maximized(window, true),
+            None => {
+                if window_data(window).borrow().snap.is_some() {
+                    self.set_snap(window, None);
+                }
+                self.save_restore_geometry(window);
+                {
+                    let mut data = window_data(window).borrow_mut();
+                    data.shaded = false;
+                    data.axis_max = Some(axis);
+                }
+                self.apply_geometry(window);
+            }
         }
         self.refresh_pointer_focus();
     }
@@ -602,7 +701,7 @@ impl Waystep {
         }
         if on || {
             let data = window_data(window).borrow();
-            data.maximized || data.snap.is_some()
+            data.maximized || data.snap.is_some() || data.axis_max.is_some()
         } {
             self.apply_geometry(window);
         } else {
@@ -635,6 +734,7 @@ impl Waystep {
                     data.maximized = false;
                     data.shaded = false;
                     data.snap = Some(zone);
+                    data.axis_max = None;
                 }
                 if let Some(x) = window.x11_surface() {
                     let _ = x.set_maximized(false);
@@ -737,6 +837,7 @@ impl Waystep {
             let mut data = window_data(window).borrow_mut();
             data.maximized = false;
             data.snap = None;
+            data.axis_max = None;
             data.restore.take()
         };
         // Unknown free size (maximized from the start): the client chooses
@@ -780,11 +881,12 @@ impl Waystep {
     /// window: it keeps its current size.
     pub fn drop_imposed(&mut self, window: &Window) {
         let mut data = window_data(window).borrow_mut();
-        if !data.maximized && data.snap.is_none() {
+        if !data.maximized && data.snap.is_none() && data.axis_max.is_none() {
             return;
         }
         data.maximized = false;
         data.snap = None;
+        data.axis_max = None;
         data.restore = None;
         drop(data);
         if let Some(x) = window.x11_surface() {
@@ -818,7 +920,7 @@ impl Waystep {
             .elements()
             .filter(|w| {
                 let d = window_data(w).borrow();
-                d.maximized || d.snap.is_some() || d.fullscreen.is_some()
+                d.maximized || d.snap.is_some() || d.axis_max.is_some() || d.fullscreen.is_some()
             })
             .cloned()
             .collect();
@@ -894,8 +996,23 @@ mod tests {
         assert_eq!(smart_place(area, (2000, 10).into(), &[]), None);
     }
 
-    /// Odd dimensions: the end half takes the extra point, with no gap or
-    /// overlap between the two halves.
+    /// Partial maximization: full usable area along one axis, free
+    /// geometry along the other.
+    #[test]
+    fn axis_rects_keep_the_other_axis() {
+        let area = rect(0, 0, 1216, 800);
+        let free = rect(100, 50, 300, 230);
+        assert_eq!(
+            axis_rect(area, free, MaxAxis::Vertical),
+            rect(100, 0, 300, 800)
+        );
+        assert_eq!(
+            axis_rect(area, free, MaxAxis::Horizontal),
+            rect(0, 50, 1216, 230)
+        );
+    }
+
+    /// Splitting the usable area into halves and quarters.
     #[test]
     fn snap_rects_split_area() {
         let area = rect(10, 20, 1001, 801);

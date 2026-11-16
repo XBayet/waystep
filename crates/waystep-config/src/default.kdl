@@ -44,6 +44,8 @@ binds {
     "Super+Q" { close; }
     "Super+Shift+E" { quit; }
     "Super+Up" { maximize; }
+    "Super+Shift+Up" { maximize-vertical; }
+    "Super+Shift+Right" { maximize-horizontal; }
     "Super+F" { fullscreen; }
     "Super+M" { miniaturize; }
     "Super+1" { workspace 1; }

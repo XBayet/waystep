@@ -130,6 +130,8 @@ pub struct WindowData {
     pub snap: Option<waystep_config::SnapZone>,
     /// Content geometry before maximization, snapping or fullscreen.
     pub restore: Option<Rectangle<i32, Logical>>,
+    /// Maximized along one axis only (vertically or horizontally).
+    pub axis_max: Option<crate::layout::MaxAxis>,
     /// No titlebar nor resizebar (application attribute, or window menu).
     pub no_titlebar: bool,
     /// Left out of the window list menu and of Alt-Tab.
@@ -691,7 +693,11 @@ impl Waystep {
         // `RefCell` would panic.
         {
             let data = window_data(window).borrow();
-            if !self.decorated(window) || data.maximized || data.snap.is_some() {
+            if !self.decorated(window)
+                || data.maximized
+                || data.snap.is_some()
+                || data.axis_max.is_some()
+            {
                 return;
             }
         }

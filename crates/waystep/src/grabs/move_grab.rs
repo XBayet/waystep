@@ -77,7 +77,7 @@ impl MoveSurfaceGrab {
         // the end of the block, as soon as `detach` is computed.
         let detach = {
             let data = window_data(&window).borrow();
-            data.maximized || data.snap.is_some()
+            data.maximized || data.snap.is_some() || data.axis_max.is_some()
         };
         let origin = Rectangle::new(initial_window_location, window.geometry().size);
         MoveSurfaceGrab {

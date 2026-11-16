@@ -1038,6 +1038,42 @@ click $((WX + 60)) $((WY - 11 + 161))
 check "menu de fenêtre : Garder dans le dock" 1 "$(grep -c 'waystep-testclient' "$STATE")"
 stop
 
+# --- Partial maximization -----------------------------------------------------
+# maximize-vertical / maximize-horizontal (Window Maker's "Maximize
+# vertically / horizontally"), bound to keys here. The usable area is
+# 1216×800 points (dock on the right); a decorated window loses 22 (title)
+# + 8 (resizebar) of height: full height = 770.
+echo "== Maximisation verticale et horizontale"
+cat >"$OUT/max.kdl" <<'KDL'
+terminal "foot"
+balloons #false
+binds {
+    "Ctrl+Alt+Q" { quit; }
+    "Super+V" { maximize-vertical; }
+    "Super+H" { maximize-horizontal; }
+}
+KDL
+start "$OUT/max.kdl" -c true
+client mx window --color 3a7d44
+wait_line mx "^keyboard-enter" 5 >/dev/null; sleep 1
+# (log emptied first: each step must produce its own configure)
+: >"$OUT/client-mx.log"
+xdotool key --clearmodifiers super+v
+expect_line "maximize-vertical : toute la hauteur, même largeur" mx "^configure 300 770 maximized=false"
+: >"$OUT/client-mx.log"
+xdotool key --clearmodifiers super+h
+expect_line "… puis horizontal : maximisée sur les deux axes" mx "^configure 1216 770 maximized=true"
+: >"$OUT/client-mx.log"
+xdotool key --clearmodifiers super+h
+expect_line "… à nouveau : taille libre retrouvée" mx "^configure 300 200 maximized=false"
+: >"$OUT/client-mx.log"
+xdotool key --clearmodifiers super+h
+expect_line "maximize-horizontal : toute la largeur, même hauteur" mx "^configure 1216 200 maximized=false"
+: >"$OUT/client-mx.log"
+xdotool key --clearmodifiers super+h
+expect_line "… à nouveau : restaurée" mx "^configure 300 200 maximized=false"
+stop
+
 # --- Application attributes (app blocks) -------------------------------------
 # `app "waystep-testclient" { … }` applies to the test client's windows when
 # they appear. With cascade placement, a decorated window has its content at

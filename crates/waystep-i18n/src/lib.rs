@@ -475,6 +475,26 @@ const TABLE: &[Row] = &[
     ),
     ("Dock", ["Dock", "Dock", "Dock", "Dock", "Dock"]),
     (
+        "Maximiser verticalement",
+        [
+            "Maximize vertically",
+            "Vertikal maximieren",
+            "Massimizza verticalmente",
+            "Maximizar verticalmente",
+            "Maximizar verticalmente",
+        ],
+    ),
+    (
+        "Maximiser horizontalement",
+        [
+            "Maximize horizontally",
+            "Horizontal maximieren",
+            "Massimizza orizzontalmente",
+            "Maximizar horizontalmente",
+            "Maximizar horizontalmente",
+        ],
+    ),
+    (
         "Sans barre de titre",
         [
             "No titlebar",

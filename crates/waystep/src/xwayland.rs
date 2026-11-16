@@ -468,7 +468,11 @@ impl XwmHandler for Waystep {
                 // for reading; `drop(data)` releases the borrow before calling
                 // other methods that might modify it.
                 let data = window_data(&win).borrow();
-                if data.maximized || data.snap.is_some() || data.fullscreen.is_some() {
+                if data.maximized
+                    || data.snap.is_some()
+                    || data.axis_max.is_some()
+                    || data.fullscreen.is_some()
+                {
                     return;
                 }
                 drop(data);

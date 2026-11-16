@@ -222,6 +222,8 @@ fn bind_action(key: &str) -> Option<String> {
         "MiniaturizeKey" => "miniaturize".into(),
         "CloseKey" => "close".into(),
         "MaximizeKey" => "maximize".into(),
+        "VMaximizeKey" => "maximize-vertical".into(),
+        "HMaximizeKey" => "maximize-horizontal".into(),
         "NextWorkspaceKey" => "workspace-next".into(),
         "FocusNextKey" => "focus-next".into(),
         "KeepOnTopKey" => "keep-on-top".into(),
