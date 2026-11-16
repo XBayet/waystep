@@ -1,7 +1,32 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Surveillance d'hôtes, d'après wmnetmon : une lumière verte par hôte
-//! joignable, rouge sinon — joignabilité testée par connexion TCP, un clic
-//! relance la vérification.
+//! Host monitoring, after wmnetmon: a green light per reachable host, red
+//! otherwise — reachability is tested by opening a TCP connection; a click
+//! runs the check again.
+//!
+//! ## Place in the whole
+//!
+//! The binary `src/bin/waystep-netmon.rs` passes its arguments to
+//! [`hosts_from_args`] and calls [`crate::launch`] with a [`NetMon`]. The
+//! `waystep_dockapp` SDK calls [`DockApp::tick`] every five seconds, from
+//! its single event loop: anything slow there would freeze the tile and
+//! its clicks.
+//!
+//! That is why each probe runs in its own background thread and sends its
+//! result over a channel; `tick` only collects what has arrived so far,
+//! without ever waiting.
+//!
+//! ## Rust notions met here
+//!
+//! - Threads (`thread::spawn`) and `move` closures: the closure takes
+//!   ownership of the variables it uses (`host`, `tx`), since the thread
+//!   may outlive the function that started it.
+//! - Channels (`mpsc`: multiple producers, single consumer): each thread
+//!   holds a clone of the sender `tx`, the app keeps the receiver `rx`;
+//!   `try_recv` returns immediately when nothing is waiting.
+//! - `while let`: loop as long as a pattern matches.
+//! - `get_mut` and `*st = s`: write through a mutable borrow of a vector
+//!   element, with a bounds check that returns `None` instead of panicking.
+//! - `Result` handled with `match` and `.ok()`.
 
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::mpsc::{self, Receiver};
@@ -14,14 +39,15 @@ use waystep_dockapp::{
     DockApp, Rgba, TextRenderer,
 };
 
-/// Délai de connexion, en secondes.
+/// Connection timeout.
 const TIMEOUT: Duration = Duration::from_secs(2);
 
-/// Hôtes surveillés par défaut (résolveurs publics).
+/// Hosts monitored by default (public DNS resolvers, port 53).
 const DEFAULT_HOSTS: [&str; 2] = ["1.1.1.1:53", "8.8.8.8:53"];
 
-/// Ajoute le port 53 par défaut (annoncé par `--help`) à un hôte qui n'en
-/// donne pas — sinon `to_socket_addrs` échouerait et l'hôte resterait rouge.
+/// Adds the default port 53 (as announced by `--help`) to a host that has
+/// none — otherwise `to_socket_addrs` would fail and the host would stay
+/// red.
 pub fn with_default_port(host: &str) -> String {
     if host.contains(':') {
         host.to_owned()
@@ -30,8 +56,9 @@ pub fn with_default_port(host: &str) -> String {
     }
 }
 
-/// Analyse des arguments `--host H[:P]` (port 53 par défaut), ou des hôtes
-/// par défaut.
+/// Parses the `--host H[:P]` arguments (port 53 by default), or falls back
+/// to the default hosts. At most six are kept, the number of lights on the
+/// tile.
 pub fn hosts_from_args(args: &[String]) -> Vec<String> {
     let mut hosts = Vec::new();
     let mut it = args.iter();
@@ -49,16 +76,19 @@ pub fn hosts_from_args(args: &[String]) -> Vec<String> {
     hosts
 }
 
-/// État d'un hôte : jamais vérifié, joignable ou injoignable.
+/// State of a host: never checked, reachable or unreachable.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum State {
+    /// No result yet (start-up).
     Unknown,
+    /// A TCP connection succeeded.
     Up,
+    /// Name resolution or every connection attempt failed.
     Down,
 }
 
 impl State {
-    /// Couleur de la lumière.
+    /// Colour of the light.
     pub fn color(self) -> Rgba {
         match self {
             State::Unknown => color::DIM,
@@ -68,8 +98,13 @@ impl State {
     }
 }
 
-/// Tente une connexion TCP, avec délai d'attente.
+/// Tries a TCP connection, with a timeout. This blocks (DNS resolution,
+/// then up to `TIMEOUT` per address), so it is only called from background
+/// threads.
 pub fn probe(host: &str) -> State {
+    // Resolve the name into one or more addresses (IPv4 and/or IPv6), then
+    // try them in turn until one accepts the connection. The connection is
+    // dropped (closed) right away: only its success matters.
     let mut addrs = match host.to_socket_addrs() {
         Ok(a) => a,
         Err(_) => return State::Down,
@@ -80,18 +115,22 @@ pub fn probe(host: &str) -> State {
     }
 }
 
-/// Lumières de disponibilité.
+/// Availability lights.
 pub struct NetMon {
+    /// Text rasterizer required by `Painter`.
     text: TextRenderer,
+    /// Hosts as "name:port", at most six.
     hosts: Vec<String>,
+    /// Last known state of each host, same order as `hosts`.
     states: Vec<State>,
-    /// Résultats du cycle de vérification en cours (fils de fond).
+    /// Results of the check cycle in progress (background threads).
     rx: Option<Receiver<(usize, State)>>,
-    /// Résultats encore attendus du cycle en cours.
+    /// Results still expected from the current cycle.
     pending: usize,
 }
 
 impl NetMon {
+    /// Monitor for the given hosts, all `Unknown` until the first check.
     pub fn new(hosts: Vec<String>) -> Self {
         let n = hosts.len();
         NetMon {
@@ -103,7 +142,8 @@ impl NetMon {
         }
     }
 
-    /// Version de test ou d'embarquement : états fournis directement.
+    /// Test or embedded version: states supplied directly, no hosts
+    /// probed.
     pub fn preset(states: Vec<State>) -> Self {
         NetMon {
             text: TextRenderer::new(),
@@ -114,9 +154,10 @@ impl NetMon {
         }
     }
 
-    /// Relance la vérification de tous les hôtes, chacun dans son fil de
-    /// fond : un appel lent (résolution DNS, connexion qui traîne) ne bloque
-    /// jamais l'interface ni les clics. Un cycle en cours n'est pas doublé.
+    /// Starts checking every host again, each in its own background
+    /// thread: a slow call (DNS resolution, a lingering connection) never
+    /// blocks the interface or the clicks. A cycle in progress is not
+    /// started twice.
     pub fn check(&mut self) {
         if self.pending > 0 {
             return;
@@ -124,6 +165,9 @@ impl NetMon {
         let (tx, rx) = mpsc::channel();
         self.rx = Some(rx);
         self.pending = self.hosts.len();
+        // One thread per host; each sends `(index, state)` back. Sending can
+        // only fail if the receiver was dropped, which is harmless here,
+        // hence `let _ =` to ignore the `Result`.
         for (i, host) in self.hosts.clone().into_iter().enumerate() {
             let tx = tx.clone();
             thread::spawn(move || {
@@ -132,7 +176,8 @@ impl NetMon {
         }
     }
 
-    /// Récupère les résultats arrivés depuis le dernier passage.
+    /// Collects the results that arrived since the last call, without
+    /// waiting; closes the cycle once every host has answered.
     pub fn collect(&mut self) {
         let Some(rx) = &self.rx else {
             return;
@@ -148,12 +193,13 @@ impl NetMon {
         }
     }
 
-    /// États courants (tests, galerie).
+    /// Current states (tests, gallery).
     pub fn states(&self) -> &[State] {
         &self.states
     }
 
-    /// Lumières disposées en deux colonnes de trois rangées.
+    /// Lights laid out in two columns of three rows: a dark ring with the
+    /// state colour inside.
     pub fn draw_at(&mut self, canvas: &mut Pixmap, scale: f64, states: &[State]) {
         let mut g = Painter::new(canvas, scale, &mut self.text);
         g.screen();
@@ -168,6 +214,8 @@ impl NetMon {
     }
 }
 
+/// The SDK contract: identity, five-second period, polling, clicks,
+/// drawing.
 impl DockApp for NetMon {
     fn app_id(&self) -> String {
         "waystep-netmon".into()
@@ -177,6 +225,8 @@ impl DockApp for NetMon {
         Some(Duration::from_secs(5))
     }
 
+    /// Starts a cycle if none is running, gathers the results received so
+    /// far, and starts the next cycle as soon as the current one is done.
     fn tick(&mut self) -> bool {
         self.check();
         self.collect();
@@ -186,6 +236,8 @@ impl DockApp for NetMon {
         true
     }
 
+    /// Left click (Linux `BTN_LEFT` = 0x110) checks again now (unless a
+    /// cycle is still running).
     fn on_click(&mut self, _x: f64, _y: f64, button: u32) -> bool {
         if button == 0x110 {
             self.collect();
@@ -202,6 +254,7 @@ impl DockApp for NetMon {
     }
 }
 
+// Unit tests, compiled only by `cargo test`.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,8 +288,8 @@ mod tests {
 
     #[test]
     fn checks_run_in_the_background() {
-        // Port 1 de l'hôte local : fermé, échec immédiat. La vérification ne
-        // bloque pas l'appelant et le résultat arrive par collect().
+        // Port 1 of the local host: closed, immediate failure. The check
+        // does not block the caller and the result arrives via collect().
         let mut app = NetMon::new(vec!["127.0.0.1:1".into()]);
         app.check();
         for _ in 0..500 {

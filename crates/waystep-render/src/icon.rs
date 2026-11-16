@@ -1,58 +1,58 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Chargement d'icônes : nom de thème freedesktop ou chemin de fichier,
-//! SVG (resvg), PNG ou XPM (les icônes texte de X11), rendues directement à
-//! la taille physique voulue.
+//! Icon loading: freedesktop theme name or file path, SVG (resvg), PNG or
+//! XPM (the text icons of X11), rendered directly at the desired physical
+//! size.
 //!
-//! # Rôle dans l'ensemble
+//! # Role in the whole
 //!
-//! Le compositeur garde un [`IconFinder`] (construit avec le thème d'icônes
-//! de la configuration) et s'en sert pour les tuiles du dock, les appicons
-//! et le logo de distribution. Une application Wayland s'identifie par son
-//! `app_id` (par exemple `org.mozilla.firefox`) ; on en déduit un nom
-//! d'icône via son fichier `.desktop` (le fichier de description des
-//! applications installées, standard freedesktop), puis on cherche ce nom
-//! dans les thèmes d'icônes installés.
+//! The compositor keeps an [`IconFinder`] (built with the icon theme from
+//! the configuration) and uses it for dock tiles, appicons and the
+//! distribution logo. A Wayland application identifies itself by its
+//! `app_id` (for example `org.mozilla.firefox`); an icon name is derived
+//! from it through its `.desktop` file (the freedesktop standard file that
+//! describes installed applications), then that name is looked up in the
+//! installed icon themes.
 //!
-//! Les icônes sont rastérisées à la taille physique finale (taille logique ×
-//! échelle de la sortie) : un SVG reste net en 4K, un PNG est rééchantillonné
-//! une seule fois.
+//! Icons are rasterized at the final physical size (logical size × output
+//! scale): an SVG stays sharp in 4K, a PNG is resampled only once.
 //!
-//! # Notions Rust rencontrées ici
+//! # Rust notions met here
 //!
-//! - **`Option` et opérateur `?`** : la plupart des fonctions renvoient
-//!   `Option<...>` (une icône peut être introuvable ou illisible). Écrit
-//!   après une expression, `?` renvoie immédiatement `None` à l'appelant si
-//!   la valeur est absente, et sinon extrait la valeur. Sur un `Result`
-//!   (succès ou erreur), `.ok()` le convertit d'abord en `Option` en
-//!   abandonnant le détail de l'erreur.
-//! - **Itérateurs chaînés** : `iter().find_map(...)`, `chain`, `filter`,
-//!   `map`, `collect` décrivent un traitement de liste sans boucle explicite ;
-//!   rien n'est calculé avant l'étape finale (`collect`, `find_map`…), et
-//!   `find_map` s'arrête au premier résultat trouvé.
-//! - **`Path` / `PathBuf`** : comme `&str` / `String`, l'un est un chemin
-//!   emprunté, l'autre un chemin possédé et modifiable.
+//! - **`Option` and the `?` operator**: most functions return
+//!   `Option<...>` (an icon may be missing or unreadable). Written after an
+//!   expression, `?` immediately returns `None` to the caller if the value
+//!   is absent, and otherwise extracts the value. On a `Result` (success or
+//!   error), `.ok()` first turns it into an `Option`, dropping the error
+//!   details.
+//! - **Chained iterators**: `iter().find_map(...)`, `chain`, `filter`,
+//!   `map`, `collect` describe list processing without an explicit loop;
+//!   nothing is computed before the final step (`collect`, `find_map`…), and
+//!   `find_map` stops at the first result found.
+//! - **`Path` / `PathBuf`**: like `&str` / `String`, one is a borrowed path,
+//!   the other an owned, modifiable path.
 
 use std::path::{Path, PathBuf};
 
 use resvg::{tiny_skia::Pixmap, usvg};
 
-/// Thèmes essayés après celui de l'utilisateur. `freedesktop-icons` suit de
-/// lui-même les thèmes hérités, puis `hicolor` et `/usr/share/pixmaps`.
+/// Themes tried after the user's one. `freedesktop-icons` follows inherited
+/// themes by itself, then `hicolor` and `/usr/share/pixmaps`.
 const FALLBACK_THEMES: [&str; 3] = ["Adwaita", "breeze", "hicolor"];
 
-/// Recherche d'icônes dans une liste ordonnée de thèmes.
+/// Icon lookup in an ordered list of themes.
 ///
-/// Les champs sont privés : on ne peut construire un `IconFinder` que par
-/// [`IconFinder::new`], qui garantit une liste sans doublon. Le compositeur
-/// en recrée un quand le thème d'icônes change dans la configuration.
+/// The fields are private: an `IconFinder` can only be built through
+/// [`IconFinder::new`], which guarantees a list without duplicates. The
+/// compositor builds a new one when the icon theme changes in the
+/// configuration.
 #[derive(Debug, Clone)]
 pub struct IconFinder {
     themes: Vec<String>,
-    /// Dossiers `applications/` où chercher les fichiers `.desktop`.
+    /// `applications/` directories where `.desktop` files are looked up.
     app_dirs: Vec<PathBuf>,
 }
 
-/// Recherche avec les seuls thèmes de repli.
+/// Lookup with the fallback themes only.
 impl Default for IconFinder {
     fn default() -> Self {
         Self::new(None)
@@ -60,14 +60,14 @@ impl Default for IconFinder {
 }
 
 impl IconFinder {
-    /// `preferred` : thème de l'utilisateur, essayé en premier.
+    /// `preferred`: the user's theme, tried first.
     ///
-    /// Les dossiers `applications/` sont lus dans l'environnement une fois
-    /// pour toutes, à la construction.
+    /// The `applications/` directories are read from the environment once
+    /// and for all, at construction time.
     pub fn new(preferred: Option<&str>) -> Self {
-        // Thème préféré puis thèmes de repli, en écartant les noms vides et
-        // les doublons. `Option::into_iter` donne zéro ou un élément, ce qui
-        // permet d'enchaîner (`chain`) l'option avec le tableau.
+        // Preferred theme then fallback themes, skipping empty names and
+        // duplicates. `Option::into_iter` yields zero or one element, which
+        // allows chaining (`chain`) the option with the array.
         let mut themes: Vec<String> = Vec::new();
         for t in preferred.into_iter().chain(FALLBACK_THEMES.iter().copied()) {
             if !t.is_empty() && !themes.iter().any(|x| x == t) {
@@ -80,26 +80,26 @@ impl IconFinder {
         }
     }
 
-    /// Remplace les dossiers `applications/` (tests).
+    /// Replaces the `applications/` directories (tests).
     ///
-    /// Prend `self` par valeur (`mut self`) et le renvoie modifié : on peut
-    /// ainsi enchaîner `IconFinder::new(None).with_app_dirs(...)`.
+    /// Takes `self` by value (`mut self`) and returns it modified: this
+    /// allows chaining `IconFinder::new(None).with_app_dirs(...)`.
     pub fn with_app_dirs(mut self, dirs: Vec<PathBuf>) -> Self {
         self.app_dirs = dirs;
         self
     }
 
-    /// Résout un nom d'icône (ou un chemin absolu) en fichier.
+    /// Resolves an icon name (or an absolute path) to a file.
     ///
-    /// Un chemin absolu est pris tel quel s'il existe (la taille est alors
-    /// ignorée). Sinon, chaque thème est interrogé dans l'ordre par la
-    /// bibliothèque `freedesktop-icons`, et le premier fichier trouvé gagne.
+    /// An absolute path is taken as is if it exists (the size is then
+    /// ignored). Otherwise each theme is queried in order through the
+    /// `freedesktop-icons` library, and the first file found wins.
     pub fn find(&self, name: &str, size_px: u32) -> Option<PathBuf> {
         let path = Path::new(name);
         if path.is_absolute() {
             return path.exists().then(|| path.to_owned());
         }
-        // Taille la plus proche disponible ; un SVG convient à toutes.
+        // Closest available size; an SVG fits them all.
         let size = size_px.clamp(16, 512) as u16;
         self.themes.iter().find_map(|theme| {
             freedesktop_icons::lookup(name)
@@ -110,13 +110,12 @@ impl IconFinder {
         })
     }
 
-    /// Charge une icône et la ramène dans un carré de `size_px` pixels.
+    /// Loads an icon and fits it into a square of `size_px` pixels.
     ///
-    /// Le côté le plus long mesure `size_px` ; une icône non carrée n'est
-    /// pas complétée. Le format est choisi d'après l'extension : SVG
-    /// (éventuellement compressé, `.svgz`), PNG ou XPM. Un fichier trouvé
-    /// mais illisible est signalé dans le journal (`tracing::warn!`, une
-    /// macro de journalisation) et donne `None`.
+    /// The longest side measures `size_px`; a non-square icon is not padded.
+    /// The format is chosen from the extension: SVG (possibly compressed,
+    /// `.svgz`), PNG or XPM. A file that is found but unreadable is reported
+    /// in the log (`tracing::warn!`, a logging macro) and gives `None`.
     pub fn load(&self, name: &str, size_px: u32) -> Option<Pixmap> {
         let path = self.find(name, size_px)?;
         let result = match path.extension().and_then(|e| e.to_str()) {
@@ -130,12 +129,12 @@ impl IconFinder {
         result
     }
 
-    /// Icône d'une application d'après son `app_id` Wayland ou le nom de son
-    /// programme : d'abord la ligne `Icon=` de son fichier `.desktop`, puis des
-    /// variantes du nom (`org.mozilla.firefox` → `firefox`).
+    /// Icon of an application from its Wayland `app_id` or the name of its
+    /// program: first the `Icon=` line of its `.desktop` file, then variants
+    /// of the name (`org.mozilla.firefox` → `firefox`).
     ///
-    /// Le premier candidat qui se charge est retenu ; `None` si aucun ne se
-    /// charge, auquel cas l'appelant affiche les initiales ([`initials`]).
+    /// The first candidate that loads is kept; `None` if none loads, in
+    /// which case the caller displays the initials ([`initials`]).
     pub fn load_for_app(&self, app_id: &str, size_px: u32) -> Option<Pixmap> {
         app_icon_candidates(app_id, &self.app_dirs)
             .iter()
@@ -143,12 +142,12 @@ impl IconFinder {
     }
 }
 
-/// `$XDG_DATA_HOME/applications` puis chaque `$XDG_DATA_DIRS/applications`.
+/// `$XDG_DATA_HOME/applications` then each `$XDG_DATA_DIRS/applications`.
 ///
-/// Applique les valeurs par défaut de la spécification XDG Base Directory
-/// quand les variables sont absentes : `~/.local/share` et
-/// `/usr/local/share:/usr/share`. Un `XDG_DATA_HOME` relatif est ignoré,
-/// comme le demande la spécification.
+/// Applies the defaults of the XDG Base Directory specification when the
+/// variables are missing: `~/.local/share` and
+/// `/usr/local/share:/usr/share`. A relative `XDG_DATA_HOME` is ignored, as
+/// the specification requires.
 fn xdg_application_dirs() -> Vec<PathBuf> {
     let home = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
@@ -164,13 +163,13 @@ fn xdg_application_dirs() -> Vec<PathBuf> {
         .collect()
 }
 
-/// Valeur `Icon=` de la section `[Desktop Entry]` d'un fichier `.desktop`.
+/// `Icon=` value of the `[Desktop Entry]` section of a `.desktop` file.
 ///
-/// Analyse ligne à ligne en suivant la section courante : les lignes `Icon`
-/// des autres sections (actions `[Desktop Action …]`) sont ignorées. Des
-/// espaces sont tolérés autour du `=`, une clé qui commence seulement par
-/// `Icon` (`IconTheme`, par exemple) n'est pas prise, et une valeur vide
-/// donne `None`.
+/// Parses line by line while tracking the current section: `Icon` lines of
+/// other sections (`[Desktop Action …]` actions) are ignored. Spaces are
+/// tolerated around the `=`, a key that merely starts with `Icon`
+/// (`IconTheme`, for example) is not taken, and an empty value gives
+/// `None`.
 fn desktop_icon(text: &str) -> Option<String> {
     let mut in_entry = false;
     for line in text.lines().map(str::trim) {
@@ -189,20 +188,21 @@ fn desktop_icon(text: &str) -> Option<String> {
     None
 }
 
-/// Noms d'icône à essayer pour une application, du plus fiable au plus vague.
+/// Icon names to try for an application, from the most reliable to the
+/// vaguest.
 ///
-/// Ordre : `Icon=` des fichiers `<app_id>.desktop` (tel quel puis en
-/// minuscules), puis l'`app_id` lui-même, en minuscules, et enfin son
-/// dernier segment après le dernier point. Si l'`app_id` est un chemin de
-/// programme, seul le nom du fichier est gardé. Les doublons sont écartés.
+/// Order: `Icon=` of the `<app_id>.desktop` files (as is, then lowercased),
+/// then the `app_id` itself, lowercased, and finally its last segment after
+/// the last dot. If the `app_id` is a program path, only the file name is
+/// kept. Duplicates are dropped.
 fn app_icon_candidates(app_id: &str, app_dirs: &[PathBuf]) -> Vec<String> {
     let base = app_id.rsplit('/').next().unwrap_or(app_id);
     let lower = base.to_lowercase();
     let last = base.rsplit('.').next().unwrap_or(base).to_lowercase();
     let mut out: Vec<String> = Vec::new();
-    // Fermeture qui modifie `out` : elle emprunte le vecteur en écriture tant
-    // qu'elle existe (d'où `let mut push`). Rust vérifie qu'on n'accède pas
-    // à `out` autrement pendant ce temps ; on ne le relit qu'à la fin.
+    // Closure that modifies `out`: it borrows the vector mutably for as long
+    // as it exists (hence `let mut push`). Rust checks that `out` is not
+    // accessed any other way meanwhile; it is only read again at the end.
     let mut push = |s: String| {
         if !s.is_empty() && !out.contains(&s) {
             out.push(s);
@@ -223,23 +223,23 @@ fn app_icon_candidates(app_id: &str, app_dirs: &[PathBuf]) -> Vec<String> {
     out
 }
 
-/// Résout un nom d'icône avec les thèmes par défaut.
+/// Resolves an icon name with the default themes.
 ///
-/// Raccourci pour qui n'a pas d'[`IconFinder`] sous la main ; il en
-/// construit un à chaque appel.
+/// Shortcut for code that has no [`IconFinder`] at hand; it builds one at
+/// every call.
 pub fn find(name: &str, size_px: u32) -> Option<PathBuf> {
     IconFinder::default().find(name, size_px)
 }
 
-/// Charge une icône avec les thèmes par défaut (utilisé par l'exemple
-/// `preview` et les tests).
+/// Loads an icon with the default themes (used by the `preview` example and
+/// the tests).
 pub fn load(name: &str, size_px: u32) -> Option<Pixmap> {
     IconFinder::default().load(name, size_px)
 }
 
-/// Rastérise un SVG à la taille voulue : on calcule le facteur `k` qui
-/// amène le plus grand côté du dessin à `size_px`, puis resvg dessine
-/// directement à cette échelle (aucune perte de netteté).
+/// Rasterizes an SVG at the desired size: the factor `k` that brings the
+/// drawing's longest side to `size_px` is computed, then resvg draws
+/// directly at that scale (no loss of sharpness).
 fn load_svg(path: &Path, size_px: u32) -> Option<Pixmap> {
     let data = std::fs::read(path).ok()?;
     let tree = usvg::Tree::from_data(&data, &usvg::Options::default()).ok()?;
@@ -258,8 +258,8 @@ fn load_svg(path: &Path, size_px: u32) -> Option<Pixmap> {
     Some(p)
 }
 
-/// Ramène un pixmap au `size_px` voulu (rééchantillonnage bicubique) ; le
-/// plus grand côté mesure `size_px` au final.
+/// Brings a pixmap to the desired `size_px` (bicubic resampling); the
+/// longest side measures `size_px` in the end.
 fn scale_to(src: Pixmap, size_px: u32) -> Option<Pixmap> {
     if src.width().max(src.height()) == size_px {
         return Some(src);
@@ -285,20 +285,20 @@ fn scale_to(src: Pixmap, size_px: u32) -> Option<Pixmap> {
     Some(dst)
 }
 
-/// Charge un PNG et le met à l'échelle si son plus grand côté ne mesure pas
-/// déjà `size_px`.
+/// Loads a PNG and scales it if its longest side does not already measure
+/// `size_px`.
 fn load_raster(path: &Path, size_px: u32) -> Option<Pixmap> {
     scale_to(Pixmap::load_png(path).ok()?, size_px)
 }
 
-/// Charge un XPM3 (icône bitmap en texte, courante en X11 et dans les
-/// dockapps) et le met à l'échelle comme les autres bitmaps.
+/// Loads an XPM3 (text bitmap icon, common in X11 and in dockapps) and
+/// scales it like the other bitmaps.
 fn load_xpm(path: &Path, size_px: u32) -> Option<Pixmap> {
     scale_to(parse_xpm(&std::fs::read_to_string(path).ok()?)?, size_px)
 }
 
-/// Couleur XPM : `None` (transparent), `#RGB`/`#RRGGBB` ou un petit nom de
-/// couleur courant ; inconnue → noir opaque.
+/// XPM color: `None` (transparent), `#RGB`/`#RRGGBB` or a short common color
+/// name; unknown → opaque black.
 fn xpm_color(v: &str) -> resvg::tiny_skia::Color {
     use resvg::tiny_skia::Color;
     if v.eq_ignore_ascii_case("none") {
@@ -334,11 +334,12 @@ fn xpm_color(v: &str) -> resvg::tiny_skia::Color {
     Color::from_rgba8(r, g, b, 255)
 }
 
-/// Décode un XPM3 : une chaîne `« l h n cpp »` (dimensions, couleurs,
-/// caractères par pixel), `n` définitions de couleurs (`a c #FF0000`,
-/// `<espace> c None`), puis `h` rangées de `l × cpp` caractères.
+/// Decodes an XPM3: a string `"w h n cpp"` (dimensions, colors, characters
+/// per pixel), `n` color definitions (`a c #FF0000`, `<space> c None`), then
+/// `h` rows of `w × cpp` characters.
 pub fn parse_xpm(text: &str) -> Option<Pixmap> {
-    // Chaînes du fichier : entre guillemets, commentaires et déclarations C ignorés.
+    // Strings of the file: between double quotes; comments and C
+    // declarations are ignored.
     let strings: Vec<&str> = text
         .lines()
         .filter_map(|l| {
@@ -358,13 +359,14 @@ pub fn parse_xpm(text: &str) -> Option<Pixmap> {
     if w == 0 || h == 0 || cpp == 0 || w * h > 4_194_304 {
         return None;
     }
-    // Palette : séquence de `cpp` caractères → couleur.
+    // Palette: sequence of `cpp` characters → color.
     let mut palette: Vec<(String, resvg::tiny_skia::Color)> = Vec::with_capacity(ncolors);
     for _ in 0..ncolors {
         let line = it.next()?;
         let chars = line.get(..cpp)?.to_owned();
-        // Après les caractères : paires clé/valeur ; la couleur suit la
-        // clé `c` (les clés `s`, `m`, `g`… nomment ou déclinent la couleur).
+        // After the characters: key/value pairs; the color follows the `c`
+        // key (the `s`, `m`, `g`… keys name the color or give variants of
+        // it).
         let mut color = resvg::tiny_skia::Color::BLACK;
         let mut fields = line.get(cpp..)?.split_whitespace();
         while let Some(k) = fields.next() {
@@ -391,17 +393,17 @@ pub fn parse_xpm(text: &str) -> Option<Pixmap> {
     Some(p)
 }
 
-/// Initiales de repli pour une application sans icône (« foot » → « Fo »).
+/// Fallback initials for an application without an icon ("foot" → "Fo").
 ///
-/// On garde le dernier segment du nom (après `/` puis après `.`), ses deux
-/// premiers caractères alphanumériques, le premier en majuscule ; « ? »
-/// s'il n'y en a aucun. `format!` construit une `String` comme `printf`.
+/// Keeps the last segment of the name (after `/` then after `.`), its first
+/// two alphanumeric characters, the first one uppercased; "?" if there are
+/// none. `format!` builds a `String` like `printf`.
 pub fn initials(name: &str) -> String {
     let base = name.rsplit('/').next().unwrap_or(name);
     let base = base.rsplit('.').next().unwrap_or(base);
     let mut chars = base.chars().filter(|c| c.is_alphanumeric());
-    // Motifs sur un couple d'`Option` : deux caractères, un seul, ou aucun
-    // (`_` couvre les cas restants).
+    // Patterns on a pair of `Option`s: two characters, only one, or none
+    // (`_` covers the remaining cases).
     match (chars.next(), chars.next()) {
         (Some(a), Some(b)) => format!("{}{}", a.to_uppercase(), b),
         (Some(a), None) => a.to_uppercase().to_string(),
@@ -409,16 +411,16 @@ pub fn initials(name: &str) -> String {
     }
 }
 
-// Tests : initiales, rendu SVG, lecture des `.desktop` et ordre des
-// candidats et des thèmes. Ils n'interrogent pas les thèmes d'icônes du
-// système, qui varient d'une machine à l'autre ; les fichiers nécessaires
-// sont créés dans un dossier temporaire.
+// Tests: initials, SVG rendering, `.desktop` parsing and the order of
+// candidates and themes. They do not query the system icon themes, which
+// vary from one machine to another; the needed files are created in a
+// temporary directory.
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Dossier temporaire propre à ce test et à ce processus, pour que des
-    /// exécutions parallèles ne se gênent pas.
+    /// Temporary directory specific to this test and this process, so that
+    /// parallel runs do not get in each other's way.
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("waystep-icon-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -433,8 +435,8 @@ mod tests {
         assert_eq!(initials("--"), "?");
     }
 
-    /// Un SVG de 16 × 16 demandé à 96 px est rendu à 96 × 96 (et non
-    /// agrandi après coup) avec sa couleur.
+    /// A 16 × 16 SVG requested at 96 px is rendered at 96 × 96 (not enlarged
+    /// after the fact) with its color.
     #[test]
     fn svg_renders_at_requested_size() {
         let svg = temp_dir("svg").join("t.svg");
@@ -448,8 +450,8 @@ mod tests {
         assert_eq!(p.pixel(48, 48).unwrap().red(), 255);
     }
 
-    /// Un XPM décodé pixel par pixel : transparent (`None`), `#RRGGBB`,
-    /// nom de couleur, et caractère absent de la palette (transparent).
+    /// An XPM decoded pixel by pixel: transparent (`None`), `#RRGGBB`, color
+    /// name, and a character missing from the palette (transparent).
     #[test]
     fn parse_xpm_decodes_colors_and_transparency() {
         let text = concat!(
@@ -464,25 +466,25 @@ mod tests {
         );
         let p = parse_xpm(text).unwrap();
         assert_eq!((p.width(), p.height()), (2, 2));
-        // `a` : transparent (alpha 0).
+        // `a`: transparent (alpha 0).
         assert_eq!(p.pixel(0, 0).unwrap().alpha(), 0);
-        // `r` : rouge pur opaque.
+        // `r`: pure opaque red.
         let red = p.pixel(1, 0).unwrap();
         assert_eq!(
             (red.red(), red.green(), red.blue(), red.alpha()),
             (255, 0, 0, 255)
         );
-        // `w` : blanc.
+        // `w`: white.
         let white = p.pixel(0, 1).unwrap();
         assert_eq!((white.red(), white.green(), white.blue()), (255, 255, 255));
-        // `x` : hors palette → transparent.
+        // `x`: not in the palette → transparent.
         assert_eq!(p.pixel(1, 1).unwrap().alpha(), 0);
-        // En-tête absurde → `None`.
+        // Nonsensical header → `None`.
         assert!(parse_xpm("\"0 0 1 1\",\n\"a c None\"\n").is_none());
     }
 
-    /// Un fichier `.xpm` est chargé comme les autres icônes et mis à
-    /// l'échelle à la taille demandée (ici 4 × 4 → 96 × 96).
+    /// An `.xpm` file is loaded like the other icons and scaled to the
+    /// requested size (here 4 × 4 → 96 × 96).
     #[test]
     fn xpm_file_loads_at_requested_size() {
         let xpm = temp_dir("xpm").join("t.xpm");
@@ -503,14 +505,14 @@ mod tests {
         .unwrap();
         let p = load(xpm.to_str().unwrap(), 96).unwrap();
         assert_eq!((p.width(), p.height()), (96, 96));
-        // Le centre du disque reste rouge après le bicubique (le filtre
-        // peut perdre un cran près des pixels transparents des coins).
+        // The center of the disc stays red after bicubic filtering (the
+        // filter may lose a notch near the transparent corner pixels).
         let c = p.pixel(48, 48).unwrap();
         assert!(c.red() >= 250 && c.green() == 0 && c.blue() == 0 && c.alpha() >= 250);
     }
 
-    /// Seule la section `[Desktop Entry]` compte, les espaces autour de `=`
-    /// sont tolérés, et `IconTheme` ou une valeur vide ne sont pas pris.
+    /// Only the `[Desktop Entry]` section counts, spaces around `=` are
+    /// tolerated, and `IconTheme` or an empty value are not taken.
     #[test]
     fn desktop_entry_icon_line() {
         let text =
@@ -520,8 +522,8 @@ mod tests {
         assert_eq!(desktop_icon("[Desktop Entry]\nIconTheme=x\nIcon=\n"), None);
     }
 
-    /// L'icône du fichier `.desktop` passe avant les variantes du nom ; sans
-    /// fichier, on ne garde que les variantes, sans doublon.
+    /// The icon from the `.desktop` file comes before the name variants;
+    /// without a file, only the variants are kept, without duplicates.
     #[test]
     fn app_candidates_prefer_the_desktop_file() {
         let dir = temp_dir("apps");

@@ -1,36 +1,35 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Horloge binaire, d'après wmBinClock : l'heure se lit en additionnant les
-//! bits allumés. Deux dispositions, comme l'original ; un clic passe de l'une
-//! à l'autre.
+//! Binary clock, after wmBinClock: you read the time by adding up the lit
+//! bits. Two layouts, as in the original; a click switches from one to the
+//! other.
 //!
-//! - **Verticale** (par défaut) : six colonnes, une par chiffre décimal de
-//!   `HH MM SS`, bit de poids faible en bas (rangées 8, 4, 2, 1).
-//! - **Horizontale** : trois rangées (heures, minutes, secondes) en binaire
-//!   pur, bit de poids fort à gauche.
+//! - **Vertical** (default): six columns, one per decimal digit of
+//!   `HH MM SS`, least significant bit at the bottom (rows 8, 4, 2, 1).
+//! - **Horizontal**: three rows (hours, minutes, seconds) in plain binary,
+//!   most significant bit on the left.
 //!
-//! ## Place dans l'ensemble
+//! ## Place in the whole
 //!
-//! Ce module est une bibliothèque : le binaire `src/bin/waystep-binclock.rs`
-//! se contente d'appeler [`crate::launch`] avec un [`BinClock`]. Le SDK
-//! `waystep_dockapp` se charge du reste : connexion au compositeur Wayland
-//! (le serveur d'affichage, ici Waystep, auquel les programmes clients
-//! demandent des fenêtres), création de la surface de la tuile, appel
-//! périodique de [`DockApp::draw`].
+//! This module is a library: the binary `src/bin/waystep-binclock.rs` just
+//! calls [`crate::launch`] with a [`BinClock`]. The `waystep_dockapp` SDK
+//! handles the rest: connecting to the Wayland compositor (the display
+//! server, here Waystep, that client programs ask for windows), creating the
+//! tile's surface, and calling [`DockApp::draw`] periodically.
 //!
-//! Le calcul (quelles diodes allumer) est séparé du dessin : `bcd_leds` et
-//! `binary_leds` sont des fonctions pures, testables sans écran, et
-//! `BinClock::draw_at` reçoit l'heure en paramètre pour que les tests
-//! puissent dessiner une heure fixe.
+//! The computation (which LEDs to light) is kept apart from the drawing:
+//! `bcd_leds` and `binary_leds` are pure functions, testable without a
+//! screen, and `BinClock::draw_at` takes the time as a parameter so the
+//! tests can draw a fixed time.
 //!
-//! ## Notions Rust rencontrées
+//! ## Rust notions met here
 //!
-//! - Tableaux de taille fixe `[[T; 6]; 4]` : alloués d'un bloc, leur taille
-//!   fait partie du type, donc vérifiée à la compilation.
-//! - `Option<bool>` : `None` signifie « pas de diode ici », ce qui distingue
-//!   l'absence de bit d'un bit éteint sans valeur spéciale.
-//! - Implémentation d'un trait (`impl DockApp for BinClock`) : le SDK ne
-//!   connaît que le contrat `DockApp`, chaque dock-app le remplit.
-//! - Module de tests `#[cfg(test)]`, compilé seulement par `cargo test`.
+//! - Fixed-size arrays `[[T; 6]; 4]`: allocated in one block, their size is
+//!   part of the type and therefore checked at compile time.
+//! - `Option<bool>`: `None` means "no LED here", which tells a missing bit
+//!   apart from an unlit bit without any special value.
+//! - Implementing a trait (`impl DockApp for BinClock`): the SDK only knows
+//!   the `DockApp` contract, and each dock-app fulfils it.
+//! - A `#[cfg(test)]` test module, compiled only by `cargo test`.
 
 use std::time::Duration;
 
@@ -41,18 +40,17 @@ use waystep_dockapp::{
     DockApp, Rgba, TextRenderer,
 };
 
-/// Côté d'une diode, en pt.
+/// Side of one LED, in pt.
 const LED: f32 = 6.0;
-/// Reflet clair dans le coin d'une diode allumée.
+/// Light glint in the corner of a lit LED.
 const GLINT: Rgba = Rgba::rgb(215, 245, 255);
 
-/// Encodage « BCD » (décimal codé binaire) : chaque chiffre décimal est
-/// écrit séparément en binaire, ce qui rend l'heure lisible colonne par
-/// colonne.
+/// "BCD" encoding (binary-coded decimal): each decimal digit is written
+/// separately in binary, which makes the time readable column by column.
 ///
-/// Disposition verticale : pour chaque rangée (8, 4, 2, 1) et chaque colonne
-/// (`H H M M S S`), `Some(allumée)` ou `None` quand le bit n'existe pas (les
-/// dizaines d'heures ne dépassent pas 2, celles des minutes et secondes 5).
+/// Vertical layout: for each row (8, 4, 2, 1) and each column
+/// (`H H M M S S`), `Some(lit)` or `None` when the bit does not exist (the
+/// tens of hours never exceed 2, those of minutes and seconds 5).
 pub fn bcd_leds(t: NaiveTime) -> [[Option<bool>; 6]; 4] {
     let digits = [
         t.hour() / 10,
@@ -62,13 +60,13 @@ pub fn bcd_leds(t: NaiveTime) -> [[Option<bool>; 6]; 4] {
         t.second() / 10,
         t.second() % 10,
     ];
-    // Nombre de bits utiles par colonne.
+    // Number of useful bits per column.
     const BITS: [u32; 6] = [2, 4, 3, 4, 3, 4];
-    // Remplissage de la grille. `iter_mut()` donne une référence mutable
-    // (`&mut`) sur chaque case, ce qui permet de l'écrire en place via
-    // `*led = …` ; `enumerate()` ajoute l'indice. La rangée 0 porte le bit
-    // de poids 8 (bit 3), la rangée 3 le bit de poids 1 (bit 0). Un bit
-    // au-delà de la largeur utile de la colonne reste `None`.
+    // Fill the grid. `iter_mut()` yields a mutable reference (`&mut`) to
+    // each cell, so it can be written in place with `*led = …`;
+    // `enumerate()` adds the index. Row 0 holds the bit of weight 8 (bit 3),
+    // row 3 the bit of weight 1 (bit 0). A bit beyond the column's useful
+    // width stays `None`.
     let mut leds = [[None; 6]; 4];
     for (row, line) in leds.iter_mut().enumerate() {
         let bit = 3 - row as u32;
@@ -81,18 +79,17 @@ pub fn bcd_leds(t: NaiveTime) -> [[Option<bool>; 6]; 4] {
     leds
 }
 
-/// Disposition horizontale : heures (5 bits), minutes et secondes (6 bits),
-/// alignées à droite, bit de poids fort à gauche.
+/// Horizontal layout: hours (5 bits), minutes and seconds (6 bits),
+/// right-aligned, most significant bit on the left.
 ///
-/// Même principe que [`bcd_leds`], mais chaque valeur est écrite en entier
-/// en binaire : 5 bits suffisent pour 0 à 23, 6 pour 0 à 59. La colonne 0
-/// correspond au bit 5 ; les bits qui dépassent la largeur de la rangée
-/// restent `None`, d'où l'alignement à droite.
+/// Same principle as [`bcd_leds`], but each value is written whole in
+/// binary: 5 bits are enough for 0 to 23, 6 for 0 to 59. Column 0 is bit 5;
+/// bits beyond the row's width stay `None`, hence the right alignment.
 pub fn binary_leds(t: NaiveTime) -> [[Option<bool>; 6]; 3] {
     let rows = [(t.hour(), 5), (t.minute(), 6), (t.second(), 6)];
-    // `zip` parcourt en parallèle les rangées de la grille et les couples
-    // (valeur, nombre de bits) ; le motif `(line, (value, bits))` les
-    // déstructure directement dans l'en-tête de la boucle.
+    // `zip` walks the grid rows and the (value, bit count) pairs side by
+    // side; the pattern `(line, (value, bits))` destructures them right in
+    // the loop header.
     let mut leds = [[None; 6]; 3];
     for (line, (value, bits)) in leds.iter_mut().zip(rows) {
         for (col, led) in line.iter_mut().enumerate() {
@@ -105,26 +102,25 @@ pub fn binary_leds(t: NaiveTime) -> [[Option<bool>; 6]; 3] {
     leds
 }
 
-/// Abscisse (pt) de la colonne `col` en disposition verticale : trois groupes
-/// de deux colonnes (heures, minutes, secondes).
+/// X coordinate (pt) of column `col` in the vertical layout: three groups of
+/// two columns (hours, minutes, seconds).
 fn bcd_x(col: usize) -> f32 {
     const PAIR_GAP: f32 = 1.5;
     const GROUP_GAP: f32 = 4.5;
     let width = 6.0 * LED + 3.0 * PAIR_GAP + 2.0 * GROUP_GAP;
     let left = INNER.x + (INNER.w - width) / 2.0;
-    // Avant la colonne `col` : un petit écart par paire entamée, un grand par groupe franchi.
+    // Before column `col`: one small gap per pair started, one large gap per group passed.
     left + col as f32 * LED + col.div_ceil(2) as f32 * PAIR_GAP + (col / 2) as f32 * GROUP_GAP
 }
 
-/// Ordonnée (pt) de la rangée `row` parmi `rows` rangées espacées de `gap`.
+/// Y coordinate (pt) of row `row` among `rows` rows spaced by `gap`.
 fn row_y(row: usize, rows: usize, gap: f32) -> f32 {
     let height = rows as f32 * LED + (rows - 1) as f32 * gap;
     INNER.y + (INNER.h - height) / 2.0 + row as f32 * (LED + gap)
 }
 
-/// Dessine une diode à la position `(x, y)` en pt : carré de couleur
-/// principale avec un petit reflet si elle est allumée, carré sombre
-/// (couleur des fonds de jauge) sinon.
+/// Draws one LED at `(x, y)` in pt: a square in the main colour with a small
+/// glint when lit, a dark square (the gauge background colour) otherwise.
 fn led(g: &mut Painter, x: f32, y: f32, on: bool) {
     if on {
         g.rect(x, y, LED, LED, color::INK);
@@ -134,17 +130,17 @@ fn led(g: &mut Painter, x: f32, y: f32, on: bool) {
     }
 }
 
-/// État de la dock-app : le moteur de texte exigé par [`Painter`] (inutilisé
-/// ici, mais le peintre l'emprunte) et la disposition courante, que le clic
-/// inverse.
+/// State of the dock-app: the text engine required by [`Painter`] (unused
+/// here, but the painter borrows it) and the current layout, which a click
+/// flips.
 pub struct BinClock {
     text: TextRenderer,
     pub horizontal: bool,
 }
 
 impl BinClock {
-    /// Crée l'horloge ; `horizontal` vient de l'option `--horizontal` du
-    /// binaire.
+    /// Creates the clock; `horizontal` comes from the binary's
+    /// `--horizontal` option.
     pub fn new(horizontal: bool) -> Self {
         BinClock {
             text: TextRenderer::new(),
@@ -152,20 +148,20 @@ impl BinClock {
         }
     }
 
-    /// Dessine l'horloge pour l'heure `t` dans `canvas` au facteur d'échelle
-    /// `scale` (1.0, 1.5, 2.0…). Appelée par [`DockApp::draw`] avec l'heure
-    /// locale, et directement par les tests avec une heure fixe.
+    /// Draws the clock for time `t` into `canvas` at scale factor `scale`
+    /// (1.0, 1.5, 2.0…). Called by [`DockApp::draw`] with the local time,
+    /// and directly by the tests with a fixed time.
     ///
-    /// Les positions sont calculées en pt ; le [`Painter`] les convertit en
-    /// pixels. Il emprunte `canvas` et `self.text` en mutable pour la durée
-    /// de la fonction : Rust garantit qu'aucun autre code n'y touche pendant
-    /// ce temps.
+    /// Positions are computed in pt; the [`Painter`] converts them to
+    /// pixels. It borrows `canvas` and `self.text` mutably for the duration
+    /// of the function: Rust guarantees that no other code touches them in
+    /// the meantime.
     pub fn draw_at(&mut self, canvas: &mut Pixmap, scale: f64, t: NaiveTime) {
         let mut g = Painter::new(canvas, scale, &mut self.text);
         g.screen();
-        // Disposition horizontale : six positions réparties sur toute la
-        // largeur utile, trois rangées. `if let Some(on) = state` ne dessine
-        // que les diodes qui existent et extrait leur état au passage.
+        // Horizontal layout: six positions spread over the whole usable
+        // width, three rows. `if let Some(on) = state` only draws the LEDs
+        // that exist and extracts their state along the way.
         if self.horizontal {
             let pitch = (INNER.w - LED) / 5.0;
             for (row, line) in binary_leds(t).iter().enumerate() {
@@ -181,8 +177,7 @@ impl BinClock {
                 }
             }
         } else {
-            // Disposition verticale : colonnes groupées par paires,
-            // quatre rangées.
+            // Vertical layout: columns grouped in pairs, four rows.
             for (row, line) in bcd_leds(t).iter().enumerate() {
                 for (col, state) in line.iter().enumerate() {
                     if let Some(on) = state {
@@ -194,9 +189,9 @@ impl BinClock {
     }
 }
 
-/// Contrat avec le SDK : identifiant, redessin chaque seconde, bascule de
-/// disposition au clic. Les méthodes non redéfinies (`tick`) gardent leur
-/// comportement par défaut, fourni par le trait.
+/// Contract with the SDK: identifier, redraw every second, layout toggle on
+/// click. Methods not overridden (`tick`) keep their default behaviour,
+/// provided by the trait.
 impl DockApp for BinClock {
     fn app_id(&self) -> String {
         "waystep-binclock".into()
@@ -216,8 +211,8 @@ impl DockApp for BinClock {
     }
 }
 
-/// Tests : encodage aller-retour de toutes les heures, motifs connus,
-/// géométrie de la grille et couleur réelle des pixels dessinés.
+/// Tests: round-trip encoding of every time, known patterns, grid geometry
+/// and the actual colour of the drawn pixels.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -226,11 +221,11 @@ mod tests {
     fn time(h: u32, m: u32, s: u32) -> NaiveTime {
         NaiveTime::from_hms_opt(h, m, s).unwrap()
     }
-    /// Relit l'heure à partir des diodes, pour vérifier l'encodage dans les deux sens.
+    /// Reads the time back from the LEDs, to check the encoding both ways.
     ///
-    /// `digit` est une fermeture (closure, `|col| …`) : une fonction anonyme
-    /// qui capture `leds` depuis son environnement. `fold` additionne le
-    /// poids (8, 4, 2, 1) des diodes allumées de la colonne.
+    /// `digit` is a closure (`|col| …`): an anonymous function that captures
+    /// `leds` from its environment. `fold` adds up the weight (8, 4, 2, 1)
+    /// of the column's lit LEDs.
     fn decode_bcd(leds: [[Option<bool>; 6]; 4]) -> (u32, u32, u32) {
         let digit = |col: usize| {
             (0..4).fold(0, |acc, row| {
@@ -244,8 +239,8 @@ mod tests {
         )
     }
 
-    /// Relit l'heure en disposition horizontale : chaque rangée se lit comme
-    /// un nombre binaire de gauche à droite.
+    /// Reads the time back in the horizontal layout: each row reads as a
+    /// binary number from left to right.
     fn decode_binary(leds: [[Option<bool>; 6]; 3]) -> (u32, u32, u32) {
         let value = |row: usize| {
             (0..6).fold(0, |acc, col| {
@@ -255,9 +250,9 @@ mod tests {
         (value(0), value(1), value(2))
     }
 
-    /// Garantit que le décodage redonne toujours l'heure de départ, dans les
-    /// deux dispositions (toutes les heures et minutes, un échantillon de
-    /// secondes couvrant les cas limites 0, 9, 10 et 59).
+    /// Ensures that decoding always gives back the starting time, in both
+    /// layouts (every hour and minute, a sample of seconds covering the
+    /// edge cases 0, 9, 10 and 59).
     #[test]
     fn every_second_of_the_day_round_trips() {
         for h in 0..24 {
@@ -273,16 +268,16 @@ mod tests {
 
     #[test]
     fn known_patterns() {
-        // 23:59:58 → chiffres 2 3 5 9 5 8.
+        // 23:59:58 → digits 2 3 5 9 5 8.
         let leds = bcd_leds(time(23, 59, 58));
         let column = |col: usize| [leds[0][col], leds[1][col], leds[2][col], leds[3][col]];
-        // Dizaines d'heures : 2 bits seulement, « 2 » = 10.
+        // Tens of hours: only 2 bits, "2" = 10.
         assert_eq!(column(0), [None, None, Some(true), Some(false)]);
         assert_eq!(
             column(1),
             [Some(false), Some(false), Some(true), Some(true)]
         );
-        // Dizaines de minutes : 3 bits, « 5 » = 101.
+        // Tens of minutes: 3 bits, "5" = 101.
         assert_eq!(column(2), [None, Some(true), Some(false), Some(true)]);
         assert_eq!(
             column(3),
@@ -293,7 +288,7 @@ mod tests {
             [Some(true), Some(false), Some(false), Some(false)]
         );
 
-        // 21 h = 10101 sur 5 bits : la première diode de la rangée n'existe pas.
+        // 21 h = 10101 on 5 bits: the first LED of the row does not exist.
         let h = binary_leds(time(21, 0, 3))[0];
         assert_eq!(
             h,
@@ -310,7 +305,7 @@ mod tests {
 
     #[test]
     fn columns_are_grouped_and_centred() {
-        // Paires serrées, groupes écartés, grille centrée dans l'écran.
+        // Tight pairs, spaced groups, grid centred on the screen.
         assert_eq!(bcd_x(1) - bcd_x(0), LED + 1.5);
         assert_eq!(bcd_x(2) - bcd_x(1), LED + 4.5);
         assert_eq!(bcd_x(5) - bcd_x(4), LED + 1.5);
@@ -319,16 +314,15 @@ mod tests {
         assert!(left >= INNER.x && right <= INNER.x + INNER.w);
     }
 
-    /// Vérifie les couleurs de pixels réelles aux trois scales : diode
-    /// allumée, diode éteinte, emplacement sans diode ; puis la bascule par
-    /// clic vers la disposition horizontale.
+    /// Checks actual pixel colours at the three scales: lit LED, unlit LED,
+    /// slot without an LED; then the click toggle to the horizontal layout.
     #[test]
     fn draws_lit_and_unlit_leds_at_every_scale() {
         let mut clock = BinClock::new(false);
         for scale in SCALES {
             let px = (64.0 * scale).round() as u32;
             let mut p = Pixmap::new(px, px).unwrap();
-            // 00:00:01 : seule la diode « 1 » des unités de secondes est allumée.
+            // 00:00:01: only the "1" LED of the seconds units is lit.
             clock.draw_at(&mut p, scale, time(0, 0, 1));
             let s = scale as f32;
             let at = |col: usize, row: usize| {
@@ -341,11 +335,11 @@ mod tests {
             assert_eq!(rgb(&p, x, y), (130, 220, 255), "scale {scale}");
             let (x, y) = at(5, 2);
             assert_eq!(rgb(&p, x, y), (46, 54, 64), "scale {scale}");
-            // Bit inexistant (8 des dizaines d'heures) : fond de l'écran.
+            // Missing bit (the 8 of the tens of hours): screen background.
             let (x, y) = at(0, 0);
             assert_eq!(rgb(&p, x, y), (24, 28, 34), "scale {scale}");
         }
-        // Clic : disposition horizontale ; la dernière diode des secondes est allumée.
+        // Click: horizontal layout; the last LED of the seconds is lit.
         assert!(clock.on_click(0.0, 0.0, 0x110));
         let mut p = Pixmap::new(128, 128).unwrap();
         clock.draw_at(&mut p, 2.0, time(0, 0, 1));

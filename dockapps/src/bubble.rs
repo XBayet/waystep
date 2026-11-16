@@ -1,7 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Bouteille d'eau, d'après bubblemon : le niveau d'eau suit la mémoire
-//! utilisée, la couche sombre du fond le swap, les bulles montent d'autant
-//! plus vite que le processeur est actif, et le canard flotte en surface.
+//! Water bottle, after bubblemon: the water level follows used memory, the
+//! dark layer at the bottom follows swap, the busier the processor the
+//! faster the bubbles rise, and the duck floats on the surface.
+//!
+//! ## Place in the whole
+//!
+//! The binary `src/bin/waystep-bubble.rs` calls [`crate::launch`] with a
+//! [`Bubble`]. Measurements come from [`crate::sources`] (parsers for the
+//! Linux files `/proc/meminfo` and `/proc/stat`), read through [`Sys`] so
+//! tests can supply fake files. The `waystep_dockapp` SDK calls
+//! [`DockApp::tick`] every 100 ms: each tick samples the system, spawns
+//! bubbles according to CPU load and moves them up.
+//!
+//! CPU usage is the difference between two readings of the cumulative
+//! counters of `/proc/stat`, hence the `prev` field.
+//!
+//! ## Rust notions met here
+//!
+//! - Fixed arrays as small records (`[f32; 3]` = x, y, speed) instead of a
+//!   dedicated struct.
+//! - `retain_mut`: keeps only the elements for which the closure returns
+//!   `true`, while letting the closure modify each element.
+//! - let-else and nested `if let` for optional values.
+//! - `Option<CpuTimes>` copied out with `if let Some(prev) = self.prev`
+//!   (possible because `CpuTimes` is `Copy`).
 
 use std::time::Duration;
 
@@ -13,33 +35,43 @@ use waystep_dockapp::{
 
 use crate::sources::{self, CpuTimes, Sys};
 
-/// Eau, couche de swap et bulles (la palette commune n'a pas de bleu).
+/// Water, swap layer and bubbles (the shared palette has no blue).
 const WATER: Rgba = Rgba::rgb(52, 110, 200);
+/// Swap layer, darker than the water.
 const DEEP: Rgba = Rgba::rgb(24, 48, 110);
+/// Bubbles.
 const FOAM: Rgba = Rgba::rgb(210, 230, 255);
+/// Duck body.
 const DUCK: Rgba = Rgba::rgb(255, 200, 40);
+/// Duck beak.
 const BEAK: Rgba = Rgba::rgb(255, 120, 30);
 
-/// Bulles simultanées au maximum.
+/// Maximum number of simultaneous bubbles.
 const BUBBLES_MAX: usize = 24;
 
-/// Bouteille mémoire et bulles processeur.
+/// Memory bottle with processor bubbles.
 pub struct Bubble {
+    /// Text rasterizer required by `Painter`.
     text: TextRenderer,
+    /// Access to the system files, relative to a root.
     sys: Sys,
-    /// Mémoire utilisée (0 à 1).
+    /// Used memory (0 to 1).
     level: f32,
-    /// Swap utilisé (0 à 1).
+    /// Used swap (0 to 1).
     swap: f32,
-    /// Activité du processeur (0 à 1).
+    /// Processor activity (0 to 1).
     load: f32,
+    /// Previous global CPU counters; `None` before the first reading.
     prev: Option<CpuTimes>,
-    /// Bulles : x, y (pt) et vitesse (pt par tic).
+    /// Bubbles: x, y (pt) and speed (pt per tick).
     bubbles: Vec<[f32; 3]>,
+    /// State of the pseudo-random generator.
     seed: u64,
 }
 
 impl Bubble {
+    /// Bottle reading from `sys`, seeded from the clock's nanoseconds,
+    /// with a first sample taken at once.
     pub fn new(sys: Sys) -> Self {
         let seed = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -59,8 +91,11 @@ impl Bubble {
         app
     }
 
-    /// Relève la mémoire, le swap et l'activité, puis fait monter les bulles.
+    /// Samples memory, swap and activity, then spawns new bubbles (up to
+    /// three per tick, in proportion to the load). Moving them is done by
+    /// [`Bubble::rise`].
     pub fn sample(&mut self) {
+        // Memory and swap: instantaneous values.
         if let Some(t) = self.sys.read("proc/meminfo") {
             if let Some(mem) = sources::parse_meminfo(&t) {
                 self.level = mem.used_fraction();
@@ -71,6 +106,9 @@ impl Bubble {
             let (Some(all), _) = sources::parse_stat(&t) else {
                 return;
             };
+            // CPU: only from the second reading on, since usage is a delta.
+            // New bubbles start at the bottom at a random x, with a random
+            // speed between 0.5 and 1.4 pt per tick.
             if let Some(prev) = self.prev {
                 self.load = sources::cpu_usage(prev, all);
                 let spawn = (self.load * 3.0).round() as usize;
@@ -86,6 +124,8 @@ impl Bubble {
         }
     }
 
+    /// Next pseudo-random number from a linear congruential generator
+    /// (Knuth's MMIX constants); the high bits are returned.
     fn lcg(&mut self) -> u64 {
         self.seed = self
             .seed
@@ -94,7 +134,8 @@ impl Bubble {
         self.seed >> 33
     }
 
-    /// Avance les bulles ; celles qui atteignent la surface éclatent.
+    /// Moves the bubbles up; those that reach the surface burst (are
+    /// removed).
     pub fn rise(&mut self) {
         let surface = INNER.y + INNER.h * (1.0 - self.level.clamp(0.0, 1.0));
         self.bubbles.retain_mut(|b| {
@@ -103,7 +144,8 @@ impl Bubble {
         });
     }
 
-    /// Dessin d'un état donné (tests, galerie).
+    /// Draws a given state (tests, gallery), in logical points scaled by
+    /// `scale`.
     pub fn draw_at(
         &mut self,
         canvas: &mut Pixmap,
@@ -116,12 +158,14 @@ impl Bubble {
         g.screen();
         let level = level.clamp(0.0, 1.0);
         let bottom = INNER.y + INNER.h;
-        // Eau jusqu'au niveau mémoire, couche de swap plus sombre au fond.
+        // Water up to the memory level, darker swap layer at the bottom
+        // (never taller than the water itself).
         let surface = bottom - INNER.h * level;
         g.rect(INNER.x, surface, INNER.w, INNER.h * level, WATER);
         let swap_h = INNER.h * swap.clamp(0.0, 1.0).min(level);
         g.rect(INNER.x, bottom - swap_h, INNER.w, swap_h, DEEP);
-        // Bulles, puis canard flottant en surface.
+        // Bubbles, then the duck floating on the surface (kept inside the
+        // tile when memory is nearly full): body, head and beak.
         for b in bubbles {
             g.disc(b[0], b[1], 1.2, FOAM);
         }
@@ -139,6 +183,8 @@ impl Bubble {
     }
 }
 
+/// The SDK contract: identity, 100 ms period, sampling and animation,
+/// drawing.
 impl DockApp for Bubble {
     fn app_id(&self) -> String {
         "waystep-bubble".into()
@@ -155,12 +201,14 @@ impl DockApp for Bubble {
     }
 
     fn draw(&mut self, canvas: &mut Pixmap, scale: f64) {
+        // Copies first: `draw_at` borrows `self` mutably.
         let (level, swap) = (self.level, self.swap);
         let bubbles = self.bubbles.clone();
         self.draw_at(canvas, scale, level, swap, &bubbles);
     }
 }
 
+// Unit tests, compiled only by `cargo test`.
 #[cfg(test)]
 mod tests {
     use super::*;

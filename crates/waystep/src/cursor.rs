@@ -1,26 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Curseur dessiné par Waystep (backend TTY) : thème Xcursor à la taille
-//! physique voulue, avec une flèche de repli si aucun thème n'est installé.
+//! Cursor drawn by Waystep (TTY backend): Xcursor theme at the desired
+//! physical size, with a fallback arrow if no theme is installed.
 //!
-//! # Place dans l'ensemble
+//! # Place in the whole
 //!
-//! En mode imbriqué, c'est la session hôte qui dessine le curseur. En mode
-//! TTY, personne d'autre ne le fait : quand le client sous le pointeur ne
-//! fournit pas sa propre image de curseur mais un *nom* (« default »,
-//! « text »…), `render.rs` demande l'image correspondante à
-//! `Waystep::cursors` (un [`CursorCache`]), à la taille en pixels physiques
-//! de la sortie (taille logique × scale).
+//! In nested mode, the host session draws the cursor. In TTY mode, nobody
+//! else does: when the client under the pointer does not provide its own
+//! cursor image but a *name* ("default", "text"…), `render.rs` asks
+//! `Waystep::cursors` (a [`CursorCache`]) for the matching image, at the
+//! output's size in physical pixels (logical size × scale).
 //!
-//! *Xcursor* est le format de thèmes de curseurs hérité de X11 (dossiers
-//! `icons/<thème>/cursors`), choisi par les variables `XCURSOR_THEME` et
-//! `XCURSOR_SIZE`. Un fichier contient le même curseur à plusieurs tailles.
+//! *Xcursor* is the cursor theme format inherited from X11 (folders
+//! `icons/<theme>/cursors`), selected through the `XCURSOR_THEME` and
+//! `XCURSOR_SIZE` variables. One file holds the same cursor at several
+//! sizes.
 //!
-//! # Notions Rust rencontrées ici
+//! # Rust notions met here
 //!
-//! - `HashMap` et son API `entry(…).or_insert_with(…)` : on ne calcule la
-//!   valeur (chargement du fichier) que si la clé est absente.
-//! - `..Default::default()` dans une construction de structure : les champs
-//!   non cités prennent leur valeur par défaut.
+//! - `HashMap` and its `entry(…).or_insert_with(…)` API: the value (loading
+//!   the file) is only computed if the key is absent.
+//! - `..Default::default()` in a struct construction: the fields not listed
+//!   take their default value.
 
 use std::collections::HashMap;
 
@@ -32,9 +32,9 @@ use waystep_render::tiny_skia::{
     FillRule, Paint, PathBuilder, Pixmap, Stroke, Transform as SkTransform,
 };
 
-/// Taille logique du curseur (pt), surchargeable par `XCURSOR_SIZE`.
+/// Logical cursor size (pt), overridable through `XCURSOR_SIZE`.
 ///
-/// Une valeur absente, illisible ou hors de 8 à 256 donne 24.
+/// A missing or unreadable value, or one outside 8 to 256, gives 24.
 pub fn logical_size() -> u32 {
     std::env::var("XCURSOR_SIZE")
         .ok()
@@ -43,29 +43,29 @@ pub fn logical_size() -> u32 {
         .unwrap_or(24)
 }
 
-/// Image de curseur prête à rendre.
+/// Cursor image ready to render.
 #[derive(Clone)]
 pub struct CursorImage {
     pub buffer: MemoryRenderBuffer,
-    /// Taille en pixels physiques.
+    /// Size in physical pixels.
     pub size: (u32, u32),
-    /// Point chaud en pixels physiques.
+    /// Hotspot in physical pixels.
     pub hotspot: (u32, u32),
 }
 
-/// Images déjà chargées, par (nom, taille physique) : le fichier Xcursor
-/// n'est lu qu'une fois par nom et par taille.
+/// Images already loaded, by (name, physical size): the Xcursor file is read
+/// only once per name and size.
 #[derive(Default)]
 pub struct CursorCache {
     images: HashMap<(String, u32), CursorImage>,
 }
 
 impl CursorCache {
-    /// Image du curseur `name` (« default », « text »…) pour une taille physique donnée.
+    /// Image of cursor `name` ("default", "text"…) for a given physical size.
     ///
-    /// Repli en cascade : le curseur demandé dans le thème, sinon « default »
-    /// du thème, sinon la flèche dessinée. Ne peut donc pas échouer. L'image
-    /// est clonée (le tampon interne est partagé, la copie est légère).
+    /// Cascading fallback: the requested cursor from the theme, otherwise the
+    /// theme's "default", otherwise the drawn arrow. So it cannot fail. The
+    /// image is cloned (the inner buffer is shared, the copy is cheap).
     pub fn get(&mut self, name: &str, size_px: u32) -> CursorImage {
         self.images
             .entry((name.to_owned(), size_px))
@@ -82,24 +82,24 @@ impl CursorCache {
     }
 }
 
-/// Charge le curseur `name` du thème `XCURSOR_THEME` (« default » si la
-/// variable est absente). `None` si le thème, le curseur ou le fichier
-/// manque, ou si le fichier est illisible : chaque `?` arrête au premier
-/// échec.
+/// Loads cursor `name` from the `XCURSOR_THEME` theme ("default" if the
+/// variable is absent). `None` if the theme, the cursor or the file is
+/// missing, or if the file is unreadable: each `?` stops at the first
+/// failure.
 fn load_xcursor(name: &str, size_px: u32) -> Option<CursorImage> {
     let theme_name = std::env::var("XCURSOR_THEME").unwrap_or_else(|_| "default".into());
     let theme = xcursor::CursorTheme::load(&theme_name);
     let path = theme.load_icon(name)?;
     let data = std::fs::read(path).ok()?;
     let images = xcursor::parser::parse_xcursor(&data)?;
-    // La plus petite image au moins aussi grande que demandé, sinon la plus grande.
+    // The smallest image at least as large as requested, otherwise the largest.
     let best = images
         .iter()
         .filter(|i| i.size >= size_px)
         .min_by_key(|i| i.size)
         .or_else(|| images.iter().max_by_key(|i| i.size))?;
     Some(CursorImage {
-        // pixels_rgba : octets R, G, B, A (prémultipliés) = ABGR8888 côté DRM.
+        // pixels_rgba: R, G, B, A bytes (premultiplied) = ABGR8888 on the DRM side.
         buffer: MemoryRenderBuffer::from_slice(
             &best.pixels_rgba,
             Fourcc::Abgr8888,
@@ -113,11 +113,11 @@ fn load_xcursor(name: &str, size_px: u32) -> Option<CursorImage> {
     })
 }
 
-/// Flèche noire bordée de blanc, dessinée à la taille voulue.
+/// Black arrow with a white border, drawn at the desired size.
 ///
-/// Dessin vectoriel avec tiny-skia (bibliothèque de dessin 2D en mémoire) :
-/// le contour de la flèche est décrit en proportion de la taille, rempli en
-/// noir puis tracé en blanc. Le point chaud est la pointe de la flèche.
+/// Vector drawing with tiny-skia (an in-memory 2D drawing library): the
+/// arrow outline is described in proportion to the size, filled in black
+/// then stroked in white. The hotspot is the tip of the arrow.
 fn fallback_arrow(size_px: u32) -> CursorImage {
     let s = size_px.max(8) as f32;
     let mut p = Pixmap::new(size_px.max(8), size_px.max(8)).expect("taille valide");
@@ -164,12 +164,13 @@ fn fallback_arrow(size_px: u32) -> CursorImage {
     }
 }
 
-// Test : même sans thème installé (machine de CI) et pour un nom inconnu,
-// `get` rend une image valide dont le point chaud est dans l'image.
+// Test: even with no theme installed (CI machine) and for an unknown name,
+// `get` returns a valid image whose hotspot lies inside the image.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Unknown cursor name at several sizes: an image is always returned.
     #[test]
     fn always_returns_an_image() {
         let mut cache = CursorCache::default();

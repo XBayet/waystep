@@ -1,74 +1,73 @@
-//! Gestionnaires de protocoles Wayland : ce que Waystep répond aux requêtes
-//! des clients.
+//! Wayland protocol handlers: what Waystep answers to client requests.
 //!
-//! # Place dans l'ensemble
+//! # Place in the whole
 //!
-//! Un *client* Wayland (une application) dialogue avec le *compositeur*
-//! (Waystep) par des *protocoles* : des ensembles d'objets et de messages
-//! décrits en XML (`wl_surface`, `xdg_toplevel`, `zwlr_layer_surface_v1`…).
-//! La bibliothèque Smithay décode ces messages et tient l'état de chaque
-//! protocole ; ce dossier contient la partie propre à Waystep, c'est-à-dire
-//! les décisions : où placer une fenêtre, à qui donner le clavier, quand
-//! confirmer un verrouillage, etc.
+//! A Wayland *client* (an application) talks to the *compositor* (Waystep)
+//! through *protocols*: sets of objects and messages described in XML
+//! (`wl_surface`, `xdg_toplevel`, `zwlr_layer_surface_v1`…). The Smithay
+//! library decodes these messages and keeps the state of each protocol;
+//! this folder holds the Waystep-specific part, that is, the decisions:
+//! where to place a window, who gets the keyboard, when to confirm a lock,
+//! and so on.
 //!
-//! Répartition des fichiers :
+//! How the files are split:
 //!
-//! - ce fichier : le *seat* (clavier et pointeur), le presse-papiers et
-//!   le glisser-déposer entre clients (`wl_data_device`), les sorties
-//!   (`wl_output`, `xdg_output`) ;
-//! - `compositor` : `wl_compositor` (surfaces, *commit*) et `wl_shm`
-//!   (tampons d'image en mémoire partagée) ;
-//! - `xdg_shell` : fenêtres d'application (`xdg_toplevel`) et menus
-//!   (`xdg_popup`) ;
-//! - `layer_shell` : barres, fonds d'écran, notifications (`wlr-layer-shell`) ;
-//! - `session` : verrouillage, inactivité, inhibition de la veille ;
-//! - `protocols` : décorations côté serveur, scale fractionnaire,
-//!   viewporter, contexte de sécurité.
+//! - this file: the *seat* (keyboard and pointer), the clipboard and
+//!   drag-and-drop between clients (`wl_data_device`), the outputs
+//!   (`wl_output`, `xdg_output`);
+//! - `compositor`: `wl_compositor` (surfaces, *commit*) and `wl_shm`
+//!   (image buffers in shared memory);
+//! - `xdg_shell`: application windows (`xdg_toplevel`) and menus
+//!   (`xdg_popup`);
+//! - `layer_shell`: bars, wallpapers, notifications (`wlr-layer-shell`);
+//! - `session`: locking, idle, idle inhibition;
+//! - `protocols`: server-side decorations, fractional scale, viewporter,
+//!   security context.
 //!
-//! # Le modèle « délégation » de Smithay
+//! # Smithay's "delegation" model
 //!
-//! Tout l'état du compositeur vit dans une seule structure, [`Waystep`]
-//! (définie dans `state.rs`). Smithay ne connaît pas ce type ; pour qu'il
-//! puisse l'appeler, chaque protocole repose sur trois pièces :
+//! All of the compositor's state lives in a single struct, [`Waystep`]
+//! (defined in `state.rs`). Smithay does not know this type; so that it can
+//! call into it, every protocol relies on three pieces:
 //!
-//! 1. Un **état de protocole** fourni par Smithay (`SeatState`,
-//!    `CompositorState`, `XdgShellState`…), rangé dans un champ de
-//!    `Waystep`. Il garde la liste des objets créés par les clients.
-//! 2. Un **trait `*Handler`** (`SeatHandler`, `CompositorHandler`,
-//!    `XdgShellHandler`…). Un trait est une liste de fonctions qu'un type
-//!    s'engage à fournir, comme une interface en Java ou en C#. On écrit
-//!    `impl XdgShellHandler for Waystep { … }` : c'est là que Waystep
-//!    décide quoi faire (« une nouvelle fenêtre arrive », « le client
-//!    demande à être maximisé »…). Le trait exige presque toujours un
-//!    accesseur vers l'état de protocole (`fn xdg_shell_state(&mut self)`),
-//!    pour que Smithay retrouve ses données dans `Waystep`. Les fonctions
-//!    du trait qui ont un comportement par défaut peuvent être omises :
-//!    `impl OutputHandler for Waystep {}` accepte tout le comportement
-//!    standard.
-//! 3. Une **macro `delegate_*!`** (`delegate_seat!(Waystep)`…). Côté
-//!    `wayland-server`, chaque type d'objet Wayland exige des
-//!    implémentations des traits `Dispatch` (« une requête arrive sur cet
-//!    objet ») et `GlobalDispatch` (« un client se lie à ce global »). Les
-//!    écrire à la main serait long et répétitif ; la macro les génère pour
-//!    `Waystep` en renvoyant chaque message vers le code de Smithay, qui à
-//!    son tour appelle notre `*Handler`. D'où le nom : `Waystep` *délègue*
-//!    le décodage à Smithay et ne garde que les décisions.
+//! 1. A **protocol state** provided by Smithay (`SeatState`,
+//!    `CompositorState`, `XdgShellState`…), stored in a field of `Waystep`.
+//!    It keeps the list of objects created by clients.
+//! 2. A **`*Handler` trait** (`SeatHandler`, `CompositorHandler`,
+//!    `XdgShellHandler`…). A trait is a list of functions that a type
+//!    promises to provide, like an interface in Java or C#. We write
+//!    `impl XdgShellHandler for Waystep { … }`: this is where Waystep
+//!    decides what to do ("a new window arrives", "the client asks to be
+//!    maximized"…). The trait almost always requires an accessor to the
+//!    protocol state (`fn xdg_shell_state(&mut self)`), so that Smithay can
+//!    find its data inside `Waystep`. Trait functions that have a default
+//!    behavior can be left out: `impl OutputHandler for Waystep {}` accepts
+//!    all of the standard behavior.
+//! 3. A **`delegate_*!` macro** (`delegate_seat!(Waystep)`…). On the
+//!    `wayland-server` side, every Wayland object type requires
+//!    implementations of the traits `Dispatch` ("a request arrives on this
+//!    object") and `GlobalDispatch` ("a client binds to this global").
+//!    Writing them by hand would be long and repetitive; the macro generates
+//!    them for `Waystep`, forwarding each message to Smithay's code, which
+//!    in turn calls our `*Handler`. Hence the name: `Waystep` *delegates*
+//!    the decoding to Smithay and keeps only the decisions.
 //!
-//! Une macro Rust (nom suivi de `!`) produit du code à la compilation ; ici,
-//! elle évite des centaines de lignes identiques d'un protocole à l'autre.
-//! Le protocole maison `waystep-dockapp-v1` n'a pas de macro Smithay : ses
-//! `Dispatch` sont écrits à la main dans `dockapp.rs`, ce qui montre ce que
-//! les macros cachent.
+//! A Rust macro (a name followed by `!`) produces code at compile time;
+//! here it saves hundreds of identical lines from one protocol to the next.
+//! The in-house protocol `waystep-dockapp-v1` has no Smithay macro: its
+//! `Dispatch` impls are written by hand in `dockapp.rs`, which shows what
+//! the macros hide.
 //!
-//! # Notions Rust rencontrées ici
+//! # Rust notions met here
 //!
-//! - `mod x;` déclare un sous-module (fichier `x.rs`) privé ; `pub mod`
-//!   le rend visible du reste du crate ; `pub use session::Lock` réexporte
-//!   un type pour qu'on écrive `handlers::Lock`.
-//! - `use crate::…` : chemin depuis la racine du crate (le programme).
-//! - Types associés (`type KeyboardFocus = …;`) : un trait peut laisser
-//!   l'implémenteur choisir certains types ; ici, ce qui peut recevoir le
-//!   focus clavier ou pointeur.
+//! - `mod x;` declares a private submodule (file `x.rs`); `pub mod` makes
+//!   it visible to the rest of the crate; `pub use session::Lock`
+//!   re-exports a type so that one can write `handlers::Lock`.
+//! - `use crate::…`: a path starting from the root of the crate (the
+//!   program).
+//! - Associated types (`type KeyboardFocus = …;`): a trait can let the
+//!   implementer choose some types; here, what can receive keyboard or
+//!   pointer focus.
 
 mod compositor;
 pub mod layer_shell;
@@ -82,10 +81,10 @@ use crate::Waystep;
 //
 // Wl Seat
 //
-// Un *seat* (« poste ») regroupe les périphériques d'un utilisateur : un
-// clavier, un pointeur, un écran tactile. Les clients reçoivent les
-// événements d'entrée par lui. Smithay gère l'envoi des événements ; Waystep
-// choisit les types de focus et réagit aux changements.
+// A *seat* groups the input devices of one user: a keyboard, a pointer, a
+// touch screen. Clients receive input events through it. Smithay handles
+// sending the events; Waystep chooses the focus types and reacts to
+// changes.
 //
 
 use smithay::input::{Seat, SeatHandler, SeatState};
@@ -99,27 +98,27 @@ use smithay::wayland::selection::data_device::{
 use smithay::wayland::selection::SelectionHandler;
 use smithay::{delegate_data_device, delegate_output, delegate_seat};
 
-/// Réactions de Waystep aux événements du seat.
+/// Waystep's reactions to seat events.
 ///
-/// Les trois types associés disent ce qui peut avoir le focus : pour le
-/// clavier et le pointeur, une [`crate::focus::FocusTarget`] (surface
-/// Wayland ordinaire ou fenêtre X11 via XWayland) ; pour le tactile, une
-/// simple `WlSurface`.
+/// The three associated types say what can hold focus: for the keyboard
+/// and the pointer, a [`crate::focus::FocusTarget`] (an ordinary Wayland
+/// surface or an X11 window through XWayland); for touch, a plain
+/// `WlSurface`.
 impl SeatHandler for Waystep {
     type KeyboardFocus = crate::focus::FocusTarget;
     type PointerFocus = crate::focus::FocusTarget;
     type TouchFocus = WlSurface;
 
-    /// Accès à l'état du seat tenu par Smithay. `&mut` est un *emprunt
-    /// mutable* : Smithay peut modifier ce champ, mais seulement pendant
-    /// l'appel, et personne d'autre n'y touche en même temps (garantie
-    /// vérifiée par le compilateur).
+    /// Access to the seat state kept by Smithay. `&mut` is a *mutable
+    /// borrow*: Smithay may modify this field, but only for the duration of
+    /// the call, and nobody else touches it at the same time (a guarantee
+    /// checked by the compiler).
     fn seat_state(&mut self) -> &mut SeatState<Waystep> {
         &mut self.seat_state
     }
 
-    /// Un client demande une image de curseur (ou de le cacher) : on la
-    /// retient, le rendu la dessinera à la position du pointeur.
+    /// A client asks for a cursor image (or to hide it): we remember it, and
+    /// the renderer will draw it at the pointer position.
     fn cursor_image(
         &mut self,
         _seat: &Seat<Self>,
@@ -128,15 +127,15 @@ impl SeatHandler for Waystep {
         self.cursor_status = image;
     }
 
-    /// Le focus clavier change : le presse-papiers suit. Seul le client qui
-    /// a le focus peut lire la sélection courante, comme l'exige
-    /// `wl_data_device`.
+    /// Keyboard focus changes: the clipboard follows. Only the client that
+    /// has focus may read the current selection, as `wl_data_device`
+    /// requires.
     fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&crate::focus::FocusTarget>) {
         let dh = &self.display_handle;
-        // Chaîne d'`Option` : `and_then` n'appelle la fermeture (`|f| …`)
-        // que si la valeur précédente existe, et propage `None` sinon. On
-        // passe ainsi de la cible de focus à sa surface, puis au client
-        // propriétaire, sans tester chaque étape à la main.
+        // Chain of `Option`s: `and_then` calls the closure (`|f| …`) only
+        // if the previous value exists, and propagates `None` otherwise. This
+        // goes from the focus target to its surface, then to the owning
+        // client, without testing each step by hand.
         let client = focused
             .and_then(|f| f.surface())
             .and_then(|s| dh.get_client(s.id()).ok());
@@ -144,33 +143,33 @@ impl SeatHandler for Waystep {
     }
 }
 
-// Génère les `Dispatch`/`GlobalDispatch` de `wl_seat`, `wl_keyboard`,
-// `wl_pointer`, `wl_touch` pour `Waystep` (voir l'en-tête du fichier).
+// Generates the `Dispatch`/`GlobalDispatch` impls of `wl_seat`,
+// `wl_keyboard`, `wl_pointer`, `wl_touch` for `Waystep` (see the file
+// header).
 delegate_seat!(Waystep);
 
 //
 // Wl Data Device
 //
-// Copier-coller et glisser-déposer entre applications. Smithay fait tout le
-// travail ; les traits ci-dessous n'ajoutent rien au comportement par défaut.
+// Copy-paste and drag-and-drop between applications. Smithay does all the
+// work; the traits below add nothing to the default behavior.
 //
 
-/// Sélection (presse-papiers) : aucune donnée propre à Waystep n'est
-/// attachée aux sélections, d'où le type `()` (« unité », l'équivalent de
-/// `void`).
+/// Selection (clipboard): no Waystep-specific data is attached to
+/// selections, hence the type `()` ("unit", the equivalent of `void`).
 impl SelectionHandler for Waystep {
     type SelectionUserData = ();
 }
 
-/// Accès à l'état `wl_data_device` tenu par Smithay.
+/// Access to the `wl_data_device` state kept by Smithay.
 impl DataDeviceHandler for Waystep {
     fn data_device_state(&self) -> &DataDeviceState {
         &self.data_device_state
     }
 }
 
-// Glisser-déposer lancé par un client ou par le compositeur : comportement
-// par défaut de Smithay (corps vides).
+// Drag-and-drop started by a client or by the compositor: Smithay's default
+// behavior (empty bodies).
 impl ClientDndGrabHandler for Waystep {}
 impl ServerDndGrabHandler for Waystep {}
 
@@ -179,9 +178,9 @@ delegate_data_device!(Waystep);
 //
 // Wl Output & Xdg Output
 //
-// Une *sortie* (output) est un écran. Les clients découvrent sa taille, sa
-// position et son échelle par `wl_output` et `xdg_output` ; Smithay publie
-// ces informations à partir des objets `Output` créés par les backends.
+// An *output* is a screen. Clients discover its size, position and scale
+// through `wl_output` and `xdg_output`; Smithay publishes this information
+// from the `Output` objects created by the backends.
 //
 
 impl OutputHandler for Waystep {}

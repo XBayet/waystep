@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! `waystep-mail` : messages non lus de la boîte aux lettres.
+//! `waystep-mail`: unread messages in the mailbox.
 //!
-//! Programme minimal construit sur `launch` ; le motif commun est expliqué
-//! dans `waystep-clock.rs`.
+//! Minimal program built on `launch`; the common pattern is explained
+//! in `waystep-clock.rs`.
 //!
-//! Construit un `Mail` (module `mail`). L'analyse de
-//! `--mbox`/`--maildir` est déléguée à `mail::source_from_args`, testable à
-//! part ; la langue est ignorée.
+//! Builds a `Mail` (module `mail`). Parsing of
+//! `--mbox`/`--maildir` is delegated to `mail::source_from_args`, which can be
+//! tested separately; the language is ignored.
 
 use waystep_dockapps::{
     launch,

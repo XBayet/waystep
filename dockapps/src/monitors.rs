@@ -1,51 +1,50 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Moniteurs système : processeur, mémoire, charge, disques, réseau,
-//! batterie, température. Réécritures en Rust, dessinées en vectoriel, des
-//! dock-apps classiques de Window Maker (wmcpuload, wmmemload, wmmon, wmfsm,
-//! wmnet, wmbattery, wmgtemp).
+//! System monitors: CPU, memory, load, disks, network, battery,
+//! temperature. Vector-drawn Rust rewrites of the classic Window Maker
+//! dock-apps (wmcpuload, wmmemload, wmmon, wmfsm, wmnet, wmbattery,
+//! wmgtemp).
 //!
-//! # Place dans l'ensemble
+//! # Place in the whole
 //!
-//! Chaque moniteur suit le même schéma, qu'il est utile de repérer une fois :
+//! Every monitor follows the same pattern, which is worth spotting once:
 //!
-//! 1. une structure qui garde l'état (dernier relevé, historique pour le
-//!    graphe, choix d'affichage) et un `TextRenderer` pour le texte ;
-//! 2. une méthode `sample` (ou `update`) qui relit `/proc` ou `/sys` via le
-//!    module `sources` et met l'état à jour ;
-//! 3. une implémentation du trait `DockApp` (défini dans le SDK
-//!    `waystep-dockapp`) : `interval` fixe la période de relevé, `tick` appelle
-//!    `sample` et dit s'il faut redessiner, `on_click` change de vue, `draw`
-//!    dessine la tuile avec un `Painter`.
+//! 1. a structure that keeps the state (last sample, history for the
+//!    graph, display choice) and a `TextRenderer` for text;
+//! 2. a `sample` (or `update`) method that re-reads `/proc` or `/sys` through
+//!    the `sources` module and updates the state;
+//! 3. an implementation of the `DockApp` trait (defined in the
+//!    `waystep-dockapp` SDK): `interval` sets the sampling period, `tick` calls
+//!    `sample` and says whether a redraw is needed, `on_click` switches view,
+//!    `draw` draws the tile with a `Painter`.
 //!
-//! Le SDK appelle ces méthodes depuis sa boucle d'événements (calloop) : un
-//! minuteur déclenche `tick` à chaque `interval`, le compositeur transmet les
-//! clics, et `draw` est appelé quand la tuile doit être redessinée. La
-//! dock-app n'a jamais à gérer elle-même le temps ni la connexion Wayland.
+//! The SDK calls these methods from its event loop (calloop): a timer fires
+//! `tick` every `interval`, the compositor forwards the clicks, and `draw` is
+//! called when the tile must be redrawn. The dock-app never has to manage
+//! time or the Wayland connection itself.
 //!
-//! Les coordonnées de dessin sont en *points* (pt) sur une tuile de 64 pt de
-//! côté ; le `Painter` les convertit en pixels selon le *scale* de la sortie
-//! (1×, 1,5×, 2×…), ce qui garde le dessin net sur un écran HiDPI.
+//! Drawing coordinates are in *points* (pt) on a tile 64 pt on a side; the
+//! `Painter` converts them to pixels according to the *scale* of the output
+//! (1×, 1.5×, 2×…), which keeps the drawing sharp on a HiDPI screen.
 //!
-//! Les binaires `waystep-cpu`, `waystep-mem`, `waystep-load`, `waystep-disk`,
-//! `waystep-net`, `waystep-battery` et `waystep-temp` construisent chacun
-//! l'un de ces types.
+//! The binaries `waystep-cpu`, `waystep-mem`, `waystep-load`, `waystep-disk`,
+//! `waystep-net`, `waystep-battery` and `waystep-temp` each build one of
+//! these types.
 //!
-//! # Notions Rust rencontrées ici
+//! # Rust notions met here
 //!
-//! - `impl DockApp for Cpu` : un trait est un contrat (proche d'une
-//!   interface) ; le SDK ne connaît que `DockApp` et peut donc faire tourner
-//!   n'importe laquelle de ces structures. Les méthodes non redéfinies
-//!   (`on_click` pour `Memory`, par exemple) gardent leur comportement par
-//!   défaut.
-//! - `&self` / `&mut self` : une méthode qui lit l'état l'emprunte en lecture,
-//!   une méthode qui le modifie (`tick`, `draw`) l'emprunte en écriture. Rust
-//!   interdit d'avoir en même temps un emprunt en écriture et un autre
-//!   emprunt sur la même donnée, ce qui élimine toute une classe de bugs.
-//! - `let Some(x) = … else { return; }` : sortie anticipée quand une donnée
-//!   manque (pas de capteur, fichier illisible) ; la suite du code travaille
-//!   sur une valeur sûre.
-//! - Syntaxe de mise à jour de structure `Area { h: 27.0, ..GRAPH }` : copie
-//!   de `GRAPH` dont on ne change que certains champs.
+//! - `impl DockApp for Cpu`: a trait is a contract (close to an
+//!   interface); the SDK only knows `DockApp` and can therefore run any of
+//!   these structures. Methods that are not overridden (`on_click` for
+//!   `Memory`, for example) keep their default behavior.
+//! - `&self` / `&mut self`: a method that reads the state borrows it
+//!   immutably, a method that modifies it (`tick`, `draw`) borrows it
+//!   mutably. Rust forbids holding a mutable borrow and any other borrow of
+//!   the same data at the same time, which removes a whole class of bugs.
+//! - `let Some(x) = … else { return; }`: early exit when a piece of data is
+//!   missing (no sensor, unreadable file); the rest of the code works on a
+//!   safe value.
+//! - Struct update syntax `Area { h: 27.0, ..GRAPH }`: a copy of `GRAPH`
+//!   where only some fields change.
 
 use std::{
     path::PathBuf,
@@ -63,12 +62,12 @@ use crate::{
     sources::{self, Battery, BatteryStatus, CpuTimes, Iface, Mem, Sys, Temp},
 };
 
-/// Ligne d'en-tête : centre vertical, puis zone de graphe en dessous.
+/// Header row: vertical center, then the graph area below it.
 ///
-/// Ces deux constantes définissent la mise en page partagée par les
-/// moniteurs qui ont un graphe : un libellé et une valeur en haut, un
-/// historique en dessous, sur toute la largeur utile de l'écran (`INNER`).
-/// Le graphe fait 50 pt de large, soit 50 relevés à une colonne de 1 pt.
+/// These two constants define the layout shared by the monitors that have a
+/// graph: a label and a value at the top, a history below, across the whole
+/// usable width of the screen (`INNER`).
+/// The graph is 50 pt wide, i.e. 50 samples at one 1 pt column each.
 const HEADER_Y: f32 = 12.5;
 const GRAPH: Area = Area {
     x: INNER.x,
@@ -77,11 +76,11 @@ const GRAPH: Area = Area {
     h: 37.0,
 };
 
-/// En-tête commun : libellé discret à gauche, valeur en gras à droite.
+/// Common header: discreet label on the left, bold value on the right.
 ///
-/// `g: &mut Painter` : la fonction emprunte le peintre en écriture le temps
-/// de l'appel ; l'appelant le récupère ensuite. La couleur de la valeur sert
-/// d'alerte (vert, ambre, rouge selon le niveau).
+/// `g: &mut Painter`: the function borrows the painter mutably for the
+/// duration of the call; the caller gets it back afterwards. The value's
+/// color acts as an alert (green, amber, red depending on the level).
 fn header(g: &mut Painter, label: &str, value: &str, value_color: Rgba) {
     g.text(
         label,
@@ -105,7 +104,7 @@ fn header(g: &mut Painter, label: &str, value: &str, value_color: Rgba) {
     );
 }
 
-/// Libellé discret centré, à la plus grande taille qui tient sur la largeur.
+/// Discreet centered label, at the largest size that fits the width.
 fn note(g: &mut Painter, text: &str, center_y: f32) {
     let size = g.fitting_size(text, &[7.5, 6.5, 5.5], false, INNER.w);
     g.text(
@@ -120,18 +119,18 @@ fn note(g: &mut Painter, text: &str, center_y: f32) {
     );
 }
 
-/// Fraction (0 à 1) mise en forme en pourcentage entier, bornée à 0–100 %.
+/// Fraction (0 to 1) formatted as a whole percentage, clamped to 0–100 %.
 fn percent(fraction: f32) -> String {
     format!("{:.0}%", (fraction * 100.0).clamp(0.0, 100.0))
 }
 
-// --- Processeur (wmcpuload, wmcore) ----------------------------------------------
+// --- CPU (wmcpuload, wmcore) -------------------------------------------------
 
-/// Occupation du processeur : historique, ou une jauge par cœur après un clic.
+/// CPU usage: history, or one gauge per core after a click.
 ///
-/// `prev` garde les compteurs du relevé précédent (total et par cœur) :
-/// l'occupation est une différence entre deux relevés, il en faut donc deux
-/// avant d'avoir une valeur. `None` au tout premier relevé.
+/// `prev` keeps the counters of the previous sample (total and per core):
+/// usage is a difference between two samples, so two are needed before
+/// there is a value. `None` at the very first sample.
 pub struct Cpu {
     text: TextRenderer,
     sys: Sys,
@@ -143,8 +142,8 @@ pub struct Cpu {
 }
 
 impl Cpu {
-    /// Crée le moniteur et fait un premier relevé, qui ne sert que de
-    /// référence (occupation à 0 jusqu'au `tick` suivant).
+    /// Creates the monitor and takes a first sample, which only serves as a
+    /// reference (usage at 0 until the next `tick`).
     pub fn new(sys: Sys) -> Self {
         let mut cpu = Cpu {
             text: TextRenderer::new(),
@@ -159,11 +158,11 @@ impl Cpu {
         cpu
     }
 
-    /// Relit `/proc/stat` et calcule l'occupation depuis le relevé
-    /// précédent, au total et par cœur.
+    /// Re-reads `/proc/stat` and computes usage since the previous sample,
+    /// in total and per core.
     ///
-    /// Si la lecture échoue, l'état précédent est conservé tel quel. Un cœur
-    /// apparu depuis le dernier relevé (absent de `prev_cores`) compte pour 0.
+    /// If reading fails, the previous state is kept as is. A core that
+    /// appeared since the last sample (absent from `prev_cores`) counts as 0.
     pub fn sample(&mut self) {
         let Some(text) = self.sys.read("proc/stat") else {
             return;
@@ -171,10 +170,10 @@ impl Cpu {
         let (Some(all), cores) = sources::parse_stat(&text) else {
             return;
         };
-        // Avec un relevé précédent : calculer les taux et alimenter le graphe.
-        // Sans : seulement dimensionner la liste des cœurs. `&self.prev`
-        // emprunte le contenu sans le déplacer, puisqu'on le remplace juste
-        // après ; `*prev_all` copie la valeur empruntée (`CpuTimes` est
+        // With a previous sample: compute the rates and feed the graph.
+        // Without: only size the list of cores. `&self.prev` borrows the
+        // content without moving it, since it is replaced right after;
+        // `*prev_all` copies the borrowed value (`CpuTimes` is
         // `Copy`).
         if let Some((prev_all, prev_cores)) = &self.prev {
             self.usage = sources::cpu_usage(*prev_all, all);
@@ -195,8 +194,8 @@ impl Cpu {
     }
 }
 
-/// Relevé chaque seconde ; un clic bascule entre le graphe d'historique et
-/// les jauges par cœur.
+/// Sampled every second; a click toggles between the history graph and
+/// the per-core gauges.
 impl DockApp for Cpu {
     fn app_id(&self) -> String {
         "waystep-cpu".into()
@@ -224,8 +223,8 @@ impl DockApp for Cpu {
             g.graph(GRAPH, self.history.iter(), color::INK, true);
             return;
         }
-        // Une jauge verticale par cœur ; au-delà de 50 cœurs, une colonne d'un
-        // point chacun pour les 50 premiers.
+        // One vertical gauge per core; beyond 50 cores, a one-point column
+        // each for the first 50.
         let n = self.cores.len().min(GRAPH.w as usize);
         let slot = (GRAPH.w / n as f32).floor().max(1.0);
         let gap = if slot >= 3.0 { 1.0 } else { 0.0 };
@@ -243,12 +242,12 @@ impl DockApp for Cpu {
     }
 }
 
-// --- Mémoire (wmmemload) --------------------------------------------------------------
+// --- Memory (wmmemload) ------------------------------------------------------
 
-/// Mémoire et swap : deux lignes « libellé, pourcentage, jauge ».
+/// Memory and swap: two "label, percentage, gauge" rows.
 ///
-/// Pas d'historique ici : seul le dernier relevé compte. `mem` vaut `None`
-/// si `/proc/meminfo` est illisible ; la tuile affiche alors « — ».
+/// No history here: only the last sample matters. `mem` is `None` if
+/// `/proc/meminfo` is unreadable; the tile then shows "—".
 pub struct Memory {
     text: TextRenderer,
     sys: Sys,
@@ -256,6 +255,7 @@ pub struct Memory {
 }
 
 impl Memory {
+    /// Creates the monitor and takes a first sample.
     pub fn new(sys: Sys) -> Self {
         let mut m = Memory {
             text: TextRenderer::new(),
@@ -266,12 +266,12 @@ impl Memory {
         m
     }
 
-    /// Relève la mémoire ; renvoie vrai si l'affichage change.
+    /// Samples memory; returns true if the display changes.
     ///
-    /// On compare les *textes affichés* (pourcentages arrondis) et non les
-    /// valeurs brutes : la mémoire bouge de quelques kio en permanence, et
-    /// redessiner pour un écart invisible gaspillerait du processeur. La
-    /// fermeture `shown` calcule ce qui serait affiché pour un relevé donné.
+    /// The *displayed texts* (rounded percentages) are compared, not the raw
+    /// values: memory moves by a few KiB all the time, and redrawing for an
+    /// invisible difference would waste CPU. The `shown` closure computes
+    /// what would be displayed for a given sample.
     pub fn sample(&mut self) -> bool {
         let mem = self
             .sys
@@ -286,8 +286,8 @@ impl Memory {
     }
 }
 
-/// Relevé toutes les 2 s, redessin seulement si un pourcentage change. Pas
-/// de `on_click` : le comportement par défaut du trait (ignorer) s'applique.
+/// Sampled every 2 s, redrawn only if a percentage changes. No
+/// `on_click`: the trait's default behavior (ignore) applies.
 impl DockApp for Memory {
     fn app_id(&self) -> String {
         "waystep-mem".into()
@@ -304,11 +304,11 @@ impl DockApp for Memory {
     fn draw(&mut self, canvas: &mut Pixmap, scale: f64) {
         let mut g = Painter::new(canvas, scale, &mut self.text);
         g.screen();
-        // Une ligne = libellé, valeur, jauge. Écrite comme fermeture locale
-        // pour ne pas répéter le code pour MEM et SWAP. Le `Painter` est
-        // passé en paramètre plutôt que capturé : une fermeture qui le
-        // capturerait en écriture le garderait emprunté jusqu'à sa dernière
-        // utilisation. Sans swap, la ligne affiche « — » et une jauge vide.
+        // One row = label, value, gauge. Written as a local closure so the
+        // code is not repeated for MEM and SWAP. The `Painter` is passed as a
+        // parameter rather than captured: a closure that captured it mutably
+        // would keep it borrowed until its last use. Without swap, the row
+        // shows "—" and an empty gauge.
         let row = |g: &mut Painter, y: f32, label: &str, fraction: Option<f32>| {
             let value = fraction.map_or("—".to_owned(), percent);
             g.text(label, 7.5, false, color::DIM, INNER.x, 28.0, y, Align::Left);
@@ -332,27 +332,27 @@ impl DockApp for Memory {
     }
 }
 
-// --- Charge moyenne (wmmon) -------------------------------------------------------------
+// --- Load average (wmmon) ----------------------------------------------------
 
-/// Charge moyenne : valeur sur 1 min en en-tête, son historique en graphe,
-/// et les moyennes sur 5 et 15 min en bas.
+/// Load average: 1-minute value in the header, its history as a graph,
+/// and the 5- and 15-minute averages at the bottom.
 ///
-/// L'historique stocke la charge brute (pas une fraction) ; elle n'est
-/// ramenée à 0–1 qu'au dessin, ce qui permet de changer d'échelle si un pic
-/// dépasse le nombre de processeurs.
+/// The history stores the raw load (not a fraction); it is only brought
+/// back to 0–1 when drawing, which allows the scale to change if a peak
+/// exceeds the number of CPUs.
 pub struct Load {
     text: TextRenderer,
     sys: Sys,
     load: Option<[f32; 3]>,
-    /// Nombre de processeurs : une charge égale à ce nombre remplit le graphe.
+    /// Number of CPUs: a load equal to this number fills the graph.
     cpus: usize,
     history: History,
 }
 
 impl Load {
-    /// Compte les processeurs une fois pour toutes, d'après le nombre de
-    /// lignes `cpuN` de `/proc/stat` (au moins 1, pour ne jamais diviser par
-    /// zéro), puis fait un premier relevé.
+    /// Counts the CPUs once and for all, from the number of `cpuN` lines in
+    /// `/proc/stat` (at least 1, so there is never a division by zero),
+    /// then takes a first sample.
     pub fn new(sys: Sys) -> Self {
         let cpus = sys
             .read("proc/stat")
@@ -370,7 +370,7 @@ impl Load {
         l
     }
 
-    /// Relit `/proc/loadavg` et ajoute la charge sur 1 min à l'historique.
+    /// Re-reads `/proc/loadavg` and adds the 1-minute load to the history.
     pub fn sample(&mut self) {
         self.load = self
             .sys
@@ -382,8 +382,8 @@ impl Load {
     }
 }
 
-/// Relevé toutes les 5 s : le noyau ne recalcule de toute façon la charge
-/// moyenne que toutes les 5 s environ.
+/// Sampled every 5 s: the kernel only recomputes the load average about
+/// every 5 s anyway.
 impl DockApp for Load {
     fn app_id(&self) -> String {
         "waystep-load".into()
@@ -405,8 +405,8 @@ impl DockApp for Load {
             header(&mut g, "LOAD", "—", color::INK);
             return;
         };
-        // La couleur d'alerte dépend de la charge *par processeur* : 2,0 est
-        // une saturation sur 2 cœurs, mais peu de chose sur 16.
+        // The alert color depends on the load *per CPU*: 2.0 is saturation
+        // on 2 cores, but not much on 16.
         let saturation = one / self.cpus as f32;
         header(
             &mut g,
@@ -414,8 +414,8 @@ impl DockApp for Load {
             &format!("{one:.2}"),
             level_color(saturation),
         );
-        // Échelle du graphe : le nombre de processeurs remplit la hauteur,
-        // sauf si un pic récent le dépasse.
+        // Graph scale: the number of CPUs fills the height, unless a recent
+        // peak exceeds it.
         let top = (self.cpus as f32).max(self.history.max());
         let area = Area { h: 27.0, ..GRAPH };
         g.graph(area, self.history.iter().map(|v| v / top), color::INK, true);
@@ -432,11 +432,11 @@ impl DockApp for Load {
     }
 }
 
-// --- Disques (wmfsm) ------------------------------------------------------------------------
+// --- Disks (wmfsm) -----------------------------------------------------------
 
-/// Occupation d'un point de montage à la fois ; un clic passe au suivant.
+/// Usage of one mount point at a time; a click moves to the next one.
 ///
-/// `current` est l'index du point de montage affiché dans `mounts`.
+/// `current` is the index of the displayed mount point in `mounts`.
 pub struct Disk {
     text: TextRenderer,
     lang: Lang,
@@ -446,8 +446,8 @@ pub struct Disk {
 }
 
 impl Disk {
-    /// `mounts` : points de montage à afficher (clic pour passer au suivant).
-    /// Liste vide : `/`, plus `/home` s'il est sur un autre système de fichiers.
+    /// `mounts`: mount points to display (click to move to the next).
+    /// Empty list: `/`, plus `/home` if it is on another file system.
     pub fn new(mounts: Vec<PathBuf>, lang: Lang) -> Self {
         let mounts = if mounts.is_empty() {
             default_mounts()
@@ -465,9 +465,9 @@ impl Disk {
         d
     }
 
-    /// Relève l'occupation du point de montage courant ; vrai si elle a
-    /// changé (à l'octet près, ce qui est rare toutes les 10 s sur un disque
-    /// peu actif).
+    /// Samples the usage of the current mount point; true if it changed
+    /// (down to the byte, which is rare every 10 s on a quiet
+    /// disk).
     pub fn sample(&mut self) -> bool {
         let usage = self
             .mounts
@@ -479,13 +479,13 @@ impl Disk {
     }
 }
 
-/// Points de montage par défaut : `/`, et `/home` s'il est sur une autre
+/// Default mount points: `/`, and `/home` if it is on another
 /// partition.
 ///
-/// Deux chemins sont sur le même système de fichiers s'ils ont le même
-/// numéro de périphérique (`dev`, champ de `stat`). `MetadataExt` est un
-/// trait propre à Unix qui ajoute la méthode `dev()` aux métadonnées ; il
-/// faut l'importer (`use`) pour pouvoir l'appeler, d'où le `use` local.
+/// Two paths are on the same file system if they have the same device
+/// number (`dev`, a field of `stat`). `MetadataExt` is a Unix-specific trait
+/// that adds the `dev()` method to metadata; it must be imported (`use`) to
+/// be callable, hence the local `use`.
 fn default_mounts() -> Vec<PathBuf> {
     use std::os::unix::fs::MetadataExt;
     let dev = |p: &str| std::fs::metadata(p).ok().map(|m| m.dev());
@@ -498,8 +498,8 @@ fn default_mounts() -> Vec<PathBuf> {
     mounts
 }
 
-/// Relevé toutes les 10 s ; le clic ne fait rien s'il n'y a qu'un point de
-/// montage (renvoie `false` : pas de redessin).
+/// Sampled every 10 s; the click does nothing if there is only one mount
+/// point (returns `false`: no redraw).
 impl DockApp for Disk {
     fn app_id(&self) -> String {
         "waystep-disk".into()
@@ -525,9 +525,9 @@ impl DockApp for Disk {
     fn draw(&mut self, canvas: &mut Pixmap, scale: f64) {
         let mut g = Painter::new(canvas, scale, &mut self.text);
         g.screen();
-        // Nom du point de montage en haut, pourcentage et jauge au milieu,
-        // espace libre en bas. Sans relevé (chemin inexistant), seul « — »
-        // remplace le pourcentage.
+        // Mount point name at the top, percentage and gauge in the middle,
+        // free space at the bottom. Without a sample (nonexistent path), only
+        // "—" replaces the percentage.
         let name = self
             .mounts
             .get(self.current)
@@ -568,27 +568,27 @@ impl DockApp for Disk {
     }
 }
 
-// --- Réseau (wmnet, wmnd) ---------------------------------------------------------------------
+// --- Network (wmnet, wmnd) ---------------------------------------------------
 
-/// Débit d'une interface réseau : réception, émission et historique du
+/// Throughput of a network interface: receive, transmit and history of the
 /// total.
 ///
-/// `prev` est à la fois le relevé précédent (pour calculer le débit) et
-/// l'interface affichée ; `None` signifie qu'aucune interface n'a été
-/// trouvée. `names` liste les interfaces disponibles (hors `lo`) pour le
-/// passage à la suivante au clic.
+/// `prev` is both the previous sample (to compute the rate) and the
+/// displayed interface; `None` means that no interface was found.
+/// `names` lists the available interfaces (excluding `lo`) for moving to the
+/// next one on click.
 ///
-/// Contrairement aux autres moniteurs, `Net` n'implémente pas `DockApp`
-/// lui-même : c'est [`NetApp`] qui l'enveloppe et mesure le temps écoulé.
-/// `Net` reste ainsi testable avec des durées choisies par le test.
+/// Unlike the other monitors, `Net` does not implement `DockApp`
+/// itself: [`NetApp`] wraps it and measures the elapsed time.
+/// `Net` thus remains testable with durations chosen by the test.
 pub struct Net {
     text: TextRenderer,
     sys: Sys,
     lang: Lang,
-    /// Interface imposée (argument ou clic) ; sinon la plus active.
+    /// Interface forced (argument or click); otherwise the most active one.
     wanted: Option<String>,
     prev: Option<Iface>,
-    /// Débits en octets par seconde.
+    /// Rates in bytes per second.
     rx_rate: f64,
     tx_rate: f64,
     history: History,
@@ -596,9 +596,9 @@ pub struct Net {
 }
 
 impl Net {
-    /// `wanted` : interface demandée sur la ligne de commande, ou `None`
-    /// pour suivre la plus active. Le premier relevé ne sert que de
-    /// référence (débits à 0).
+    /// `wanted`: interface requested on the command line, or `None` to
+    /// follow the most active one. The first sample only serves as a
+    /// reference (rates at 0).
     pub fn new(sys: Sys, wanted: Option<String>, lang: Lang) -> Self {
         let mut n = Net {
             text: TextRenderer::new(),
@@ -615,13 +615,13 @@ impl Net {
         n
     }
 
-    /// Relève les compteurs ; `elapsed` : secondes depuis le relevé précédent.
+    /// Samples the counters; `elapsed`: seconds since the previous sample.
     ///
-    /// Le débit n'est calculé que si le relevé précédent porte sur la même
-    /// interface et que du temps s'est écoulé ; sinon (premier relevé,
-    /// changement d'interface, `elapsed` nul) il est remis à 0 et rien n'est
-    /// ajouté à l'historique. Une interface demandée mais disparue donne
-    /// `prev = None`, donc l'affichage « pas de réseau ».
+    /// The rate is only computed if the previous sample is about the same
+    /// interface and time has passed; otherwise (first sample, interface
+    /// change, zero `elapsed`) it is reset to 0 and nothing is added to the
+    /// history. A requested interface that disappeared gives
+    /// `prev = None`, hence the "no network" display.
     pub fn update(&mut self, elapsed: f64) {
         let ifaces = self
             .sys
@@ -633,21 +633,21 @@ impl Net {
             .filter(|i| i.name != "lo")
             .map(|i| i.name.clone())
             .collect();
-        // Choix de l'interface : celle demandée si elle existe, sinon la plus
-        // active. `.cloned()` copie l'`Iface` trouvée, car `ifaces` (dont elle
-        // est empruntée) disparaît à la fin de la fonction alors qu'on la
-        // garde dans `self.prev`.
+        // Choose the interface: the requested one if it exists, otherwise the
+        // most active one. `.cloned()` copies the found `Iface`, because
+        // `ifaces` (which it is borrowed from) goes away at the end of the
+        // function while it is kept in `self.prev`.
         let now = match &self.wanted {
             Some(name) => ifaces.iter().find(|i| &i.name == name),
             None => sources::busiest_iface(&ifaces),
         }
         .cloned();
-        // `match` sur un couple : on traite d'un coup les deux `Option`. La
-        // garde `if …` après le motif ajoute une condition ; `_` couvre tous
-        // les autres cas.
+        // `match` on a pair: both `Option`s are handled at once. The
+        // `if …` guard after the pattern adds a condition; `_` covers all
+        // the other cases.
         match (&self.prev, &now) {
             (Some(prev), Some(now)) if prev.name == now.name && elapsed > 0.0 => {
-                // Un compteur qui recule (interface réinitialisée) donne 0, pas un pic.
+                // A counter going backwards (interface reset) gives 0, not a spike.
                 self.rx_rate = now.rx.saturating_sub(prev.rx) as f64 / elapsed;
                 self.tx_rate = now.tx.saturating_sub(prev.tx) as f64 / elapsed;
                 self.history.push((self.rx_rate + self.tx_rate) as f32);
@@ -661,17 +661,18 @@ impl Net {
     }
 }
 
-/// Dock-app réseau avec son horloge de relevé.
+/// Network dock-app with its sampling clock.
 ///
-/// `Instant` est une horloge monotone (elle ne recule pas si l'heure système
-/// change) : on mesure le temps réel entre deux `tick` au lieu de supposer
-/// exactement 1 s, car le minuteur peut prendre du retard.
+/// `Instant` is a monotonic clock (it does not go back if the system time
+/// changes): the real time between two `tick`s is measured instead of
+/// assuming exactly 1 s, because the timer can fall behind.
 pub struct NetApp {
     pub net: Net,
     last: Instant,
 }
 
 impl NetApp {
+    /// Wraps `net` and starts the clock now.
     pub fn new(net: Net) -> Self {
         NetApp {
             net,
@@ -696,10 +697,10 @@ impl DockApp for NetApp {
         true
     }
 
-    // Clic : passer à l'interface suivante dans `names` (en rebouclant), la
-    // fixer comme interface demandée, puis repartir de zéro (historique vidé,
-    // premier relevé de référence), puisque les débits de l'ancienne
-    // interface n'ont plus de sens.
+    // Click: move to the next interface in `names` (wrapping around), make
+    // it the requested interface, then start over (history cleared, first
+    // reference sample), since the rates of the old interface no longer
+    // make sense.
     fn on_click(&mut self, _x: f64, _y: f64, _button: u32) -> bool {
         let net = &mut self.net;
         if net.names.len() < 2 {
@@ -724,12 +725,12 @@ impl DockApp for NetApp {
 }
 
 impl Net {
-    /// Dessine la tuile réseau : nom de l'interface, débits descendant et
-    /// montant avec leurs flèches, puis graphe du débit total.
+    /// Draws the network tile: interface name, download and upload rates
+    /// with their arrows, then a graph of the total rate.
     ///
-    /// Méthode publique de `Net` (et non de `NetApp`) : la galerie
-    /// (`examples/gallery.rs`) dessine ainsi un `Net` alimenté à la main,
-    /// sans passer par l'horloge de `NetApp`.
+    /// Public method of `Net` (not of `NetApp`): the gallery
+    /// (`examples/gallery.rs`) can thus draw a hand-fed `Net`, without going
+    /// through the clock of `NetApp`.
     pub fn draw(&mut self, canvas: &mut Pixmap, scale: f64) {
         let mut g = Painter::new(canvas, scale, &mut self.text);
         g.screen();
@@ -738,7 +739,7 @@ impl Net {
             return;
         };
         note(&mut g, &iface.name, 11.5);
-        // Réception (flèche vers le bas) puis émission (flèche vers le haut).
+        // Receive (down arrow) then transmit (up arrow).
         let x = INNER.x + 1.0;
         g.polygon(&[(x, 20.0), (x + 6.0, 20.0), (x + 3.0, 25.0)], color::INK);
         g.text(
@@ -762,7 +763,7 @@ impl Net {
             33.5,
             Align::Right,
         );
-        // Débit total, à l'échelle du pic récent (au moins 1 Kio/s).
+        // Total rate, scaled to the recent peak (at least 1 KiB/s).
         let top = self.history.max().max(1024.0);
         let area = Area {
             y: 41.0,
@@ -773,12 +774,12 @@ impl Net {
     }
 }
 
-// --- Batterie (wmbattery) -----------------------------------------------------------------------
+// --- Battery (wmbattery) -----------------------------------------------------
 
-/// Niveau et état de la batterie, dessinés comme une pile qui se remplit.
+/// Battery level and state, drawn as a cell that fills up.
 ///
-/// `battery` vaut `None` sur une machine sans batterie (poste fixe) : la
-/// tuile affiche alors « secteur ».
+/// `battery` is `None` on a machine without a battery (desktop): the
+/// tile then shows "secteur" (mains).
 pub struct BatteryApp {
     text: TextRenderer,
     sys: Sys,
@@ -787,6 +788,7 @@ pub struct BatteryApp {
 }
 
 impl BatteryApp {
+    /// Creates the dock-app and reads the battery once.
     pub fn new(sys: Sys, lang: Lang) -> Self {
         let mut b = BatteryApp {
             text: TextRenderer::new(),
@@ -798,7 +800,7 @@ impl BatteryApp {
         b
     }
 
-    /// Relit la batterie ; vrai si le pourcentage ou l'état a changé.
+    /// Re-reads the battery; true if the percentage or the state changed.
     pub fn sample(&mut self) -> bool {
         let battery = sources::read_battery(&self.sys);
         let changed = battery != self.battery;
@@ -807,7 +809,7 @@ impl BatteryApp {
     }
 }
 
-/// Couleur d'un niveau de batterie : l'alerte vient quand il est bas.
+/// Color of a battery level: the alert comes when it is low.
 fn battery_color(percent: u8) -> Rgba {
     match percent {
         0..=10 => color::RED,
@@ -816,8 +818,8 @@ fn battery_color(percent: u8) -> Rgba {
     }
 }
 
-/// Relevé toutes les 10 s, redessin seulement en cas de changement. Pas de
-/// clic.
+/// Sampled every 10 s, redrawn only on change. No
+/// click.
 impl DockApp for BatteryApp {
     fn app_id(&self) -> String {
         "waystep-battery".into()
@@ -834,14 +836,14 @@ impl DockApp for BatteryApp {
     fn draw(&mut self, canvas: &mut Pixmap, scale: f64) {
         let mut g = Painter::new(canvas, scale, &mut self.text);
         g.screen();
-        // Corps de la batterie et sa borne.
+        // Battery body and its terminal.
         let (x, y, w, h) = (13.0, 10.0, 34.0, 18.0);
         g.rect(x, y, w, h, color::DIM);
         g.rect(x + w, y + 5.0, 3.0, h - 10.0, color::DIM);
         g.rect(x + 1.5, y + 1.5, w - 3.0, h - 3.0, color::SCREEN);
 
         let Some(battery) = self.battery else {
-            // Poste fixe : pas de batterie, alimentation secteur.
+            // Desktop machine: no battery, mains power.
             g.text(
                 "—",
                 13.0,
@@ -855,8 +857,8 @@ impl DockApp for BatteryApp {
             note(&mut g, self.lang.mains(), 52.0);
             return;
         };
-        // Remplissage proportionnel au niveau, dans la couleur d'alerte, puis
-        // éclair si la batterie charge, pourcentage et état en texte.
+        // Fill proportional to the level, in the alert color, then a
+        // lightning bolt if the battery is charging, percentage and state as text.
         let c = battery_color(battery.percent);
         let inner = w - 6.0;
         g.rect(
@@ -867,7 +869,7 @@ impl DockApp for BatteryApp {
             c,
         );
         if battery.status == BatteryStatus::Charging {
-            // Éclair de charge par-dessus le niveau.
+            // Charging bolt drawn over the level.
             let (cx, cy) = (x + w / 2.0, y + h / 2.0);
             g.polygon(
                 &[
@@ -901,10 +903,10 @@ impl DockApp for BatteryApp {
     }
 }
 
-// --- Température (wmgtemp) -----------------------------------------------------------------------
+// --- Temperature (wmgtemp) ---------------------------------------------------
 
-/// Température de la sonde principale (voir `sources::main_temp`), avec son
-/// historique et le nom de la puce.
+/// Temperature of the main sensor (see `sources::main_temp`), with its
+/// history and the chip name.
 pub struct Temperature {
     text: TextRenderer,
     sys: Sys,
@@ -913,11 +915,12 @@ pub struct Temperature {
     history: History,
 }
 
-/// Plage du graphe, en °C.
+/// Graph range, in °C.
 const TEMP_MIN: f32 = 30.0;
 const TEMP_MAX: f32 = 100.0;
 
 impl Temperature {
+    /// Creates the dock-app and takes a first sample.
     pub fn new(sys: Sys, lang: Lang) -> Self {
         let mut t = Temperature {
             text: TextRenderer::new(),
@@ -930,10 +933,10 @@ impl Temperature {
         t
     }
 
-    /// Relit toutes les sondes et garde la principale. L'historique stocke
-    /// la position dans la plage 30–100 °C (0 à 1) ; une valeur hors plage
-    /// est bornée par `History` (en dessous de 0) et par le graphe
-    /// (au-dessus de 1).
+    /// Re-reads all sensors and keeps the main one. The history stores the
+    /// position within the 30–100 °C range (0 to 1); an out-of-range value
+    /// is clamped by `History` (below 0) and by the graph
+    /// (above 1).
     pub fn sample(&mut self) {
         let temps = sources::read_temps(&self.sys);
         self.temp = sources::main_temp(&temps).cloned();
@@ -944,7 +947,7 @@ impl Temperature {
     }
 }
 
-/// Couleur d'alerte d'une température : ambre dès 70 °C, rouge dès 85 °C.
+/// Alert color of a temperature: amber from 70 °C, red from 85 °C.
 fn temp_color(celsius: f32) -> Rgba {
     if celsius >= 85.0 {
         color::RED
@@ -955,7 +958,7 @@ fn temp_color(celsius: f32) -> Rgba {
     }
 }
 
-/// Relevé toutes les 2 s ; pas de clic.
+/// Sampled every 2 s; no click.
 impl DockApp for Temperature {
     fn app_id(&self) -> String {
         "waystep-temp".into()
@@ -986,12 +989,12 @@ impl DockApp for Temperature {
     }
 }
 
-// Tests : chaque moniteur est construit sur une arborescence `/proc`/`/sys`
-// factice, on modifie les fichiers entre deux relevés pour simuler le temps
-// qui passe, puis on dessine la tuile et on lit la couleur de pixels choisis.
-// Cela vérifie à la fois le calcul (taux, échelles) et la mise en page, à
-// plusieurs scales (`SCALES`). Les couleurs attendues sont celles de la
-// palette du SDK (`color::INK`, `TRACK`, `GREEN`…), écrites en RVB.
+// Tests: each monitor is built on a fake `/proc`/`/sys` tree, the files are
+// modified between two samples to simulate time passing, then the tile is
+// drawn and the color of chosen pixels is read.
+// This checks both the computation (rates, scales) and the layout, at
+// several scales (`SCALES`). The expected colors are those of the SDK
+// palette (`color::INK`, `TRACK`, `GREEN`…), written as RGB.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1012,7 +1015,7 @@ mod tests {
         for scale in SCALES {
             let p = render(&mut cpu, scale);
             let s = scale as f32;
-            // Dernière colonne du graphe : 50 % → moitié basse allumée.
+            // Last column of the graph: 50 % → lower half lit.
             let x = ((GRAPH.x + GRAPH.w - 0.5) * s) as u32;
             assert_eq!(
                 rgb(&p, x, ((GRAPH.y + GRAPH.h - 2.0) * s) as u32),
@@ -1020,28 +1023,28 @@ mod tests {
             );
             assert_eq!(rgb(&p, x, ((GRAPH.y + 2.0) * s) as u32), (46, 54, 64));
         }
-        // Clic : une jauge par cœur ; le premier est plein (rouge), le second vide.
+        // Click: one gauge per core; the first is full (red), the second empty.
         assert!(cpu.on_click(0.0, 0.0, 0x110));
         let p = render(&mut cpu, 2.0);
         assert_eq!(rgb(&p, (GRAPH.x as u32 + 6) * 2, 60), (255, 110, 100));
         assert_eq!(rgb(&p, (GRAPH.x as u32 + 36) * 2, 60), (46, 54, 64));
     }
 
-    // Garantit que `tick` ne demande un redessin que si un pourcentage
-    // affiché change, pas pour une variation de quelques kio.
+    // Guarantees that `tick` only asks for a redraw if a displayed
+    // percentage changes, not for a variation of a few KiB.
     #[test]
     fn memory_redraws_only_when_the_display_changes() {
         let info = "MemTotal: 16000000 kB\nMemAvailable: 4000000 kB\nSwapTotal: 8000000 kB\nSwapFree: 6000000 kB\n";
         let sys = fixture("mem", &[("proc/meminfo", info)]);
         let mut mem = Memory::new(sys.clone());
         assert!(!mem.tick(), "rien n'a changé");
-        // Variation invisible à 1 % près : pas de redessin.
+        // Variation invisible at 1 % precision: no redraw.
         std::fs::write(sys.path("proc/meminfo"), info.replace("4000000", "4000100")).unwrap();
         assert!(!mem.tick());
         std::fs::write(sys.path("proc/meminfo"), info.replace("4000000", "8000000")).unwrap();
         assert!(mem.tick());
         let p = render(&mut mem, 2.0);
-        // Jauge MEM à 50 % : moitié gauche remplie (vert), moitié droite vide.
+        // MEM gauge at 50 %: left half filled (green), right half empty.
         assert_eq!(rgb(&p, 40, 46), (120, 230, 140));
         assert_eq!(rgb(&p, 100, 46), (46, 54, 64));
     }
@@ -1059,14 +1062,14 @@ mod tests {
         assert_eq!(load.cpus, 2);
         assert_eq!(load.load, Some([1.0, 0.5, 0.25]));
         let p = render(&mut load, 2.0);
-        // Charge 1 sur 2 processeurs : la colonne la plus récente monte à mi-hauteur.
+        // Load 1 on 2 CPUs: the most recent column rises to half height.
         let x = ((GRAPH.x + GRAPH.w) * 2.0) as u32 - 1;
         assert_eq!(rgb(&p, x, ((GRAPH.y + 26.0) * 2.0) as u32), (130, 220, 255));
         assert_eq!(rgb(&p, x, ((GRAPH.y + 2.0) * 2.0) as u32), (46, 54, 64));
     }
 
-    // Débit = octets écoulés / secondes, et un compteur remis à zéro
-    // (interface redémarrée) ne doit pas produire un débit gigantesque.
+    // Rate = elapsed bytes / seconds, and a counter reset to zero
+    // (interface restarted) must not produce a gigantic rate.
     #[test]
     fn net_rates_and_counter_reset() {
         let dev = |rx: u64, tx: u64| {
@@ -1077,7 +1080,7 @@ mod tests {
         std::fs::write(sys.path("proc/net/dev"), dev(1000 + 4096, 500 + 1024)).unwrap();
         net.update(2.0);
         assert_eq!((net.rx_rate, net.tx_rate), (2048.0, 512.0));
-        // Compteurs remis à zéro : débit nul, pas de pic.
+        // Counters reset to zero: zero rate, no spike.
         std::fs::write(sys.path("proc/net/dev"), dev(10, 10)).unwrap();
         net.update(1.0);
         assert_eq!((net.rx_rate, net.tx_rate), (0.0, 0.0));
@@ -1085,7 +1088,7 @@ mod tests {
             let px = (64.0 * scale).round() as u32;
             let mut p = Pixmap::new(px, px).unwrap();
             net.draw(&mut p, scale);
-            // Coin de l'écran, hors texte et graphe : fond LCD.
+            // Corner of the screen, away from text and graph: LCD background.
             let at = (8.5 * scale) as u32;
             assert_eq!(rgb(&p, at, at), (24, 28, 34), "scale {scale}");
         }
@@ -1110,10 +1113,10 @@ mod tests {
         std::fs::write(sys.path("sys/class/power_supply/BAT0/capacity"), "80\n").unwrap();
         assert!(b.tick());
         let p = render(&mut b, 2.0);
-        // Niveau à 80 % : vert à gauche du corps, écran à l'extrémité droite.
+        // Level at 80 %: green on the left of the body, screen at the right end.
         assert_eq!(rgb(&p, 40, 38), (120, 230, 140));
         assert_eq!(rgb(&p, 86, 38), (24, 28, 34));
-        // Sans batterie : pas de panique, affichage « secteur ».
+        // Without a battery: no panic, "secteur" display.
         let mut none = BatteryApp::new(fixture("nobatapp", &[]), Lang::Fr);
         assert!(none.battery.is_none());
         render(&mut none, 1.0);
@@ -1135,7 +1138,7 @@ mod tests {
         assert_eq!(temp_color(75.0), color::AMBER);
         assert_eq!(temp_color(90.0), color::RED);
         let p = render(&mut t, 2.0);
-        // 65 °C sur 30..100 : la colonne récente est allumée à mi-hauteur.
+        // 65 °C on 30..100: the recent column is lit at half height.
         let x = ((GRAPH.x + GRAPH.w) * 2.0) as u32 - 1;
         assert_eq!(rgb(&p, x, ((GRAPH.y + 26.0) * 2.0) as u32), (120, 230, 140));
         let mut none = Temperature::new(fixture("notempapp", &[]), Lang::Fr);
@@ -1151,10 +1154,10 @@ mod tests {
         assert_eq!(d.current, 1);
         assert!(d.on_click(0.0, 0.0, 0x110));
         assert_eq!(d.current, 0);
-        // Un seul point de montage : le clic ne fait rien.
+        // A single mount point: the click does nothing.
         let mut one = Disk::new(vec![PathBuf::from("/")], Lang::Fr);
         assert!(!one.on_click(0.0, 0.0, 0x110));
-        // Chemin inexistant : affichage « — » sans panique.
+        // Nonexistent path: "—" display without panic.
         let mut missing = Disk::new(vec![PathBuf::from("/n/existe/pas")], Lang::Fr);
         assert!(missing.usage.is_none());
         for scale in SCALES {

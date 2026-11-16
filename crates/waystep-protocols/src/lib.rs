@@ -1,51 +1,47 @@
 // SPDX-License-Identifier: MIT
-//! Liaisons Rust des protocoles Wayland propres à Waystep.
+//! Rust bindings for Waystep's own Wayland protocols.
 //!
-//! - `waystep-dockapp-v1` : dock-apps natives HiDPI
-//!   (voir `protocols/waystep-dockapp-v1.xml`).
+//! - `waystep-dockapp-v1`: native HiDPI dock-apps
+//!   (see `protocols/waystep-dockapp-v1.xml`).
 //!
-//! Activez la fonctionnalité `server` (compositeur) ou `client` (dock-apps).
+//! Enable the `server` feature (compositor) or `client` feature (dock-apps).
 //!
-//! # Rôle dans l'ensemble
+//! # Role in the whole
 //!
-//! Wayland est un protocole entre des **clients** (les applications) et un
-//! **compositeur** (ici Waystep), qui affiche les fenêtres et distribue les
-//! entrées. Ce protocole est découpé en **interfaces** (des types d'objets)
-//! décrites en XML ; chaque interface a des **requêtes** (messages du client
-//! vers le compositeur) et des **événements** (messages en sens inverse).
-//! Les protocoles standard sont fournis par les crates `wayland-*` ; celui
-//! des dock-apps est propre à Waystep : il permet à un client de demander
-//! qu'une de ses surfaces (une zone rectangulaire de pixels) soit placée
-//! comme tuile dans le dock.
+//! Wayland is a protocol between **clients** (the applications) and a
+//! **compositor** (here Waystep), which displays the windows and dispatches
+//! input. The protocol is split into **interfaces** (object types) described
+//! in XML; each interface has **requests** (messages from the client to the
+//! compositor) and **events** (messages in the other direction). The
+//! standard protocols are provided by the `wayland-*` crates; the dock-app
+//! one is specific to Waystep: it lets a client ask for one of its surfaces
+//! (a rectangular area of pixels) to be placed as a tile in the dock.
 //!
-//! Ce crate ne contient aucun code écrit à la main : les macros de
-//! `wayland_scanner` lisent le fichier XML **à la compilation** et génèrent
-//! les types Rust correspondants (une structure par interface, une `enum`
-//! pour les requêtes et une pour les événements). Le compositeur active la
-//! fonctionnalité `server`, le crate des dock-apps la fonctionnalité
-//! `client` ; chacun ne compile ainsi que sa moitié.
+//! This crate contains no hand-written code: the `wayland_scanner` macros
+//! read the XML file **at compile time** and generate the matching Rust
+//! types (one struct per interface, one `enum` for the requests and one for
+//! the events). The compositor enables the `server` feature, the dock-app
+//! crate the `client` feature; each one thus only compiles its own half.
 //!
-//! # Notions Rust rencontrées ici
+//! # Rust notions met here
 //!
-//! - **Fonctionnalités Cargo et compilation conditionnelle** :
-//!   `#[cfg(feature = "server")]` n'inclut l'élément qui suit que si la
-//!   fonctionnalité `server` est activée dans le `Cargo.toml` de l'utilisateur
-//!   du crate. Le code exclu n'est même pas compilé.
-//! - **Macros procédurales** : `generate_server_code!(...)` est une macro
-//!   qui s'exécute pendant la compilation et produit du code Rust ; le
-//!   résultat est inséré à l'endroit de l'appel, comme s'il avait été écrit
-//!   là.
-//! - **Modules en ligne** : `pub mod nom { ... }` déclare un module dans le
-//!   fichier même, au lieu d'un fichier séparé. Il sert ici d'espace de noms
+//! - **Cargo features and conditional compilation**:
+//!   `#[cfg(feature = "server")]` only includes the following item if the
+//!   `server` feature is enabled in the `Cargo.toml` of the crate's user.
+//!   The excluded code is not even compiled.
+//! - **Procedural macros**: `generate_server_code!(...)` is a macro that
+//!   runs during compilation and produces Rust code; the result is inserted
+//!   at the call site, as if it had been written there.
+//! - **Inline modules**: `pub mod name { ... }` declares a module in the
+//!   file itself, instead of a separate file. Here it serves as a namespace
 //!   (`waystep_protocols::server::dockapp::...`).
-//! - **Attributs internes** (`#![...]`, avec `!`) : ils s'appliquent à
-//!   l'élément qui les contient, ici le crate entier, et non à l'élément
-//!   suivant.
+//! - **Inner attributes** (`#![...]`, with `!`): they apply to the item that
+//!   contains them, here the whole crate, and not to the following item.
 
-// Le code généré suit les noms du XML (`waystep_dockapp_v1`, constantes en
-// minuscules) et non les conventions de nommage de Rust ; on désactive donc
-// les avertissements correspondants, ceux de Clippy et l'exigence de
-// documentation, qui ne concernent pas du code que l'on n'écrit pas.
+// The generated code follows the XML names (`waystep_dockapp_v1`, lowercase
+// constants) and not Rust's naming conventions; the matching warnings,
+// Clippy's lints and the documentation requirement are therefore disabled,
+// as they do not concern code we do not write.
 #![allow(
     non_upper_case_globals,
     non_camel_case_types,
@@ -53,56 +49,56 @@
     missing_docs
 )]
 
-/// Côté compositeur.
+/// Compositor side.
 ///
-/// Les deux moitiés suivent le même schéma, imposé par `wayland_scanner` :
-/// un sous-module `__interfaces` qui contient les descriptions bas niveau
-/// des interfaces (noms, versions, signatures des messages), puis le code
-/// de haut niveau qui s'appuie dessus. Les `use` placés avant les macros
-/// rendent visibles les noms que le code généré suppose disponibles : la
-/// crate `wayland_server` et les protocoles de base (`wl_surface`, par
-/// exemple, que la requête `get_dockapp` reçoit en argument).
+/// Both halves follow the same pattern, imposed by `wayland_scanner`: an
+/// `__interfaces` submodule holding the low-level descriptions of the
+/// interfaces (names, versions, message signatures), then the high-level
+/// code built on top of it. The `use` statements placed before the macros
+/// make visible the names the generated code assumes to be available: the
+/// `wayland_server` crate and the core protocols (`wl_surface`, for example,
+/// which the `get_dockapp` request receives as an argument).
 #[cfg(feature = "server")]
 pub mod server {
-    /// Protocole `waystep-dockapp-v1`, côté compositeur : le compositeur
-    /// reçoit les requêtes des dock-apps et leur envoie `configure` et
+    /// `waystep-dockapp-v1` protocol, compositor side: the compositor
+    /// receives the dock-apps' requests and sends them `configure` and
     /// `closed`.
     pub mod dockapp {
         use wayland_server;
         use wayland_server::protocol::*;
 
-        /// Descriptions bas niveau des interfaces, générées depuis le XML.
+        /// Low-level descriptions of the interfaces, generated from the XML.
         pub mod __interfaces {
             use wayland_server::protocol::__interfaces::*;
             wayland_scanner::generate_interfaces!("../../protocols/waystep-dockapp-v1.xml");
         }
         use self::__interfaces::*;
 
-        // Types de haut niveau du côté compositeur (le chemin du XML est
-        // relatif au dossier du crate).
+        // High-level types for the compositor side (the XML path is
+        // relative to the crate directory).
         wayland_scanner::generate_server_code!("../../protocols/waystep-dockapp-v1.xml");
     }
 }
 
-/// Côté client.
+/// Client side.
 ///
-/// Même construction que le module `server`, avec `wayland_client` : utilisé par
-/// les dock-apps, qui envoient les requêtes et reçoivent les événements.
+/// Same construction as the `server` module, with `wayland_client`: used by
+/// the dock-apps, which send the requests and receive the events.
 #[cfg(feature = "client")]
 pub mod client {
-    /// Protocole `waystep-dockapp-v1`, côté client.
+    /// `waystep-dockapp-v1` protocol, client side.
     pub mod dockapp {
         use wayland_client;
         use wayland_client::protocol::*;
 
-        /// Descriptions bas niveau des interfaces, générées depuis le XML.
+        /// Low-level descriptions of the interfaces, generated from the XML.
         pub mod __interfaces {
             use wayland_client::protocol::__interfaces::*;
             wayland_scanner::generate_interfaces!("../../protocols/waystep-dockapp-v1.xml");
         }
         use self::__interfaces::*;
 
-        // Types de haut niveau du côté client.
+        // High-level types for the client side.
         wayland_scanner::generate_client_code!("../../protocols/waystep-dockapp-v1.xml");
     }
 }

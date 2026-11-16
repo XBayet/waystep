@@ -1,22 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Dialogue avec la session Waystep en cours (canal de commande).
+//! Talking to the running Waystep session (command channel).
 //!
-//! Le compositeur Waystep (le programme qui affiche les fenêtres des
-//! applications Wayland, dites « clients ») ouvre une socket Unix locale
-//! (voir `crates/waystep/src/ipc.rs`). On y écrit une commande par ligne
-//! (`reload`, `config-path`, `version`) et on lit une réponse d'une ligne
-//! commençant par `ok` ou `erreur`. Ce module est le côté client de ce
-//! canal : l'outil de préférences s'en sert pour faire relire la
-//! configuration après l'avoir modifiée, et pour savoir quel fichier la
-//! session utilise.
+//! The Waystep compositor (the program that displays the windows of
+//! Wayland applications, called "clients") opens a local Unix socket (see
+//! `crates/waystep/src/ipc.rs`). We write one command per line (`reload`,
+//! `config-path`, `version`) and read a one-line reply starting with `ok`
+//! or `erreur`. This module is the client side of that channel: the
+//! preferences tool uses it to have the configuration re-read after
+//! changing it, and to find out which file the session uses.
 //!
-//! Notions Rust rencontrées : `Option` / `Result`, l'opérateur `?`, les
-//! fermetures passées à `or_else` / `map_err`, et les traits d'entrée-sortie
-//! (`Write`, `BufRead`) qu'il faut importer pour utiliser leurs méthodes.
+//! Rust notions met here: `Option` / `Result`, the `?` operator, closures
+//! passed to `or_else` / `map_err`, and the I/O traits (`Write`, `BufRead`)
+//! that must be imported to use their methods.
 
-// Les traits `BufRead` et `Write` sont importés pour rendre leurs méthodes
-// (`read_line`, `writeln!`) disponibles sur les types qui les implémentent :
-// en Rust, une méthode de trait n'est appelable que si le trait est en portée.
+// The `BufRead` and `Write` traits are imported to make their methods
+// (`read_line`, `writeln!`) available on the types implementing them: in
+// Rust, a trait method can only be called when the trait is in scope.
 use std::{
     io::{BufRead, BufReader, Write},
     os::unix::net::UnixStream,
@@ -24,17 +23,17 @@ use std::{
     time::Duration,
 };
 
-/// Chemin de la socket de la session.
+/// Path of the session socket.
 ///
-/// Waystep exporte `WAYSTEP_SOCKET` dans l'environnement de ses clients ;
-/// à défaut (outil lancé hors de la session, depuis un terminal ouvert
-/// ailleurs), on reconstruit le nom conventionnel
-/// `$XDG_RUNTIME_DIR/waystep-$WAYLAND_DISPLAY.sock`. `None` si ni l'un ni
-/// l'autre n'est possible.
+/// Waystep exports `WAYSTEP_SOCKET` into its clients' environment; failing
+/// that (tool started outside the session, from a terminal opened
+/// elsewhere), we rebuild the conventional name
+/// `$XDG_RUNTIME_DIR/waystep-$WAYLAND_DISPLAY.sock`. `None` if neither is
+/// possible.
 fn socket() -> Option<PathBuf> {
-    // `var_os` renvoie un `Option` ; `or_else` n'appelle la fermeture que si
-    // la première source est absente. Dans la fermeture, `?` sort de la
-    // fermeture (pas de la fonction) avec `None` dès qu'une variable manque.
+    // `var_os` returns an `Option`; `or_else` only calls the closure when
+    // the first source is missing. Inside the closure, `?` returns from the
+    // closure (not the function) with `None` as soon as a variable is missing.
     std::env::var_os("WAYSTEP_SOCKET")
         .map(PathBuf::from)
         .or_else(|| {
@@ -44,32 +43,32 @@ fn socket() -> Option<PathBuf> {
         })
 }
 
-/// Envoie une commande ; renvoie la réponse sans le préfixe `ok`.
+/// Sends a command; returns the reply without the `ok` prefix.
 ///
-/// Une réponse `erreur …` devient `Err` avec le texte qui suit le mot
-/// `erreur`. Toute défaillance locale (socket introuvable, connexion
-/// refusée, délai de 10 s dépassé) devient aussi un `Err` lisible.
+/// An `erreur …` reply becomes `Err` with the text following the word
+/// `erreur`. Any local failure (socket not found, connection refused,
+/// 10 s timeout exceeded) also becomes a readable `Err`.
 pub fn send(command: &str) -> Result<String, String> {
-    // Étape 1 : se connecter. `ok_or` change un `Option` en `Result` pour
-    // pouvoir propager l'absence avec `?` ; `map_err` convertit l'erreur
-    // système en message. Le `?` renvoie l'`Err` à l'appelant.
+    // Step 1: connect. `ok_or` turns an `Option` into a `Result` so the
+    // absence can be propagated with `?`; `map_err` converts the system
+    // error into a message. The `?` returns the `Err` to the caller.
     let path = socket().ok_or("Waystep ne semble pas lancé (WAYSTEP_SOCKET absent)")?;
     let mut stream = UnixStream::connect(&path)
         .map_err(|e| format!("Waystep injoignable ({}) : {e}", path.display()))?;
-    // Étape 2 : borner l'attente de la réponse, pour ne pas figer
-    // l'interface si le compositeur ne répond pas.
+    // Step 2: bound the wait for the reply, so the interface does not
+    // freeze if the compositor does not answer.
     stream
         .set_read_timeout(Some(Duration::from_secs(10)))
         .map_err(|e| e.to_string())?;
-    // Étape 3 : écrire la commande puis lire une ligne de réponse.
-    // `BufReader::new(stream)` prend possession de la socket (elle est
-    // « déplacée ») : on ne peut plus l'utiliser ensuite, ce qui convient.
+    // Step 3: write the command, then read one reply line.
+    // `BufReader::new(stream)` takes ownership of the socket (it is
+    // "moved"): we can no longer use it afterwards, which is fine here.
     writeln!(stream, "{command}").map_err(|e| e.to_string())?;
     let mut reply = String::new();
     BufReader::new(stream)
         .read_line(&mut reply)
         .map_err(|e| e.to_string())?;
-    // Étape 4 : interpréter le préfixe `ok` / `erreur`.
+    // Step 4: interpret the `ok` / `erreur` prefix.
     let reply = reply.trim_end();
     match reply.strip_prefix("ok") {
         Some(rest) => Ok(rest.trim().to_owned()),
@@ -77,16 +76,16 @@ pub fn send(command: &str) -> Result<String, String> {
     }
 }
 
-/// Demande à Waystep de relire sa configuration.
+/// Asks Waystep to re-read its configuration.
 pub fn reload() -> Result<(), String> {
     send("reload").map(|_| ())
 }
 
-/// Fichier de configuration utilisé par la session (sinon celui par défaut).
+/// Configuration file used by the session (otherwise the default one).
 ///
-/// Si la session ne répond pas, on se rabat sur le chemin utilisateur
-/// standard (`Config::user_path`, du crate `waystep-config`), pour que
-/// l'outil reste utilisable hors session.
+/// If the session does not answer, we fall back to the standard user path
+/// (`Config::user_path`, from the `waystep-config` crate), so the tool
+/// stays usable outside a session.
 pub fn config_path() -> Option<PathBuf> {
     send("config-path")
         .ok()

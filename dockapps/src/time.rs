@@ -1,31 +1,30 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Horloge (numérique ou à aiguilles) et calendrier, d'après wmclock, wmtime,
-//! hvclock et wmcalendar.
+//! Clock (digital or analogue) and calendar, after wmclock, wmtime, hvclock
+//! and wmcalendar.
 //!
-//! ## Place dans l'ensemble
+//! ## Place in the whole
 //!
-//! Ce fichier regroupe deux dock-apps liées au temps, chacune lancée par
-//! son propre binaire via [`crate::launch`] : [`Clock`]
-//! (`src/bin/waystep-clock.rs`) et [`Date`] (`src/bin/waystep-date.rs`).
-//! Les deux reçoivent la langue ([`Lang`]) à la construction, pour les noms
-//! de jours et de mois.
+//! This file groups two time-related dock-apps, each launched by its own
+//! binary through [`crate::launch`]: [`Clock`] (`src/bin/waystep-clock.rs`)
+//! and [`Date`] (`src/bin/waystep-date.rs`). Both receive the language
+//! ([`Lang`]) at construction, for the names of days and months.
 //!
-//! Le SDK `waystep_dockapp` appelle `tick` à intervalle régulier ; chaque
-//! dock-app y décide si un redessin est utile (nouvelle minute, nouveau
-//! jour), ce qui évite de redessiner une tuile identique. Comme pour les
-//! autres dock-apps, `draw_at` reçoit l'instant en paramètre pour que les
-//! tests dessinent une date fixe.
+//! The `waystep_dockapp` SDK calls `tick` at a regular interval; each
+//! dock-app decides there whether a redraw is useful (new minute, new day),
+//! which avoids redrawing an identical tile. As with the other dock-apps,
+//! `draw_at` takes the instant as a parameter so that the tests can draw a
+//! fixed date.
 //!
-//! ## Notions Rust rencontrées
+//! ## Rust notions met here
 //!
-//! - Deux types et leurs `impl DockApp` dans un même module, séparés par
-//!   des commentaires de section.
-//! - Fermetures (`polar`, `hand`) qui capturent des variables locales
-//!   (centre du cadran) ; `hand` reçoit le `Painter` en `&mut` à chaque
-//!   appel plutôt que de le capturer, pour qu'il reste utilisable ailleurs.
-//! - Itérateur transformé puis collecté (`(1..=n).map(…).collect()`) pour
-//!   construire un `Vec`.
-//! - Tuples `(u32, u32, u32)` comme valeurs comparables avec `==` / `!=`.
+//! - Two types and their `impl DockApp` in the same module, separated by
+//!   section comments.
+//! - Closures (`polar`, `hand`) that capture local variables (the centre of
+//!   the dial); `hand` receives the `Painter` as `&mut` at each call instead
+//!   of capturing it, so that it stays usable elsewhere.
+//! - An iterator transformed then collected (`(1..=n).map(…).collect()`) to
+//!   build a `Vec`.
+//! - Tuples `(u32, u32, u32)` as values comparable with `==` / `!=`.
 
 use std::time::Duration;
 
@@ -38,33 +37,33 @@ use waystep_dockapp::{
 
 use crate::i18n::Lang;
 
-/// Instant présent, en heure locale (sans fuseau attaché).
+/// Current instant, in local time (with no time zone attached).
 fn now() -> NaiveDateTime {
     Local::now().naive_local()
 }
 
-// --- Horloge ---------------------------------------------------------------------
+// --- Clock -----------------------------------------------------------------------
 
-/// Heure et date ; un clic bascule entre l'affichage numérique et les aiguilles.
+/// Time and date; a click switches between the digital display and the hands.
 ///
-/// `analog` est public pour que le binaire et les tests puissent choisir
-/// l'affichage ; `shown_minute` retient (jour de l'année, heure, minute) du
-/// dernier dessin, pour que `tick` sache si l'affichage numérique a changé.
+/// `analog` is public so that the binary and the tests can choose the
+/// display; `shown_minute` remembers (day of the year, hour, minute) of the
+/// last draw, so that `tick` knows whether the digital display has changed.
 pub struct Clock {
     text: TextRenderer,
     lang: Lang,
     pub analog: bool,
-    /// Minute affichée au dernier dessin (l'affichage numérique ne change
-    /// qu'une fois par minute).
+    /// Minute shown at the last draw (the digital display only changes once
+    /// a minute).
     shown_minute: Option<(u32, u32, u32)>,
 }
 
-/// Tailles de police (pt) de l'heure et de la date en affichage numérique.
+/// Font sizes (pt) of the time and the date in the digital display.
 const TIME_PT: f32 = 15.0;
 const DATE_PT: f32 = 7.5;
 
 impl Clock {
-    /// Crée l'horloge ; `analog` choisit l'affichage de départ.
+    /// Creates the clock; `analog` picks the initial display.
     pub fn new(analog: bool, lang: Lang) -> Self {
         Clock {
             text: TextRenderer::new(),
@@ -74,10 +73,10 @@ impl Clock {
         }
     }
 
-    /// Textes de l'heure et de la date.
+    /// Texts of the time and the date.
     ///
-    /// Heure sur deux chiffres (`{:02}` complète par un zéro), date abrégée
-    /// sous la forme « JEU 5 NOV » dans la langue de l'horloge.
+    /// Time on two digits (`{:02}` pads with a zero), abbreviated date in
+    /// the form "JEU 5 NOV" in the clock's language.
     pub fn labels(&self, t: NaiveDateTime) -> (String, String) {
         (
             format!("{:02}:{:02}", t.hour(), t.minute()),
@@ -91,8 +90,8 @@ impl Clock {
         )
     }
 
-    /// Dessine l'horloge pour l'instant `t` : texte en affichage numérique,
-    /// cadran et aiguilles sinon. Retient la minute dessinée pour `tick`.
+    /// Draws the clock for instant `t`: text in the digital display, dial
+    /// and hands otherwise. Remembers the drawn minute for `tick`.
     pub fn draw_at(&mut self, canvas: &mut Pixmap, scale: f64, t: NaiveDateTime) {
         self.shown_minute = Some((t.ordinal(), t.hour(), t.minute()));
         let (time, date) = self.labels(t);
@@ -122,10 +121,10 @@ impl Clock {
             return;
         }
 
-        // Cadran : douze graduations, les quarts plus marqués.
-        // `polar` convertit une fraction de tour (0 = midi, sens horaire) et
-        // un rayon en coordonnées : sinus pour x, cosinus inversé pour y, car
-        // l'axe y de l'écran descend.
+        // Dial: twelve tick marks, the quarters more pronounced. `polar`
+        // converts a fraction of a turn (0 = noon, clockwise) and a radius
+        // into coordinates: sine for x, negated cosine for y, because the
+        // screen's y axis points down.
         let (cx, cy, r) = (32.0_f32, 32.0_f32, 24.0_f32);
         let polar = |turns: f32, radius: f32| {
             let a = turns * std::f32::consts::TAU;
@@ -138,8 +137,8 @@ impl Clock {
             let c = if quarter { color::DIM } else { MINOR_TICK };
             g.line(x0, y0, x1, y1, if quarter { 1.6 } else { 1.0 }, c);
         }
-        // Aiguilles : chaque aiguille avance en continu, la grande avec les
-        // secondes, la petite avec les minutes.
+        // Hands: each hand moves continuously, the minute hand with the
+        // seconds, the hour hand with the minutes.
         let seconds = t.second() as f32;
         let minutes = t.minute() as f32 + seconds / 60.0;
         let hours = (t.hour() % 12) as f32 + minutes / 60.0;
@@ -154,9 +153,9 @@ impl Clock {
     }
 }
 
-/// Contrat avec le SDK : `tick` chaque seconde, mais redessin seulement à
-/// chaque nouvelle minute en numérique ; les aiguilles, elles, bougent
-/// chaque seconde. Un clic change d'affichage.
+/// Contract with the SDK: `tick` every second, but redraw only at each new
+/// minute in digital mode; the hands, on the other hand, move every second.
+/// A click switches the display.
 impl DockApp for Clock {
     fn app_id(&self) -> String {
         "waystep-clock".into()
@@ -181,12 +180,12 @@ impl DockApp for Clock {
     }
 }
 
-// --- Calendrier -----------------------------------------------------------------------
+// --- Calendar -------------------------------------------------------------------------
 
-/// Éphéméride ; un clic affiche la grille du mois.
+/// Tear-off calendar page; a click shows the month grid.
 ///
-/// `month_view` choisit entre la page d'éphéméride et la grille du mois ;
-/// `shown` retient le jour dessiné, pour redessiner au changement de jour.
+/// `month_view` chooses between the day page and the month grid; `shown`
+/// remembers the drawn day, to redraw when the day changes.
 pub struct Date {
     text: TextRenderer,
     lang: Lang,
@@ -194,27 +193,27 @@ pub struct Date {
     shown: Option<NaiveDate>,
 }
 
-/// Tailles essayées pour les libellés de longueur variable (jour, mois).
+/// Sizes tried for the variable-length labels (day, month).
 const LABEL_SIZES: [f32; 3] = [7.5, 6.5, 5.5];
 
-/// Grille du mois : toute la largeur de l'écran, sept colonnes, six lignes.
+/// Month grid: the whole width of the screen, seven columns, six rows.
 const GRID_LEFT: f32 = 5.0;
 const GRID_COL: f32 = 54.0 / 7.0;
 const GRID_TOP: f32 = 19.5;
 const GRID_ROW: f32 = 6.5;
 const GRID_PT: f32 = 5.0;
-/// Graduations secondaires du cadran.
+/// Minor tick marks of the dial.
 const MINOR_TICK: Rgba = Rgba::rgb(110, 118, 130);
 
 const HEADER_RED: Rgba = Rgba::rgb(196, 58, 48);
 const WHITE: Rgba = Rgba::rgb(255, 255, 255);
 
-/// Nombre de jours du mois de `date`.
+/// Number of days in the month of `date`.
 ///
-/// On prend le premier jour du mois suivant (en décembre, celui de janvier
-/// de l'année suivante) et on recule d'un jour. `from_ymd_opt` et
-/// `pred_opt` renvoient des `Option` car une date peut être invalide ;
-/// `and_then` les enchaîne, et `map_or` fournit 30 si l'une échouait.
+/// Take the first day of the next month (in December, that of January of
+/// the next year) and step back one day. `from_ymd_opt` and `pred_opt`
+/// return `Option`s because a date can be invalid; `and_then` chains them,
+/// and `map_or` gives 30 if one of them failed.
 pub fn days_in_month(date: NaiveDate) -> u32 {
     let (y, m) = (date.year(), date.month());
     let next = if m == 12 {
@@ -225,12 +224,11 @@ pub fn days_in_month(date: NaiveDate) -> u32 {
     next.and_then(|n| n.pred_opt()).map_or(30, |d| d.day())
 }
 
-/// Grille du mois : pour chaque jour, (ligne, colonne), lundi en colonne 0.
+/// Month grid: for each day, (row, column), Monday in column 0.
 ///
-/// Le jour 1 est décalé du nombre de jours entre lundi et son jour de la
-/// semaine ; chaque cellule est ensuite numérotée en continu, ligne
-/// (`cell / 7`) et colonne (`cell % 7`). Un mois peut s'étaler sur 4 à 6
-/// lignes.
+/// Day 1 is shifted by the number of days between Monday and its weekday;
+/// each cell is then numbered continuously, row (`cell / 7`) and column
+/// (`cell % 7`). A month can spread over 4 to 6 rows.
 pub fn month_grid(date: NaiveDate) -> Vec<(u32, u32, u32)> {
     let first = date.with_day(1).unwrap_or(date);
     let offset = first.weekday().num_days_from_monday();
@@ -243,7 +241,7 @@ pub fn month_grid(date: NaiveDate) -> Vec<(u32, u32, u32)> {
 }
 
 impl Date {
-    /// Crée le calendrier en vue éphéméride.
+    /// Creates the calendar in day-page view.
     pub fn new(lang: Lang) -> Self {
         Date {
             text: TextRenderer::new(),
@@ -253,13 +251,13 @@ impl Date {
         }
     }
 
-    /// Dessine le calendrier pour le jour `today`, en éphéméride ou en
-    /// grille du mois selon `month_view`.
+    /// Draws the calendar for the day `today`, as a day page or as a month
+    /// grid depending on `month_view`.
     ///
-    /// La langue est copiée (`let lang = self.lang`) avant de créer le
-    /// `Painter` : celui-ci emprunte `self.text` en mutable, et Rust
-    /// n'autorise alors plus d'accès à `self` pendant ce temps. `Lang`
-    /// étant `Copy`, la copie est gratuite.
+    /// The language is copied (`let lang = self.lang`) before creating the
+    /// `Painter`: the painter borrows `self.text` mutably, and Rust then no
+    /// longer allows access to `self` in the meantime. `Lang` being `Copy`,
+    /// the copy is free.
     pub fn draw_at(&mut self, canvas: &mut Pixmap, scale: f64, today: NaiveDate) {
         self.shown = Some(today);
         let lang = self.lang;
@@ -268,7 +266,7 @@ impl Date {
         let month0 = today.month0() as usize;
 
         if !self.month_view {
-            // Éphéméride : bandeau rouge du jour, quantième, mois.
+            // Day page: red banner with the weekday, day of the month, month.
             g.rect(INNER.x - 2.0, 5.0, INNER.w + 4.0, 12.0, HEADER_RED);
             let weekday = lang.weekday_long(today.weekday().num_days_from_monday() as usize);
             let size = g.fitting_size(weekday, &LABEL_SIZES, true, INNER.w);
@@ -307,7 +305,7 @@ impl Date {
             return;
         }
 
-        // Grille du mois : en-tête, initiales des jours, puis jusqu'à 6 semaines.
+        // Month grid: header, weekday initials, then up to 6 weeks.
         let title = format!("{} {}", lang.month_short(month0), today.year());
         g.text(
             &title,
@@ -333,7 +331,7 @@ impl Date {
                 Align::Center,
             );
         }
-        // Jours du mois : aujourd'hui sur fond rouge, week-end en ambre.
+        // Days of the month: today on a red background, weekend in amber.
         let (top, row_h) = (GRID_TOP, GRID_ROW);
         for (day, row, col) in month_grid(today) {
             let (x, y) = (left + col as f32 * col_w, top + row as f32 * row_h);
@@ -362,8 +360,8 @@ impl Date {
     }
 }
 
-/// Contrat avec le SDK : vérification toutes les vingt secondes, redessin
-/// seulement quand le jour change. Un clic change de vue.
+/// Contract with the SDK: check every twenty seconds, redraw only when the
+/// day changes. A click switches the view.
 impl DockApp for Date {
     fn app_id(&self) -> String {
         "waystep-date".into()
@@ -387,9 +385,8 @@ impl DockApp for Date {
     }
 }
 
-/// Tests : libellés dans deux langues, place des libellés les plus longs,
-/// orientation des aiguilles, rythme de redessin, grilles de mois et
-/// couleurs du calendrier.
+/// Tests: labels in two languages, room for the longest labels, direction
+/// of the hands, redraw rhythm, month grids and calendar colours.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -418,9 +415,9 @@ mod tests {
         assert_eq!(Clock::new(false, Lang::En).labels(t).1, "THU 5 NOV");
     }
 
-    /// Garantit que les libellés les plus longs (heure, date abrégée, noms
-    /// de jours et de mois complets) tiennent dans la largeur de l'écran à
-    /// tous les scales, au besoin dans l'une des tailles de repli.
+    /// Ensures that the longest labels (time, abbreviated date, full day
+    /// and month names) fit in the screen width at every scale, if need be
+    /// in one of the fallback sizes.
     #[test]
     fn longest_labels_fit_without_truncation() {
         let mut text = TextRenderer::new();
@@ -434,7 +431,7 @@ mod tests {
                     "{scale}"
                 );
             }
-            // Libellés longs : une des tailles prévues doit convenir.
+            // Long labels: one of the planned sizes must fit.
             let fits_some = |text: &mut TextRenderer, s: &str, bold: bool| {
                 LABEL_SIZES
                     .iter()
@@ -449,13 +446,13 @@ mod tests {
         }
     }
 
-    /// Vérifie la couleur de pixels placés au bout de chaque aiguille, et
-    /// l'absence de tracé là où aucune aiguille ne pointe.
+    /// Checks the colour of pixels placed at the tip of each hand, and that
+    /// nothing is drawn where no hand points.
     #[test]
     fn analog_hands_point_the_right_way() {
         let mut clock = Clock::new(true, Lang::Fr);
         let mut p = canvas(2.0);
-        // 3 h 00 min 30 s : petite aiguille à droite, grande en haut, trotteuse en bas.
+        // 3:00:30: hour hand to the right, minute hand up, second hand down.
         clock.draw_at(&mut p, 2.0, at(2026, 11, 5, 3, 0, 30));
         let lit = |x: u32, y: u32| rgb(&p, x, y) != (24, 28, 34);
         assert!(lit(64 + 16, 64), "petite aiguille vers 3 h");
@@ -464,16 +461,16 @@ mod tests {
         assert!(!lit(64 - 20, 64), "rien vers 9 h");
     }
 
-    /// Garantit que `tick` ne demande pas de redessin tant que la minute
-    /// affichée reste la même, et toujours en mode aiguilles.
+    /// Ensures that `tick` does not ask for a redraw as long as the shown
+    /// minute stays the same, and always does in hands mode.
     #[test]
     fn digital_clock_redraws_once_per_minute() {
         let mut clock = Clock::new(false, Lang::Fr);
         assert!(clock.tick(), "premier dessin");
         let mut p = canvas(1.0);
         clock.draw(&mut p, 1.0);
-        // Juste après un dessin, la minute n'a pas changé (sauf à cheval sur
-        // un changement de minute : on tolère alors un redessin).
+        // Right after a draw, the minute has not changed (unless we straddle
+        // a minute change: a redraw is then tolerated).
         let t = now();
         if clock.shown_minute == Some((t.ordinal(), t.hour(), t.minute())) {
             assert!(!clock.tick());
@@ -482,18 +479,18 @@ mod tests {
         assert!(clock.tick(), "les aiguilles bougent chaque seconde");
     }
 
-    /// Grilles de mois de 6 lignes (novembre 2026) et de 4 lignes (février
-    /// 2027), et nombre de jours, années bissextiles comprises.
+    /// Month grids of 6 rows (November 2026) and of 4 rows (February 2027),
+    /// and number of days, leap years included.
     #[test]
     fn month_grids() {
-        // Novembre 2026 commence un dimanche : 6 lignes.
+        // November 2026 starts on a Sunday: 6 rows.
         let nov = NaiveDate::from_ymd_opt(2026, 11, 5).unwrap();
         let grid = month_grid(nov);
         assert_eq!(grid.len(), 30);
         assert_eq!(grid[0], (1, 0, 6));
         assert_eq!(grid[1], (2, 1, 0));
         assert_eq!(grid[29], (30, 5, 0));
-        // Février : 28 jours, 29 les années bissextiles.
+        // February: 28 days, 29 in leap years.
         assert_eq!(
             days_in_month(NaiveDate::from_ymd_opt(2026, 2, 10).unwrap()),
             28
@@ -506,7 +503,7 @@ mod tests {
             days_in_month(NaiveDate::from_ymd_opt(2026, 12, 31).unwrap()),
             31
         );
-        // Février 2027 commence un lundi : 4 lignes exactement.
+        // February 2027 starts on a Monday: exactly 4 rows.
         let feb = month_grid(NaiveDate::from_ymd_opt(2027, 2, 1).unwrap());
         assert_eq!((feb[0], feb[27]), ((1, 0, 0), (28, 3, 6)));
     }
@@ -518,14 +515,14 @@ mod tests {
         for scale in SCALES {
             let mut p = canvas(scale);
             date.draw_at(&mut p, scale, day);
-            // Bandeau rouge du jour de la semaine.
+            // Red banner of the weekday.
             let s = scale as f32;
             assert_eq!(rgb(&p, (8.0 * s) as u32, (7.0 * s) as u32), (196, 58, 48));
         }
         assert!(date.on_click(0.0, 0.0, 0x110));
         let mut p = canvas(2.0);
         date.draw_at(&mut p, 2.0, day);
-        // Le 5 novembre 2026 : ligne 1, colonne 3 (jeudi), surligné en rouge.
+        // 5 November 2026: row 1, column 3 (Thursday), highlighted in red.
         let (x, y) = (GRID_LEFT + 3.0 * GRID_COL + 0.6, GRID_TOP + GRID_ROW + 0.6);
         assert_eq!(rgb(&p, (x * 2.0) as u32, (y * 2.0) as u32), (196, 58, 48));
     }

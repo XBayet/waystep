@@ -1,43 +1,39 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! XWayland : applications X11, gérées comme les fenêtres Wayland (cadre,
-//! placement, focus, bureaux…), et pont pour les dock-apps Window Maker
-//! d'origine : leur fenêtre-icône prend une tuile du dock.
+//! XWayland: X11 applications, managed like Wayland windows (frame,
+//! placement, focus, workspaces…), and a bridge for the original Window
+//! Maker dock-apps: their icon window takes a dock tile.
 //!
-//! # Place dans l'ensemble
+//! # Place in the whole
 //!
-//! **XWayland** est un serveur X11 qui tourne lui-même comme client
-//! Wayland de Waystep : les vieilles applications X11 s'y connectent comme
-//! à un serveur X ordinaire, et chacune de leurs fenêtres devient une
-//! surface Wayland que Waystep affiche. Pour décider où et comment ces
-//! fenêtres apparaissent, Waystep joue aussi le rôle de **gestionnaire de
-//! fenêtres X11 (WM)** : c'est `X11Wm` de Smithay, qui reçoit les requêtes
-//! X11 (afficher, déplacer, maximiser…) et les transmet aux méthodes du
-//! trait `XwmHandler` implémenté ici.
+//! **XWayland** is an X11 server that itself runs as a Wayland client of
+//! Waystep: old X11 applications connect to it as they would to an ordinary
+//! X server, and each of their windows becomes a Wayland surface that
+//! Waystep displays. To decide where and how those windows appear, Waystep
+//! also acts as the **X11 window manager (WM)**: that is Smithay's `X11Wm`,
+//! which receives X11 requests (map, move, maximize…) and forwards them to
+//! the methods of the `XwmHandler` trait implemented here.
 //!
-//! Une fois enveloppée dans un `smithay::desktop::Window`, une fenêtre X11
-//! est traitée par le reste du compositeur (`layout.rs`, `focus.rs`,
-//! `workspace.rs`, `render.rs`) comme une fenêtre Wayland. Les dock-apps
-//! X11 de Window Maker (wmclock, wmcpu…) sont l'exception : elles vont dans
-//! `self.dockapps`, comme les dock-apps natives de `dockapp.rs`, et occupent
-//! une tuile du dock.
+//! Once wrapped in a `smithay::desktop::Window`, an X11 window is handled by
+//! the rest of the compositor (`layout.rs`, `focus.rs`, `workspace.rs`,
+//! `render.rs`) like a Wayland window. Window Maker's X11 dock-apps
+//! (wmclock, wmcpu…) are the exception: they go into `self.dockapps`, like
+//! the native dock-apps of `dockapp.rs`, and occupy a dock tile.
 //!
-//! # Notions rencontrées
+//! # Notions met here
 //!
-//! - **fenêtre « override-redirect »** : fenêtre X11 que le WM ne doit pas
-//!   gérer (menus déroulants, bulles d'aide) ; elle se place elle-même.
-//! - **WM_HINTS** : propriété X11 où une application indique notamment son
-//!   état initial et sa « fenêtre-icône ». Les dock-apps de Window Maker
-//!   démarrent à l'état « withdrawn » (invisibles) avec une fenêtre-icône
-//!   que le dock affiche.
-//! - **sérial** : numéro croissant que Wayland associe aux événements
-//!   d'entrée et de focus ; `SERIAL_COUNTER.next_serial()` en fournit un
-//!   nouveau.
-//! - **grab du pointeur** : pendant un déplacement ou un redimensionnement,
-//!   le pointeur est « capturé » par une opération ; on n'en démarre pas une
-//!   seconde (`is_grabbed`).
-//! - Rust : `impl Trait for Type` (Waystep implémente `XwmHandler`),
-//!   `Option` et `?` dans une fonction qui renvoie `Option`, `matches!` avec
-//!   garde, `retain` (filtrer un `Vec` sur place), `#[derive(Default)]`.
+//! - **"override-redirect" window**: an X11 window the WM must not manage
+//!   (drop-down menus, tooltips); it positions itself.
+//! - **WM_HINTS**: an X11 property in which an application states, among
+//!   other things, its initial state and its "icon window". Window Maker
+//!   dock-apps start in the "withdrawn" state (invisible) with an icon
+//!   window that the dock displays.
+//! - **serial**: an increasing number Wayland attaches to input and focus
+//!   events; `SERIAL_COUNTER.next_serial()` provides a new one.
+//! - **pointer grab**: during a move or a resize, the pointer is "grabbed"
+//!   by an operation; a second one is not started (`is_grabbed`).
+//! - Rust: `impl Trait for Type` (Waystep implements `XwmHandler`),
+//!   `Option` and `?` in a function that returns `Option`, `matches!` with a
+//!   guard, `retain` (filter a `Vec` in place), `#[derive(Default)]`.
 
 use std::{process::Stdio, time::Duration};
 
@@ -66,35 +62,35 @@ use crate::{
     CalloopData, Waystep,
 };
 
-/// État XWayland du compositeur.
+/// XWayland state of the compositor.
 ///
-/// `#[derive(Default)]` génère une valeur « vide » (tous les `Option` à
-/// `None`, liste vide) : c'est l'état avant le démarrage de XWayland, et
-/// celui qu'on rétablit s'il s'arrête.
+/// `#[derive(Default)]` generates an "empty" value (every `Option` set to
+/// `None`, empty list): that is the state before XWayland starts, and the
+/// one restored if it stops.
 #[derive(Default)]
 pub struct XState {
-    /// Gestionnaire de fenêtres X11 de Smithay, présent une fois XWayland prêt.
+    /// Smithay's X11 window manager, present once XWayland is ready.
     pub wm: Option<X11Wm>,
-    /// Fenêtres X11 connues (créées, pas forcément affichées).
+    /// Known X11 windows (created, not necessarily mapped).
     pub surfaces: Vec<X11Surface>,
-    /// Numéro d'affichage X (le `N` de `DISPLAY=:N`).
+    /// X display number (the `N` of `DISPLAY=:N`).
     pub display: Option<u32>,
-    /// Connexion X11 à nous, pour lire les propriétés brutes.
+    /// Our own X11 connection, used to read raw properties.
     pub conn: Option<x11rb::rust_connection::RustConnection>,
 }
 
-/// WM_HINTS brut : (fenêtre-icône, état initial « withdrawn »).
+/// Raw WM_HINTS: (icon window, initial "withdrawn" state).
 ///
-/// Lit directement la propriété sur le serveur X (requête bloquante). Les
-/// constantes et indices suivent la structure WM_HINTS de l'ICCCM : mot 0 =
-/// drapeaux, mot 2 = état initial (0 = withdrawn), mot 4 = fenêtre-icône.
-/// Renvoie `None` si la propriété est absente ou illisible ; chaque `?`
-/// sort alors immédiatement avec `None`.
+/// Reads the property directly from the X server (blocking request). The
+/// constants and indices follow the ICCCM WM_HINTS structure: word 0 =
+/// flags, word 2 = initial state (0 = withdrawn), word 4 = icon window.
+/// Returns `None` if the property is missing or unreadable; each `?` then
+/// leaves immediately with `None`.
 fn raw_wm_hints(
     conn: &x11rb::rust_connection::RustConnection,
     window: u32,
 ) -> Option<(Option<u32>, bool)> {
-    // `use` local : ces noms ne servent que dans cette fonction.
+    // Local `use`: these names are only needed in this function.
     use x11rb::protocol::xproto::{AtomEnum, ConnectionExt};
     const STATE_HINT: u32 = 1 << 1;
     const ICON_WINDOW_HINT: u32 = 1 << 3;
@@ -105,27 +101,26 @@ fn raw_wm_hints(
         .ok()?;
     let v: Vec<u32> = reply.value32()?.collect();
     let flags = *v.first()?;
-    // Chaque champ n'est valide que si son drapeau est présent.
+    // Each field is only valid if its flag is set.
     let withdrawn = flags & STATE_HINT != 0 && v.get(2) == Some(&0);
-    // `bool::then(|| …)` donne `Some(…)` si la condition est vraie, sinon `None`.
+    // `bool::then(|| …)` gives `Some(…)` if the condition is true, else `None`.
     let icon = (flags & ICON_WINDOW_HINT != 0)
         .then(|| v.get(4).copied())
         .flatten();
     Some((icon.filter(|i| *i != 0), withdrawn))
 }
 
-/// Lance XWayland ; `on_ready` est appelé quand il est prêt, ou s'il n'a pas
-/// pu démarrer, ou au bout de 5 s au plus tard.
+/// Launches XWayland; `on_ready` is called when it is ready, or if it could
+/// not start, or after 5 s at the latest.
 ///
-/// Concrètement, ce « on_ready » est `launch_startup_programs` (dans
-/// `state.rs`) : les programmes de démarrage et les dock-apps attendent
-/// XWayland pour que les applications X11 trouvent `DISPLAY`. Cette
-/// fonction ne s'exécute qu'une fois même si elle est appelée plusieurs
-/// fois (elle consomme la liste avec `take()`), ce qui permet d'empiler
-/// sans risque les différents cas ci-dessous.
+/// In practice, this "on_ready" is `launch_startup_programs` (in
+/// `state.rs`): startup programs and dock-apps wait for XWayland so that X11
+/// applications find `DISPLAY`. That function only runs once even if called
+/// several times (it consumes the list with `take()`), which makes it safe
+/// to stack the different cases below.
 pub fn start(event_loop: &mut EventLoop<'static, CalloopData>, state: &mut Waystep) {
-    // Étape 1 : lancement du processus Xwayland, sorties standard ignorées.
-    // XWayland démarre en arrière-plan ; on sera prévenu par un événement.
+    // Step 1: launch the Xwayland process, standard outputs discarded.
+    // XWayland starts in the background; an event will tell us when it is up.
     let spawned = XWayland::spawn(
         &state.display_handle,
         None,
@@ -143,10 +138,10 @@ pub fn start(event_loop: &mut EventLoop<'static, CalloopData>, state: &mut Wayst
             return;
         }
     };
-    // Étape 2 : à l'événement « prêt », démarrage du WM X11 sur le socket
-    // fourni, ouverture d'une seconde connexion X11 en lecture (pour
-    // `raw_wm_hints`) et publication de `DISPLAY` pour les programmes
-    // lancés ensuite. Prêt ou en erreur, les programmes de démarrage partent.
+    // Step 2: on the "ready" event, start the X11 WM on the provided socket,
+    // open a second, read-only X11 connection (for `raw_wm_hints`) and
+    // publish `DISPLAY` for programs launched afterwards. Ready or failed,
+    // the startup programs are launched.
     let handle = event_loop.handle();
     let inserted = event_loop
         .handle()
@@ -179,7 +174,7 @@ pub fn start(event_loop: &mut EventLoop<'static, CalloopData>, state: &mut Wayst
         state.launch_startup_programs();
         return;
     }
-    // Filet de sécurité : ne jamais retenir les programmes de démarrage.
+    // Safety net: never hold back the startup programs.
     let _ = event_loop.handle().insert_source(
         Timer::from_duration(Duration::from_secs(5)),
         |_, _, data| {
@@ -189,16 +184,16 @@ pub fn start(event_loop: &mut EventLoop<'static, CalloopData>, state: &mut Wayst
     );
 }
 
-/// Méthodes de `Waystep` propres à X11. Un type Rust peut avoir plusieurs
-/// blocs `impl` répartis dans différents fichiers : chacun ajoute des
-/// méthodes au même type.
+/// X11-specific methods of `Waystep`. A Rust type can have several `impl`
+/// blocks spread over different files: each one adds methods to the same
+/// type.
 impl Waystep {
-    /// Fenêtre (de l'espace, d'un autre bureau ou miniaturisée) d'une surface X11.
+    /// Window (in the space, on another workspace or miniaturized) of an X11 surface.
     ///
-    /// On cherche successivement dans les trois endroits où une fenêtre peut
-    /// se trouver ; `or_else` n'exécute la recherche suivante que si la
-    /// précédente a échoué. `cloned()` rend une copie du `Window` (un
-    /// pointeur partagé, la copie est donc peu coûteuse).
+    /// The three places where a window can live are searched in turn;
+    /// `or_else` only runs the next search if the previous one failed.
+    /// `cloned()` returns a copy of the `Window` (a shared pointer, so the
+    /// copy is cheap).
     pub fn window_for_x11(&self, x: &X11Surface) -> Option<Window> {
         self.space
             .elements()
@@ -220,17 +215,17 @@ impl Waystep {
             })
     }
 
-    /// Dock-app Window Maker : fenêtre « withdrawn » avec une fenêtre-icône.
-    /// Renvoie la fenêtre-icône à placer dans le dock.
+    /// Window Maker dock-app: "withdrawn" window with an icon window.
+    /// Returns the icon window to place in the dock.
     ///
-    /// Appelée pour chaque fenêtre X11 qui demande à s'afficher ; `None`
-    /// signifie « fenêtre ordinaire ».
+    /// Called for every X11 window that asks to be mapped; `None` means
+    /// "ordinary window".
     fn legacy_dockapp_icon(&self, window: &X11Surface) -> Option<X11Surface> {
-        // État initial « withdrawn » avec une fenêtre-icône, comme le font
-        // les dock-apps de Window Maker (libdockapp). x11rb ne sait pas lire
-        // cet état : des WM_HINTS lisibles par Smithay ne sont donc pas ceux
-        // d'une dock-app, et on évite la lecture brute, bloquante (un client
-        // qui tient le serveur X, XGrabServer, la ferait attendre).
+        // Initial "withdrawn" state with an icon window, as Window Maker
+        // dock-apps do (libdockapp). x11rb cannot read that state: WM_HINTS
+        // that Smithay can read are therefore not those of a dock-app, and we
+        // avoid the raw, blocking read (a client holding the X server with
+        // XGrabServer would make it wait).
         if window.hints().is_some() {
             return None;
         }
@@ -239,14 +234,14 @@ impl Waystep {
         if !withdrawn {
             return None;
         }
-        // La fenêtre est sa propre icône : on l'affiche telle quelle.
+        // The window is its own icon: it is displayed as is.
         if icon == window.window_id() {
             return Some(window.clone());
         }
-        // Fenêtre-icône de premier niveau : c'est elle qu'on affiche. Fille
-        // de la fenêtre principale (cas courant, wmgeneral) : XWayland ne lui
-        // donne pas de surface propre, on affiche alors la fenêtre principale,
-        // que ces dock-apps dessinent de la même façon.
+        // Top-level icon window: that is the one displayed. Child of the main
+        // window (the common case, wmgeneral): XWayland does not give it its
+        // own surface, so the main window is displayed instead, which these
+        // dock-apps draw the same way.
         Some(
             self.xstate
                 .surfaces
@@ -257,15 +252,15 @@ impl Waystep {
         )
     }
 
-    /// Enregistre une dock-app X11 et lui donne sa tuile.
+    /// Registers an X11 dock-app and gives it its tile.
     ///
-    /// L'emplacement (`slot`) vient de `dockapp_slots`, rempli au lancement
-    /// des dock-apps de la configuration et indexé par PID : la dock-app
-    /// retrouve ainsi sa place dans l'ordre configuré, quel que soit l'ordre
-    /// d'arrivée. Une dock-app inconnue va en fin de liste (`usize::MAX`).
+    /// The position (`slot`) comes from `dockapp_slots`, filled when the
+    /// configured dock-apps are launched and indexed by PID: the dock-app
+    /// thus finds its place in the configured order, whatever the order in
+    /// which they arrive. An unknown dock-app goes last (`usize::MAX`).
     fn add_legacy_dockapp(&mut self, main: X11Surface, icon: X11Surface) {
-        // PID du client X11 : via XRes si disponible, sinon la propriété
-        // `_NET_WM_PID` déclarée par la fenêtre.
+        // PID of the X11 client: via XRes if available, otherwise the
+        // `_NET_WM_PID` property declared by the window.
         let pid = main.get_client_pid().ok().or_else(|| main.pid());
         let slot = pid
             .and_then(|p| self.dockapp_slots.get(&p).copied())
@@ -282,12 +277,11 @@ impl Waystep {
         self.place_x11_dockapps();
     }
 
-    /// Les fenêtres-icônes X11 suivent leur tuile (ordre, colonnes).
+    /// X11 icon windows follow their tile (order, columns).
     ///
-    /// Les dock-apps se rangent dans le dock après les appicons : la `j`-ième
-    /// dock-app occupe la tuile `dock.len() + j`. On n'envoie une
-    /// configuration X11 que si la géométrie change, pour éviter un
-    /// aller-retour inutile avec le client.
+    /// Dock-apps sit in the dock after the appicons: the `j`-th dock-app
+    /// occupies tile `dock.len() + j`. An X11 configure is only sent if the
+    /// geometry changes, to avoid a needless round trip with the client.
     pub fn place_x11_dockapps(&self) {
         let tile = self.theme.tile_size.round() as i32;
         for (j, d) in self.dockapps.iter().enumerate() {
@@ -302,12 +296,11 @@ impl Waystep {
         }
     }
 
-    /// Oublie une fenêtre X11 masquée ou détruite : retrait des dock-apps,
-    /// de l'espace, des fenêtres miniaturisées et de tous les bureaux.
+    /// Forgets a hidden or destroyed X11 window: removed from the dock-apps,
+    /// the space, the miniaturized windows and every workspace.
     ///
-    /// Si elle avait le focus, celui-ci passe à la fenêtre gérée la plus
-    /// haute restante (les fenêtres non gérées, menus et bulles, sont
-    /// ignorées).
+    /// If it had the focus, focus goes to the topmost remaining managed
+    /// window (unmanaged windows, menus and tooltips, are skipped).
     fn forget_x11(&mut self, window: &X11Surface) {
         self.dockapps.retain(|d| {
             !matches!(&d.source, DockAppSource::X11 { main, icon } if main == window || icon == window)
@@ -333,9 +326,8 @@ impl Waystep {
     }
 }
 
-/// Traduit un bord de redimensionnement X11 en celui de Waystep
-/// (`grabs/resize_grab.rs`). Le `match` doit couvrir toutes les variantes :
-/// le compilateur refuse un oubli.
+/// Translates an X11 resize edge into Waystep's (`grabs/resize_grab.rs`).
+/// The `match` must cover every variant: the compiler rejects an omission.
 fn resize_edge(edge: X11ResizeEdge) -> ResizeEdge {
     match edge {
         X11ResizeEdge::Top => ResizeEdge::TOP,
@@ -349,17 +341,17 @@ fn resize_edge(edge: X11ResizeEdge) -> ResizeEdge {
     }
 }
 
-/// Réponses de Waystep, en tant que gestionnaire de fenêtres X11, aux
-/// requêtes des applications X11.
+/// Waystep's answers, as the X11 window manager, to the requests of X11
+/// applications.
 ///
-/// Smithay appelle ces méthodes depuis la boucle d'événements quand le
-/// serveur XWayland transmet une requête. Presque toutes commencent par
-/// `crate::udev::wake` : une fenêtre X11 qui apparaît, bouge ou disparaît
-/// change l'écran, il faut réveiller le rendu à la demande du backend TTY.
+/// Smithay calls these methods from the event loop when the XWayland server
+/// forwards a request. Almost all of them start with `crate::udev::wake`: an
+/// X11 window appearing, moving or disappearing changes the screen, so the
+/// TTY backend's on-demand rendering must be woken up.
 impl XwmHandler for Waystep {
-    /// Accès au WM X11. `expect` arrête le programme avec ce message si
-    /// l'`Option` est vide ; Smithay n'appelle ces méthodes qu'une fois le
-    /// WM démarré, ce cas ne devrait donc pas se produire.
+    /// Access to the X11 WM. `expect` stops the program with this message if
+    /// the `Option` is empty; Smithay only calls these methods once the WM is
+    /// started, so this case should not happen.
     fn xwm_state(&mut self, _: XwmId) -> &mut X11Wm {
         self.xstate.wm.as_mut().expect("gestionnaire X11 démarré")
     }
@@ -372,12 +364,12 @@ impl XwmHandler for Waystep {
         self.xstate.surfaces.push(window);
     }
 
-    /// Une fenêtre X11 gérée demande à s'afficher.
+    /// A managed X11 window asks to be mapped.
     ///
-    /// Dock-app Window Maker → tuile du dock. Sinon, la fenêtre est placée
-    /// comme une fenêtre Wayland (d'abord à une position provisoire sous la
-    /// barre de titre, puis par `place_new_window` si sa taille est déjà
-    /// connue), passée au premier plan côté X11 et reçoit le focus.
+    /// Window Maker dock-app → dock tile. Otherwise the window is placed like
+    /// a Wayland window (first at a provisional position below the title bar,
+    /// then by `place_new_window` if its size is already known), raised on
+    /// the X11 side and given the focus.
     fn map_window_request(&mut self, _: XwmId, window: X11Surface) {
         crate::udev::wake(self);
         tracing::debug!(id = window.window_id(), class = %window.class(), "fenêtre X11 à afficher");
@@ -385,7 +377,7 @@ impl XwmHandler for Waystep {
             self.add_legacy_dockapp(window, icon);
             return;
         }
-        // Déjà gérée (affichée, sur un autre bureau ou miniaturisée) : rien à faire.
+        // Already managed (mapped, on another workspace or miniaturized): nothing to do.
         if self.window_for_x11(&window).is_some() {
             return;
         }
@@ -407,15 +399,15 @@ impl XwmHandler for Waystep {
 
     fn mapped_override_redirect_window(&mut self, _: XwmId, window: X11Surface) {
         crate::udev::wake(self);
-        // Menus, bulles d'aide… : à leur place, au-dessus, sans cadre ni focus.
+        // Menus, tooltips…: at their own position, on top, without frame or focus.
         let w = Window::new_x11_window(window.clone());
         window_data(&w).borrow_mut().unmanaged = true;
         self.space.map_element(w, window.geometry().loc, false);
         self.refresh_pointer_focus();
     }
 
-    /// La fenêtre a été masquée par son application : on l'oublie (elle
-    /// pourra redemander à s'afficher plus tard).
+    /// The window was hidden by its application: we forget it (it may ask
+    /// to be mapped again later).
     fn unmapped_window(&mut self, _: XwmId, window: X11Surface) {
         crate::udev::wake(self);
         self.forget_x11(&window);
@@ -430,12 +422,12 @@ impl XwmHandler for Waystep {
         self.xstate.surfaces.retain(|s| *s != window);
     }
 
-    /// Une application X11 demande une position ou une taille.
+    /// An X11 application asks for a position or a size.
     ///
-    /// Waystep reste maître du placement : la taille demandée est accordée,
-    /// la position seulement pour une fenêtre pas encore gérée. Une fenêtre
-    /// maximisée, plein écran ou aimantée (`snap`) garde sa géométrie, et une
-    /// fenêtre-icône de dock-app garde la taille de sa tuile.
+    /// Waystep stays in charge of placement: the requested size is granted,
+    /// the position only for a window not yet managed. A maximized,
+    /// fullscreen or snapped (`snap`) window keeps its geometry, and a
+    /// dock-app icon window keeps the size of its tile.
     fn configure_request(
         &mut self,
         _: XwmId,
@@ -447,7 +439,7 @@ impl XwmHandler for Waystep {
         _: Option<Reorder>,
     ) {
         crate::udev::wake(self);
-        // Fenêtre-icône d'une dock-app : sa taille est celle de la tuile.
+        // Dock-app icon window: its size is the tile's.
         if self
             .dockapps
             .iter()
@@ -464,12 +456,12 @@ impl XwmHandler for Waystep {
             geo.size.h = h as i32;
         }
         match self.window_for_x11(&window) {
-            // Fenêtre gérée et affichée : la taille est accordée, la position
-            // reste celle choisie par Waystep (sauf maximisée / plein écran).
+            // Managed, mapped window: the size is granted, the position stays
+            // the one chosen by Waystep (unless maximized / fullscreen).
             Some(win) => {
-                // `borrow()` emprunte en lecture les données de fenêtre
-                // (stockées dans un `RefCell`) ; `drop(data)` rend l'emprunt
-                // avant d'appeler d'autres méthodes qui pourraient les modifier.
+                // `borrow()` borrows the window data (stored in a `RefCell`)
+                // for reading; `drop(data)` releases the borrow before calling
+                // other methods that might modify it.
                 let data = window_data(&win).borrow();
                 if data.maximized || data.snap.is_some() || data.fullscreen.is_some() {
                     return;
@@ -480,7 +472,7 @@ impl XwmHandler for Waystep {
                 }
                 let _ = window.configure(geo);
             }
-            // Fenêtre pas encore gérée : position et taille accordées telles quelles.
+            // Window not yet managed: position and size granted as is.
             None => {
                 if let Some(x) = x {
                     geo.loc.x = x;
@@ -493,9 +485,9 @@ impl XwmHandler for Waystep {
         }
     }
 
-    /// Une fenêtre X11 a effectivement changé de géométrie. Seules les
-    /// fenêtres override-redirect (qui se placent elles-mêmes) sont suivies ;
-    /// pour les autres, c'est Waystep qui décide de la position.
+    /// An X11 window has actually changed geometry. Only override-redirect
+    /// windows (which position themselves) are tracked; for the others,
+    /// Waystep decides the position.
     fn configure_notify(
         &mut self,
         _: XwmId,
@@ -514,8 +506,8 @@ impl XwmHandler for Waystep {
 
     fn property_notify(&mut self, _: XwmId, _: X11Surface, _: WmWindowProperty) {}
 
-    // Demandes d'état (maximiser, plein écran, miniaturiser) : relayées aux
-    // mêmes fonctions que pour les fenêtres Wayland.
+    // State requests (maximize, fullscreen, miniaturize): forwarded to the
+    // same functions as for Wayland windows.
 
     fn maximize_request(&mut self, _: XwmId, window: X11Surface) {
         crate::udev::wake(self);
@@ -552,12 +544,11 @@ impl XwmHandler for Waystep {
         }
     }
 
-    /// L'application demande un redimensionnement interactif (clic sur un
-    /// bord qu'elle dessine elle-même). Ignoré si la fenêtre est inconnue,
-    /// s'il n'y a pas de pointeur, ou si une autre opération tient déjà le
-    /// pointeur.
+    /// The application asks for an interactive resize (click on an edge it
+    /// draws itself). Ignored if the window is unknown, if there is no
+    /// pointer, or if another operation already holds the pointer.
     fn resize_request(&mut self, _: XwmId, window: X11Surface, button: u32, edge: X11ResizeEdge) {
-        // `let (…) = (…) else { … }` : on exige les deux `Some` à la fois.
+        // `let (…) = (…) else { … }`: both `Some` are required at once.
         let (Some(w), Some(pointer)) = (self.window_for_x11(&window), self.seat.get_pointer())
         else {
             return;
@@ -574,7 +565,7 @@ impl XwmHandler for Waystep {
         }
     }
 
-    /// Déplacement interactif demandé par l'application (même logique que
+    /// Interactive move requested by the application (same logic as
     /// `resize_request`).
     fn move_request(&mut self, _: XwmId, window: X11Surface, button: u32) {
         let (Some(w), Some(pointer)) = (self.window_for_x11(&window), self.seat.get_pointer())
@@ -587,15 +578,15 @@ impl XwmHandler for Waystep {
         }
     }
 
-    /// Le serveur XWayland s'est arrêté (plantage ou fin) : on remet l'état
-    /// X11 à zéro et on retire partout les fenêtres X11, puis le focus passe
-    /// à la fenêtre gérée la plus haute restante.
+    /// The XWayland server stopped (crash or exit): the X11 state is reset
+    /// and X11 windows are removed everywhere, then focus goes to the
+    /// topmost remaining managed window.
     fn disconnected(&mut self, _: XwmId) {
         crate::udev::wake(self);
         tracing::warn!("XWayland déconnecté");
         self.xstate = XState::default();
-        // Fenêtres et dock-apps X11 : mortes avec le serveur, retirées tout de
-        // suite (sinon leurs tuiles et cadres resteraient affichés).
+        // X11 windows and dock-apps: dead with the server, removed right away
+        // (otherwise their tiles and frames would stay on screen).
         let dead: Vec<Window> = self
             .space
             .elements()
@@ -624,16 +615,16 @@ impl XwmHandler for Waystep {
     }
 }
 
-/// Protocole `xwayland_shell` : relie une fenêtre X11 à la surface Wayland
-/// que XWayland crée pour elle. Cette association arrive parfois après la
-/// demande d'affichage ; c'est pourquoi le focus est rattrapé ici.
+/// `xwayland_shell` protocol: binds an X11 window to the Wayland surface
+/// XWayland creates for it. This association sometimes arrives after the
+/// map request; that is why focus is caught up here.
 impl XWaylandShellHandler for Waystep {
     fn xwayland_shell_state(&mut self) -> &mut XWaylandShellState {
         &mut self.xwayland_shell_state
     }
 
     fn surface_associated(&mut self, _: XwmId, _: WlSurface, window: X11Surface) {
-        // La fenêtre a maintenant une surface : le focus clavier peut la suivre.
+        // The window now has a surface: keyboard focus can follow it.
         if let Some(w) = self.window_for_x11(&window) {
             if self.focused_window().is_none() && toplevel_surface(&w).is_some() {
                 self.focus_window(Some(&w), SERIAL_COUNTER.next_serial());
@@ -642,5 +633,5 @@ impl XWaylandShellHandler for Waystep {
         self.refresh_pointer_focus();
     }
 }
-// Branche les messages du protocole `xwayland_shell` sur l'implémentation ci-dessus.
+// Routes the `xwayland_shell` protocol messages to the implementation above.
 delegate_xwayland_shell!(Waystep);

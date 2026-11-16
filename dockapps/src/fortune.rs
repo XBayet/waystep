@@ -1,7 +1,28 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Fortunes, d'après wmfortune : une phrase tirée d'un fichier de fortunes
-//! classique (entrées séparées par une ligne « % »), un clic en montre une
-//! autre.
+//! Fortunes, after wmfortune: a saying taken from a classic fortune file
+//! (entries separated by a "%" line); a click shows another one.
+//!
+//! ## Place in the whole
+//!
+//! The binary `src/bin/waystep-fortune.rs` calls [`crate::launch`] with a
+//! [`Fortune`], optionally pointing at a fortune file. The
+//! `waystep_dockapp` SDK handles the Wayland side; since
+//! [`DockApp::interval`] returns `None`, the tile is redrawn only after a
+//! click ([`DockApp::on_click`] returning `true`).
+//!
+//! The text work is in two pure functions, [`parse_fortunes`] and
+//! [`wrap`], tested without any drawing. The fallback message comes from
+//! [`crate::i18n::Lang`].
+//!
+//! ## Rust notions met here
+//!
+//! - `&str` vs `String`: a borrowed view on text vs an owned, growable
+//!   buffer; `str::to_owned` copies the former into the latter.
+//! - Function paths as closures (`.map(str::trim)`).
+//! - `find_map`: the first element for which a closure returns `Some`.
+//! - `std::mem::take`: moves the value out of a variable and leaves an
+//!   empty default in its place, avoiding a copy.
+//! - `Option<&str>` returned from a method: a borrow tied to `self`.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -14,13 +35,15 @@ use waystep_dockapp::{
 
 use crate::i18n::Lang;
 
-/// Chemins usuels du fichier de fortunes, dans l'ordre d'essai.
+/// Usual paths of the fortune file, in the order they are tried (Debian
+/// and Arch layouts).
 const DEFAULT_FILES: [&str; 2] = [
     "/usr/share/games/fortunes/fortunes",
     "/usr/share/fortune/fortunes",
 ];
 
-/// Sépare un fichier de fortunes en entrées non vides.
+/// Splits a fortune file into non-empty entries, trimmed of surrounding
+/// whitespace.
 pub fn parse_fortunes(text: &str) -> Vec<String> {
     text.split("\n%\n")
         .map(str::trim)
@@ -29,10 +52,15 @@ pub fn parse_fortunes(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Coupe un texte en lignes d'au plus `width` caractères, par mots entiers.
+/// Cuts a text into lines of at most `width` characters, on whole words.
+/// A word longer than `width` gets a line of its own and is not cut.
+/// Lengths are counted in `chars` (Unicode scalar values), not bytes, so
+/// accented letters count as one.
 pub fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut lines = Vec::new();
     let mut line = String::new();
+    // Greedy filling: close the current line when the next word (plus a
+    // space) would not fit, then append the word.
     for word in text.split_whitespace() {
         if !line.is_empty() && line.chars().count() + 1 + word.chars().count() > width {
             lines.push(std::mem::take(&mut line));
@@ -48,18 +76,24 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
     lines
 }
 
-/// Afficheur de fortunes.
+/// Fortune viewer.
 pub struct Fortune {
+    /// Text rasterizer required by `Painter`.
     text: TextRenderer,
+    /// Language of the fallback message.
     lang: Lang,
+    /// All entries of the file, loaded once at start-up.
     entries: Vec<String>,
+    /// Index of the entry shown.
     index: usize,
 }
 
 impl Fortune {
-    /// Lit le fichier donné, sinon les chemins usuels ; sans fichier lisible,
-    /// un message de remise est affiché.
+    /// Reads the given file, otherwise the usual paths; with no readable
+    /// file, a fallback message is shown.
     pub fn new(file: Option<PathBuf>, lang: Lang) -> Self {
+        // Candidate paths: the explicit file alone, or the defaults.
+        // `unwrap_or_default` yields an empty `Vec` when nothing was read.
         let paths = file
             .as_deref()
             .map(|p| vec![p.to_path_buf()])
@@ -77,7 +111,7 @@ impl Fortune {
         }
     }
 
-    /// Version de test ou d'embarquement : entrées fournies directement.
+    /// Test or embedded version: entries supplied directly, no file read.
     pub fn preset(entries: Vec<String>, lang: Lang) -> Self {
         Fortune {
             text: TextRenderer::new(),
@@ -87,7 +121,8 @@ impl Fortune {
         }
     }
 
-    /// Passe à la fortune suivante (boucle).
+    /// Moves to the next fortune, wrapping around; returns `false` (no
+    /// redraw) when there is nothing to show.
     pub fn advance(&mut self) -> bool {
         if self.entries.is_empty() {
             return false;
@@ -96,12 +131,13 @@ impl Fortune {
         true
     }
 
-    /// Fortune courante, ou rien si aucune n'est disponible.
+    /// Current fortune, or `None` if none is available.
     pub fn current(&self) -> Option<&str> {
         self.entries.get(self.index).map(String::as_str)
     }
 
-    /// Lignes à dessiner pour la fortune courante.
+    /// Lines to draw for the current fortune, wrapped at 13 characters
+    /// (what fits across the tile at this font size).
     pub fn lines(&self) -> Vec<String> {
         match self.current() {
             Some(e) => wrap(e, 13),
@@ -109,6 +145,8 @@ impl Fortune {
         }
     }
 
+    /// Draws the given lines, centred, 8 pt apart from the top (tests,
+    /// gallery).
     pub fn draw_at(&mut self, canvas: &mut Pixmap, scale: f64, lines: &[String]) {
         let mut g = Painter::new(canvas, scale, &mut self.text);
         g.screen();
@@ -127,6 +165,7 @@ impl Fortune {
     }
 }
 
+/// The SDK contract: identity, no periodic refresh, clicks, drawing.
 impl DockApp for Fortune {
     fn app_id(&self) -> String {
         "waystep-fortune".into()
@@ -136,6 +175,8 @@ impl DockApp for Fortune {
         None
     }
 
+    /// Left click (Linux button code `BTN_LEFT` = 0x110) shows the next
+    /// fortune. Parameters starting with `_` are deliberately unused.
     fn on_click(&mut self, _x: f64, _y: f64, button: u32) -> bool {
         if button == 0x110 {
             self.advance()
@@ -150,6 +191,7 @@ impl DockApp for Fortune {
     }
 }
 
+// Unit tests, compiled only by `cargo test`.
 #[cfg(test)]
 mod tests {
     use super::*;

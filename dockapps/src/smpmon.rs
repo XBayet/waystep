@@ -1,6 +1,30 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Moniteur multiprocesseur, d'après wmSMPmon : une jauge verticale par
-//! cœur, mémoire et swap en bas.
+//! Multiprocessor monitor, after wmSMPmon: one vertical gauge per core,
+//! memory and swap at the bottom.
+//!
+//! ## Place in the whole
+//!
+//! The binary `src/bin/waystep-smpmon.rs` calls [`crate::launch`] with an
+//! [`SmpMon`]. Raw measurements come from [`crate::sources`], which parses
+//! the Linux kernel files `/proc/stat` (CPU time counters) and
+//! `/proc/meminfo` (memory); file access goes through [`Sys`], so the tests
+//! can provide fake files. The `waystep_dockapp` SDK calls
+//! [`DockApp::tick`] every 500 ms, then redraws.
+//!
+//! `/proc/stat` gives cumulative counters (time spent busy or idle since
+//! boot), so a usage percentage is only meaningful as the difference
+//! between two readings: the previous one is kept in `prev`.
+//!
+//! ## Rust notions met here
+//!
+//! - `let … else { return; }` (let-else): destructure a value or leave the
+//!   function when it does not match, without nesting.
+//! - Pattern with a literal shape: `let (Some(all), cores) = … else` checks
+//!   the first element of the tuple and binds both at once.
+//! - `match &self.prev`: matching on a borrow, so the stored value is not
+//!   moved out of `self`.
+//! - Iterator chain `iter().enumerate().map(...).collect()` building a
+//!   `Vec`; `map_or` gives a default when an `Option` is `None`.
 
 use std::time::Duration;
 
@@ -12,26 +36,35 @@ use waystep_dockapp::{
 
 use crate::sources::{self, CpuTimes, Sys};
 
-/// Jauges : largeur et pas, en pt.
+/// Gauges: width and step, in pt.
 const BAR_W: f32 = 4.0;
+/// Horizontal distance from one core gauge to the next, in pt.
 const STEP: f32 = 6.0;
-/// Hauteur des jauges de cœurs, depuis le haut de la zone utile.
+/// Height of the core gauges, from the top of the usable area.
 const CORE_H: f32 = 38.0;
-/// Jauges mémoire et swap en bas.
+/// Height of the memory and swap gauges at the bottom.
 const MEM_H: f32 = 5.0;
 
-/// Moniteur multiprocesseur.
+/// Multiprocessor monitor.
 pub struct SmpMon {
+    /// Text rasterizer required by `Painter`.
     text: TextRenderer,
+    /// Access to the system files, relative to a root.
     sys: Sys,
+    /// Previous `/proc/stat` reading: the global counters and one entry per
+    /// core. `None` before the first reading.
     prev: Option<(CpuTimes, Vec<CpuTimes>)>,
-    /// Activité de chaque cœur (0 à 1).
+    /// Activity of each core (0 to 1).
     cores: Vec<f32>,
+    /// Share of memory in use (0 to 1).
     mem: f32,
+    /// Share of swap in use (0 to 1).
     swap: f32,
 }
 
 impl SmpMon {
+    /// Monitor reading from `sys`, with a first sample taken at once (all
+    /// cores at 0 until the second sample gives a difference).
     pub fn new(sys: Sys) -> Self {
         let mut app = SmpMon {
             text: TextRenderer::new(),
@@ -45,15 +78,19 @@ impl SmpMon {
         app
     }
 
-    /// Relève l'activité des cœurs (delta depuis le relevé précédent),
-    /// la mémoire et le swap.
+    /// Samples core activity (delta since the previous reading), memory
+    /// and swap. A missing or unreadable file leaves the old values.
     pub fn sample(&mut self) {
+        // Memory and swap: instantaneous values, no history needed.
         if let Some(t) = self.sys.read("proc/meminfo") {
             if let Some(mem) = sources::parse_meminfo(&t) {
                 self.mem = mem.used_fraction();
                 self.swap = mem.swap_fraction().unwrap_or(0.0);
             }
         }
+        // Cores: read the counters, then compare each core with the same
+        // core in the previous reading (`get(i)` returns `None` if a core
+        // appeared since, which then counts as idle).
         let Some(t) = self.sys.read("proc/stat") else {
             return;
         };
@@ -77,10 +114,13 @@ impl SmpMon {
         self.prev = Some((all, cores));
     }
 
+    /// Draws the given values (tests, gallery), in logical points scaled by
+    /// `scale`.
     pub fn draw_at(&mut self, canvas: &mut Pixmap, scale: f64, cores: &[f32], mem: f32, swap: f32) {
         let mut g = Painter::new(canvas, scale, &mut self.text);
         g.screen();
-        // Jauges de cœurs centrées, une par cœur (huit au plus).
+        // Core gauges, centred, one per core (eight at most), coloured by
+        // load.
         let n = cores.len().min(8);
         let total = n as f32 * BAR_W + n.saturating_sub(1) as f32 * (STEP - BAR_W);
         let x0 = INNER.x + (INNER.w - total) / 2.0;
@@ -94,7 +134,7 @@ impl SmpMon {
                 level_color(usage),
             );
         }
-        // Mémoire et swap en bas.
+        // Memory and swap at the bottom, as two horizontal-width bars.
         let y = INNER.y + INNER.h - 2.0 * MEM_H - 2.0;
         g.vbar(INNER.x + 8.0, y, INNER.w - 16.0, MEM_H, mem, color::INK);
         g.vbar(
@@ -108,6 +148,7 @@ impl SmpMon {
     }
 }
 
+/// The SDK contract: identity, 500 ms period, sampling, drawing.
 impl DockApp for SmpMon {
     fn app_id(&self) -> String {
         "waystep-smpmon".into()
@@ -123,11 +164,14 @@ impl DockApp for SmpMon {
     }
 
     fn draw(&mut self, canvas: &mut Pixmap, scale: f64) {
+        // Copy the values first: `draw_at` borrows `self` mutably.
         let (cores, mem, swap) = (self.cores.clone(), self.mem, self.swap);
         self.draw_at(canvas, scale, &cores, mem, swap);
     }
 }
 
+// Unit tests, compiled only by `cargo test`. Two `/proc/stat` snapshots
+// (STAT0 then STAT1) give known per-core deltas: 10 %, 20 %, 0 %, 30 %.
 #[cfg(test)]
 mod tests {
     use super::*;

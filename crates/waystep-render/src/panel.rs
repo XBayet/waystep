@@ -1,24 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Panneaux posés sur le bureau : le sélecteur de fenêtres (Alt-Tab, le
-//! « switch panel » de Window Maker) et les bulles d'aide.
+//! Panels laid over the desktop: the window switcher (Alt-Tab, Window
+//! Maker's "switch panel") and help balloons.
 //!
-//! # Rôle dans l'ensemble
+//! # Role in the whole
 //!
-//! Comme pour les menus, la logique vit dans le compositeur (module
-//! `switcher` pour Alt-Tab, `hover` pour les bulles) et ce module ne fait
-//! que mesurer et dessiner. Les fonctions de taille sont séparées des
-//! fonctions de dessin : le compositeur a besoin de la taille (logique) pour
-//! placer le panneau ou la bulle sur la sortie avant de demander l'image.
+//! As with menus, the logic lives in the compositor (module `switcher` for
+//! Alt-Tab, `hover` for balloons) and this module only measures and draws.
+//! Size functions are separate from drawing functions: the compositor needs
+//! the (logical) size to place the panel or balloon on the output before
+//! asking for the image.
 //!
-//! # Notions Rust rencontrées ici
+//! # Rust notions met here
 //!
-//! - **Tranches** (`&[Pixmap]`) : une vue empruntée sur une suite
-//!   d'éléments contigus (tableau, vecteur ou partie de vecteur), sans copie.
-//!   Le sélecteur reçoit ainsi les tuiles déjà rendues par l'appelant.
-//! - **`pub const`** : constante exportée, évaluée à la compilation.
-//! - **Chemin complet** (`crate::theme::Rgba`) : on peut nommer un élément
-//!   par son chemin depuis la racine du crate (`crate::`) sans l'importer
-//!   avec `use`.
+//! - **Slices** (`&[Pixmap]`): a borrowed view over a sequence of contiguous
+//!   elements (array, vector or part of a vector), without copying. The
+//!   switcher thus receives the tiles already rendered by the caller.
+//! - **`pub const`**: exported constant, evaluated at compile time.
+//! - **Full path** (`crate::theme::Rgba`): an item can be named by its path
+//!   from the crate root (`crate::`) without importing it with `use`.
 
 use resvg::tiny_skia::{Pixmap, PixmapPaint, Transform};
 
@@ -29,17 +28,16 @@ use crate::{
     to_physical, TextRenderer,
 };
 
-/// Marges et espacements du sélecteur (pt).
+/// Margins and spacing of the switcher (pt).
 const PAD: f64 = 12.0;
 const GAP: f64 = 8.0;
 const TITLE: f64 = 22.0;
 
-/// Taille (pt) du sélecteur pour `n` tuiles.
+/// Size (pt) of the switcher for `n` tiles.
 ///
-/// Une rangée de tuiles espacées de `GAP`, avec une marge `PAD` tout
-/// autour et une bande `TITLE` sous les tuiles pour le titre de la fenêtre
-/// choisie. `n` vaut au moins 1 pour qu'un panneau vide garde une taille
-/// raisonnable.
+/// A row of tiles spaced by `GAP`, with a `PAD` margin all around and a
+/// `TITLE` strip under the tiles for the title of the chosen window. `n` is
+/// at least 1 so that an empty panel keeps a reasonable size.
 pub fn switch_panel_size(theme: &Theme, n: usize) -> (f64, f64) {
     let n = n.max(1) as f64;
     let w = 2.0 * PAD + n * theme.tile_size + (n - 1.0) * GAP;
@@ -47,20 +45,20 @@ pub fn switch_panel_size(theme: &Theme, n: usize) -> (f64, f64) {
     (w, h)
 }
 
-/// Nombre de tuiles qui tiennent dans `width` pt.
+/// Number of tiles that fit in `width` pt.
 ///
-/// Inverse de [`switch_panel_size`] (au moins 1). Le compositeur s'en sert
-/// pour n'afficher qu'une tranche des fenêtres quand elles sont trop
-/// nombreuses pour la largeur de la sortie.
+/// Inverse of [`switch_panel_size`] (at least 1). The compositor uses it to
+/// display only a slice of the windows when there are too many of them for
+/// the output's width.
 pub fn switch_panel_capacity(theme: &Theme, width: f64) -> usize {
     (((width - 2.0 * PAD + GAP) / (theme.tile_size + GAP)).floor() as usize).max(1)
 }
 
-/// Sélecteur de fenêtres : une rangée de tuiles (déjà rendues au scale),
-/// la tuile choisie encadrée, son titre dessous.
+/// Window switcher: a row of tiles (already rendered at the scale), the
+/// chosen tile framed, its title below.
 ///
-/// `selected` est l'indice, dans `tiles`, de la tuile à encadrer ; un
-/// indice hors de la tranche ne fait encadrer aucune tuile.
+/// `selected` is the index, in `tiles`, of the tile to frame; an index
+/// outside the slice frames no tile.
 pub fn switch_panel(
     theme: &Theme,
     text: &mut TextRenderer,
@@ -74,17 +72,17 @@ pub fn switch_panel(
     let mut p = new_pixmap(w, h);
     let px = |v: f64| (v * scale).round() as f32;
     let t = line(scale);
-    // Étape 1 : fond en relief.
+    // Step 1: raised background.
     fill(&mut p, 0.0, 0.0, w as f32, h as f32, theme.widget);
     bevel(&mut p, 0.0, 0.0, w as f32, h as f32, t, theme);
-    // Étape 2 : les tuiles, de gauche à droite. Le cadre de sélection est
-    // peint avant la tuile, qui le recouvre ; il n'en reste qu'une bordure
-    // de 4 pt autour d'elle.
+    // Step 2: the tiles, from left to right. The selection frame is painted
+    // before the tile, which covers it; only a 4 pt border around the tile
+    // remains visible.
     for (i, tile) in tiles.iter().enumerate() {
         let x = px(PAD + i as f64 * (theme.tile_size + GAP));
         let y = px(PAD);
         if i == selected {
-            // Cadre de la sélection, aux couleurs du titre actif.
+            // Selection frame, in the colors of the active title.
             let m = px(4.0);
             let s = px(theme.tile_size);
             fill(
@@ -105,8 +103,8 @@ pub fn switch_panel(
             None,
         );
     }
-    // Étape 3 : titre de la fenêtre choisie, tronqué à la largeur du
-    // panneau et centré dans la bande sous les tuiles.
+    // Step 3: title of the chosen window, truncated to the panel width and
+    // centered in the strip under the tiles.
     let fitted = text.fit(
         title,
         (theme.menu_font_size * scale) as f32,
@@ -127,24 +125,24 @@ pub fn switch_panel(
     p
 }
 
-/// Hauteur (pt) d'une bulle d'aide.
+/// Height (pt) of a help balloon.
 ///
-/// Fixe, contrairement à la largeur : une bulle n'a qu'une ligne de texte.
+/// Fixed, unlike the width: a balloon has only one line of text.
 pub const BALLOON_HEIGHT: f64 = 20.0;
 
-/// Largeur (pt) de la bulle pour `label`.
+/// Width (pt) of the balloon for `label`.
 ///
-/// Largeur du texte mesurée à l'échelle 1, plus 8 pt de marge de chaque
-/// côté (les mêmes marges que dans [`balloon`]).
+/// Width of the text measured at scale 1, plus an 8 pt margin on each side
+/// (the same margins as in [`balloon`]).
 pub fn balloon_width(theme: &Theme, text: &mut TextRenderer, label: &str) -> f64 {
     text.measure(label, theme.menu_font_size as f32, false) as f64 + 16.0
 }
 
-/// Bulle d'aide : texte sur fond clair, liseré sombre (les « balloons »).
+/// Help balloon: text on a light background, dark edge (the "balloons").
 ///
-/// Le fond jaune pâle est fixe et ne dépend pas du thème, contrairement au
-/// liseré et au texte. Le liseré est obtenu en remplissant tout le pixmap
-/// de noir, puis l'intérieur de jaune avec un retrait d'un trait.
+/// The pale yellow background is fixed and does not depend on the theme,
+/// unlike the edge and the text. The edge is obtained by filling the whole
+/// pixmap with black, then the inside with yellow, inset by one stroke.
 pub fn balloon(
     theme: &Theme,
     text: &mut TextRenderer,
@@ -181,15 +179,15 @@ pub fn balloon(
     p
 }
 
-// Test des dimensions : taille du sélecteur, capacité réciproque, taille du
-// pixmap rendu à l'échelle 2 et hauteur d'une bulle.
+// Dimension test: switcher size, inverse capacity, size of the pixmap
+// rendered at scale 2 and height of a balloon.
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// `switch_panel_capacity` est bien l'inverse de `switch_panel_size`,
-    /// et le pixmap rendu a la taille physique attendue (ici pour deux
-    /// tuiles à l'échelle 2).
+    /// `switch_panel_capacity` is indeed the inverse of `switch_panel_size`,
+    /// and the rendered pixmap has the expected physical size (here for two
+    /// tiles at scale 2).
     #[test]
     fn panel_sizes() {
         let theme = Theme::default();

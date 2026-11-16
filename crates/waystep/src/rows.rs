@@ -1,32 +1,32 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Rangées d'icônes ouvertes à gauche du dock : celle du Clip (icônes
-//! retenues sur le bureau courant, et celles qu'il attire) et celle d'un
-//! tiroir ouvert. On y glisse des appicons, des tuiles du dock ; une icône
-//! lâchée hors de toute rangée est retirée.
+//! Rows of icons opened to the left of the dock: the Clip's row (icons kept
+//! on the current workspace, and those it attracts) and that of an open
+//! drawer. Appicons and dock tiles can be dragged into them; an icon dropped
+//! outside any row is removed.
 //!
-//! # Rôle dans l'ensemble
+//! # Role in the whole
 //!
-//! Le dock est une colonne de tuiles au bord de l'écran : le logo (rang 0),
-//! le Clip (rang 1), puis les lanceurs (voir `dock.rs`). Une rangée s'étend
-//! horizontalement vers la gauche depuis le bord gauche du dock, à la
-//! hauteur de la tuile qui l'ouvre : le Clip pour la rangée du Clip, la
-//! tuile du tiroir pour un tiroir.
+//! The dock is a column of tiles along the screen edge: the logo (index 0),
+//! the Clip (index 1), then the launchers (see `dock.rs`). A row extends
+//! horizontally to the left from the dock's left edge, at the height of the
+//! tile that opens it: the Clip for the Clip's row, the drawer's tile for a
+//! drawer.
 //!
-//! Ce module donne le contenu des rangées ([`Waystep::row_items`]), leur
-//! géométrie (pour le rendu dans `render.rs` et le test de position dans
-//! `shell.rs`), et les modifications (insertion, retrait, déplacement)
-//! appelées par le glisser-déposer de `dock.rs` et les menus. Les lanceurs
-//! retenus par le Clip appartiennent au bureau courant
-//! (`workspaces[n].clip`) ; ceux d'un tiroir, au lanceur de la tuile du dock.
-//! Chaque modification est écrite dans le fichier d'état (`persist_state`).
+//! This module provides the rows' contents ([`Waystep::row_items`]), their
+//! geometry (for rendering in `render.rs` and hit-testing in `shell.rs`),
+//! and the modifications (insertion, removal, move) called by `dock.rs`'s
+//! drag and drop and by the menus. Launchers kept by the Clip belong to the
+//! current workspace (`workspaces[n].clip`); those of a drawer, to the
+//! launcher of the dock tile. Every modification is written to the state
+//! file (`persist_state`).
 //!
-//! # Notions repérables ici
+//! # Notions found here
 //!
-//! - Emprunt mutable renvoyé (`Option<&mut Vec<Launcher>>`) : une fonction
-//!   donne accès en écriture à une partie de l'état, et le compilateur
-//!   interdit de toucher au reste de `self` tant que cet accès est utilisé.
-//! - `type` : un alias de type, qui donne un nom court à un type long.
-//! - `HashMap` : table de hachage (dictionnaire clé → valeur).
+//! - Returned mutable borrow (`Option<&mut Vec<Launcher>>`): a function
+//!   gives write access to part of the state, and the compiler forbids
+//!   touching the rest of `self` while that access is in use.
+//! - `type`: a type alias, which gives a short name to a long type.
+//! - `HashMap`: hash table (key → value dictionary).
 
 use std::collections::HashMap;
 
@@ -42,34 +42,34 @@ use crate::{
     Waystep,
 };
 
-/// Rangée d'icônes.
+/// Row of icons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 ///
-/// `Row` est `Copy` : elle tient en un entier et se passe par valeur.
+/// `Row` is `Copy`: it fits in an integer and is passed by value.
 pub enum Row {
     Clip,
-    /// Tiroir de la tuile du dock `i`.
+    /// Drawer of dock tile `i`.
     Drawer(usize),
 }
 
-/// Icône d'une rangée.
+/// Icon of a row.
 #[derive(Debug, Clone, PartialEq)]
 ///
-/// Un lanceur est retenu (enregistré dans la configuration ou l'état) ; une
-/// application attirée n'est qu'affichée, tant qu'elle a une fenêtre sur le
-/// bureau courant (voir `appicons.rs`).
+/// A launcher is kept (saved in the configuration or the state); an
+/// attracted application is only shown, as long as it has a window on the
+/// current workspace (see `appicons.rs`).
 pub enum RowItem {
     Launcher(Launcher),
-    /// Appicon d'application attirée par le Clip (non retenue).
+    /// Appicon of an application attracted by the Clip (not kept).
     Attracted(String),
 }
 
 impl RowItem {
-    /// Identifiant des fenêtres de l'application.
+    /// Identifier of the application's windows.
     ///
-    /// Pour un lanceur, déduit de sa configuration ; pour une application
-    /// attirée, c'est directement l'identifiant. Sert à savoir si
-    /// l'application est lancée.
+    /// For a launcher, derived from its configuration; for an attracted
+    /// application, it is the identifier itself. Used to know whether the
+    /// application is running.
     pub fn window_id(&self) -> String {
         match self {
             RowItem::Launcher(l) => l.window_id(),
@@ -78,22 +78,22 @@ impl RowItem {
     }
 }
 
-/// Cache des icônes de rangées : (icône ou commande, lancée, cachée) → pixmap.
+/// Cache of row icons: (icon or command, running, hidden) → pixmap.
 ///
-/// La clé est calculée par `render::row_key` ; la valeur garde le scale
-/// auquel le pixmap a été dessiné. Vidée au changement de thème
-/// (`set_theme`, dans `ipc.rs`).
+/// The key is computed by `render::row_key`; the value keeps the scale at
+/// which the pixmap was drawn. Emptied on theme change (`set_theme`, in
+/// `ipc.rs`).
 pub type RowCache = HashMap<(String, bool, bool), Cached<f64>>;
 
 impl Waystep {
-    /// Icônes de la rangée.
+    /// Icons of the row.
     ///
-    /// Clip replié : rangée vide. Clip déplié : ses lanceurs retenus, puis
-    /// les applications attirées. Tiroir : ses lanceurs (vide si la tuile
-    /// n'est plus un tiroir). La garde `if self.clip_collapsed` dans le
-    /// motif du `match` est testée avant le cas général `Row::Clip`.
-    /// Renvoie un vecteur neuf (copie) : l'appelant peut ensuite modifier
-    /// l'état sans conflit d'emprunt.
+    /// Collapsed Clip: empty row. Expanded Clip: its kept launchers, then
+    /// the attracted applications. Drawer: its launchers (empty if the tile
+    /// is no longer a drawer). The guard `if self.clip_collapsed` in the
+    /// `match` pattern is tested before the general `Row::Clip` case.
+    /// Returns a fresh vector (a copy): the caller can then modify the state
+    /// without a borrow conflict.
     pub fn row_items(&self, row: Row) -> Vec<RowItem> {
         match row {
             Row::Clip if self.clip_collapsed => Vec::new(),
@@ -111,10 +111,10 @@ impl Waystep {
         }
     }
 
-    /// Rangées ouvertes : le Clip, et le tiroir ouvert s'il y en a un.
+    /// Open rows: the Clip, and the open drawer if there is one.
     ///
-    /// `open_drawer` peut désigner une tuile qui n'est plus un tiroir (dock
-    /// modifié entre-temps) : `filter` l'écarte.
+    /// `open_drawer` may refer to a tile that is no longer a drawer (dock
+    /// modified in the meantime): `filter` discards it.
     pub fn open_rows(&self) -> Vec<Row> {
         let mut rows = vec![Row::Clip];
         if let Some(i) = self.open_drawer.filter(|&i| self.drawer_of(i).is_some()) {
@@ -123,24 +123,24 @@ impl Waystep {
         rows
     }
 
-    /// Tiroir de la tuile `i` du dock, si cette tuile en est un. Chaque `?`
-    /// abandonne avec `None` au premier maillon manquant (tuile absente, pas
-    /// de lanceur, lanceur sans tiroir). Le résultat est un emprunt dans
-    /// `self`, valable tant que `self` n'est pas modifié.
+    /// Drawer of dock tile `i`, if that tile is one. Each `?` gives up with
+    /// `None` at the first missing link (no tile, no launcher, launcher
+    /// without a drawer). The result is a borrow into `self`, valid as long
+    /// as `self` is not modified.
     pub fn drawer_of(&self, i: usize) -> Option<&Drawer> {
         self.dock.get(i)?.launcher.as_ref()?.drawer.as_ref()
     }
 
-    /// Case `k` d'une rangée : à gauche du dock, à la hauteur de sa tuile.
+    /// Slot `k` of a row: to the left of the dock, at the height of its tile.
     ///
-    /// La case 0 est la plus proche du dock ; les suivantes s'éloignent vers
-    /// la gauche. Les cases ont la taille d'une tuile.
+    /// Slot 0 is the closest to the dock; the following ones move away to
+    /// the left. Slots are the size of a tile.
     pub fn row_rect(&self, row: Row, k: usize) -> Option<Rectangle<i32, Logical>> {
         let anchor = match row {
             Row::Clip => self.dock_tile_rect(1)?,
             Row::Drawer(i) => self.dock_tile_rect(i)?,
         };
-        // Bord gauche du dock (plusieurs colonnes quand il est plein).
+        // Left edge of the dock (several columns when it is full).
         let left = (0..self.dock.len() + self.dockapps.len())
             .filter_map(|j| self.dock_tile_rect(j))
             .map(|r| r.loc.x)
@@ -153,9 +153,9 @@ impl Waystep {
         ))
     }
 
-    /// Icône de rangée sous `pos`.
+    /// Row icon under `pos`.
     ///
-    /// Utilisée par `shell.rs` pour savoir ce qu'il y a sous le pointeur.
+    /// Used by `shell.rs` to know what is under the pointer.
     pub fn row_item_at(&self, pos: Point<f64, Logical>) -> Option<(Row, usize)> {
         self.open_rows().into_iter().find_map(|row| {
             (0..self.row_items(row).len())
@@ -167,14 +167,14 @@ impl Waystep {
         })
     }
 
-    /// Rang d'insertion dans une rangée pendant un glisser : sur une icône
-    /// (moitié droite : avant elle, la rangée allant vers la gauche), sur la
-    /// case libre au bout, ou sur la tuile du Clip / du tiroir elle-même.
+    /// Insertion index in a row during a drag: over an icon (right half:
+    /// before it, since the row runs to the left), over the free slot at the
+    /// end, or over the Clip / drawer tile itself.
     ///
-    /// Pour le Clip, seuls les lanceurs retenus comptent (`n`) : on ne
-    /// s'insère pas parmi les applications attirées. Lâcher sur la tuile du
-    /// Clip ou du tiroir ajoute à la fin. `0..=n` est une plage incluant `n`,
-    /// la case libre au bout de la rangée.
+    /// For the Clip, only kept launchers count (`n`): nothing is inserted
+    /// among the attracted applications. Dropping on the Clip or drawer tile
+    /// appends at the end. `0..=n` is a range that includes `n`, the free
+    /// slot at the end of the row.
     pub fn row_slot_at(&self, pos: Point<f64, Logical>) -> Option<(Row, usize)> {
         self.open_rows().into_iter().find_map(|row| {
             let n = match row {
@@ -201,10 +201,10 @@ impl Waystep {
 
     // --- Modifications -------------------------------------------------------
 
-    /// Lanceurs (retenus) d'une rangée, modifiables.
+    /// (Kept) launchers of a row, modifiable.
     ///
-    /// Clip : les lanceurs retenus du bureau courant. Tiroir : ceux de la
-    /// tuile. `None` si la rangée n'existe plus.
+    /// Clip: the kept launchers of the current workspace. Drawer: those of
+    /// the tile. `None` if the row no longer exists.
     fn row_launchers_mut(&mut self, row: Row) -> Option<&mut Vec<Launcher>> {
         match row {
             Row::Clip => {
@@ -222,10 +222,10 @@ impl Waystep {
         }
     }
 
-    /// Une rangée a changé : tuiles du dock (tiroirs) recalculées, état écrit.
+    /// A row changed: dock tiles (drawers) recomputed, state written.
     ///
-    /// Le cache de la tuile du tiroir est vidé pour qu'elle soit redessinée.
-    /// Le focus du pointeur est recalculé, ce qui est sous lui ayant changé.
+    /// The drawer tile's cache is emptied so that it gets redrawn. The
+    /// pointer focus is recomputed, since what is under it has changed.
     fn rows_changed(&mut self, row: Row) {
         if let Row::Drawer(i) = row {
             if let Some(t) = self.dock.get_mut(i) {
@@ -236,13 +236,13 @@ impl Waystep {
         self.refresh_pointer_focus();
     }
 
-    /// Insère un lanceur au rang `slot` d'une rangée (ramené à la fin s'il
-    /// dépasse). Appelée au dépôt d'une tuile ou d'une appicon, et par
-    /// « Garder dans le Clip ». Refusé silencieusement pour un tiroir dans un
-    /// tiroir, ou une application déjà présente (comparaison d'identifiants
-    /// sans casse).
+    /// Inserts a launcher at index `slot` of a row (clamped to the end if it
+    /// goes past). Called when a tile or an appicon is dropped, and by "Keep
+    /// in the Clip". Silently refused for a drawer inside a drawer, or for an
+    /// application already present (case-insensitive identifier
+    /// comparison).
     pub fn insert_in_row(&mut self, row: Row, slot: usize, launcher: Launcher) {
-        // Pas de tiroir dans un tiroir ; pas deux fois la même application.
+        // No drawer inside a drawer; not the same application twice.
         if launcher.drawer.is_some() && matches!(row, Row::Drawer(_)) {
             return;
         }
@@ -261,9 +261,9 @@ impl Waystep {
         self.rows_changed(row);
     }
 
-    /// Retire l'icône `k` d'une rangée et rend son lanceur (pour qu'un
-    /// glisser puisse le déposer ailleurs). `None` si l'indice ne désigne pas
-    /// un lanceur retenu.
+    /// Removes icon `k` from a row and returns its launcher (so that a drag
+    /// can drop it elsewhere). `None` if the index does not refer to a kept
+    /// launcher.
     pub fn remove_from_row(&mut self, row: Row, k: usize) -> Option<Launcher> {
         let items = self.row_launchers_mut(row)?;
         if k >= items.len() {
@@ -274,9 +274,9 @@ impl Waystep {
         Some(l)
     }
 
-    /// Déplace une icône au sein de sa rangée, de `from` vers le rang
-    /// d'insertion `slot`. `move_index` corrige le rang quand l'icône venait
-    /// d'avant (le retrait décale les suivantes d'un cran).
+    /// Moves an icon within its row, from `from` to insertion index `slot`.
+    /// `move_index` corrects the index when the icon came from before (the
+    /// removal shifts the following ones by one).
     pub fn move_in_row(&mut self, row: Row, from: usize, slot: usize) {
         let Some(items) = self.row_launchers_mut(row) else {
             return;
@@ -293,11 +293,11 @@ impl Waystep {
         self.rows_changed(row);
     }
 
-    /// Double-clic sur une icône de rangée.
+    /// Double click on a row icon.
     ///
-    /// Application lancée : elle revient au premier plan. Sinon, le lanceur
-    /// est exécuté. `.cloned()` copie l'élément pour ne pas garder d'emprunt
-    /// sur la liste pendant que l'état est modifié.
+    /// Running application: it comes back to the foreground. Otherwise, the
+    /// launcher is run. `.cloned()` copies the item so as not to keep a
+    /// borrow on the list while the state is modified.
     pub fn activate_row_item(&mut self, row: Row, k: usize) {
         let Some(item) = self.row_items(row).get(k).cloned() else {
             return;
@@ -310,7 +310,7 @@ impl Waystep {
         }
     }
 
-    /// Ouvre ou referme le tiroir de la tuile `i`.
+    /// Opens or closes the drawer of tile `i`.
     pub fn toggle_drawer(&mut self, i: usize) {
         self.open_drawer = if self.open_drawer == Some(i) {
             None
@@ -320,14 +320,14 @@ impl Waystep {
         self.refresh_pointer_focus();
     }
 
-    /// Crée un tiroir vide après la tuile `i` du dock.
+    /// Creates an empty drawer after dock tile `i`.
     ///
-    /// Le dock est reconstruit à partir de la liste de ses lanceurs : la
-    /// tuile `i` du dock est le lanceur `i - FIRST_LAUNCHER`, on insère donc
-    /// juste après, au rang `i - FIRST_LAUNCHER + 1` (0 pour le logo ou le
-    /// Clip). Le tiroir est numéroté d'après le nombre de tiroirs existants et
-    /// s'ouvre aussitôt. `..Default::default()` remplit les autres champs du
-    /// lanceur avec leur valeur par défaut.
+    /// The dock is rebuilt from the list of its launchers: dock tile `i` is
+    /// launcher `i - FIRST_LAUNCHER`, so the drawer is inserted right after,
+    /// at index `i - FIRST_LAUNCHER + 1` (0 for the logo or the Clip). The
+    /// drawer is numbered from the count of existing drawers and opens right
+    /// away. `..Default::default()` fills the launcher's other fields with
+    /// their default values.
     pub fn new_drawer(&mut self, i: usize) {
         let mut dock = self.launchers();
         let n = dock.iter().filter(|l| l.drawer.is_some()).count() + 1;
@@ -347,17 +347,17 @@ impl Waystep {
         self.open_drawer = Some(at + FIRST_LAUNCHER);
     }
 
-    /// Replie ou déplie le Clip.
+    /// Collapses or expands the Clip.
     pub fn toggle_clip_collapsed(&mut self) {
         self.clip_collapsed = !self.clip_collapsed;
         self.persist_state();
         self.refresh_pointer_focus();
     }
 
-    /// Lanceur pour une icône de rangée (les attirées n'en ont pas encore).
+    /// Launcher for a row icon (attracted ones do not have one yet).
     ///
-    /// Pour une application attirée, le lanceur est déduit de l'une de ses
-    /// fenêtres (fichier `.desktop` ou ligne de commande, voir `dock.rs`).
+    /// For an attracted application, the launcher is derived from one of its
+    /// windows (`.desktop` file or command line, see `dock.rs`).
     pub fn row_item_launcher(&self, row: Row, k: usize) -> Option<Launcher> {
         match self.row_items(row).get(k)? {
             RowItem::Launcher(l) => Some(l.clone()),
@@ -368,13 +368,14 @@ impl Waystep {
         }
     }
 
-    /// Menu d'une icône de rangée (clic droit).
+    /// Menu of a row icon (right click).
     ///
-    /// Entrées : « Lancer » pour un lanceur, entrées d'application si elle
-    /// tourne (voir `appicons.rs`), puis retrait ou « Garder dans le Clip »
-    /// selon la nature de l'icône. Le titre est le nom du programme ou
-    /// l'identifiant de l'application attirée. `let tr = crate::i18n::tr;`
-    /// range une fonction dans une variable, pour abréger les appels.
+    /// Entries: "Lancer" (launch) for a launcher, application entries if it
+    /// is running (see `appicons.rs`), then removal or "Garder dans le Clip"
+    /// (keep in the Clip) depending on the kind of icon. The title is the
+    /// program's name or the attracted application's identifier.
+    /// `let tr = crate::i18n::tr;` stores a function in a variable, to
+    /// shorten the calls.
     pub fn row_item_menu(&self, row: Row, k: usize) -> Option<crate::menu::Menu> {
         use crate::menu::{Command, Entry, EntryKind};
         let item = self.row_items(row).get(k)?.clone();

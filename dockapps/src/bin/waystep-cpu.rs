@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! `waystep-cpu` : occupation du processeur ; un clic affiche une jauge par cœur.
+//! `waystep-cpu`: CPU usage; a click shows one gauge per core.
 //!
-//! Programme minimal construit sur `launch` ; le motif commun est expliqué
-//! dans `waystep-clock.rs`.
+//! Minimal program built on `launch`; the common pattern is explained
+//! in `waystep-clock.rs`.
 //!
-//! Construit un `Cpu` (module `monitors`) sur la vraie racine
-//! (`Sys::default()`). Ni argument ni langue : les deux paramètres de la
-//! fermeture sont ignorés (`|_, _|`).
+//! Builds a `Cpu` (module `monitors`) on the real root
+//! (`Sys::default()`). No arguments and no language: both closure
+//! parameters are ignored (`|_, _|`).
 
 use waystep_dockapps::{launch, monitors::Cpu, sources::Sys};
 

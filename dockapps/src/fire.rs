@@ -1,6 +1,30 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Feu, d'après wmfire : une grille de chaleur dont la base s'embrase et qui
-//! monte en refroidissant, animée en continu. Sans texte ni donnée externe.
+//! Fire, after wmfire: a heat grid whose bottom row catches fire and whose
+//! heat rises while cooling, animated continuously. No text, no external
+//! data.
+//!
+//! ## Place in the whole
+//!
+//! The binary `src/bin/waystep-fire.rs` calls [`crate::launch`] with a
+//! [`Fire`]. The `waystep_dockapp` SDK calls [`DockApp::tick`] every 100 ms
+//! (ten frames per second); `tick` advances the simulation by one step and
+//! the SDK then calls [`DockApp::draw`].
+//!
+//! This is the classic "demoscene fire" algorithm: random embers at the
+//! bottom, and each cell takes the average of the three cells below it,
+//! slightly cooled. Randomness comes from a tiny linear congruential
+//! generator (LCG) rather than a crate, since quality does not matter here.
+//!
+//! ## Rust notions met here
+//!
+//! - `Vec<f32>` used as a flat 2-D grid (index `y * CELLS + x`).
+//! - `vec![0.0; n]`: macro building a vector of `n` copies of a value.
+//! - `wrapping_mul` / `wrapping_add`: arithmetic that wraps around on
+//!   overflow instead of panicking (Rust checks overflow in debug builds).
+//! - `saturating_sub`: subtraction that stops at 0 instead of underflowing
+//!   an unsigned `usize`.
+//! - `clone()` to work on a copy while reading the original, which keeps
+//!   the borrow checker happy (a value cannot be read and mutated at once).
 
 use std::time::Duration;
 
@@ -10,11 +34,14 @@ use waystep_dockapp::{
     DockApp, Rgba, TextRenderer,
 };
 
-/// Grille de chaleur : cellules carrées de 2 pt sur la zone intérieure.
+/// Heat grid: square 2 pt cells over the inner area (25 × 25 cells).
 const CELLS: usize = 25;
+/// Side of a cell, in pt.
 const CELL_PT: f32 = 2.0;
 
-/// Couleur d'une chaleur (0 à 1) : noir → rouge → orange → jaune → blanc.
+/// Colour of a heat level (0 to 1): black → red → orange → yellow → white.
+/// The range is split into four linear segments, selected by the integer
+/// part of `heat × 4`.
 pub fn flame(heat: f32) -> Rgba {
     let h = heat.clamp(0.0, 1.0) * 4.0;
     let (r, g, b) = match h as usize {
@@ -26,14 +53,20 @@ pub fn flame(heat: f32) -> Rgba {
     Rgba::rgb(r.round() as u8, g.round() as u8, b.round() as u8)
 }
 
-/// Feu animé.
+/// Animated fire.
 pub struct Fire {
+    /// Text rasterizer required by `Painter` (unused for drawing here).
     text: TextRenderer,
+    /// Heat of each cell, 0 to 1, row by row from the top.
     heat: Vec<f32>,
+    /// State of the pseudo-random generator.
     seed: u64,
 }
 
 impl Fire {
+    /// Cold fire, with a seed taken from the clock's nanoseconds so two
+    /// instances do not flicker identically. `| 1` keeps the seed odd (and
+    /// never zero); `map_or` supplies a constant if the clock is before 1970.
     pub fn new() -> Self {
         Fire {
             text: TextRenderer::new(),
@@ -45,6 +78,9 @@ impl Fire {
         }
     }
 
+    /// Next pseudo-random number (the multiplier and increment are Knuth's
+    /// MMIX constants). The high bits are returned, as they are the most
+    /// random in an LCG.
     fn lcg(&mut self) -> u64 {
         self.seed = self
             .seed
@@ -53,15 +89,23 @@ impl Fire {
         self.seed >> 33
     }
 
-    /// Avance l'animation : braises aléatoires dans la rangée du bas, la
-    /// chaleur monte en se mélangeant aux deux voisines et en refroidissant.
+    /// Advances the animation: random embers in the bottom row, and the
+    /// heat rises while mixing with its two neighbours and cooling. Always
+    /// returns `true` (the picture changes every step).
     pub fn step(&mut self) -> bool {
+        // The new grid is computed from the old one, never from cells
+        // already updated in this step.
         let mut next = self.heat.clone();
         for y in 0..CELLS {
             for x in 0..CELLS {
+                // Bottom row: one ember in three is white-hot, the rest
+                // half-hot.
                 if y == CELLS - 1 {
                     next[y * CELLS + x] = if self.lcg() % 3 == 0 { 1.0 } else { 0.5 };
                 } else {
+                    // Other rows: the cooled average of the three cells
+                    // below, or a randomly drifting cell below if hotter,
+                    // which makes the flames sway sideways.
                     let xl = x.saturating_sub(1);
                     let xr = (x + 1).min(CELLS - 1);
                     let below = (y + 1) * CELLS;
@@ -79,7 +123,9 @@ impl Fire {
         true
     }
 
-    /// Dessin d'une grille de chaleur donnée (tests, galerie).
+    /// Draws a given heat grid (tests, gallery): one coloured square per
+    /// cell, the grid centred in the inner area. `take` guards against a
+    /// grid longer than expected.
     pub fn draw_at(&mut self, canvas: &mut Pixmap, scale: f64, heat: &[f32]) {
         let mut g = Painter::new(canvas, scale, &mut self.text);
         let x0 = INNER.x + (INNER.w - CELLS as f32 * CELL_PT) / 2.0;
@@ -97,12 +143,15 @@ impl Fire {
     }
 }
 
+/// Standard "initial value" trait, mirrors `new()`.
 impl Default for Fire {
     fn default() -> Self {
         Self::new()
     }
 }
 
+/// The SDK contract: identity, 100 ms period, one simulation step per
+/// tick, drawing.
 impl DockApp for Fire {
     fn app_id(&self) -> String {
         "waystep-fire".into()
@@ -117,11 +166,15 @@ impl DockApp for Fire {
     }
 
     fn draw(&mut self, canvas: &mut Pixmap, scale: f64) {
+        // A copy is needed: `draw_at` borrows `self` mutably, so it cannot
+        // also receive a borrow of `self.heat`.
         let heat = self.heat.clone();
         self.draw_at(canvas, scale, &heat);
     }
 }
 
+// Unit tests, compiled only by `cargo test`. They build `Fire` with a fixed
+// seed so the simulation is reproducible.
 #[cfg(test)]
 mod tests {
     use super::*;

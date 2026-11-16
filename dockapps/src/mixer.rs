@@ -1,29 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Mixeur audio, d'après wmix. Interroge le système de son via `pactl`
-//! (PipeWire, PulseAudio) ou, à défaut, `amixer` (ALSA) ; pas de dépendance
-//! native. Clic gauche : muet ; clic du milieu : -5 % ; clic droit : +5 %.
+//! Audio mixer, after wmix. Queries the sound system through `pactl`
+//! (PipeWire, PulseAudio) or, failing that, `amixer` (ALSA); no native
+//! dependency. Left click: mute; middle click: -5 %; right click: +5 %.
 //!
-//! ## Place dans l'ensemble
+//! ## Place in the whole
 //!
-//! Le binaire `src/bin/waystep-mixer.rs` lance un [`Mixer`] via
-//! [`crate::launch`]. Plutôt que de se lier aux bibliothèques C de
-//! PipeWire ou d'ALSA, la dock-app lance les outils en ligne de commande
-//! et lit leur sortie texte : c'est plus lent, mais le binaire reste simple
-//! et sans dépendance système. Les analyseurs de sortie (`parse_*`) sont
-//! des fonctions pures, testées sur des sorties réelles recopiées.
+//! The binary `src/bin/waystep-mixer.rs` launches a [`Mixer`] through
+//! [`crate::launch`]. Rather than linking against the PipeWire or ALSA C
+//! libraries, the dock-app runs the command-line tools and reads their text
+//! output: it is slower, but the binary stays simple and free of system
+//! dependencies. The output parsers (`parse_*`) are pure functions, tested
+//! on real outputs copied verbatim.
 //!
-//! Le volume est relu toutes les trois secondes, car il peut être modifié
-//! par d'autres programmes (touches multimédia, autre mixeur).
+//! The volume is re-read every three seconds, because other programs can
+//! change it (media keys, another mixer).
 //!
-//! ## Notions Rust rencontrées
+//! ## Rust notions met here
 //!
-//! - `std::process::Command` : lancement d'un programme externe et
-//!   récupération de sa sortie.
-//! - Chaînes d'itérateurs (`split_whitespace().find_map(…)`) : on décrit la
-//!   recherche sans boucle explicite, et elle s'arrête au premier résultat.
-//! - `match` sur un couple `(percent, muted)` pour traiter ensemble deux
-//!   résultats optionnels.
-//! - `Option::take()` : sort la valeur d'un `Option` en y laissant `None`.
+//! - `std::process::Command`: running an external program and collecting
+//!   its output.
+//! - Iterator chains (`split_whitespace().find_map(…)`): the search is
+//!   described without an explicit loop, and it stops at the first result.
+//! - `match` on a pair `(percent, muted)` to handle two optional results
+//!   together.
+//! - `Option::take()`: moves the value out of an `Option`, leaving `None`.
 
 use std::process::Command;
 use std::time::Duration;
@@ -34,49 +34,49 @@ use waystep_dockapp::{
     Align, DockApp, TextRenderer,
 };
 
+/// Volume control backend.
 ///
-/// `Pactl` sert pour PipeWire comme pour PulseAudio (PipeWire fournit un
-/// serveur compatible PulseAudio) ; `Amixer` parle directement à ALSA, la
-/// couche son du noyau.
-/// Backend de contrôle du volume.
+/// `Pactl` serves PipeWire as well as PulseAudio (PipeWire provides a
+/// PulseAudio-compatible server); `Amixer` talks directly to ALSA, the
+/// kernel's sound layer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Backend {
     Pactl,
     Amixer,
 }
 
-/// État du volume : pourcentage (0–100) et sourdine.
+/// Volume state: percentage (0–100) and mute.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Volume {
     pub percent: u32,
     pub muted: bool,
 }
 
-/// Premier pourcentage « NN% » d'une sortie `pactl get-sink-volume`.
+/// First "NN%" percentage of a `pactl get-sink-volume` output.
 ///
-/// Le premier mot terminé par `%` est retenu, c'est-à-dire le volume du
-/// premier canal (gauche). `find_map` applique `strip_suffix` à chaque mot
-/// et s'arrête au premier qui réussit.
+/// The first word ending in `%` is kept, that is the volume of the first
+/// (left) channel. `find_map` applies `strip_suffix` to each word and stops
+/// at the first one that succeeds.
 pub fn parse_pactl_volume(out: &str) -> Option<u32> {
     out.split_whitespace()
         .find_map(|t| t.strip_suffix('%'))
         .and_then(|t| t.parse::<u32>().ok())
 }
 
-/// « Mute: yes|no » d'une sortie `pactl get-sink-mute`.
+/// "Mute: yes|no" from a `pactl get-sink-mute` output.
 ///
-/// L'opérateur `?` après `find` renvoie `None` immédiatement si aucune
-/// ligne ne contient « Mute: » ; sinon on poursuit avec la ligne trouvée.
+/// The `?` operator after `find` returns `None` right away if no line
+/// contains "Mute:"; otherwise we carry on with the line found.
 pub fn parse_pactl_mute(out: &str) -> Option<bool> {
     let line = out.lines().find(|l| l.contains("Mute:"))?;
     Some(line.contains("yes"))
 }
 
-/// « [72%] [on] » d'une sortie `amixer get Master`.
+/// "[72%] [on]" from an `amixer get Master` output.
 ///
-/// On découpe sur `[`, on garde ce qui précède le `]` suivant, et on prend
-/// le premier morceau terminé par `%`. La sourdine se lit à la présence de
-/// `[off]`. Un volume illisible vaut 0 plutôt qu'une erreur.
+/// Split on `[`, keep what precedes the next `]`, and take the first piece
+/// ending in `%`. Mute is read from the presence of `[off]`. An unreadable
+/// volume counts as 0 rather than an error.
 pub fn parse_amixer(out: &str) -> Volume {
     let percent = out
         .split('[')
@@ -90,10 +90,10 @@ pub fn parse_amixer(out: &str) -> Volume {
     }
 }
 
-/// Mixeur : volume du flux de sortie par défaut.
+/// Mixer: volume of the default output stream.
 ///
-/// `backend` vaut `None` tant qu'aucun relevé n'a réussi ; on essaie alors
-/// `pactl` en premier. `volume` vaut `None` si aucun outil n'a répondu.
+/// `backend` is `None` as long as no reading has succeeded; `pactl` is then
+/// tried first. `volume` is `None` if no tool answered.
 pub struct Mixer {
     text: TextRenderer,
     backend: Option<Backend>,
@@ -101,7 +101,7 @@ pub struct Mixer {
 }
 
 impl Mixer {
-    /// Dock-app réelle ; le premier relevé a lieu au premier `tick`.
+    /// Real dock-app; the first reading happens at the first `tick`.
     pub fn new() -> Self {
         Mixer {
             text: TextRenderer::new(),
@@ -110,7 +110,7 @@ impl Mixer {
         }
     }
 
-    /// État figé (galerie, tests) : pas d'appel système.
+    /// Frozen state (gallery, tests): no system call.
     pub fn preset(volume: Volume) -> Self {
         Mixer {
             text: TextRenderer::new(),
@@ -119,16 +119,16 @@ impl Mixer {
         }
     }
 
-    /// Lance `pactl` ou `amixer` avec `args` et renvoie sa sortie standard,
-    /// ou `None` si le programme est introuvable ou sort en erreur. Les
-    /// arguments sont empruntés (`&[&str]`) : la fonction n'a pas besoin
-    /// de les posséder pour les transmettre.
+    /// Runs `pactl` or `amixer` with `args` and returns its standard output,
+    /// or `None` if the program cannot be found or exits with an error. The
+    /// arguments are borrowed (`&[&str]`): the function does not need to own
+    /// them to pass them on.
     fn run(backend: Backend, args: &[&str]) -> Option<String> {
         let (cmd, rest) = match backend {
             Backend::Pactl => ("pactl", args),
             Backend::Amixer => ("amixer", args),
         };
-        // Sortie en anglais : pactl traduit « Mute: yes » (« Sourdine : oui »).
+        // Output in English: pactl translates "Mute: yes" ("Sourdine : oui").
         Command::new(cmd)
             .args(rest)
             .env("LC_ALL", "C")
@@ -138,13 +138,10 @@ impl Mixer {
             .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
     }
 
-    /// Releve le volume ; garde le dernier état connu en cas d'échec.
+    /// Reads the volume from the given backend.
     ///
-    /// Appelée par `tick` toutes les trois secondes, et après chaque réglage.
-    /// Avec `pactl`, il faut deux commandes (volume et sourdine) ; si l'une
-    /// échoue, on tente `amixer`. Le backend n'est mémorisé qu'après un
-    /// relevé réussi. Renvoie `true` si l'état a changé.
-    /// Lit le volume du backend donné.
+    /// With `pactl`, two commands are needed (volume and mute); both must
+    /// succeed for a reading to count.
     fn read(backend: Backend) -> Option<Volume> {
         match backend {
             Backend::Pactl => {
@@ -165,13 +162,19 @@ impl Mixer {
         }
     }
 
+    /// Reads the volume; returns `true` if the state changed.
+    ///
+    /// Called by `tick` every three seconds, and after each adjustment. If
+    /// `pactl` fails, `amixer` is tried. The backend is only remembered
+    /// after a successful reading. On failure, `volume` falls back to `None`
+    /// ("unknown").
     pub fn sample(&mut self) -> bool {
         let mut backend = self.backend.unwrap_or(Backend::Pactl);
         let mut volume = Self::read(backend);
         if volume.is_none() && backend == Backend::Pactl {
-            // pactl absent ou sans serveur de son : essayer ALSA, et adopter
-            // ce backend — y compris pour les réglages, sinon le repli ne
-            // saurait jamais régler le volume.
+            // pactl missing or no sound server: try ALSA and adopt that
+            // backend — for adjustments too, otherwise the fallback could
+            // never set the volume.
             backend = Backend::Amixer;
             volume = Self::read(backend);
         }
@@ -183,9 +186,9 @@ impl Mixer {
         changed
     }
 
-    /// Règle le volume à `percent` (borné à 100) sur le backend courant,
-    /// puis relit l'état réel : l'affichage reflète ce que le système a
-    /// accepté, pas ce qu'on a demandé.
+    /// Sets the volume to `percent` (capped at 100) on the current backend,
+    /// then re-reads the actual state: the display reflects what the system
+    /// accepted, not what was asked.
     fn set_percent(&mut self, percent: u32) {
         let percent = percent.clamp(0, 100);
         match self.backend.unwrap_or(Backend::Pactl) {
@@ -205,7 +208,7 @@ impl Mixer {
         self.sample();
     }
 
-    /// Inverse la sourdine sur le backend courant, puis relit l'état.
+    /// Toggles mute on the current backend, then re-reads the state.
     fn toggle_mute(&mut self) {
         match self.backend.unwrap_or(Backend::Pactl) {
             Backend::Pactl => {
@@ -228,11 +231,11 @@ impl Default for Mixer {
     }
 }
 
-/// Haut-parleur vu de face, avec ses ondes (ou sa croix de sourdine).
+/// Speaker seen from the front, with its sound waves (or its mute cross).
 ///
-/// Le corps est un polygone (aimant puis pavillon) ; deux traits verticaux
-/// figurent les ondes. En sourdine, le haut-parleur passe au rouge et les
-/// ondes sont remplacées par une croix.
+/// The body is a polygon (magnet then cone); two vertical lines stand for
+/// the waves. When muted, the speaker turns red and the waves are replaced
+/// by a cross.
 fn speaker(g: &mut Painter, cx: f32, cy: f32, muted: bool) {
     let body = if muted { color::RED } else { color::DIM };
     g.polygon(
@@ -255,7 +258,7 @@ fn speaker(g: &mut Painter, cx: f32, cy: f32, muted: bool) {
     }
 }
 
-/// Contrat avec le SDK : relevé toutes les trois secondes, réglages au clic.
+/// Contract with the SDK: reading every three seconds, adjustments on click.
 impl DockApp for Mixer {
     fn app_id(&self) -> String {
         "waystep-mixer".into()
@@ -270,10 +273,11 @@ impl DockApp for Mixer {
     }
 
     fn on_click(&mut self, _x: f64, _y: f64, button: u32) -> bool {
-        // Les boutons arrivent avec leurs codes du noyau Linux (evdev) :
-        // 0x110 gauche, 0x111 droit, 0x112 milieu. Le volume courant est
-        // retiré (`take`) avant le réglage ; sans état connu, on part de 50 %.
-        // `saturating_sub` évite de passer sous zéro sur un entier non signé.
+        // Buttons arrive with their Linux kernel (evdev) codes: 0x110 left,
+        // 0x111 right, 0x112 middle. The current volume is taken out
+        // (`take`) before the adjustment; with no known state, we start from
+        // 50 %. `saturating_sub` avoids going below zero on an unsigned
+        // integer.
         match button {
             0x110 => self.toggle_mute(),
             0x111 => {
@@ -289,9 +293,9 @@ impl DockApp for Mixer {
         true
     }
 
-    /// Dessine le haut-parleur, une barre de volume (verte, rouge en
-    /// sourdine) et le pourcentage. Sans relevé réussi, seul le haut-parleur
-    /// est dessiné, avec le libellé `no_audio` de la langue courante.
+    /// Draws the speaker, a volume bar (green, red when muted) and the
+    /// percentage. Without a successful reading, only the speaker is drawn,
+    /// with the `no_audio` label in the current language.
     fn draw(&mut self, canvas: &mut Pixmap, scale: f64) {
         let mut g = Painter::new(canvas, scale, &mut self.text);
         g.screen();
@@ -332,8 +336,8 @@ impl DockApp for Mixer {
     }
 }
 
-/// Tests : analyse des sorties `pactl` et `amixer`, et robustesse des clics
-/// sans système de son.
+/// Tests: parsing of `pactl` and `amixer` outputs, and robustness of clicks
+/// without a sound system.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -368,12 +372,12 @@ mod tests {
         );
     }
 
-    /// Garantit que les clics ne paniquent pas quand aucun outil ne répond
-    /// (ce qui est le cas dans l'environnement de test).
+    /// Ensures that clicks do not panic when no tool answers (which is the
+    /// case in the test environment).
     #[test]
     fn clicks_stay_coherent_without_audio_backend() {
-        // Ni pactl ni amixer utiles : les clics ne paniquent pas et l'état
-        // retombe sur « inconnu ».
+        // Neither pactl nor amixer usable: clicks do not panic and the state
+        // falls back to "unknown".
         let mut m = Mixer::preset(Volume {
             percent: 60,
             muted: false,

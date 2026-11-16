@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! `waystep-load` : charge moyenne sur 1, 5 et 15 minutes.
+//! `waystep-load`: load average over 1, 5 and 15 minutes.
 //!
-//! Programme minimal construit sur `launch` ; le motif commun est expliqué
-//! dans `waystep-clock.rs`.
+//! Minimal program built on `launch`; the common pattern is explained
+//! in `waystep-clock.rs`.
 //!
-//! Construit un `Load` (module `monitors`) sur la vraie racine.
-//! Ni argument ni langue.
+//! Builds a `Load` (module `monitors`) on the real root.
+//! No arguments and no language.
 
 use waystep_dockapps::{launch, monitors::Load, sources::Sys};
 

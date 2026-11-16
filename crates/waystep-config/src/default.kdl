@@ -1,11 +1,11 @@
-// Configuration par défaut de Waystep.
-// Copiez ce fichier dans ~/.config/waystep/waystep.kdl pour le personnaliser.
+// Waystep default configuration.
+// Copy this file to ~/.config/waystep/waystep.kdl to customize it.
 
-// Terminal lancé au démarrage et par l'action `terminal`.
+// Terminal started at login and by the `terminal` action.
 terminal "foot"
 
-// Clavier : disposition XKB et répétition. Sans ce bloc, la disposition vient
-// des variables XKB_DEFAULT_LAYOUT / XKB_DEFAULT_VARIANT, sinon « us ».
+// Keyboard: XKB layout and key repeat. Without this block, the layout comes
+// from XKB_DEFAULT_LAYOUT / XKB_DEFAULT_VARIANT, otherwise "us".
 // keyboard {
 //     layout "fr"
 //     variant "oss"
@@ -13,32 +13,32 @@ terminal "foot"
 //     repeat-rate 25
 // }
 
-// Thème d'icônes essayé en premier pour le dock et les appicons.
+// Icon theme tried first for the dock and the appicons.
 // icon-theme "Papirus"
 
-// Thème d'apparence : next (style NeXT, par défaut), brushed-metal (métal
-// brossé, d'après Enlightenment DR16), ou aux couleurs d'une distribution :
-// fedora, debian, ubuntu, mint, manjaro, arch (la tuile d'en-tête du dock
-// montre alors le logo de la distribution, s'il est installé).
+// Appearance theme: next (NeXT style, default), brushed-metal (after
+// Enlightenment DR16), or in the colors of a distribution:
+// fedora, debian, ubuntu, mint, manjaro, arch (the dock's top tile then
+// shows the distribution logo, if it is installed).
 // theme "next"
 
-// Placement des nouvelles fenêtres : smart (première place libre), cascade ou center.
+// Placement of new windows: smart (first free spot), cascade or center.
 // placement "smart"
 
-// XWayland : applications X11 et dock-apps Window Maker d'origine (wmclock…),
-// qui prennent place dans le dock. Les programmes de démarrage attendent qu'il
-// soit prêt.
+// XWayland: X11 applications and original Window Maker dock-apps (wmclock…),
+// which take a place in the dock. Startup programs wait until it is
+// ready.
 // xwayland #false
 
-// Ancrage aux bords (edge tiling) : une fenêtre lâchée contre le bord gauche
-// ou droit occupe la moitié de l'écran, dans un coin le quart, en haut tout
-// l'écran. Désactivable :
+// Edge snapping (edge tiling): a window dropped against the left or right
+// edge takes half of the screen, in a corner a quarter, at the top the whole
+// screen. Can be disabled:
 // edge-snapping #false
 
-// Programmes lancés au démarrage (un nœud par commande).
+// Programs started at login (one node per command).
 // autostart "waybar"
 
-// Raccourcis : modificateurs Super, Ctrl, Alt, Shift, puis le nom de la touche (keysym XKB).
+// Shortcuts: modifiers Super, Ctrl, Alt, Shift, then the key name (XKB keysym).
 binds {
     "Super+Return" { terminal; }
     "Super+Q" { close; }
@@ -55,27 +55,27 @@ binds {
     "Super+Shift+3" { move-to-workspace 3; }
     "Super+Shift+4" { move-to-workspace 4; }
     "Super+Right" { workspace-next; }
-    // Sélecteur de fenêtres : Tab tant qu'Alt est enfoncé, relâcher pour choisir.
+    // Window switcher: Tab while Alt is held, release to choose.
     "Alt+Tab" { focus-next; }
     "Alt+Shift+Tab" { focus-previous; }
     "Super+Left" { workspace-previous; }
-    // Ancrage au clavier : zones left, right, top, bottom, top-left, top-right,
-    // bottom-left, bottom-right ; restore rend sa géométrie libre à la fenêtre.
+    // Keyboard snapping: zones left, right, top, bottom, top-left, top-right,
+    // bottom-left, bottom-right; restore gives the window its free geometry back.
     "Super+Ctrl+Left" { snap "left"; }
     "Super+Ctrl+Right" { snap "right"; }
     "Super+Down" { restore; }
-    // Lanceur layer-shell (fuzzel, wofi…).
+    // Layer-shell launcher (fuzzel, wofi…).
     // "Super+D" { spawn "fuzzel"; }
 }
 
-// Bureaux virtuels : un nombre, ou leurs noms. Le Clip (sous le logo du dock)
-// affiche le bureau courant ; ses coins fléchés passent au suivant / précédent.
+// Virtual workspaces: a number, or their names. The Clip (under the dock logo)
+// shows the current workspace; its arrow corners go to the next / previous one.
 workspaces 4
 
-// Menu racine (clic droit sur le bureau ; clic du milieu : liste des fenêtres).
-// item "libellé" { action; } avec les actions des raccourcis ; submenu "libellé" { … } ;
-// applications : les applications installées par catégorie ; windows : les fenêtres ;
-// workspaces : les bureaux ; themes : les thèmes (appliqués aussitôt).
+// Root menu (right click on the desktop; middle click: window list).
+// item "label" { action; } with the shortcut actions; submenu "label" { … };
+// applications: installed applications by category; windows: the windows;
+// workspaces: the workspaces; themes: the themes (applied at once).
 menu "Waystep" {
     item "Terminal" { terminal; }
     applications
@@ -90,20 +90,20 @@ menu "Waystep" {
     }
 }
 
-// Dock : un lanceur par ligne. icon= accepte un nom d'icône freedesktop ou un chemin.
-// Double-clic sur une tuile pour lancer l'application.
-// dockapp lance une dock-app native au démarrage (une tuile chacune, dans cet
-// ordre, sous les lanceurs). Livrées avec Waystep :
-//   waystep-clock [--analog]   horloge (clic : chiffres ou aiguilles)
-//   waystep-binclock [--horizontal]  horloge binaire (clic : autre disposition)
-//   waystep-date [--month]     éphéméride (clic : grille du mois)
-//   waystep-cpu                processeur (clic : une jauge par cœur)
-//   waystep-mem                mémoire et swap
-//   waystep-load               charge moyenne
-//   waystep-disk [/ /home …]   disques (clic : point de montage suivant)
-//   waystep-net [interface]    débit réseau (clic : interface suivante)
-//   waystep-battery            batterie
-//   waystep-temp               température du processeur
+// Dock: one launcher per line. icon= takes a freedesktop icon name or a path.
+// Double-click a tile to start the application.
+// dockapp starts a native dock-app at login (one tile each, in this
+// order, below the launchers). Shipped with Waystep:
+//   waystep-clock [--analog]   clock (click: digits or hands)
+//   waystep-binclock [--horizontal]  binary clock (click: other layout)
+//   waystep-date [--month]     calendar page (click: month grid)
+//   waystep-cpu                processor (click: one gauge per core)
+//   waystep-mem                memory and swap
+//   waystep-load               load average
+//   waystep-disk [/ /home …]   disks (click: next mount point)
+//   waystep-net [interface]    network throughput (click: next interface)
+//   waystep-battery            battery
+//   waystep-temp               processor temperature
 dock {
     launcher "foot" icon="utilities-terminal"
     dockapp "waystep-clock"
@@ -113,11 +113,11 @@ dock {
     dockapp "waystep-net"
 }
 
-// Langue de l'interface de Waystep : auto (d'après la locale), fr, en, de,
-// it, es ou pt.
+// Language of the Waystep interface: auto (from the locale), fr, en, de,
+// it, es or pt.
 // language "auto"
 
-// Locale transmise aux programmes lancés par Waystep (LANG et LC_*).
+// Locale passed to programs started by Waystep (LANG and LC_*).
 // locale {
 //     lang "fr_FR.UTF-8"
 //     time "fr_FR.UTF-8"
@@ -127,10 +127,10 @@ dock {
 //     measurement "fr_FR.UTF-8"
 // }
 
-// Réglages par sortie (noms : voir wlr-randr ; "winit" = la fenêtre en mode imbriqué) :
-//   scale      facteur d'échelle, 1.0 à 4.0, fractionnaire accepté
-//   mode       résolution "LARGEURxHAUTEUR" ou "LARGEURxHAUTEUR@Hz"
-//   transform  rotation : normal, 90, 180, 270 (portrait), flipped, flipped-90…
-//   position   coin haut gauche dans l'espace global, en points
+// Per-output settings (names: see wlr-randr; "winit" = the window in nested mode):
+//   scale      scale factor, 1.0 to 4.0, fractional accepted
+//   mode       resolution "WIDTHxHEIGHT" or "WIDTHxHEIGHT@Hz"
+//   transform  rotation: normal, 90, 180, 270 (portrait), flipped, flipped-90…
+//   position   top-left corner in the global space, in points
 // output "DP-1" { mode "2560x1440@144"; scale 1.25; position x=0 y=0; }
 // output "HDMI-A-1" { mode "1920x1080"; transform "90"; position x=2048 y=0; }

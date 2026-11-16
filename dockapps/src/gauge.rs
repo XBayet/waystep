@@ -1,7 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Jauge générique, d'après wmGauge : une valeur lue dans un fichier (charge
-//! moyenne par défaut), entre un minimum et un maximum, affichée en arc
-//! coloré avec aiguille.
+//! Generic gauge, after wmGauge: a value read from a file (load average by
+//! default), between a minimum and a maximum, shown as a coloured arc with
+//! a needle.
+//!
+//! ## Place in the whole
+//!
+//! The binary `src/bin/waystep-gauge.rs` parses the command line (file,
+//! min, max) and calls [`crate::launch`] with a [`Gauge`]. File access goes
+//! through [`crate::sources::Sys`], which resolves paths against a
+//! configurable root (`/` in real life, a temporary directory in the tests),
+//! so the gauge can be tested with fake `/proc` files.
+//!
+//! The `waystep_dockapp` SDK calls [`DockApp::tick`] every
+//! [`DockApp::interval`] (two seconds); `tick` re-reads the file and
+//! returns whether the value changed, and the SDK redraws only then.
+//!
+//! ## Rust notions met here
+//!
+//! - The `?` operator on an `Option`: inside a function returning
+//!   `Option`, `x?` returns `None` early if `x` is `None`, otherwise
+//!   unwraps it. `.ok()` converts a `Result` into an `Option`.
+//! - Nested `if let`: run a block only when a value is present.
+//! - `unwrap_or_else(|| …)`: a fallback computed by a closure, only when
+//!   needed.
+//! - Closures capturing constants (`polar`).
 
 use std::time::Duration;
 
@@ -13,17 +35,20 @@ use waystep_dockapp::{
 
 use crate::sources::Sys;
 
-/// Centre et rayon de l'arc, en pt.
+/// Centre and radius of the arc, in pt. The centre sits low on the tile
+/// because only the upper half circle is drawn.
 const CX: f32 = 32.0;
 const CY: f32 = 42.0;
 const R: f32 = 21.0;
 
-/// Premier nombre flottant d'un texte.
+/// First floating-point number of a text (e.g. the 1-minute load average,
+/// the first field of `/proc/loadavg`).
 pub fn parse_value(text: &str) -> Option<f64> {
     text.split_ascii_whitespace().next()?.parse().ok()
 }
 
-/// Part de la valeur entre `min` et `max`, bornée à 0..=1.
+/// Share of the value between `min` and `max`, clamped to 0..=1. Returns 0
+/// when the bounds are empty or inverted, instead of dividing by zero.
 pub fn fraction(value: f64, min: f64, max: f64) -> f32 {
     if max <= min {
         return 0.0;
@@ -31,25 +56,32 @@ pub fn fraction(value: f64, min: f64, max: f64) -> f32 {
     ((value - min) / (max - min)).clamp(0.0, 1.0) as f32
 }
 
-/// Extrémité de l'aiguille pour une part donnée : 0 = à gauche (π), 1 = à
-/// droite (0), 0,5 = en haut.
+/// Tip of the needle for a given share: 0 = left (angle π), 1 = right
+/// (angle 0), 0.5 = top. Screen y grows downwards, hence `CY - …`.
 pub fn needle(fraction: f32) -> (f32, f32) {
     let a = std::f32::consts::PI * (1.0 - fraction.clamp(0.0, 1.0));
     (CX + R * a.cos(), CY - R * a.sin())
 }
 
-/// Jauge générique.
+/// Generic gauge.
 pub struct Gauge {
+    /// Text rasterizer required by `Painter`.
     text: TextRenderer,
+    /// Access to the system files, relative to a root.
     sys: Sys,
-    /// Fichier relatif à la racine système (`proc/loadavg` par défaut).
+    /// File relative to the system root (`proc/loadavg` by default).
     file: String,
+    /// Value shown at the left end of the arc.
     min: f64,
+    /// Value shown at the right end of the arc.
     max: f64,
+    /// Last value read.
     value: f64,
 }
 
 impl Gauge {
+    /// Gauge on `file` (or the load average when `None`), with a first
+    /// reading done immediately so the first frame is not empty.
     pub fn new(sys: Sys, file: Option<String>, min: f64, max: f64) -> Self {
         let mut app = Gauge {
             text: TextRenderer::new(),
@@ -63,7 +95,8 @@ impl Gauge {
         app
     }
 
-    /// Relève la valeur dans le fichier.
+    /// Reads the value from the file. On any failure (missing file,
+    /// unparsable text) the previous value is kept.
     pub fn sample(&mut self) {
         if let Some(t) = self.sys.read(&self.file) {
             if let Some(v) = parse_value(&t) {
@@ -72,11 +105,13 @@ impl Gauge {
         }
     }
 
-    /// Part courante, bornée.
+    /// Current share, clamped.
     pub fn fraction(&self) -> f32 {
         fraction(self.value, self.min, self.max)
     }
 
+    /// Draws the gauge for a given share (tests, gallery), in logical
+    /// points scaled by `scale`.
     pub fn draw_at(&mut self, canvas: &mut Pixmap, scale: f64, fraction: f32) {
         let mut g = Painter::new(canvas, scale, &mut self.text);
         g.screen();
@@ -84,7 +119,8 @@ impl Gauge {
             let a = std::f32::consts::PI * (1.0 - turns);
             (CX + radius * a.cos(), CY - radius * a.sin())
         };
-        // Arc complet en creux, puis portion colorée selon le niveau.
+        // Full hollow arc, then the portion coloured by level (green to
+        // red via `level_color`). Each arc is drawn as 40 short segments.
         for i in 0..40 {
             let (x0, y0) = polar(i as f32 / 40.0, R);
             let (x1, y1) = polar((i + 1) as f32 / 40.0, R);
@@ -97,19 +133,20 @@ impl Gauge {
             let (x1, y1) = polar((i + 1) as f32 / 40.0, R);
             g.line(x0, y0, x1, y1, 2.5, c);
         }
-        // Graduations aux quarts.
+        // Ticks at each quarter.
         for q in 0..=4u32 {
             let (x0, y0) = polar(q as f32 / 4.0, R - 4.0);
             let (x1, y1) = polar(q as f32 / 4.0, R);
             g.line(x0, y0, x1, y1, 1.2, color::DIM);
         }
-        // Aiguille et moyeu.
+        // Needle and hub.
         let (x, y) = polar(fraction, R - 5.0);
         g.line(CX, CY, x, y, 2.0, color::INK);
         g.disc(CX, CY, 2.5, color::INK);
     }
 }
 
+/// The SDK contract: identity, sampling period, sampling and drawing.
 impl DockApp for Gauge {
     fn app_id(&self) -> String {
         "waystep-gauge".into()
@@ -119,6 +156,7 @@ impl DockApp for Gauge {
         Some(Duration::from_secs(2))
     }
 
+    /// Samples the file; asks for a redraw only when the value changed.
     fn tick(&mut self) -> bool {
         let before = self.value;
         self.sample();
@@ -131,6 +169,8 @@ impl DockApp for Gauge {
     }
 }
 
+// Unit tests, compiled only by `cargo test`. `fixture` builds a fake
+// system root holding the given files.
 #[cfg(test)]
 mod tests {
     use super::*;

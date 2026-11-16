@@ -1,35 +1,35 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Protocoles annexes : décorations côté serveur, scale fractionnaire, viewporter.
+//! Auxiliary protocols: server-side decorations, fractional scale, viewporter.
 //!
-//! # Place dans l'ensemble
+//! # Place in the whole
 //!
-//! Ces protocoles complètent `xdg_shell` et `wl_compositor` sans demander
-//! de décision importante à Waystep ; ils suivent le modèle de délégation
-//! décrit dans `handlers/mod.rs` (trait `*Handler` + macro `delegate_*!`).
+//! These protocols complement `xdg_shell` and `wl_compositor` without
+//! asking Waystep for any important decision; they follow the delegation
+//! model described in `handlers/mod.rs` (a `*Handler` trait + a
+//! `delegate_*!` macro).
 //!
-//! - `xdg-decoration` : le client et le compositeur conviennent de qui
-//!   dessine la barre de titre et les bords. Waystep impose toujours ses
-//!   propres cadres (barre de titre et barre de redimensionnement, dessinées
-//!   par `render.rs`).
-//! - `fractional-scale` : indique aux clients une échelle non entière
-//!   (1,25 ; 1,5…) pour qu'ils dessinent net sur les écrans HiDPI.
-//! - `viewporter` : permet à un client de recadrer ou d'étirer son image
-//!   (utilisé avec le précédent).
-//! - `wp-security-context-v1` : un bac à sable (Flatpak) ouvre un socket
-//!   dédié pour ses applications, qui sont alors marquées comme isolées.
+//! - `xdg-decoration`: the client and the compositor agree on who draws the
+//!   title bar and the borders. Waystep always imposes its own frames
+//!   (title bar and resize bar, drawn by `render.rs`).
+//! - `fractional-scale`: tells clients a non-integer scale (1.25, 1.5…) so
+//!   that they draw sharply on HiDPI screens.
+//! - `viewporter`: lets a client crop or stretch its image (used together
+//!   with the previous one).
+//! - `wp-security-context-v1`: a sandbox (Flatpak) opens a dedicated socket
+//!   for its applications, which are then marked as sandboxed.
 //!
-//! # Notions Rust rencontrées ici
+//! # Rust notions met here
 //!
-//! - Fermetures (`|state| { … }`) passées en argument : Smithay les appelle
-//!   avec l'état à modifier, ce qui garantit que la modification se fait
-//!   sous son contrôle (verrou, envoi au bon moment).
-//! - `move` devant une fermeture : elle prend possession des variables
-//!   qu'elle utilise (`context`), nécessaire car elle sera appelée plus tard,
-//!   après la fin de la fonction qui l'a créée.
-//! - `..Default::default()` : remplir les champs non cités d'une structure
-//!   avec leurs valeurs par défaut.
-//! - `Arc` : pointeur partagé à compteur de références, utilisable entre
-//!   fils d'exécution ; `wayland-server` l'exige pour les données de client.
+//! - Closures (`|state| { … }`) passed as arguments: Smithay calls them
+//!   with the state to modify, which guarantees the modification happens
+//!   under its control (lock, sending at the right moment).
+//! - `move` before a closure: it takes ownership of the variables it uses
+//!   (`context`), needed because it will be called later, after the
+//!   function that created it has returned.
+//! - `..Default::default()`: fill the fields of a struct that are not
+//!   listed with their default values.
+//! - `Arc`: a reference-counted shared pointer, usable across threads;
+//!   `wayland-server` requires it for client data.
 
 use smithay::{
     delegate_fractional_scale, delegate_viewporter, delegate_xdg_decoration,
@@ -42,14 +42,14 @@ use smithay::{
 
 use crate::Waystep;
 
-/// Waystep dessine les cadres façon Window Maker : on impose toujours le mode
-/// « côté serveur » aux clients qui gèrent le protocole.
+/// Waystep draws Window Maker-style frames: we always impose the
+/// "server-side" mode on clients that support the protocol.
 ///
-/// La valeur est d'abord posée dans l'état *en attente* de la fenêtre ; elle
-/// n'est envoyée tout de suite (`configure`) que si le premier configure a
-/// déjà eu lieu. Sinon, elle partira avec ce premier configure, envoyé au
-/// premier commit (voir `xdg_shell::handle_commit`) : le protocole interdit
-/// d'en envoyer un plus tôt.
+/// The value is first set in the window's *pending* state; it is only sent
+/// right away (`configure`) if the initial configure has already happened.
+/// Otherwise it will go out with that initial configure, sent on the first
+/// commit (see `xdg_shell::handle_commit`): the protocol forbids sending one
+/// earlier.
 fn force_server_side(toplevel: &ToplevelSurface) {
     toplevel.with_pending_state(|state| {
         state.decoration_mode = Some(Mode::ServerSide);
@@ -59,8 +59,8 @@ fn force_server_side(toplevel: &ToplevelSurface) {
     }
 }
 
-/// Toutes les demandes du client (nouvel objet décoration, mode demandé,
-/// retour au choix du compositeur) reçoivent la même réponse : côté serveur.
+/// Every client request (new decoration object, requested mode, going back
+/// to the compositor's choice) receives the same answer: server-side.
 impl XdgDecorationHandler for Waystep {
     fn new_decoration(&mut self, toplevel: ToplevelSurface) {
         force_server_side(&toplevel);
@@ -76,27 +76,27 @@ impl XdgDecorationHandler for Waystep {
 }
 delegate_xdg_decoration!(Waystep);
 
-// Échelle fractionnaire : comportement par défaut de Smithay, qui annonce
-// aux surfaces l'échelle préférée de la sortie où elles se trouvent.
+// Fractional scale: Smithay's default behavior, which tells surfaces the
+// preferred scale of the output they are on.
 impl FractionalScaleHandler for Waystep {}
 delegate_fractional_scale!(Waystep);
 
-// Viewporter : aucun trait à implémenter, la macro suffit.
+// Viewporter: no trait to implement, the macro is enough.
 delegate_viewporter!(Waystep);
 
 // --- wp-security-context-v1 -------------------------------------------------
 
-/// Contexte de sécurité : accueil des applications isolées.
+/// Security context: welcoming sandboxed applications.
 impl smithay::wayland::security_context::SecurityContextHandler for Waystep {
-    /// Un bac à sable (Flatpak…) ouvre un socket pour ses applications : leurs
-    /// clients portent le contexte et ne voient pas les protocoles sensibles.
+    /// A sandbox (Flatpak…) opens a socket for its applications: their
+    /// clients carry the context and do not see the sensitive protocols.
     ///
-    /// Le socket (`source`) est ajouté à la boucle d'événements *calloop* :
-    /// la boucle centrale du compositeur, qui surveille sockets, minuteries et
-    /// périphériques, et appelle la fermeture associée quand l'un d'eux est
-    /// prêt. Ici, chaque nouvelle connexion devient un client Wayland dont
-    /// les données (`ClientState`) portent le contexte ; `state::trusted`
-    /// s'en sert ensuite pour cacher les globals sensibles.
+    /// The socket (`source`) is added to the *calloop* event loop: the
+    /// compositor's central loop, which watches sockets, timers and devices,
+    /// and calls the associated closure when one of them is ready. Here,
+    /// every new connection becomes a Wayland client whose data
+    /// (`ClientState`) carries the context; `state::trusted` then uses it to
+    /// hide the sensitive globals.
     fn context_created(
         &mut self,
         source: smithay::wayland::security_context::SecurityContextListenerSource,
@@ -109,8 +109,8 @@ impl smithay::wayland::security_context::SecurityContextHandler for Waystep {
                     security_context: Some(context.clone()),
                     ..Default::default()
                 };
-                // `if let Err(err) = …` : ne traiter que le cas d'échec d'un
-                // `Result` (succès `Ok` ou erreur `Err`), ici en le journalisant.
+                // `if let Err(err) = …`: handle only the failure case of a
+                // `Result` (success `Ok` or error `Err`), here by logging it.
                 if let Err(err) = state
                     .display_handle
                     .insert_client(stream, std::sync::Arc::new(data))

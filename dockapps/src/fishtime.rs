@@ -1,6 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Horloge analogique entourée de poissons, d'après wmfishtime : deux
-//! poissons nagent en ping-pong derrière un cadran posé sur l'eau.
+//! Analog clock surrounded by fish, after wmfishtime: two fish swim back
+//! and forth behind a dial set on the water.
+//!
+//! ## Place in the whole
+//!
+//! The binary `src/bin/waystep-fishtime.rs` calls [`crate::launch`] with a
+//! [`FishTime`]; the `waystep_dockapp` SDK handles the Wayland side and
+//! calls [`DockApp::draw`] every second.
+//!
+//! The fish animation is not stored anywhere: [`fish_position`] derives
+//! each fish's position from the current time in milliseconds, so the app
+//! has no state to update and the result is the same however often the
+//! tile is redrawn.
+//!
+//! ## Rust notions met here
+//!
+//! - `rem_euclid`: a remainder that is never negative, unlike `%` on
+//!   negative numbers.
+//! - `i64::from(lane)`: lossless integer conversion (as opposed to `as`,
+//!   which may truncate).
+//! - Tuples as return values (`(f32, bool)`) and destructuring with `let`.
+//! - Closures, including one taking `&mut Painter` as a parameter: it
+//!   cannot capture `g` itself, since `g` is also used mutably outside.
 
 use std::time::Duration;
 
@@ -11,18 +32,23 @@ use waystep_dockapp::{
     DockApp, Rgba, TextRenderer,
 };
 
-/// Eau et poissons (la palette commune n'a pas de bleu).
+/// Water and fish (the shared palette has no blue).
 const WATER: Rgba = Rgba::rgb(36, 72, 140);
+/// Fish colour.
 const FISH: Rgba = Rgba::rgb(255, 176, 48);
 
-/// Bornes horizontales de la nage, en pt.
+/// Horizontal bounds of the swim, in pt.
 const LEFT: f32 = 8.0;
 const RIGHT: f32 = 56.0;
 
-/// Position et direction d'un poisson : aller-retour horizontal entre `LEFT`
-/// et `RIGHT`, période de `9000 + lane * 4000` ms, demi-tour à mi-phase.
+/// Position and direction of a fish: a horizontal round trip between
+/// `LEFT` and `RIGHT`, with a period of `9000 + lane * 4000` ms (so the two
+/// fish never stay in step), turning around at mid-phase. Returns `(x,
+/// going_right)`.
 pub fn fish_position(millis: i64, lane: u32) -> (f32, bool) {
     let period = 9000 + i64::from(lane) * 4000;
+    // Phase in 0..1 within the period; first half goes right, second half
+    // comes back, each half mapped to a 0..1 progress `t`.
     let phase = millis.rem_euclid(period) as f32 / period as f32;
     let going_right = phase < 0.5;
     let t = if going_right {
@@ -38,23 +64,29 @@ pub fn fish_position(millis: i64, lane: u32) -> (f32, bool) {
     (x, going_right)
 }
 
-/// Horloge aux poissons.
+/// Fish clock. Stateless apart from the text rasterizer `Painter` needs.
 pub struct FishTime {
     text: TextRenderer,
 }
 
 impl FishTime {
+    /// New fish clock.
     pub fn new() -> Self {
         FishTime {
             text: TextRenderer::new(),
         }
     }
 
+    /// Draws the tile at time `t` (logical points, scaled by `scale`):
+    /// water, then fish, then the dial on top.
     pub fn draw_at(&mut self, canvas: &mut Pixmap, scale: f64, t: NaiveDateTime) {
         let mut g = Painter::new(canvas, scale, &mut self.text);
         g.screen();
         g.rect(INNER.x, INNER.y, INNER.w, INNER.h, WATER);
 
+        // Fish: a disc for the head and a triangle for the tail, on two
+        // lanes near the bottom. The tail is mirrored according to the
+        // direction of travel.
         let millis = t.and_utc().timestamp_millis();
         for lane in 0..2u32 {
             let (x, going_right) = fish_position(millis, lane);
@@ -72,6 +104,8 @@ impl FishTime {
             );
         }
 
+        // Dial: a light disc with twelve ticks; `polar` turns a fraction
+        // of a turn (0 = 12 o'clock, clockwise) into x/y.
         let (cx, cy, r) = (32.0_f32, 32.0_f32, 15.0_f32);
         g.disc(cx, cy, r, color::DIM);
         let polar = |turns: f32, radius: f32| {
@@ -85,6 +119,8 @@ impl FishTime {
             let c = if quarter { color::INK } else { color::TRACK };
             g.line(x0, y0, x1, y1, if quarter { 1.4 } else { 1.0 }, c);
         }
+        // Hands, each including the fraction of the smaller unit so they
+        // move smoothly.
         let seconds = t.second() as f32;
         let minutes = t.minute() as f32 + seconds / 60.0;
         let hours = (t.hour() % 12) as f32 + minutes / 60.0;
@@ -98,12 +134,14 @@ impl FishTime {
     }
 }
 
+/// Standard "initial value" trait, mirrors `new()`.
 impl Default for FishTime {
     fn default() -> Self {
         Self::new()
     }
 }
 
+/// The SDK contract: identity, one-second refresh and drawing.
 impl DockApp for FishTime {
     fn app_id(&self) -> String {
         "waystep-fishtime".into()
@@ -119,12 +157,13 @@ impl DockApp for FishTime {
     }
 }
 
+// Unit tests, compiled only by `cargo test`.
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testutil::{rgb, SCALES};
 
-    /// Accès aux canaux d'une couleur pour les comparaisons de pixels.
+    /// Channels of a colour, for pixel comparisons.
     fn rgb_of(c: Rgba) -> (u8, u8, u8) {
         (c.0, c.1, c.2)
     }

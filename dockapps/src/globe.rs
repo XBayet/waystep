@@ -1,54 +1,88 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Globe terrestre, d'après wmglobe : disque bleu stylisé, continents en
-//! aplats, et frontière jour/nuit qui tourne avec l'heure et bascule avec
-//! les saisons (déclinaison du Soleil).
+//! Earth globe, after wmglobe: a stylised blue disc, flat continents, and a
+//! day/night boundary that turns with the hour and tilts with the seasons
+//! (the Sun's declination).
+//!
+//! ## Place in the whole
+//!
+//! The binary `src/bin/waystep-globe.rs` calls [`crate::launch`] with a
+//! [`Globe`]; the `waystep_dockapp` SDK talks to the Wayland compositor and
+//! calls [`DockApp::draw`] once a minute.
+//!
+//! The astronomy is kept in two pure functions, [`declination`] and
+//! [`subsolar_turns`], testable without drawing. [`Globe::draw_at`] receives
+//! the time as a parameter so the tests can compare noon and midnight.
+//!
+//! The model is deliberately rough: the night side is a half-disc polygon
+//! whose edge (the *terminator*, the line between day and night) is rotated
+//! by the hour and slightly tilted by the season. This is a picture, not a
+//! projection.
+//!
+//! ## Rust notions met here
+//!
+//! - `Vec::new()` + `push`: a growable array, filled point by point.
+//! - Slices `&[(f32, f32)]`: a borrowed view on an array, so `polygon`
+//!   accepts both literal arrays and `Vec`s.
+//! - Inclusive ranges `0..=24` (25 values, both ends included).
+//! - `Default` and `DockApp` trait implementations.
 
 use std::time::Duration;
 
 use chrono::{Datelike, NaiveDateTime, Timelike};
 use waystep_dockapp::{tiny_skia::Pixmap, widgets::Painter, DockApp, Rgba, TextRenderer};
 
-/// Océan, terres et nuit (la palette commune n'a pas de bleu ni de vert de terre).
+/// Ocean, land and night (the shared palette has neither a blue nor a land
+/// green).
 const OCEAN: Rgba = Rgba::rgb(40, 90, 180);
+/// Land colour.
 const LAND: Rgba = Rgba::rgb(70, 150, 80);
+/// Colour of the night side, drawn opaque over the disc.
 const NIGHT: Rgba = Rgba::rgb(8, 14, 40);
 
-/// Centre et rayon du globe, en pt.
+/// Centre and radius of the globe, in pt.
 const CX: f32 = 32.0;
 const CY: f32 = 32.0;
 const R: f32 = 23.0;
 
-/// Déclinaison du Soleil en degrés, d'après le jour de l'année (approximation
-/// sinusoidale, ±23,44° aux solstices).
+/// Declination of the Sun in degrees (its latitude, so to speak), from the
+/// day of the year: a sine approximation, ±23.44° at the solstices and 0
+/// around the March equinox (day 81).
 pub fn declination(day: u32) -> f32 {
     23.44 * (std::f32::consts::TAU * (day as f32 - 81.0) / 365.0).sin()
 }
 
-/// Angle (en tours, 0 = méridien face à nous) du point subsolaire : midi
-/// UTC au méridien 0, la nuit tourne avec l'heure.
+/// Angle (in turns, 0 = the meridian facing us) of the subsolar point, the
+/// spot where the Sun is straight overhead: noon UTC on meridian 0, so the
+/// night side turns with the hour. `fract` keeps the fractional part, which
+/// wraps the value into 0..1.
 pub fn subsolar_turns(t: NaiveDateTime) -> f32 {
     let hours = t.hour() as f32 + t.minute() as f32 / 60.0 + t.second() as f32 / 3600.0;
     (hours / 24.0 + 0.5).fract()
 }
 
-/// Globe animé.
+/// Animated globe. It holds no state besides the text rasterizer that
+/// `Painter` requires: everything is recomputed from the time.
 pub struct Globe {
     text: TextRenderer,
 }
 
 impl Globe {
+    /// New globe.
     pub fn new() -> Self {
         Globe {
             text: TextRenderer::new(),
         }
     }
 
+    /// Draws the globe at time `t`, in logical points (64 pt tile) scaled
+    /// by `scale`. Layers are painted back to front: screen, ocean,
+    /// continents, then the night over them.
     pub fn draw_at(&mut self, canvas: &mut Pixmap, scale: f64, t: NaiveDateTime) {
         let mut g = Painter::new(canvas, scale, &mut self.text);
         g.screen();
         g.disc(CX, CY, R, OCEAN);
 
-        // Continents stylisés (aplats fixes sur le disque).
+        // Stylised continents (fixed flat shapes on the disc).
         g.polygon(
             &[
                 (20.0, 14.0),
@@ -74,9 +108,10 @@ impl Globe {
             LAND,
         );
 
-        // Nuit : demi-disque opposé au point subsolaire (Soleil à droite
-        // quand le point subsolaire nous fait face), terminateur incliné
-        // selon la déclinaison saisonnière.
+        // Night: the half-disc opposite the subsolar point (Sun on the
+        // right when the subsolar point faces us), with the terminator
+        // tilted by the seasonal declination (damped by 0.35 to stay
+        // readable). The half circle is approximated by 25 points.
         let phi = subsolar_turns(t) * std::f32::consts::TAU;
         let tilt = declination(t.ordinal()).to_radians() * 0.35;
         let mut poly = Vec::new();
@@ -89,12 +124,15 @@ impl Globe {
     }
 }
 
+/// Standard "initial value" trait, mirrors `new()`.
 impl Default for Globe {
     fn default() -> Self {
         Self::new()
     }
 }
 
+/// The SDK contract: identity, refresh period (one minute is enough for
+/// the night to move visibly) and drawing.
 impl DockApp for Globe {
     fn app_id(&self) -> String {
         "waystep-globe".into()
@@ -110,12 +148,14 @@ impl DockApp for Globe {
     }
 }
 
+// Unit tests, compiled only by `cargo test`.
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testutil::{rgb, SCALES};
     use chrono::NaiveDate;
 
+    /// The given day of 2025 (1 = 1 January) at the given hour.
     fn moment(day: u32, hour: u32) -> NaiveDateTime {
         NaiveDate::from_ymd_opt(2025, 1, 1)
             .unwrap()
@@ -157,7 +197,7 @@ mod tests {
             let mut midnight = Pixmap::new(px, px).unwrap();
             app.draw_at(&mut midnight, scale, moment(100, 0));
             let s = scale as f32;
-            // Bord droit du disque : éclairé à midi UTC, dans la nuit à minuit.
+            // Right edge of the disc: lit at noon UTC, in the night at midnight.
             let day = rgb(&noon, (52.0 * s) as u32, (32.0 * s) as u32);
             let night = rgb(&midnight, (52.0 * s) as u32, (32.0 * s) as u32);
             assert!(day.2 > night.2, "bleu diurne {day:?} vs nocturne {night:?}");

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! `waystep-sysmon` : moniteur système.
+//! `waystep-sysmon`: system monitor.
 //!
-//! Programme minimal construit sur `launch` ; le motif commun est expliqué
-//! dans `waystep-clock.rs`.
+//! Minimal program built on `launch`; the common pattern is explained
+//! in `waystep-clock.rs`.
 //!
-//! Construit un `SysMon` (module `sysmon`) sur la vraie
-//! racine. Ni argument ni langue.
+//! Builds a `SysMon` (module `sysmon`) on the real
+//! root. No arguments and no language.
 
 use waystep_dockapps::{launch, sources::Sys, sysmon::SysMon};
 

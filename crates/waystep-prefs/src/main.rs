@@ -1,39 +1,39 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Préférences de Waystep — l'équivalent de WPrefs.app : sans argument, la
-//! fenêtre ; avec, la ligne de commande (`waystep-prefs --help`).
+//! Waystep preferences — the equivalent of WPrefs.app: without arguments,
+//! the window; with arguments, the command line (`waystep-prefs --help`).
 //!
-//! Ce fichier est le point d'entrée de l'exécutable. Il ne fait qu'aiguiller :
-//! l'interface graphique est dans `gui.rs`, la ligne de commande dans
-//! `cli.rs`, et les deux s'appuient sur la bibliothèque du même crate
-//! (`lib.rs` : locales, écrans, imprimantes, session, XKB).
+//! This file is the entry point of the executable. It only dispatches: the
+//! graphical interface is in `gui.rs`, the command line in `cli.rs`, and
+//! both rely on the library of the same crate (`lib.rs`: locales, outputs,
+//! printers, session, XKB).
 //!
-//! Notions Rust rencontrées ici : `mod` (déclaration de modules privés au
-//! binaire), `Result` et `match` (traitement explicite du succès et de
-//! l'échec), `Vec<String>` (tableau dynamique de chaînes possédées).
+//! Rust notions met here: `mod` (declaring modules private to the binary),
+//! `Result` and `match` (explicit handling of success and failure),
+//! `Vec<String>` (growable array of owned strings).
 
-// Modules propres à l'exécutable : ils ne font pas partie de la bibliothèque
-// publique (pas de `pub`), car seuls `main` et eux-mêmes en ont besoin.
+// Modules specific to the executable: they are not part of the public
+// library (no `pub`), since only `main` and themselves need them.
 mod cli;
 mod gui;
 
-/// Point d'entrée : choisit entre la fenêtre GTK et la ligne de commande.
+/// Entry point: chooses between the GTK window and the command line.
 ///
-/// `main` renvoie un `ExitCode`, le code de sortie du processus vu par le
-/// shell (0 = succès). Le code de GTK (`glib::ExitCode`) est converti en
-/// octet, seul format que le système accepte.
+/// `main` returns an `ExitCode`, the process exit status seen by the shell
+/// (0 = success). GTK's code (`glib::ExitCode`) is converted to a byte, the
+/// only format the system accepts.
 fn main() -> std::process::ExitCode {
-    // Les arguments, sans le premier (le nom du programme). `collect()`
-    // rassemble l'itérateur dans le type annoté, ici un `Vec<String>`.
+    // The arguments, without the first one (the program name). `collect()`
+    // gathers the iterator into the annotated type, here a `Vec<String>`.
     let args: Vec<String> = std::env::args().skip(1).collect();
-    // Aucun argument : on ouvre la fenêtre et on rend son code de sortie.
+    // No arguments: open the window and return its exit code.
     if args.is_empty() {
         let code = gui::run();
         return std::process::ExitCode::from(code.value() as u8);
     }
-    // Sinon, ligne de commande. `cli::run` renvoie un `Result` : `Ok(())` en
-    // cas de succès, `Err(e)` avec un message sinon. `match` oblige à traiter
-    // les deux cas ; l'erreur est affichée sur la sortie d'erreur.
-    // `&args` prête le vecteur sans en céder la propriété.
+    // Otherwise, command line. `cli::run` returns a `Result`: `Ok(())` on
+    // success, `Err(e)` with a message otherwise. `match` forces us to
+    // handle both cases; the error is printed on standard error.
+    // `&args` lends the vector without giving up ownership.
     match cli::run(&args) {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) => {

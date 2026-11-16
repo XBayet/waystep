@@ -1,33 +1,31 @@
-//! Grab de déplacement d'une fenêtre à la souris.
+//! Grab for moving a window with the mouse.
 //!
-//! # Place dans l'ensemble
+//! # Place in the whole
 //!
-//! Lancé par `Waystep::start_move` (`shell.rs` : clic sur la barre de titre,
-//! Alt + clic) ou par `move_request` (`handlers/xdg_shell.rs` : barre de
-//! titre dessinée par l'application). Pendant le déplacement, il fait appel
-//! à d'autres modules :
+//! Started by `Waystep::start_move` (`shell.rs`: click on the title bar,
+//! Alt + click) or by `move_request` (`handlers/xdg_shell.rs`: title bar
+//! drawn by the application). During the move, it calls into other modules:
 //!
-//! - `layout.rs` : détacher une fenêtre maximisée ou ancrée
-//!   (`detach_for_move`), zones d'ancrage sur les bords (`drop_zone_at`,
-//!   `drop_window`), hauteur de la barre de titre ;
-//! - `edges.rs` : attraction des bords et changement de bureau en poussant
-//!   contre le bord de l'écran.
+//! - `layout.rs`: detaching a maximized or snapped window
+//!   (`detach_for_move`), snap zones on the edges (`drop_zone_at`,
+//!   `drop_window`), title bar height;
+//! - `edges.rs`: edge attraction and switching workspace by pushing against
+//!   the edge of the screen.
 //!
-//! # Notions Rust rencontrées ici
+//! # Rust notions met here
 //!
-//! - `impl PointerGrab<Waystep> for MoveSurfaceGrab` : le trait est
-//!   *générique* (paramétré par le type d'état du compositeur) ; on
-//!   l'implémente pour notre état `Waystep`.
-//! - `&mut Waystep` et `&mut PointerInnerHandle<'_, Waystep>` : emprunts
-//!   mutables de l'état et de la poignée du pointeur, valables le temps de
-//!   l'appel. `'_` est une durée de vie anonyme, déduite par le compilateur.
-//! - `RefCell` et `borrow()` (via `window_data`) : les données propres à
-//!   Waystep sont attachées à chaque fenêtre dans un `RefCell`, qui permet
-//!   de les modifier à travers une référence partagée ; la règle « un seul
-//!   écrivain ou plusieurs lecteurs » y est vérifiée à l'exécution plutôt
-//!   qu'à la compilation.
-//! - Fermeture `move |state| { … }` passée à `insert_idle` : exécutée plus
-//!   tard par la boucle d'événements, elle doit posséder ce qu'elle utilise.
+//! - `impl PointerGrab<Waystep> for MoveSurfaceGrab`: the trait is
+//!   *generic* (parameterized by the compositor's state type); we implement
+//!   it for our `Waystep` state.
+//! - `&mut Waystep` and `&mut PointerInnerHandle<'_, Waystep>`: mutable
+//!   borrows of the state and of the pointer handle, valid for the duration
+//!   of the call. `'_` is an anonymous lifetime, inferred by the compiler.
+//! - `RefCell` and `borrow()` (through `window_data`): Waystep's own data is
+//!   attached to each window in a `RefCell`, which allows modifying it
+//!   through a shared reference; the "one writer or many readers" rule is
+//!   checked at run time rather than at compile time.
+//! - Closure `move |state| { … }` passed to `insert_idle`: run later by the
+//!   event loop, it must own what it uses.
 
 use crate::{layout::DropZone, shell::window_data, Waystep};
 use smithay::utils::IsAlive;
@@ -42,42 +40,41 @@ use smithay::{
     utils::{Logical, Point, Rectangle},
 };
 
-/// Déplacement en cours d'une fenêtre.
+/// A window move in progress.
 ///
-/// La nouvelle position se calcule toujours à partir du point de départ
-/// (`initial_window_location` + déplacement du pointeur depuis
-/// `start_data.location`), et non par accumulation de petits déplacements :
-/// pas d'erreur d'arrondi qui s'additionne.
+/// The new position is always computed from the starting point
+/// (`initial_window_location` + pointer movement since
+/// `start_data.location`), and not by accumulating small moves: no rounding
+/// error adds up.
 pub struct MoveSurfaceGrab {
-    /// Données de départ : position du pointeur et bouton au début du grab.
+    /// Start data: pointer position and button at the start of the grab.
     pub start_data: PointerGrabStartData<Waystep>,
     pub window: Window,
-    /// Position de la fenêtre (coin du contenu, sous la barre de titre) au
-    /// début du déplacement, ou après son détachement.
+    /// Position of the window (corner of the content, below the title bar)
+    /// at the start of the move, or after it was detached.
     pub initial_window_location: Point<i32, Logical>,
-    /// Fenêtre maximisée ou ancrée pas encore détachée : elle reprend sa
-    /// taille libre dès que le pointeur s'éloigne un peu.
+    /// Maximized or snapped window not yet detached: it gets back its free
+    /// size as soon as the pointer moves away a little.
     detach: bool,
-    /// Position d'avant le déplacement (ou d'avant l'ancrage).
+    /// Position before the move (or before snapping).
     origin: Rectangle<i32, Logical>,
-    /// Zone d'ancrage sous le pointeur (aperçu affiché, appliquée au lâcher).
+    /// Snap zone under the pointer (preview shown, applied on drop).
     zone: Option<(DropZone, Rectangle<i32, Logical>)>,
 }
 
-/// Distance (points) à partir de laquelle une fenêtre ancrée se détache.
+/// Distance (points) beyond which a snapped window detaches.
 const DETACH_DISTANCE: f64 = 8.0;
 
 impl MoveSurfaceGrab {
-    /// Prépare le grab. Une fenêtre maximisée ou ancrée n'est pas détachée
-    /// tout de suite : un simple clic sur sa barre de titre ne doit pas la
-    /// faire changer de taille.
+    /// Prepares the grab. A maximized or snapped window is not detached
+    /// right away: a simple click on its title bar must not change its size.
     pub fn new(
         start_data: PointerGrabStartData<Waystep>,
         window: Window,
         initial_window_location: Point<i32, Logical>,
     ) -> Self {
-        // Bloc `{ … }` : l'emprunt `borrow()` des données de la fenêtre est
-        // relâché à la fin du bloc, dès que `detach` est calculé.
+        // Block `{ … }`: the `borrow()` of the window's data is released at
+        // the end of the block, as soon as `detach` is computed.
         let detach = {
             let data = window_data(&window).borrow();
             data.maximized || data.snap.is_some()
@@ -94,10 +91,10 @@ impl MoveSurfaceGrab {
     }
 }
 
-/// Comportement du grab pour chaque événement du pointeur.
+/// Behavior of the grab for each pointer event.
 impl PointerGrab<Waystep> for MoveSurfaceGrab {
-    /// Le pointeur bouge : la fenêtre suit, avec détachement, aperçu
-    /// d'ancrage, changement de bureau au bord et attraction des bords.
+    /// The pointer moves: the window follows, with detaching, snap preview,
+    /// workspace switching at the edge and edge attraction.
     fn motion(
         &mut self,
         data: &mut Waystep,
@@ -107,16 +104,17 @@ impl PointerGrab<Waystep> for MoveSurfaceGrab {
     ) {
         // While the grab is active, no client has pointer focus
         handle.motion(data, None, event);
-        // Fenêtre fermée, miniaturisée ou envoyée sur un autre bureau pendant
-        // le déplacement : le grab s'arrête (sinon elle reviendrait ici).
+        // Window closed, miniaturized or sent to another workspace during the
+        // move: the grab stops (otherwise the window would come back here).
         if !self.window.alive() || data.space.element_location(&self.window).is_none() {
             handle.unset_grab(self, data, event.serial, event.time, true);
             return;
         }
 
-        // Étape 1 : fenêtre maximisée ou ancrée. Tant que le pointeur reste
-        // à moins de `DETACH_DISTANCE`, rien ne bouge ; au-delà, elle reprend
-        // sa taille libre sous le pointeur et le calcul repart de là.
+        // Step 1: maximized or snapped window. As long as the pointer stays
+        // within `DETACH_DISTANCE`, nothing moves; beyond that, the window
+        // gets back its free size under the pointer and the computation
+        // starts again from there.
         let delta = event.location - self.start_data.location;
         if self.detach {
             if delta.x.hypot(delta.y) < DETACH_DISTANCE {
@@ -130,25 +128,25 @@ impl PointerGrab<Waystep> for MoveSurfaceGrab {
                 self.origin = origin;
             }
         }
-        // Étape 2 : zone d'ancrage sous le pointeur. L'aperçu n'est mis à
-        // jour que si la zone change.
+        // Step 2: snap zone under the pointer. The preview is only updated
+        // when the zone changes.
         let zone = data.drop_zone_at(event.location);
         if zone != self.zone {
             self.zone = zone;
             data.snap_preview.set(zone.map(|(_, rect)| rect));
         }
-        // Étape 3 : pousser contre le bord gauche ou droit de l'écran change
-        // de bureau après un délai (voir `edges.rs`).
+        // Step 3: pushing against the left or right edge of the screen
+        // switches workspace after a delay (see `edges.rs`).
         data.edge_push(&self.window, event.location);
-        // Étape 4 : nouvelle position, arrondie au point entier.
+        // Step 4: new position, rounded to a whole point.
         let mut new_location: Point<i32, Logical> =
             (self.initial_window_location.to_f64() + delta).to_i32_round();
-        // Attraction des bords (sauf pendant un aperçu d'ancrage).
+        // Edge attraction (except while a snap preview is shown).
         if self.zone.is_none() {
             new_location = data.attract_edges(&self.window, new_location, event.location);
         }
-        // La barre de titre ne sort pas par le haut de l'écran : la fenêtre
-        // resterait sinon impossible à rattraper à la souris.
+        // The title bar does not leave through the top of the screen:
+        // otherwise the window could no longer be caught with the mouse.
         let top = data
             .space
             .outputs()
@@ -158,16 +156,16 @@ impl PointerGrab<Waystep> for MoveSurfaceGrab {
             .unwrap_or(0);
         let title = data.decoration_heights(&self.window).0;
         new_location.y = new_location.y.max(top + title);
-        // Étape 5 : appliquer. `map_element` replace la fenêtre au sommet de
-        // la pile et, avec `true`, la marque active ; une fenêtre X11 doit
-        // en plus connaître sa nouvelle position.
+        // Step 5: apply. `map_element` puts the window back on top of the
+        // stack and, with `true`, marks it active; an X11 window must also
+        // learn its new position.
         data.space
             .map_element(self.window.clone(), new_location, true);
         data.sync_x11_geometry(&self.window);
     }
 
-    // Les autres fonctions du trait, sauf `button`, `start_data` et `unset`,
-    // transmettent l'événement au client sans le modifier.
+    // The other functions of the trait, except `button`, `start_data` and
+    // `unset`, forward the event to the client unchanged.
 
     fn relative_motion(
         &mut self,
@@ -179,8 +177,8 @@ impl PointerGrab<Waystep> for MoveSurfaceGrab {
         handle.relative_motion(data, focus, event);
     }
 
-    /// Bouton : quand le bouton gauche est relâché, le déplacement se
-    /// termine, en ancrant la fenêtre si elle était lâchée sur une zone.
+    /// Button: when the left button is released, the move ends, snapping
+    /// the window if it was dropped on a zone.
     fn button(
         &mut self,
         data: &mut Waystep,
@@ -196,11 +194,11 @@ impl PointerGrab<Waystep> for MoveSurfaceGrab {
         if !handle.current_pressed().contains(&BTN_LEFT) {
             // No more buttons are pressed, release the grab.
             if let Some(zone) = self.zone.take() {
-                // Après le grab : l'ancrage rafraîchit le focus du pointeur,
-                // dont le verrou est tenu pendant cet appel.
-                // `insert_idle` exécute la fermeture au prochain tour de la
-                // boucle d'événements, quand le grab est terminé. Les valeurs
-                // sont copiées d'avance car `self` n'existera plus.
+                // After the grab: snapping refreshes the pointer focus, whose
+                // lock is held during this call.
+                // `insert_idle` runs the closure on the next turn of the
+                // event loop, once the grab is over. The values are copied
+                // beforehand because `self` will no longer exist.
                 let (window, origin) = (self.window.clone(), self.origin);
                 data.loop_handle.insert_idle(move |state| {
                     if window.alive() && state.space.element_location(&window).is_some() {
@@ -301,9 +299,9 @@ impl PointerGrab<Waystep> for MoveSurfaceGrab {
         &self.start_data
     }
 
-    /// Fin du grab, quelle qu'en soit la cause (bouton relâché, fenêtre
-    /// disparue, grab remplacé) : on retire l'aperçu d'ancrage et on arrête
-    /// la minuterie de changement de bureau.
+    /// End of the grab, whatever the cause (button released, window gone,
+    /// grab replaced): we remove the snap preview and stop the
+    /// workspace-switch timer.
     fn unset(&mut self, data: &mut Waystep) {
         data.snap_preview.set(None);
         data.stop_edge_push();

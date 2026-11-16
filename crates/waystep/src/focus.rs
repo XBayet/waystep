@@ -1,41 +1,40 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Cible du focus clavier et pointeur : une surface Wayland, ou une fenêtre
-//! X11 (XWayland), dont le focus doit aussi être donné côté X.
+//! Keyboard and pointer focus target: a Wayland surface, or an X11 window
+//! (XWayland), whose focus must also be given on the X side.
 //!
-//! # Place dans l'ensemble
+//! # Place in the whole
 //!
-//! Le seat de Smithay a besoin de savoir *à qui* envoyer le clavier et le
-//! pointeur. `handlers/mod.rs` déclare ce type par `SeatHandler` :
+//! Smithay's seat needs to know *whom* to send keyboard and pointer events
+//! to. `handlers/mod.rs` declares this type through `SeatHandler`:
 //! `type KeyboardFocus = FocusTarget; type PointerFocus = FocusTarget;`.
-//! Toute surface sous le pointeur (`shell.rs`, `surface_under`) et toute
-//! fenêtre qui reçoit le focus (`shell.rs`, `focus_target`) est donc
-//! convertie en `FocusTarget`.
+//! Every surface under the pointer (`shell.rs`, `surface_under`) and every
+//! window receiving the focus (`shell.rs`, `focus_target`) is therefore
+//! converted into a `FocusTarget`.
 //!
-//! Pourquoi ne pas utiliser directement `WlSurface` ? Une fenêtre X11 doit
-//! recevoir le focus par le protocole X (le gestionnaire X11 de Smithay le
-//! fait quand on passe par `X11Surface`), pas seulement par Wayland. Smithay
-//! sait déjà le faire pour chacun des deux types ; ce fichier se contente de
-//! les réunir dans une `enum` et de transmettre chaque appel à la bonne
-//! variante.
+//! Why not use `WlSurface` directly? An X11 window must receive the focus
+//! through the X protocol (Smithay's X11 window manager does it when going
+//! through `X11Surface`), not only through Wayland. Smithay already knows how
+//! to do this for each of the two types; this file merely gathers them into
+//! an `enum` and forwards each call to the right variant.
 //!
-//! # Notions Rust rencontrées ici
+//! # Rust notions met here
 //!
-//! - *Traits* : un trait est une interface (`KeyboardTarget`,
-//!   `PointerTarget`, `IsAlive`…). `impl Trait for Type` fournit ses
-//!   méthodes pour un type donné ; Smithay peut alors appeler `enter`,
-//!   `key`, `motion`… sur un `FocusTarget` sans connaître Waystep.
-//! - `KeyboardTarget<Waystep>` : trait *générique*, paramétré par le type
-//!   d'état du compositeur que ses méthodes reçoivent (`data: &mut Waystep`).
-//! - `From<T>` : conversion standard ; l'implémenter permet d'écrire
-//!   `surface.into()` pour obtenir un `FocusTarget`.
-//! - `Cow` (« copy on write ») : rend soit un emprunt d'une valeur existante
-//!   (`Cow::Borrowed`), soit une valeur possédée (`Cow::Owned`) quand il a
-//!   fallu la fabriquer. Évite une copie dans le cas courant.
-//! - `macro_rules!` : macro déclarative, qui produit du code au moment de la
-//!   compilation à partir de motifs ; ici pour ne pas écrire vingt fois le
-//!   même `match`.
-//! - `'_` : durée de vie anonyme, laissée au compilateur ; elle dit seulement
-//!   que la valeur rendue emprunte à `self`.
+//! - *Traits*: a trait is an interface (`KeyboardTarget`, `PointerTarget`,
+//!   `IsAlive`…). `impl Trait for Type` provides its methods for a given
+//!   type; Smithay can then call `enter`, `key`, `motion`… on a
+//!   `FocusTarget` without knowing about Waystep.
+//! - `KeyboardTarget<Waystep>`: a *generic* trait, parameterized by the type
+//!   of compositor state its methods receive (`data: &mut Waystep`).
+//! - `From<T>`: standard conversion; implementing it allows writing
+//!   `surface.into()` to get a `FocusTarget`.
+//! - `Cow` ("copy on write"): returns either a borrow of an existing value
+//!   (`Cow::Borrowed`) or an owned value (`Cow::Owned`) when it had to be
+//!   built. Avoids a copy in the common case.
+//! - `macro_rules!`: a declarative macro, which produces code at compile
+//!   time from patterns; used here to avoid writing the same `match` twenty
+//!   times.
+//! - `'_`: anonymous lifetime, left to the compiler; it only says that the
+//!   returned value borrows from `self`.
 
 use std::borrow::Cow;
 
@@ -59,22 +58,23 @@ use smithay::{
 
 use crate::Waystep;
 
-/// Ce qui peut recevoir le focus clavier ou pointeur.
+/// What can receive the keyboard or pointer focus.
 #[derive(Debug, Clone, PartialEq)]
 pub enum FocusTarget {
-    /// Surface Wayland : fenêtre, popup, layer-shell, dock-app, verrouillage.
+    /// Wayland surface: window, popup, layer-shell, dock-app, lock screen.
     Surface(WlSurface),
-    /// Fenêtre X11 gérée par XWayland.
+    /// X11 window managed by XWayland.
     X11(X11Surface),
 }
 
+/// A bare Wayland surface becomes a `Surface` target.
 impl From<WlSurface> for FocusTarget {
     fn from(s: WlSurface) -> Self {
         FocusTarget::Surface(s)
     }
 }
 
-/// Un popup (menu d'un client) reçoit le focus par sa surface.
+/// A popup (a client's menu) receives the focus through its surface.
 impl From<smithay::desktop::PopupKind> for FocusTarget {
     fn from(p: smithay::desktop::PopupKind) -> Self {
         FocusTarget::Surface(p.wl_surface().clone())
@@ -82,7 +82,7 @@ impl From<smithay::desktop::PopupKind> for FocusTarget {
 }
 
 impl FocusTarget {
-    /// Surface Wayland de la cible (une fenêtre X11 n'en a pas toujours encore).
+    /// Wayland surface of the target (an X11 window does not always have one yet).
     pub fn surface(&self) -> Option<WlSurface> {
         match self {
             FocusTarget::Surface(s) => Some(s.clone()),
@@ -91,8 +91,8 @@ impl FocusTarget {
     }
 }
 
-/// Smithay vérifie que la cible existe encore avant de lui envoyer un
-/// événement (la fenêtre a pu être fermée entre-temps).
+/// Smithay checks that the target still exists before sending it an event
+/// (the window may have been closed in the meantime).
 impl IsAlive for FocusTarget {
     fn alive(&self) -> bool {
         match self {
@@ -102,8 +102,8 @@ impl IsAlive for FocusTarget {
     }
 }
 
-/// Relie la cible à sa surface Wayland et à son client, que Smithay a
-/// besoin de retrouver à partir d'une cible de focus.
+/// Links the target to its Wayland surface and its client, which Smithay
+/// needs to find from a focus target.
 impl WaylandFocus for FocusTarget {
     fn wl_surface(&self) -> Option<Cow<'_, WlSurface>> {
         match self {
@@ -120,13 +120,13 @@ impl WaylandFocus for FocusTarget {
     }
 }
 
-/// Délègue un appel à la variante.
+/// Delegates a call to the variant.
 ///
-/// `dispatch!(self, Trait, methode(a, b))` devient un `match` qui appelle
-/// `Trait::<Waystep>::methode(s, a, b)` sur la surface ou la fenêtre X11.
-/// Les `$nom:genre` sont des variables de la macro (`ident` : un nom,
-/// `expr` : une expression) ; `$($arg:expr),*` accepte une liste d'arguments
-/// séparés par des virgules.
+/// `dispatch!(self, Trait, method(a, b))` becomes a `match` that calls
+/// `Trait::<Waystep>::method(s, a, b)` on the surface or the X11 window. The
+/// `$name:kind` are macro variables (`ident`: a name, `expr`: an
+/// expression); `$($arg:expr),*` accepts a comma-separated list of
+/// arguments.
 macro_rules! dispatch {
     ($self:ident, $trait:ident, $method:ident ( $($arg:expr),* )) => {
         match $self {
@@ -136,8 +136,8 @@ macro_rules! dispatch {
     };
 }
 
-/// Événements clavier : entrée et sortie du focus, touches, modificateurs.
-/// Chaque méthode transmet l'appel à la variante, sans traitement propre.
+/// Keyboard events: focus enter and leave, keys, modifiers. Each method
+/// forwards the call to the variant, with no processing of its own.
 impl KeyboardTarget<Waystep> for FocusTarget {
     fn enter(
         &self,
@@ -181,9 +181,9 @@ impl KeyboardTarget<Waystep> for FocusTarget {
     }
 }
 
-/// Événements du pointeur : mouvements, boutons, molette (`axis`), fin de
-/// groupe d'événements (`frame`), gestes du pavé tactile (balayage,
-/// pincement, appui). Transmis à la variante, comme pour le clavier.
+/// Pointer events: motion, buttons, wheel (`axis`), end of an event group
+/// (`frame`), touchpad gestures (swipe, pinch, hold). Forwarded to the
+/// variant, as for the keyboard.
 impl PointerTarget<Waystep> for FocusTarget {
     fn enter(&self, seat: &Seat<Waystep>, data: &mut Waystep, event: &MotionEvent) {
         dispatch!(self, PointerTarget, enter(seat, data, event))

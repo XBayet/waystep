@@ -1,33 +1,34 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! `state.kdl` : ce que Waystep retient d'une session à l'autre (contenu du
-//! dock, bureau courant), écrit par Waystep lui-même à côté de
-//! `waystep.kdl` — l'équivalent du `WMState` de Window Maker.
+//! `state.kdl`: what Waystep remembers from one session to the next (dock
+//! contents, current workspace), written by Waystep itself next to
+//! `waystep.kdl` — the equivalent of Window Maker's `WMState`.
 //!
-//! Le dock de `state.kdl` prime : celui de `waystep.kdl` ne sert qu'à le
-//! remplir tant que `state.kdl` n'en a pas.
+//! The dock in `state.kdl` takes precedence: the one in `waystep.kdl` only
+//! serves to fill it as long as `state.kdl` has none.
 //!
-//! Pourquoi deux fichiers : `waystep.kdl` appartient à l'utilisateur (il
-//! l'écrit, le commente, le versionne parfois), alors que le contenu du
-//! dock change à chaque glisser-déposer d'appicon. Écrire ces changements
-//! dans un fichier séparé évite de réécrire sans cesse la configuration.
+//! Why two files: `waystep.kdl` belongs to the user (they write it,
+//! comment it, sometimes keep it under version control), whereas the dock
+//! contents change with every appicon drag and drop. Writing those changes
+//! to a separate file avoids constantly rewriting the configuration.
 //!
-//! Qui s'en sert :
-//! - le compositeur (`crates/waystep/src/dock.rs`) lit l'état au démarrage
-//!   et le réécrit quand le dock, le Clip ou le bureau courant changent ;
-//! - l'outil de préférences (`waystep-prefs`) le lit et le modifie pour
-//!   éditer le dock ;
-//! - l'import Window Maker ([`crate::wmaker`]) y range le dock et le Clip
-//!   importés.
+//! Who uses it:
+//! - the compositor (`crates/waystep/src/dock.rs`) reads the state at
+//!   startup and rewrites it when the dock, the Clip or the current
+//!   workspace changes;
+//! - the preferences tool (`waystep-prefs`) reads and modifies it to edit
+//!   the dock;
+//! - the Window Maker import ([`crate::wmaker`]) stores the imported dock
+//!   and Clip in it.
 //!
-//! Le format est du KDL, comme la configuration : les fonctions de lecture
-//! d'un lanceur (`parse_launcher`, dans `lib.rs`) et d'écriture
-//! (`dock_node`, `launcher_line`, dans `edit.rs`) sont partagées.
+//! The format is KDL, like the configuration: the functions that read a
+//! launcher (`parse_launcher`, in `lib.rs`) and write it (`dock_node`,
+//! `launcher_line`, in `edit.rs`) are shared.
 //!
-//! Notions Rust rencontrées ici : `use crate::…` (importer des éléments
-//! d'autres modules de la même bibliothèque, y compris ceux marqués
-//! `pub(crate)`, visibles dans la crate seulement), `Option` employé pour
-//! distinguer « pas encore retenu » de « vide », durées de vie (`'a`) sur
-//! des emprunts renvoyés, motifs de tranche (`[e]`).
+//! Rust notions met here: `use crate::…` (importing items from other
+//! modules of the same library, including those marked `pub(crate)`,
+//! visible inside the crate only), `Option` used to tell "not remembered
+//! yet" from "empty", lifetimes (`'a`) on returned borrows, slice patterns
+//! (`[e]`).
 
 use std::path::{Path, PathBuf};
 
@@ -37,44 +38,44 @@ use crate::{
     command_args, edit::dock_node, invalid, parse_launcher, Config, ConfigError, Launcher,
 };
 
-/// Nom du fichier, dans le dossier de la configuration.
+/// File name, in the configuration directory.
 pub const FILE_NAME: &str = "state.kdl";
 
-/// Contenu de `state.kdl` une fois lu.
+/// Contents of `state.kdl` once parsed.
 ///
-/// `dock` et `dockapps` sont des `Option` : `None` veut dire « l'état ne
-/// dit rien, prendre ceux de la configuration », alors que `Some(vec![])`
-/// veut dire « l'utilisateur a vidé le dock ». Une simple liste vide ne
-/// permettrait pas de distinguer ces deux cas.
+/// `dock` and `dockapps` are `Option`s: `None` means "the state says
+/// nothing, take those of the configuration", whereas `Some(vec![])`
+/// means "the user emptied the dock". A plain empty list could not tell
+/// these two cases apart.
 ///
-/// `#[derive(Default)]` fournit `State::default()` : chaque champ prend sa
-/// valeur par défaut (`None`, `0`, liste vide, `false`), c'est-à-dire
-/// l'état d'une première session.
+/// `#[derive(Default)]` provides `State::default()`: each field takes its
+/// default value (`None`, `0`, empty list, `false`), that is, the state of
+/// a first session.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct State {
-    /// Lanceurs du dock, dans l'ordre ; `None` : pas encore retenus.
+    /// Dock launchers, in order; `None`: not remembered yet.
     pub dock: Option<Vec<Launcher>>,
-    /// Dock-apps lancées au démarrage, dans l'ordre.
+    /// Dock-apps launched at startup, in order.
     pub dockapps: Option<Vec<Vec<String>>>,
-    /// Bureau affiché à la fermeture (à partir de 0).
+    /// Workspace shown when the session ended (starting from 0).
     pub workspace: usize,
-    /// Lanceurs retenus par le Clip, par bureau.
+    /// Launchers kept by the Clip, per workspace.
     ///
-    /// L'indice extérieur est le numéro du bureau. La liste peut être plus
-    /// courte que le nombre de bureaux : le compositeur retire les bureaux
-    /// vides en fin de liste avant d'écrire.
+    /// The outer index is the workspace number. The list may be shorter
+    /// than the number of workspaces: the compositor drops the empty
+    /// workspaces at the end of the list before writing.
     pub clip: Vec<Vec<Launcher>>,
-    /// Clip replié (ses icônes masquées).
+    /// Clip collapsed (its icons hidden).
     pub clip_collapsed: bool,
 }
 
 impl State {
-    /// `state.kdl` à côté du fichier de configuration `config`.
+    /// `state.kdl` next to the configuration file `config`.
     ///
-    /// `&Path` est un chemin emprunté (en lecture), `PathBuf` un chemin
-    /// possédé, renvoyé à l'appelant : même relation qu'entre `&str` et
-    /// `String`. Un chemin sans dossier parent donne `state.kdl` dans le
-    /// dossier courant.
+    /// `&Path` is a borrowed path (read-only), `PathBuf` an owned path,
+    /// returned to the caller: the same relationship as between `&str` and
+    /// `String`. A path without a parent directory gives `state.kdl` in the
+    /// current directory.
     pub fn path_for(config: &Path) -> PathBuf {
         config
             .parent()
@@ -82,24 +83,24 @@ impl State {
             .unwrap_or_else(|| PathBuf::from(FILE_NAME))
     }
 
-    /// Interprète le texte de `state.kdl`.
+    /// Interprets the text of `state.kdl`.
     ///
-    /// Étape 1 : analyse syntaxique KDL par la bibliothèque `kdl`
-    /// (`text.parse()` choisit l'analyseur d'après le type annoncé,
-    /// `KdlDocument`). Une erreur de syntaxe remonte par `?` ; elle est
-    /// convertie automatiquement en `ConfigError::Syntax` (voir `lib.rs`).
+    /// Step 1: KDL syntax analysis by the `kdl` library (`text.parse()`
+    /// picks the parser from the declared type, `KdlDocument`). A syntax
+    /// error goes up through `?`; it is converted automatically into
+    /// `ConfigError::Syntax` (see `lib.rs`).
     ///
-    /// Étape 2 : chaque nœud racine connu remplit son champ. Contrairement
-    /// à la configuration, un nœud inconnu est ignoré : un `state.kdl` écrit
-    /// par une version plus récente de Waystep reste lisible.
+    /// Step 2: each known root node fills its field. Unlike the
+    /// configuration, an unknown node is ignored: a `state.kdl` written by
+    /// a newer version of Waystep stays readable.
     pub fn parse(text: &str) -> Result<State, ConfigError> {
         let doc: KdlDocument = text.parse()?;
         let mut state = State::default();
         for node in doc.nodes() {
             match node.name().value() {
-                // `dock { launcher …; drawer …; dockapp …; }` : même syntaxe
-                // que le dock de la configuration. Un bloc `dock` présent,
-                // même vide, donne `Some` : le dock a été retenu.
+                // `dock { launcher …; drawer …; dockapp …; }`: same syntax
+                // as the configuration's dock. A `dock` block that is
+                // present, even empty, gives `Some`: the dock was remembered.
                 "dock" => {
                     let (mut launchers, mut dockapps) = (Vec::new(), Vec::new());
                     for item in node.children().map(|c| c.nodes()).unwrap_or_default() {
@@ -112,10 +113,10 @@ impl State {
                     state.dock = Some(launchers);
                     state.dockapps = Some(dockapps);
                 }
-                // `workspace 2` : exactement un argument (motif de tranche
-                // `[e]`), sans nom, entier positif. Le `if` après un motif
-                // est une garde : condition supplémentaire pour que la
-                // branche s'applique.
+                // `workspace 2`: exactly one argument (slice pattern `[e]`),
+                // unnamed, a non-negative integer. The `if` after a pattern
+                // is a guard: an extra condition for the arm to
+                // apply.
                 "workspace" => match node.entries() {
                     [e] if e.name().is_none() => match e.value() {
                         KdlValue::Integer(i) if *i >= 0 => state.workspace = *i as usize,
@@ -123,9 +124,9 @@ impl State {
                     },
                     _ => return Err(invalid("workspace", "un entier positif est attendu")),
                 },
-                // `clip collapsed=#true { workspace { launcher …; } … }` :
-                // un bloc enfant par bureau, dans l'ordre ; le nom des blocs
-                // enfants n'est pas vérifié, seule leur position compte.
+                // `clip collapsed=#true { workspace { launcher …; } … }`:
+                // one child block per workspace, in order; the names of the
+                // child blocks are not checked, only their position counts.
                 "clip" => {
                     state.clip_collapsed = node
                         .get("collapsed")
@@ -139,18 +140,18 @@ impl State {
                         state.clip.push(items);
                     }
                 }
-                // Clés d'une version plus récente : ignorées.
+                // Keys from a newer version: ignored.
                 _ => {}
             }
         }
         Ok(state)
     }
 
-    /// Lit `path` ; un fichier absent donne un état vide.
+    /// Reads `path`; a missing file gives an empty state.
     ///
-    /// Le `match` trie les résultats de la lecture : succès, fichier absent
-    /// (cas normal à la première session, pas une erreur), autre erreur
-    /// d'entrée-sortie (droits, disque), renvoyée avec le chemin en cause.
+    /// The `match` sorts the outcomes of the read: success, missing file
+    /// (the normal case in the first session, not an error), other I/O
+    /// error (permissions, disk), returned with the path involved.
     pub fn load(path: &Path) -> Result<State, ConfigError> {
         match std::fs::read_to_string(path) {
             Ok(text) => State::parse(&text),
@@ -162,32 +163,32 @@ impl State {
         }
     }
 
-    /// Lanceurs en usage : ceux de l'état, sinon ceux de la configuration.
+    /// Launchers in use: those of the state, otherwise those of the configuration.
     ///
-    /// C'est ici que s'applique la règle « le dock de `state.kdl` prime ».
-    /// La durée de vie `'a` dit au compilateur que la tranche renvoyée
-    /// emprunte soit `self`, soit `config` : elle ne doit survivre à aucun
-    /// des deux. `as_deref` transforme `&Option<Vec<T>>` en
-    /// `Option<&[T]>`, sans copier la liste.
+    /// This is where the rule "the dock in `state.kdl` takes precedence"
+    /// applies. The lifetime `'a` tells the compiler that the returned
+    /// slice borrows either `self` or `config`: it must outlive neither of
+    /// them. `as_deref` turns `&Option<Vec<T>>` into
+    /// `Option<&[T]>`, without copying the list.
     pub fn launchers<'a>(&'a self, config: &'a Config) -> &'a [Launcher] {
         self.dock.as_deref().unwrap_or(&config.dock)
     }
 
-    /// Dock-apps en usage : celles de l'état, sinon celles de la configuration.
+    /// Dock-apps in use: those of the state, otherwise those of the configuration.
     pub fn dockapps<'a>(&'a self, config: &'a Config) -> &'a [Vec<String>] {
         self.dockapps.as_deref().unwrap_or(&config.dockapps)
     }
 
-    /// Texte KDL complet de l'état, relisible par [`State::parse`].
+    /// Complete KDL text of the state, readable again by [`State::parse`].
     ///
-    /// Les blocs ne sont écrits que s'ils portent une information : `dock`
-    /// seulement s'il a été retenu (sinon la configuration continue de
-    /// s'appliquer), `clip` seulement s'il contient une icône ou est replié.
-    /// Le bureau courant est toujours écrit.
+    /// Blocks are only written if they carry information: `dock` only if
+    /// it was remembered (otherwise the configuration keeps applying),
+    /// `clip` only if it holds an icon or is collapsed. The current
+    /// workspace is always written.
     pub fn to_kdl(&self) -> String {
-        // En-tête explicatif pour qui ouvrirait le fichier. Le `\` en fin
-        // de ligne continue la chaîne littérale sur la ligne suivante, en
-        // supprimant l'indentation du code source.
+        // Explanatory header for whoever opens the file. The `\` at the end
+        // of a line continues the string literal on the next line,
+        // removing the indentation of the source code.
         let mut text = String::from(
             "// Écrit par Waystep : contenu du dock et bureau courant. Modifiable\n\
              // à la main quand Waystep ne tourne pas ; le dock d'ici prime sur\n\
@@ -200,9 +201,9 @@ impl State {
             );
             text.push('\n');
         }
-        // Clip : un bloc `workspace` par bureau, y compris les bureaux
-        // vides, pour que la position de chaque bloc reste le numéro du
-        // bureau. Dans `format!`, `{{` produit une accolade littérale.
+        // Clip: one `workspace` block per workspace, empty workspaces
+        // included, so that the position of each block stays the workspace
+        // number. In `format!`, `{{` produces a literal brace.
         if self.clip.iter().any(|c| !c.is_empty()) || self.clip_collapsed {
             text += &format!("clip collapsed=#{} {{\n", self.clip_collapsed);
             for ws in &self.clip {
@@ -218,23 +219,23 @@ impl State {
         text
     }
 
-    /// Écrit le fichier (remplacement atomique, droits et lien symbolique
-    /// éventuel conservés).
+    /// Writes the file (atomic replacement, permissions and possible
+    /// symbolic link preserved).
     pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
         crate::edit::write_atomic(path, &self.to_kdl())
     }
 }
 
-// Tests (compilés seulement par `cargo test`) : l'écriture et la relecture
-// de l'état, et la règle de priorité entre état et configuration.
+// Tests (compiled only by `cargo test`): writing and parsing back the
+// state, and the precedence rule between state and configuration.
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Aller-retour : ce que `to_kdl` écrit, `parse` le relit à l'identique,
-    /// y compris les guillemets dans une commande, un tiroir dans le Clip,
-    /// un bureau vide en tête du Clip et l'état entièrement vide.
-    /// `..Default::default()` complète les champs non cités d'une structure.
+    /// Round trip: what `to_kdl` writes, `parse` reads back identically,
+    /// including quotes in a command, a drawer in the Clip, an empty
+    /// workspace at the head of the Clip and the completely empty state.
+    /// `..Default::default()` fills in the fields of a struct not listed.
     #[test]
     fn round_trip() {
         let state = State {
@@ -267,11 +268,11 @@ mod tests {
         assert_eq!(State::parse(&empty.to_kdl()).unwrap(), empty);
     }
 
-    /// Sans dock dans l'état, ceux de la configuration s'appliquent ; un
-    /// bloc `dock` vide dans l'état les masque (dock vidé volontairement).
-    /// Vérifie aussi le refus d'un bureau négatif, et que l'identifiant de
-    /// fenêtre d'un lanceur sans `app-id` est le nom du programme, sans son
-    /// chemin.
+    /// Without a dock in the state, the configuration's ones apply; an
+    /// empty `dock` block in the state hides them (dock emptied on
+    /// purpose). Also checks the rejection of a negative workspace, and
+    /// that the window identifier of a launcher without `app-id` is the
+    /// program name, without its path.
     #[test]
     fn state_dock_takes_precedence() {
         let config =

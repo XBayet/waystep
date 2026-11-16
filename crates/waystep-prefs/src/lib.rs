@@ -1,27 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Données et actions de l'outil de préférences, sans interface graphique :
-//! dispositions clavier, locales, imprimantes, écrans, rechargement de
-//! Waystep. Utilisées par l'interface GTK et par la ligne de commande.
+//! Data and actions of the preferences tool, without any graphical interface:
+//! keyboard layouts, locales, printers, outputs (screens), reloading
+//! Waystep. Used by both the GTK interface and the command line.
 //!
-//! Ce fichier est la racine de la *bibliothèque* du crate `waystep-prefs`.
-//! Le crate contient aussi un exécutable (`main.rs`) : en Rust, un même
-//! paquet peut fournir une bibliothèque (`lib.rs`) et un binaire
-//! (`main.rs`). Le binaire utilise la bibliothèque comme n'importe quel
-//! autre crate, sous le nom `waystep_prefs::…`. Séparer ainsi la logique
-//! (ici, testable sans écran) de l'interface (`gui.rs`, `cli.rs`) permet de
-//! tester le traitement des données sans lancer GTK.
+//! This file is the root of the *library* of the `waystep-prefs` crate.
+//! The crate also contains an executable (`main.rs`): in Rust, one package
+//! can provide both a library (`lib.rs`) and a binary (`main.rs`). The
+//! binary uses the library like any other crate, under the name
+//! `waystep_prefs::…`. Splitting the logic (here, testable without a
+//! screen) from the interface (`gui.rs`, `cli.rs`) this way lets us test
+//! the data handling without starting GTK.
 //!
-//! Notion Rust : `pub mod nom;` déclare un module dont le code est dans
-//! `nom.rs` à côté de ce fichier, et le rend visible de l'extérieur
-//! (`pub`). Sans `pub`, le module ne serait utilisable que dans ce crate.
+//! Rust notion: `pub mod name;` declares a module whose code lives in
+//! `name.rs` next to this file, and makes it visible from outside (`pub`).
+//! Without `pub`, the module could only be used inside this crate.
 
-/// Locales UTF-8 installées sur le système (`locale -a`).
+/// UTF-8 locales installed on the system (`locale -a`).
 pub mod locales;
-/// Écrans (sorties) : lecture et écriture de leur réglage dans la configuration KDL.
+/// Outputs (screens): reading and writing their settings in the KDL configuration.
 pub mod outputs;
-/// Imprimantes CUPS : liste, état, imprimante par défaut.
+/// CUPS printers: list, state, default printer.
 pub mod printers;
-/// Dialogue avec la session Waystep en cours via sa socket de commande.
+/// Talking to the running Waystep session through its command socket.
 pub mod session;
-/// Dispositions et variantes clavier connues de XKB.
+/// Keyboard layouts and variants known to XKB.
 pub mod xkb;

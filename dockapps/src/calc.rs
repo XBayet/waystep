@@ -1,6 +1,38 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Calculatrice, d'après wmcalc : quatre opérations en enchaînement immédiat
-//! (8 ÷ 2 × 3 = 12). Un clic sur l'afficheur remet à zéro.
+//! Calculator, after wmcalc: four operations with immediate chaining
+//! (8 ÷ 2 × 3 = 12). A click on the display resets it.
+//!
+//! ## Place in the whole
+//!
+//! Like every module of this crate, this is a library: the binary
+//! `src/bin/waystep-calc.rs` only calls [`crate::launch`] with a [`Calc`].
+//! The `waystep_dockapp` SDK handles the Wayland side (connection to the
+//! compositor, the tile's surface, scaling, clicks) and calls the
+//! [`DockApp`] methods implemented at the bottom of this file.
+//!
+//! The logic is split in three independent parts so that each can be
+//! tested without a screen:
+//! - [`button_at`] turns a click position into a key;
+//! - [`Calc::press`] updates the calculator state (a small state machine);
+//! - [`Calc::draw_at`] paints the display and the keypad.
+//!
+//! "Immediate chaining" means there is no operator precedence: each new
+//! operator first applies the pending one to the accumulator, like a
+//! pocket calculator.
+//!
+//! ## Rust notions met here
+//!
+//! - `enum` with data (`Button::D(u8)`) and exhaustive `match`: the compiler
+//!   refuses a `match` that forgets a variant.
+//! - `#[derive(...)]` asks the compiler to generate standard trait
+//!   implementations (`Debug` for printing, `Clone`/`Copy` for cheap copies,
+//!   `PartialEq`/`Eq` for `==`).
+//! - `Option<T>`: a value that may be absent (`Some(x)` or `None`), used
+//!   instead of null.
+//! - `&self` / `&mut self`: methods that borrow the object read-only or
+//!   mutably; Rust guarantees no other mutable access exists meanwhile.
+//! - Ranges with `contains` (`(a..b).contains(&x)`, `b` excluded).
+//! - `#[cfg(test)]` test module, compiled only by `cargo test`.
 
 use waystep_dockapp::{
     tiny_skia::Pixmap,
@@ -10,20 +42,24 @@ use waystep_dockapp::{
 
 use crate::i18n::Lang;
 
-/// Touche du pavé.
+/// Key of the keypad.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Button {
+    /// Digit key, 0 to 9.
     D(u8),
+    /// Decimal point.
     Dot,
     Plus,
     Minus,
     Mul,
     Div,
+    /// Equals: applies the pending operation.
     Eq,
+    /// Reset (click on the display).
     Clear,
 }
 
-/// Opération en attente.
+/// Pending operation, remembered until the second operand is known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Op {
     Add,
@@ -32,6 +68,8 @@ enum Op {
     Div,
 }
 
+/// Applies `op` to `a` and `b`. Division by zero is not trapped here: with
+/// `f64` it yields infinity, which [`Calc::finish`] turns into an error.
 fn apply(a: f64, b: f64, op: Op) -> f64 {
     match op {
         Op::Add => a + b,
@@ -41,19 +79,26 @@ fn apply(a: f64, b: f64, op: Op) -> f64 {
     }
 }
 
-/// Affichage d'un résultat : entier sans décimales, sinon six décimales
-/// au plus, sans zéros superflus.
+/// Formats a result: an integer without decimals, otherwise at most six
+/// decimals, without useless trailing zeros.
 pub fn format_result(v: f64) -> String {
+    // Infinity or NaN (not a number) cannot be written as digits.
     if !v.is_finite() {
         return "∞".into();
     }
+    // Whole numbers small enough to fit an `i64` are shown without a dot.
     if v == v.trunc() && v.abs() < 1e15 {
         return format!("{}", v as i64);
     }
+    // Otherwise: six decimals, then strip the zeros (and a lone dot) at the
+    // end. `trim_end_matches` returns a borrowed slice of `s`, and
+    // `to_owned` copies it into a new `String` we can return.
     let s = format!("{v:.6}");
     s.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
 
+/// Keypad layout, row by row from the top. A fixed-size array of arrays:
+/// its dimensions are part of the type and checked at compile time.
 const KEYS: [[Button; 4]; 4] = [
     [Button::D(7), Button::D(8), Button::D(9), Button::Div],
     [Button::D(4), Button::D(5), Button::D(6), Button::Mul],
@@ -61,15 +106,18 @@ const KEYS: [[Button; 4]; 4] = [
     [Button::D(0), Button::Dot, Button::Eq, Button::Plus],
 ];
 
-/// Touche d'après des coordonnées logiques (0 à 64 pt) : l'afficheur vaut
-/// remise à zéro, le pavé occupe le bas de la tuile.
+/// Key under logical coordinates (0 to 64 pt): the display means reset,
+/// the keypad fills the bottom of the tile. `None` outside both (the bevel).
 pub fn button_at(x: f64, y: f64) -> Option<Button> {
     let (x, y) = (x as f32, y as f32);
     let right = INNER.x + INNER.w;
     if (INNER.x..right).contains(&x) {
+        // Top band, above y = 24 pt: the display.
         if (INNER.y..24.0).contains(&y) {
             return Some(Button::Clear);
         }
+        // Below: a 4×4 grid. The index is clamped with `min(3)` so that a
+        // click on the very last pixel does not fall outside the array.
         if (24.0..INNER.y + INNER.h).contains(&y) {
             let col = (((x - INNER.x) / (INNER.w / 4.0)) as usize).min(3);
             let row = (((y - 24.0) / ((INNER.y + INNER.h - 24.0) / 4.0)) as usize).min(3);
@@ -79,20 +127,30 @@ pub fn button_at(x: f64, y: f64) -> Option<Button> {
     None
 }
 
+/// Colour of the display digits.
 const DISPLAY: Rgba = Rgba::rgb(130, 220, 255);
+/// Background colour of a key.
 const KEY: Rgba = Rgba::rgb(46, 54, 64);
 
-/// Calculatrice à accumulateur.
+/// Accumulator calculator: the state of a pocket calculator.
 pub struct Calc {
+    /// Text rasterizer, kept so that fonts are loaded only once.
     text: TextRenderer,
+    /// Number being typed, as text (keeps "0." or "1.50" as typed).
     entry: String,
+    /// Accumulator: the running result.
     acc: f64,
+    /// Operation waiting for its second operand.
     op: Option<Op>,
+    /// True right after an operator or `=`: the next digit starts a new
+    /// number instead of extending the shown one.
     fresh: bool,
+    /// True after a division by zero (or any non-finite result).
     error: bool,
 }
 
 impl Calc {
+    /// Calculator at zero, no pending operation.
     pub fn new() -> Self {
         Calc {
             text: TextRenderer::new(),
@@ -104,7 +162,8 @@ impl Calc {
         }
     }
 
-    /// Contenu de l'afficheur.
+    /// Content of the display: the error message, the number being typed,
+    /// or else the accumulator.
     pub fn display(&self) -> String {
         if self.error {
             return Lang::from_env().error().to_owned();
@@ -115,12 +174,18 @@ impl Calc {
         format_result(self.acc)
     }
 
+    /// Current operand: the typed number, or the accumulator when nothing
+    /// (or nothing parsable) was typed. `parse` returns a `Result`, and
+    /// `unwrap_or` supplies the fallback value on error.
     fn value(&self) -> f64 {
         self.entry.parse().unwrap_or(self.acc)
     }
 
-    /// Enfonce une touche ; renvoie `true` si l'affichage a changé.
+    /// Presses a key; returns `true` if the display changed (the SDK then
+    /// redraws the tile).
     pub fn press(&mut self, b: Button) -> bool {
+        // Compare the display before and after rather than tracking every
+        // case by hand.
         let before = self.display();
         match b {
             Button::Clear => {
@@ -130,6 +195,9 @@ impl Calc {
                 self.fresh = false;
                 self.error = false;
             }
+            // A digit: start a new number after an operator, cap the length
+            // at 12 characters (the width of the display) and avoid leading
+            // zeros ("05" becomes "5").
             Button::D(d) => {
                 self.error = false;
                 if self.fresh {
@@ -146,6 +214,8 @@ impl Calc {
                     }
                 }
             }
+            // The decimal point: only one per number, with a "0" in front
+            // when typed first.
             Button::Dot => {
                 self.error = false;
                 if self.fresh {
@@ -163,6 +233,8 @@ impl Calc {
             Button::Minus => self.operator(Op::Sub),
             Button::Mul => self.operator(Op::Mul),
             Button::Div => self.operator(Op::Div),
+            // Equals: `if let` runs the block only when an operation is
+            // pending. "5 × =" reuses the accumulator as second operand.
             Button::Eq => {
                 if let Some(op) = self.op {
                     let b = if self.fresh && self.entry.is_empty() {
@@ -177,6 +249,9 @@ impl Calc {
         self.display() != before
     }
 
+    /// An operator key: applies the pending operation first (immediate
+    /// chaining), then remembers the new one. Pressing two operators in a
+    /// row only replaces the pending one, since `fresh` is already set.
     fn operator(&mut self, op: Op) {
         if !self.fresh {
             let v = self.value();
@@ -190,6 +265,7 @@ impl Calc {
         self.entry.clear();
     }
 
+    /// Stores the result of `=` and flags an error if it is not finite.
     fn finish(&mut self, v: f64) {
         self.acc = v;
         self.op = None;
@@ -198,8 +274,13 @@ impl Calc {
         self.error = !v.is_finite();
     }
 
-    /// Dessin à un contenu d'afficheur donné (tests, galerie).
+    /// Draws the tile with a given display content (used by the tests and
+    /// the gallery, which need a fixed content).
+    ///
+    /// `Painter` works in logical points (0 to 64) and multiplies by
+    /// `scale` itself, so the drawing stays sharp at 1×, 2× or 3×.
     pub fn draw_at(&mut self, canvas: &mut Pixmap, scale: f64, display: &str) {
+        // Dark "LCD" background, then the display text right-aligned.
         let mut g = Painter::new(canvas, scale, &mut self.text);
         g.screen();
         g.text(
@@ -212,6 +293,8 @@ impl Calc {
             15.0,
             Align::Right,
         );
+        // Keypad: one rectangle and one centred label per key. `enumerate`
+        // pairs each element of the iterator with its index.
         let (cw, ch) = (INNER.w / 4.0, (INNER.y + INNER.h - 24.0) / 4.0);
         for (row, keys) in KEYS.iter().enumerate() {
             for (col, key) in keys.iter().enumerate() {
@@ -242,12 +325,17 @@ impl Calc {
     }
 }
 
+/// `Default` is the standard trait for "a sensible initial value"; Clippy
+/// asks for it whenever a type has a `new()` without arguments.
 impl Default for Calc {
     fn default() -> Self {
         Self::new()
     }
 }
 
+/// The contract with the SDK: identity, clicks, drawing. Implementing a
+/// trait for a type is how Rust expresses "this type fulfils this
+/// interface".
 impl DockApp for Calc {
     fn app_id(&self) -> String {
         "waystep-calc".into()
@@ -266,11 +354,15 @@ impl DockApp for Calc {
     }
 }
 
+// Unit tests: `use super::*` brings in everything from the parent module,
+// private items included.
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testutil::{rgb, SCALES};
 
+    /// Presses a sequence of keys on a new calculator and returns the
+    /// display.
     fn shown(presses: &[Button]) -> String {
         let mut c = Calc::new();
         for &b in presses {

@@ -1,7 +1,28 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Taquin 4×4, d'après wmpuzzle : quinze tuiles numérotées et un trou ; un
-//! clic sur une tuile voisine du trou la fait glisser, et le compteur de
-//! coups s'affiche en vert une fois le taquin résolu.
+//! 4 × 4 sliding puzzle (the "15 puzzle"), after wmpuzzle: fifteen
+//! numbered tiles and a hole; a click on a tile next to the hole slides it,
+//! and the move counter shows in green once the puzzle is solved.
+//!
+//! ## Place in the whole
+//!
+//! The binary `src/bin/waystep-puzzle.rs` calls [`crate::launch`] with a
+//! [`Puzzle`]. There is no periodic refresh: the `waystep_dockapp` SDK
+//! redraws only when [`DockApp::on_click`] reports a change.
+//!
+//! The board is a flat array of 16 cells read row by row, `0` standing for
+//! the hole. Shuffling is done by playing random legal moves from the
+//! solved position, which guarantees a solvable board (half of all
+//! permutations of the 15 puzzle cannot be solved).
+//!
+//! ## Rust notions met here
+//!
+//! - Fixed arrays `[u8; 16]` are `Copy`: passing one to a function copies
+//!   it, so `shuffle` takes `mut grid` by value and returns the new one.
+//! - `Option<Self>` as the result of a validating constructor
+//!   (`from_grid`), instead of an exception.
+//! - `retain` with a closure, `position`, `swap` on slices.
+//! - Associated function without `self` (`Puzzle::cell_at`).
+//! - let-else to leave early when no hole is found.
 
 use waystep_dockapp::{
     tiny_skia::Pixmap,
@@ -9,15 +30,18 @@ use waystep_dockapp::{
     Align, DockApp, Rgba, TextRenderer,
 };
 
-/// Couleurs des tuiles.
+/// Tile colours: background.
 const TILE: Rgba = Rgba::rgb(46, 54, 64);
+/// Number on a tile while the puzzle is unsolved.
 const NUMBER: Rgba = Rgba::rgb(130, 220, 255);
+/// Number on a tile once the puzzle is solved.
 const DONE: Rgba = Rgba::rgb(120, 230, 140);
 
-/// Taquin résolu : tuiles 1 à 15 dans l'ordre, trou en bas à droite.
+/// Solved puzzle: tiles 1 to 15 in order, hole at the bottom right.
 pub const SOLVED: [u8; 16] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0];
 
-/// Cases voisines d'une case (haut, bas, gauche, droite, dans la grille).
+/// Neighbouring cells of a cell (up, down, left, right, staying inside
+/// the grid), in that order.
 pub fn neighbors(cell: usize) -> Vec<usize> {
     let (col, row) = (cell % 4, cell / 4);
     let mut out = Vec::with_capacity(4);
@@ -36,18 +60,23 @@ pub fn neighbors(cell: usize) -> Vec<usize> {
     out
 }
 
-/// Taquin 4×4.
+/// 4 × 4 sliding puzzle.
 pub struct Puzzle {
+    /// Text rasterizer required by `Painter`.
     text: TextRenderer,
+    /// Tile in each cell, row by row; 0 = the hole.
     grid: [u8; 16],
+    /// Moves played since the shuffle.
     moves: u32,
 }
 
-/// Mélange la grille par `n` coups légaux tirés des bits hauts du générateur
-/// (les bits bas d'un LCG modulo 2⁶⁴ ne cyclent que sur 2ᵏ valeurs : les
-/// prendre modulo 4 répète la direction tous les 4 coups et annule tout).
-/// Le coup précédent n'est jamais défait, pour un vrai mélange.
+/// Shuffles the grid with `n` legal moves drawn from the high bits of the
+/// generator (the low bits of an LCG modulo 2⁶⁴ cycle over only 2ᵏ values:
+/// taking them modulo 4 repeats the direction every 4 moves and undoes
+/// everything). The previous move is never undone, for a real shuffle.
 fn shuffle(mut grid: [u8; 16], mut seed: u64, n: usize) -> [u8; 16] {
+    // Each step: find the hole, list the cells that may slide into it
+    // (except the one it just came from), pick one with the LCG, swap.
     let mut prev_hole = None;
     for _ in 0..n {
         let hole = grid.iter().position(|&t| t == 0).unwrap();
@@ -64,7 +93,8 @@ fn shuffle(mut grid: [u8; 16], mut seed: u64, n: usize) -> [u8; 16] {
 }
 
 impl Puzzle {
-    /// Taquin mélangé par deux cents coups au hasard (toujours soluble).
+    /// Puzzle shuffled by two hundred random moves (always solvable), seeded
+    /// from the clock. The move counter is reset after shuffling.
     pub fn new() -> Self {
         let mut p = Puzzle {
             text: TextRenderer::new(),
@@ -81,7 +111,8 @@ impl Puzzle {
         p
     }
 
-    /// Taquin à partir d'une grille (permutation des tuiles exigée).
+    /// Puzzle from a given grid; `None` unless it is a permutation of 0 to
+    /// 15 (each tile exactly once). Solvability is not checked.
     pub fn from_grid(grid: [u8; 16]) -> Option<Self> {
         let mut seen = [false; 16];
         for &t in &grid {
@@ -97,15 +128,18 @@ impl Puzzle {
         })
     }
 
+    /// Whether every tile is in place.
     pub fn solved(&self) -> bool {
         self.grid == SOLVED
     }
 
+    /// Number of moves played.
     pub fn moves(&self) -> u32 {
         self.moves
     }
 
-    /// Fait glisser la tuile de la case donnée si elle touche le trou.
+    /// Slides the tile of the given cell if it touches the hole; returns
+    /// whether something moved (and so whether to redraw).
     pub fn slide(&mut self, cell: usize) -> bool {
         let Some(hole) = self.grid.iter().position(|&t| t == 0) else {
             return false;
@@ -118,7 +152,9 @@ impl Puzzle {
         true
     }
 
-    /// Case d'après des coordonnées logiques (0 à 64 pt).
+    /// Cell under logical coordinates (0 to 64 pt); `None` outside the
+    /// inner area. The indices are clamped to 3 so the last pixel row or
+    /// column stays inside the grid.
     pub fn cell_at(x: f64, y: f64) -> Option<usize> {
         if !(INNER.x..INNER.x + INNER.w).contains(&(x as f32))
             || !(INNER.y..INNER.y + INNER.h).contains(&(y as f32))
@@ -130,7 +166,8 @@ impl Puzzle {
         Some(row * 4 + col)
     }
 
-    /// Dessin d'une grille donnée (tests, galerie).
+    /// Draws a given grid (tests, gallery): one dark square with a centred
+    /// number per tile, numbers green when solved; the hole stays empty.
     pub fn draw_at(&mut self, canvas: &mut Pixmap, scale: f64, grid: [u8; 16]) {
         let done = grid == SOLVED;
         let mut g = Painter::new(canvas, scale, &mut self.text);
@@ -157,12 +194,15 @@ impl Puzzle {
     }
 }
 
+/// Standard "initial value" trait, mirrors `new()`.
 impl Default for Puzzle {
     fn default() -> Self {
         Self::new()
     }
 }
 
+/// The SDK contract: identity, clicks, drawing. No `interval`: the default
+/// (no periodic refresh) is enough for a game driven by clicks.
 impl DockApp for Puzzle {
     fn app_id(&self) -> String {
         "waystep-puzzle".into()
@@ -181,6 +221,7 @@ impl DockApp for Puzzle {
     }
 }
 
+// Unit tests, compiled only by `cargo test`.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -197,13 +238,14 @@ mod tests {
     fn only_tiles_next_to_the_hole_slide() {
         let mut p = Puzzle::from_grid(SOLVED).unwrap();
         assert!(p.solved());
-        // Le trou est en case 15 : la tuile 11 (case 14) glisse, pas la 8.
+        // The hole is in cell 15: tile 15 (cell 14) slides, tile 2 (cell 1)
+        // does not.
         assert!(p.slide(14));
         assert_eq!(p.moves(), 1);
         assert!(!p.solved());
         assert!(!p.slide(1));
         assert_eq!(p.moves(), 1);
-        // Le trou est revenu en 14 : la tuile 12 (case 15) glisse.
+        // The hole is now in cell 14: the tile in cell 15 slides back.
         assert!(p.slide(15));
         assert!(p.solved());
     }
@@ -230,9 +272,9 @@ mod tests {
 
     #[test]
     fn shuffle_really_mixes_the_tiles() {
-        // Régression : prendre les bits bas de l'LCG modulo 4 répétait la
-        // direction tous les 4 coups, et 200 coups ne déplacaient que 2 tuiles.
-        // Sur des milliers de tirages, chaque grille doit être bien mélangée.
+        // Regression: taking the low bits of the LCG modulo 4 repeated the
+        // direction every 4 moves, and 200 moves displaced only 2 tiles.
+        // Over thousands of draws, every grid must be well mixed.
         for k in 0..2_000u64 {
             let seed = k.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
             let grid = shuffle(SOLVED, seed, 200);
@@ -281,10 +323,12 @@ mod tests {
         let mut p = Puzzle::from_grid(SOLVED).unwrap();
         let mut pixmap = waystep_dockapp::tiny_skia::Pixmap::new(64, 64).unwrap();
         p.draw_at(&mut pixmap, 1.0, SOLVED);
-        // Fond de la première tuile, chiffre centré : la tuile reste sombre.
+        // Background of the first tile, number centred: the corner of the
+        // tile stays dark.
         assert_eq!(rgb(&pixmap, 9, 9), rgb_of(TILE));
     }
 
+    /// Channels of a colour, for pixel comparisons.
     fn rgb_of(c: Rgba) -> (u8, u8, u8) {
         (c.0, c.1, c.2)
     }

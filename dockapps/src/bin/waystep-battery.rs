@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! `waystep-battery` : niveau et état de la batterie.
+//! `waystep-battery`: battery level and state.
 //!
-//! Programme minimal construit sur `launch` ; le motif commun est expliqué
-//! dans `waystep-clock.rs`.
+//! Minimal program built on `launch`; the common pattern is explained
+//! in `waystep-clock.rs`.
 //!
-//! Construit un `BatteryApp` (module `monitors`) qui lit
-//! `/sys/class/power_supply` sur la vraie racine (`Sys::default()`). Aucun
-//! argument ; la langue sert aux libellés d'état (« en charge »…).
+//! Builds a `BatteryApp` (module `monitors`) that reads
+//! `/sys/class/power_supply` on the real root (`Sys::default()`). No
+//! arguments; the language is used for the state labels ("en charge"…).
 
 use waystep_dockapps::{launch, monitors::BatteryApp, sources::Sys};
 

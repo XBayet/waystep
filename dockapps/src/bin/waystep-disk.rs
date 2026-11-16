@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! `waystep-disk` : occupation des disques ; un clic passe au point de montage suivant.
+//! `waystep-disk`: disk usage; a click moves to the next mount point.
 //!
-//! Programme minimal construit sur `launch` ; le motif commun est expliqué
-//! dans `waystep-clock.rs`.
+//! Minimal program built on `launch`; the common pattern is explained
+//! in `waystep-clock.rs`.
 //!
-//! Construit un `Disk` (module `monitors`). Chaque argument est
-//! un point de montage : `map(PathBuf::from)` convertit chaque chaîne en
-//! chemin, `collect()` en fait un vecteur. Sans argument, le vecteur est vide
-//! et `Disk` prend `/`, plus `/home` s'il est sur une autre partition.
+//! Builds a `Disk` (module `monitors`). Each argument is
+//! a mount point: `map(PathBuf::from)` converts each string into a
+//! path, `collect()` turns them into a vector. Without arguments, the vector
+//! is empty and `Disk` takes `/`, plus `/home` if it is on another partition.
 
 use waystep_dockapps::{launch, monitors::Disk};
 

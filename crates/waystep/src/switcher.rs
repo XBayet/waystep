@@ -1,26 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Sélecteur de fenêtres (Alt-Tab), le « switch panel » de Window Maker :
-//! tant que le modificateur du raccourci reste enfoncé, Tab passe à la
-//! fenêtre suivante dans un panneau d'icônes ; au relâchement, la fenêtre
-//! choisie prend le focus (restaurée si elle était miniaturisée). Échap
-//! annule.
+//! Window switcher (Alt-Tab), Window Maker's "switch panel": as long as the
+//! shortcut's modifier stays pressed, Tab moves to the next window in a
+//! panel of icons; on release, the chosen window takes the focus (restored
+//! if it was miniaturized). Escape cancels.
 //!
-//! # Rôle dans l'ensemble
+//! # Role in the whole
 //!
-//! `input.rs` reconnaît le raccourci et appelle [`Waystep::switch_window`],
-//! puis [`Waystep::switcher_commit`] ou [`Waystep::switcher_cancel`] quand les
-//! modificateurs sont relâchés ou qu'Échap est pressé. Pendant ce temps,
-//! `render.rs` dessine le panneau d'après [`Waystep::switcher_layout`] et
-//! [`Waystep::switcher_title`]. L'état tient dans `state.switcher`, une
-//! `Option<Switcher>` : `None` quand le sélecteur est fermé.
+//! `input.rs` recognises the shortcut and calls [`Waystep::switch_window`],
+//! then [`Waystep::switcher_commit`] or [`Waystep::switcher_cancel`] when the
+//! modifiers are released or Escape is pressed. Meanwhile, `render.rs` draws
+//! the panel from [`Waystep::switcher_layout`] and
+//! [`Waystep::switcher_title`]. The state lives in `state.switcher`, an
+//! `Option<Switcher>`: `None` when the switcher is closed.
 //!
-//! La liste des fenêtres est figée à l'ouverture : une fenêtre fermée pendant
-//! le choix reste dans la liste, d'où le test `alive()` au moment de valider.
+//! The window list is frozen when the switcher opens: a window closed during
+//! the choice stays in the list, hence the `alive()` test at commit time.
 //!
-//! Notions Rust : `Option::take()` (prend la valeur en laissant `None` à sa
-//! place, ce qui ferme le sélecteur et récupère son contenu d'un seul geste),
-//! les plages `a..b` (`std::ops::Range`), l'opérateur `?` sur des `Option`,
-//! et un module de tests pour les deux fonctions de calcul pures.
+//! Rust notions: `Option::take()` (takes the value and leaves `None` in its
+//! place, which closes the switcher and retrieves its contents in one go),
+//! `a..b` ranges (`std::ops::Range`), the `?` operator on `Option`s, and a
+//! test module for the two pure computation functions.
 
 use smithay::{
     desktop::Window,
@@ -34,26 +33,26 @@ use crate::{
     Waystep,
 };
 
-/// État du sélecteur ouvert.
+/// State of the open switcher.
 ///
-/// `index` est la position de la fenêtre choisie dans `windows`. Le cache
-/// du panneau a pour clé (`index`, scale) ; `render.rs` le redessine quand
-/// l'un des deux change.
+/// `index` is the position of the chosen window in `windows`. The panel's
+/// cache is keyed by (`index`, scale); `render.rs` redraws it when either
+/// changes.
 pub struct Switcher {
-    /// Fenêtres dans l'ordre du cycle (la plus récente d'abord).
+    /// Windows in cycle order (most recent first).
     pub windows: Vec<Window>,
     pub index: usize,
-    /// Modificateurs du raccourci : le choix est validé quand ils sont relâchés.
+    /// Shortcut modifiers: the choice is committed when they are released.
     pub mods: Modifiers,
-    /// Sortie où le panneau s'affiche.
+    /// Output where the panel is shown.
     pub output: Option<Output>,
     pub cache: Option<Cached<(usize, f64)>>,
 }
 
-/// Rang suivant (ou précédent) dans un cycle de `len` éléments.
+/// Next (or previous) position in a cycle of `len` items.
 ///
-/// Le recul ajoute `len` avant de soustraire : les entiers `usize` sont non
-/// signés, `0 - 1` serait un dépassement de capacité. Une liste vide donne 0.
+/// Going back adds `len` before subtracting: `usize` integers are unsigned,
+/// `0 - 1` would overflow. An empty list gives 0.
 pub fn step(index: usize, len: usize, forward: bool) -> usize {
     if len == 0 {
         return 0;
@@ -65,12 +64,12 @@ pub fn step(index: usize, len: usize, forward: bool) -> usize {
     }
 }
 
-/// Tranche de `len` éléments à afficher quand seuls `capacity` tiennent,
-/// contenant `selected`.
+/// Slice of `len` items to show when only `capacity` fit, containing
+/// `selected`.
 ///
-/// La sélection est tenue autant que possible au milieu de la tranche, sans
-/// déborder aux extrémités. `saturating_sub` s'arrête à 0 au lieu de passer
-/// sous zéro.
+/// The selection is kept in the middle of the slice as far as possible,
+/// without overflowing at the ends. `saturating_sub` stops at 0 instead of
+/// going below zero.
 pub fn visible_range(len: usize, capacity: usize, selected: usize) -> std::ops::Range<usize> {
     if len <= capacity {
         return 0..len;
@@ -80,14 +79,14 @@ pub fn visible_range(len: usize, capacity: usize, selected: usize) -> std::ops::
 }
 
 impl Waystep {
-    /// Fenêtres du cycle : celles du bureau courant, de la plus haute à la
-    /// plus basse (la plus récemment active d'abord), puis les miniaturisées.
+    /// Windows of the cycle: those of the current workspace, from topmost to
+    /// bottommost (most recently active first), then the miniaturized ones.
     ///
-    /// Les fenêtres non gérées (menus X11…) sont exclues ; les fenêtres des
-    /// autres bureaux ne sont pas dans l'espace, donc pas dans le cycle.
-    /// Les deux sources sont enchaînées en un seul itérateur (`chain`), puis
-    /// copiées dans un vecteur (`cloned().collect()`) pour que la liste ne
-    /// dépende plus de `self`.
+    /// Unmanaged windows (X11 menus…) are excluded; windows of the other
+    /// workspaces are not in the space, hence not in the cycle. The two
+    /// sources are chained into a single iterator (`chain`), then copied
+    /// into a vector (`cloned().collect()`) so that the list no longer
+    /// depends on `self`.
     pub fn cycle_windows(&self) -> Vec<Window> {
         self.space
             .elements()
@@ -99,31 +98,31 @@ impl Waystep {
             .collect()
     }
 
-    /// Alt-Tab : ouvre le sélecteur ou passe à la fenêtre suivante.
+    /// Alt-Tab: opens the switcher or moves to the next window.
     ///
-    /// `mods` sont les modificateurs du raccourci. Appelée aussi par les
-    /// actions `FocusNext` et `FocusPrevious` avec des modificateurs vides :
-    /// le choix est alors immédiat, sans panneau.
+    /// `mods` are the shortcut's modifiers. Also called by the `FocusNext`
+    /// and `FocusPrevious` actions with empty modifiers: the choice is then
+    /// immediate, without a panel.
     ///
-    /// Le panneau s'ouvre sur la sortie sous le pointeur (sinon la première
-    /// sortie), avec la fenêtre suivante déjà sélectionnée : un Alt-Tab
-    /// bref ramène donc à la fenêtre précédente.
+    /// The panel opens on the output under the pointer (otherwise the first
+    /// output), with the next window already selected: a brief Alt-Tab thus
+    /// brings back the previous window.
     pub fn switch_window(&mut self, forward: bool, mods: Modifiers) {
-        // Sélecteur déjà ouvert : avancer ou reculer d'un cran.
+        // Switcher already open: move one step forward or back.
         if let Some(s) = self.switcher.as_mut() {
             s.index = step(s.index, s.windows.len(), forward);
             s.cache = None;
             return;
         }
-        // Sinon, ouverture : le comportement dépend du nombre de fenêtres.
+        // Otherwise, opening: the behaviour depends on the number of windows.
         let windows = self.cycle_windows();
         match windows.len() {
             0 => {}
-            // Une seule fenêtre : rien à choisir.
+            // A single window: nothing to choose.
             1 => self.activate_window(&windows[0]),
             n => {
-                // Sans modificateur à relâcher (raccourci sur une touche
-                // seule), le choix est immédiat.
+                // With no modifier to release (shortcut on a single key), the
+                // choice is immediate.
                 if !(mods.alt || mods.ctrl || mods.logo || mods.shift) {
                     let i = step(0, n, forward);
                     self.activate_window(&windows[i]);
@@ -151,7 +150,7 @@ impl Waystep {
         }
     }
 
-    /// Modificateurs relâchés : la fenêtre choisie prend le focus.
+    /// Modifiers released: the chosen window takes the focus.
     pub fn switcher_commit(&mut self) {
         let Some(s) = self.switcher.take() else {
             return;
@@ -164,17 +163,17 @@ impl Waystep {
         }
     }
 
-    /// Échap : ferme le sélecteur sans changer de fenêtre.
+    /// Escape: closes the switcher without changing window.
     pub fn switcher_cancel(&mut self) {
         self.switcher = None;
     }
 
-    /// Donne le focus à une fenêtre et la met au premier plan, en la
-    /// restaurant si elle est miniaturisée.
+    /// Gives focus to a window and raises it, restoring it if it is
+    /// miniaturized.
     ///
-    /// Une fenêtre qui n'est ni miniaturisée ni dans l'espace (fermée, ou
-    /// passée sur un autre bureau entre-temps) est ignorée. Le sérial
-    /// Wayland accompagne le changement de focus clavier.
+    /// A window that is neither miniaturized nor in the space (closed, or
+    /// moved to another workspace in the meantime) is ignored. The Wayland
+    /// serial goes along with the keyboard focus change.
     pub fn activate_window(&mut self, window: &Window) {
         let serial = SERIAL_COUNTER.next_serial();
         if let Some(i) = self.miniaturized.iter().position(|m| &m.window == window) {
@@ -184,10 +183,10 @@ impl Waystep {
         }
     }
 
-    /// Titre affiché sous le panneau.
+    /// Title shown under the panel.
     ///
-    /// Titre de la fenêtre sélectionnée, ou son app_id si elle n'a pas de
-    /// titre ; chaîne vide si le sélecteur est fermé.
+    /// Title of the selected window, or its app_id if it has no title; empty
+    /// string if the switcher is closed.
     pub fn switcher_title(&self) -> String {
         self.switcher
             .as_ref()
@@ -203,12 +202,11 @@ impl Waystep {
             .unwrap_or_default()
     }
 
-    /// Rectangle (logique) du panneau sur sa sortie, et tranche affichée.
+    /// (Logical) rectangle of the panel on its output, and the slice shown.
     ///
-    /// Le panneau est centré sur sa sortie et occupe au plus 90 % de sa
-    /// largeur ; au-delà, seule une tranche des fenêtres est affichée. Chaque
-    /// `?` renvoie `None` si un maillon manque (sélecteur fermé, sortie
-    /// disparue).
+    /// The panel is centred on its output and takes at most 90 % of its
+    /// width; beyond that, only a slice of the windows is shown. Each `?`
+    /// returns `None` if a link is missing (switcher closed, output gone).
     pub fn switcher_layout(&self) -> Option<(Rectangle<i32, Logical>, std::ops::Range<usize>)> {
         let s = self.switcher.as_ref()?;
         let geo = self.space.output_geometry(s.output.as_ref()?)?;
@@ -224,12 +222,12 @@ impl Waystep {
     }
 }
 
-// Tests des calculs purs du cycle et de la tranche visible.
+// Tests of the pure cycle and visible-slice computations.
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Le cycle boucle dans les deux sens et tolère une liste vide.
+    /// The cycle wraps in both directions and tolerates an empty list.
     #[test]
     fn cycle_steps_wrap() {
         assert_eq!(step(0, 3, true), 1);
@@ -238,8 +236,8 @@ mod tests {
         assert_eq!(step(0, 0, true), 0);
     }
 
-    /// La tranche visible contient la sélection, la centre si possible et
-    /// reste dans les bornes aux extrémités.
+    /// The visible slice contains the selection, centres it when possible
+    /// and stays within bounds at the ends.
     #[test]
     fn visible_slice_follows_selection() {
         assert_eq!(visible_range(3, 10, 2), 0..3);

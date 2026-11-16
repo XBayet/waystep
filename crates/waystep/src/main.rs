@@ -1,93 +1,90 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Waystep — compositeur Wayland dans l'esprit de Window Maker.
+//! Waystep — a Wayland compositor in the spirit of Window Maker.
 //!
-//! Deux backends : imbriqué (`winit`) et console (`tty`). Le socle dérive de
-//! l'exemple `smallvil` et du backend `udev` d'anvil (Smithay, MIT, voir NOTICE).
+//! Two backends: nested (`winit`) and console (`tty`). The foundation is derived
+//! from the `smallvil` example and anvil's `udev` backend (Smithay, MIT, see NOTICE).
 //!
-//! # Rôle de ce fichier
+//! # Role of this file
 //!
-//! C'est le point d'entrée du programme (`fn main`). Il lit la ligne de
-//! commande, traite les sous-commandes qui ne lancent pas de session
-//! (`waystep msg …`, `waystep import-wmaker`, `--check-config`), charge la
-//! configuration, construit l'état du compositeur, choisit un backend, puis
-//! lance la boucle d'événements jusqu'à la fin de la session.
+//! This is the program's entry point (`fn main`). It reads the command line,
+//! handles the subcommands that do not start a session (`waystep msg …`,
+//! `waystep import-wmaker`, `--check-config`), loads the configuration,
+//! builds the compositor state, picks a backend, then runs the event loop
+//! until the session ends.
 //!
-//! # Ce qu'est un compositeur Wayland
+//! # What a Wayland compositor is
 //!
-//! Sous Wayland, le *compositeur* est à la fois le serveur d'affichage et le
-//! gestionnaire de fenêtres. Les applications (les *clients*) se connectent à
-//! lui par un socket Unix (`$XDG_RUNTIME_DIR/wayland-N`) et lui envoient des
-//! *requêtes* définies par des *protocoles* (xdg-shell pour les fenêtres,
-//! wl_seat pour le clavier et la souris…). Le compositeur leur renvoie des
-//! *événements* (« voici une touche », « redimensionne-toi »), assemble
-//! l'image de toutes les fenêtres et l'affiche. Waystep s'appuie sur la
-//! bibliothèque Smithay, qui fournit les briques (protocoles, rendu, entrées).
+//! Under Wayland, the *compositor* is both the display server and the window
+//! manager. Applications (the *clients*) connect to it through a Unix socket
+//! (`$XDG_RUNTIME_DIR/wayland-N`) and send it *requests* defined by
+//! *protocols* (xdg-shell for windows, wl_seat for keyboard and mouse…). The
+//! compositor sends them back *events* ("here is a key press", "resize
+//! yourself"), assembles the image of all windows and displays it. Waystep
+//! relies on the Smithay library, which provides the building blocks
+//! (protocols, rendering, input).
 //!
-//! # Architecture d'ensemble
+//! # Overall architecture
 //!
-//! - **Boucle d'événements calloop.** Tout le compositeur tourne dans un seul
-//!   fil d'exécution, autour d'une boucle `calloop::EventLoop`. On y
-//!   enregistre des *sources* (le socket d'écoute Wayland, les requêtes des
-//!   clients, les entrées clavier et souris, les vblanks de l'écran, des
-//!   minuteries, le canal de commande…). Quand une source est prête, la
-//!   boucle appelle sa fermeture avec un accès mutable à l'état central.
-//!   Pas de verrou ni de concurrence : un seul gestionnaire s'exécute à la fois.
-//! - **État central `Waystep`** (`state.rs`). Une seule structure contient
-//!   tout : états des protocoles Smithay, `Space` (le plan où sont posées
-//!   les fenêtres), seat, configuration, dock, menus, bureaux… La boucle la
-//!   passe à chaque gestionnaire (alias [`CalloopData`]). Les autres modules
-//!   ajoutent des méthodes à ce type par des blocs `impl Waystep { … }`
-//!   répartis dans plusieurs fichiers.
-//! - **Backends.** `winit.rs` : mode imbriqué, Waystep s'affiche dans une
-//!   fenêtre d'une session existante, rendu cadencé par une minuterie.
-//!   `udev.rs` : mode console (TTY), Waystep pilote lui-même l'écran par
-//!   DRM/KMS et les périphériques par libinput, au travers d'une session
-//!   libseat ; le rendu suit les vblanks de chaque écran.
+//! - **calloop event loop.** The whole compositor runs in a single thread,
+//!   around a `calloop::EventLoop`. *Sources* are registered on it (the
+//!   Wayland listening socket, client requests, keyboard and mouse input,
+//!   screen vblanks, timers, the command channel…). When a source is ready,
+//!   the loop calls its closure with mutable access to the central state.
+//!   No locks and no concurrency: only one handler runs at a time.
+//! - **Central state `Waystep`** (`state.rs`). A single structure holds
+//!   everything: Smithay protocol states, the `Space` (the plane on which
+//!   windows are placed), seat, configuration, dock, menus, workspaces… The
+//!   loop passes it to every handler (alias [`CalloopData`]). Other modules
+//!   add methods to this type through `impl Waystep { … }` blocks spread over
+//!   several files.
+//! - **Backends.** `winit.rs`: nested mode, Waystep shows up in a window of
+//!   an existing session, rendering paced by a timer. `udev.rs`: console
+//!   (TTY) mode, Waystep drives the screen itself through DRM/KMS and the
+//!   devices through libinput, via a libseat session; rendering follows each
+//!   screen's vblanks.
 //!
-//! # Les modules
+//! # The modules
 //!
-//! - Protocoles : `handlers/` (implémentations des traits Smithay : surfaces,
-//!   xdg-shell, layer-shell, seat, presse-papiers, verrouillage, inactivité…),
-//!   `dockapp.rs` (protocole `waystep-dockapp-v1`), `screencopy.rs`
-//!   (captures), `toplevels.rs` (barres des tâches), `output_management.rs`
-//!   (réglage des écrans), `xwayland.rs` (applications X11).
-//! - Fenêtres : `shell.rs` (cadres, shade, miniaturisation, cibles de clic),
-//!   `layout.rs` (zone utile, placement, maximisation), `workspace.rs`
-//!   (bureaux virtuels), `focus.rs` (cible du focus), `edges.rs` (attraction
-//!   aux bords), `grabs/` (déplacement et redimensionnement à la souris).
-//! - Interface Window Maker : `dock.rs`, `rows.rs` (Clip et tiroirs),
-//!   `appicons.rs`, `menu.rs`, `switcher.rs` (Alt-Tab), `hover.rs` (focus au
-//!   survol, coins actifs, bulles), `apps.rs` (fichiers `.desktop`).
-//! - Entrées et affichage : `input.rs` (clavier, souris), `binds.rs`
-//!   (raccourcis), `cursor.rs` (curseur Xcursor), `render.rs` (éléments à
-//!   dessiner), `outputs.rs` (rotation, résolution des sorties).
-//! - Divers : `ipc.rs` (canal de commande, rechargement à chaud), `i18n.rs`
-//!   (langue).
+//! - Protocols: `handlers/` (implementations of Smithay traits: surfaces,
+//!   xdg-shell, layer-shell, seat, clipboard, locking, idle…), `dockapp.rs`
+//!   (`waystep-dockapp-v1` protocol), `screencopy.rs` (screenshots),
+//!   `toplevels.rs` (taskbars), `output_management.rs` (screen settings),
+//!   `xwayland.rs` (X11 applications).
+//! - Windows: `shell.rs` (frames, shade, miniaturization, click targets),
+//!   `layout.rs` (usable area, placement, maximization), `workspace.rs`
+//!   (virtual workspaces), `focus.rs` (focus target), `edges.rs` (edge
+//!   snapping), `grabs/` (moving and resizing with the mouse).
+//! - Window Maker interface: `dock.rs`, `rows.rs` (Clip and drawers),
+//!   `appicons.rs`, `menu.rs`, `switcher.rs` (Alt-Tab), `hover.rs` (focus
+//!   follows mouse, hot corners, balloons), `apps.rs` (`.desktop` files).
+//! - Input and display: `input.rs` (keyboard, mouse), `binds.rs` (shortcuts),
+//!   `cursor.rs` (Xcursor cursor), `render.rs` (elements to draw),
+//!   `outputs.rs` (output rotation, resolution).
+//! - Misc: `ipc.rs` (command channel, hot reload), `i18n.rs` (language).
 //!
-//! Les autres crates du dépôt fournissent la configuration KDL
-//! (`waystep_config`), le rendu logiciel des décorations et du texte
-//! (`waystep_render`, avec tiny-skia), les traductions, les préférences GTK4
-//! et les dock-apps.
+//! The other crates of the repository provide the KDL configuration
+//! (`waystep_config`), the software rendering of decorations and text
+//! (`waystep_render`, with tiny-skia), translations, the GTK4 preferences and
+//! the dock-apps.
 //!
-//! # Notions Rust rencontrées ici
+//! # Rust notions met here
 //!
-//! - `mod x;` déclare un module : son code est dans `x.rs` (ou `x/mod.rs`).
-//!   Un élément n'est visible hors de son module que s'il est marqué `pub`.
-//! - `Result<T, E>` et `Option<T>` remplacent les exceptions et les pointeurs
-//!   nuls ; l'opérateur `?` renvoie aussitôt l'erreur (ou `None`) à
-//!   l'appelant.
-//! - `match` compare une valeur à des motifs ; le compilateur vérifie que
-//!   tous les cas sont couverts.
-//! - Les fermetures `|x| …` sont des fonctions anonymes ; `move` leur fait
-//!   prendre possession des variables capturées.
+//! - `mod x;` declares a module: its code is in `x.rs` (or `x/mod.rs`). An
+//!   item is visible outside its module only if it is marked `pub`.
+//! - `Result<T, E>` and `Option<T>` replace exceptions and null pointers;
+//!   the `?` operator immediately returns the error (or `None`) to the
+//!   caller.
+//! - `match` compares a value against patterns; the compiler checks that
+//!   every case is covered.
+//! - Closures `|x| …` are anonymous functions; `move` makes them take
+//!   ownership of the captured variables.
 
-// Attribut au niveau de la crate : autorise les `if let` dont le motif ne
-// ne peut pas échouer, que le compilateur signalerait sinon par un
-// avertissement.
+// Crate-level attribute: allows `if let` whose pattern cannot fail, which
+// the compiler would otherwise flag with a warning.
 #![allow(irrefutable_let_patterns)]
 
-// Déclaration des modules de la crate (un fichier ou dossier chacun).
-// Sans `pub`, ils restent privés à la crate du compositeur.
+// Declaration of the crate's modules (one file or folder each). Without
+// `pub`, they stay private to the compositor crate.
 mod appicons;
 mod apps;
 mod binds;
@@ -118,23 +115,23 @@ mod winit;
 mod workspace;
 mod xwayland;
 
-// `use` importe des noms dans la portée ; `pub use` les réexporte, si bien que
-// les autres modules écrivent `crate::Waystep` au lieu de `crate::state::Waystep`.
+// `use` brings names into scope; `pub use` re-exports them, so that other
+// modules can write `crate::Waystep` instead of `crate::state::Waystep`.
 use smithay::reexports::{calloop::EventLoop, wayland_server::Display};
 pub use state::Waystep;
 use waystep_config::Config;
 
-/// Données de la boucle d'événements : l'état du compositeur lui-même
-/// (certains modules de Smithay, comme ext-idle-notify, l'exigent).
+/// Event loop data: the compositor state itself (some Smithay modules, such
+/// as ext-idle-notify, require it).
 ///
-/// `type` crée un alias : `CalloopData` et `Waystep` sont le même type. Le
-/// nom rappelle seulement que c'est ce que reçoit chaque gestionnaire de la
-/// boucle calloop.
+/// `type` creates an alias: `CalloopData` and `Waystep` are the same type.
+/// The name only reminds that this is what every calloop loop handler
+/// receives.
 pub type CalloopData = Waystep;
 
-/// Texte de `--help`. Une constante `&str` est une chaîne figée dans
-/// l'exécutable ; le `\` en fin de première ligne supprime le saut de ligne
-/// initial.
+/// Text of `--help`. A `&str` constant is a string baked into the
+/// executable; the `\` at the end of the first line removes the leading
+/// newline.
 const USAGE: &str = "\
 Usage : waystep [OPTIONS]
 
@@ -151,21 +148,21 @@ Options :
   -h, --help             Affiche cette aide
   -V, --version          Affiche la version";
 
-/// Backend choisi : fenêtre dans une session existante (`Winit`) ou écran
-/// piloté directement depuis une console (`Tty`).
+/// Chosen backend: a window inside an existing session (`Winit`) or a screen
+/// driven directly from a console (`Tty`).
 ///
-/// `#[derive(…)]` demande au compilateur d'écrire lui-même des
-/// implémentations de traits : copie (`Clone`, `Copy`), comparaison
-/// (`PartialEq`, `Eq`, nécessaire pour `backend == Backend::Tty`) et
-/// affichage de débogage (`Debug`, utilisé par `?backend` dans les journaux).
+/// `#[derive(…)]` asks the compiler to write trait implementations itself:
+/// copying (`Clone`, `Copy`), comparison (`PartialEq`, `Eq`, needed for
+/// `backend == Backend::Tty`) and debug printing (`Debug`, used by
+/// `?backend` in the logs).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Backend {
     Winit,
     Tty,
 }
 
-/// Options de la ligne de commande, une fois lues. `Option<T>` vaut
-/// `None` quand l'option n'a pas été donnée.
+/// Command-line options, once parsed. An `Option<T>` is `None` when the
+/// option was not given.
 struct Cli {
     backend: Option<Backend>,
     command: Option<String>,
@@ -173,14 +170,14 @@ struct Cli {
     check_config: bool,
 }
 
-/// Lit les arguments du programme (hors sous-commandes `msg` et
-/// `import-wmaker`, traitées avant dans `main`). `--help` et `--version`
-/// affichent leur texte et quittent aussitôt. Une option inconnue ou
-/// incomplète donne un `Err` avec le message à afficher.
+/// Reads the program arguments (except the `msg` and `import-wmaker`
+/// subcommands, handled earlier in `main`). `--help` and `--version` print
+/// their text and exit right away. An unknown or incomplete option yields an
+/// `Err` holding the message to display.
 fn parse_cli() -> Result<Cli, String> {
-    // `let mut` : une variable n'est modifiable que si on le déclare.
-    // `args` est un itérateur ; `skip(1)` saute le nom du programme et
-    // `args.next()` consomme l'argument suivant (valeur d'une option).
+    // `let mut`: a variable is mutable only if declared so. `args` is an
+    // iterator; `skip(1)` skips the program name and `args.next()` consumes
+    // the next argument (an option's value).
     let mut cli = Cli {
         backend: None,
         command: None,
@@ -189,8 +186,8 @@ fn parse_cli() -> Result<Cli, String> {
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
-        // `ok_or` transforme un `None` (valeur manquante) en erreur, que `?`
-        // renvoie aussitôt à l'appelant.
+        // `ok_or` turns a `None` (missing value) into an error, which `?`
+        // immediately returns to the caller.
         match arg.as_str() {
             "-c" | "--command" => {
                 cli.command = Some(args.next().ok_or("--command attend un programme")?);
@@ -220,18 +217,19 @@ fn parse_cli() -> Result<Cli, String> {
     Ok(cli)
 }
 
-/// Lance une dock-app : un programme livré avec Waystep est cherché d'abord à
-/// côté de l'exécutable `waystep` (utile en développement), puis dans le PATH.
+/// Launches a dock-app: a program shipped with Waystep is looked up first
+/// next to the `waystep` executable (handy during development), then in the
+/// PATH.
 ///
-/// `&[String]` est une *tranche empruntée* : la fonction lit la liste sans en
-/// prendre possession, l'appelant la garde. Renvoie le PID, ou `None` si la
-/// commande est vide ou ne se lance pas. Appelée au démarrage par
+/// `&[String]` is a *borrowed slice*: the function reads the list without
+/// taking ownership of it, the caller keeps it. Returns the PID, or `None`
+/// if the command is empty or fails to start. Called at startup by
 /// `launch_startup_programs` (`state.rs`).
 pub fn spawn_dockapp(cmd: &[String]) -> Option<u32> {
-    // Chemin local : seulement pour un nom nu (sans `/`), et seulement si un
-    // fichier de ce nom existe à côté de l'exécutable. La chaîne
-    // `then / flatten / and_then / filter` enchaîne des étapes qui peuvent
-    // chacune donner `None` ; le premier `None` arrête tout.
+    // Local path: only for a bare name (no `/`), and only if a file with
+    // that name exists next to the executable. The
+    // `then / flatten / and_then / filter` chain links steps that can each
+    // yield `None`; the first `None` stops everything.
     let (prog, args) = cmd.split_first()?;
     let local = (!prog.contains('/'))
         .then(|| std::env::current_exe().ok())
@@ -243,17 +241,17 @@ pub fn spawn_dockapp(cmd: &[String]) -> Option<u32> {
     spawn(&full)
 }
 
-/// Lance une commande (programme puis arguments) sans attendre sa fin.
-/// Renvoie le PID du processus lancé.
+/// Launches a command (program then arguments) without waiting for it to
+/// finish. Returns the PID of the launched process.
 ///
-/// Le compositeur ne doit jamais se bloquer : on ne fait pas `wait()` dans
-/// la boucle d'événements. Un fil d'exécution séparé attend la fin du
-/// processus ; la fermeture `move || …` lui transfère la possession de
-/// `child`, qui ne peut plus être utilisé ici ensuite.
+/// The compositor must never block: we never call `wait()` inside the event
+/// loop. A separate thread waits for the process to end; the `move || …`
+/// closure transfers ownership of `child` to it, so `child` can no longer be
+/// used here afterwards.
 pub fn spawn(cmd: &[String]) -> Option<u32> {
     let (prog, args) = cmd.split_first()?;
     match std::process::Command::new(prog).args(args).spawn() {
-        // Récolte le processus à sa fin pour ne pas laisser de zombie.
+        // Reap the process when it ends so that no zombie is left behind.
         Ok(mut child) => {
             let pid = child.id();
             std::thread::spawn(move || {
@@ -276,17 +274,17 @@ WindowMaker, WMRootMenu, WMState) dans waystep.kdl et state.kdl. La
 configuration existante est d'abord copiée en waystep.kdl.avant-import.
 --dry-run affiche le résultat sans rien écrire.";
 
-/// `waystep import-wmaker` : lit les réglages GNUstep et les écrit dans la
-/// configuration de Waystep (et `state.kdl` pour le dock).
+/// `waystep import-wmaker`: reads the GNUstep settings and writes them into
+/// Waystep's configuration (and `state.kdl` for the dock).
 ///
-/// `reload` vaut `true` quand l'import est demandé à la main : une session
-/// en cours est alors priée de relire sa configuration par le canal de
-/// commande. Au premier lancement (`first_launch_import`), aucune session
-/// n'existe encore, d'où `false`. `Result<(), String>` : rien à rendre en
-/// cas de succès, un message en cas d'échec.
+/// `reload` is `true` when the import is requested by hand: a running
+/// session is then asked to re-read its configuration through the command
+/// channel. On first launch (`first_launch_import`), no session exists yet,
+/// hence `false`. `Result<(), String>`: nothing to return on success, a
+/// message on failure.
 fn import_wmaker(args: &[String], reload: bool) -> Result<(), String> {
-    // Étape 1 : lecture des options. Le motif `d if …` est un *garde* :
-    // le premier argument qui ne commence pas par `-` est le dossier.
+    // Step 1: read the options. The `d if …` pattern is a *guard*: the
+    // first argument that does not start with `-` is the folder.
     use waystep_config::{wmaker, ConfigEditor, State};
     let (mut dry_run, mut config, mut dir) = (false, None, None);
     let mut it = args.iter();
@@ -304,9 +302,9 @@ fn import_wmaker(args: &[String], reload: bool) -> Result<(), String> {
             _ => return Err(IMPORT_USAGE.into()),
         }
     }
-    // Étape 2 : dossier GNUstep (par défaut ~/GNUstep/Defaults) et lecture
-    // des réglages Window Maker. `map_err` convertit l'erreur de la
-    // bibliothèque en `String` pour que `?` puisse la propager.
+    // Step 2: GNUstep folder (by default ~/GNUstep/Defaults) and reading of
+    // the Window Maker settings. `map_err` converts the library's error into
+    // a `String` so that `?` can propagate it.
     let dir = dir
         .or_else(wmaker::defaults_dir)
         .ok_or("dossier GNUstep introuvable (HOME non défini)")?;
@@ -317,9 +315,9 @@ fn import_wmaker(args: &[String], reload: bool) -> Result<(), String> {
         ));
     }
     let import = wmaker::import(&dir).map_err(|e| e.to_string())?;
-    // Étape 3 : application aux fichiers de Waystep, en mémoire seulement.
-    // `ConfigEditor` modifie le texte KDL existant (en gardant ses
-    // commentaires) ; `State` porte `state.kdl` (dock, dock-apps).
+    // Step 3: apply to Waystep's files, in memory only. `ConfigEditor` edits
+    // the existing KDL text (keeping its comments); `State` holds
+    // `state.kdl` (dock, dock-apps).
     let path = config
         .or_else(Config::user_path)
         .ok_or("chemin de la configuration introuvable")?;
@@ -329,8 +327,8 @@ fn import_wmaker(args: &[String], reload: bool) -> Result<(), String> {
     import
         .apply(&mut editor, &mut state)
         .map_err(|e| e.to_string())?;
-    // Étape 4 : compte rendu, puis soit affichage (`--dry-run`), soit
-    // sauvegarde de l'ancienne configuration et écriture des deux fichiers.
+    // Step 4: report, then either display (`--dry-run`), or back up the old
+    // configuration and write both files.
     print!("{}", import.report());
     if dry_run {
         println!("\n--- {} ---\n{}", path.display(), editor.text());
@@ -349,19 +347,19 @@ fn import_wmaker(args: &[String], reload: bool) -> Result<(), String> {
         path.display(),
         state_path.display()
     );
-    // Session en cours : elle relit la configuration.
+    // Running session: it re-reads the configuration.
     if reload && ipc::send("reload").is_ok_and(|r| r.starts_with("ok")) {
         println!("appliqué à la session en cours");
     }
     Ok(())
 }
 
-/// Sans configuration Waystep mais avec des réglages Window Maker : import
-/// automatique, une seule fois (la configuration écrite l'empêche ensuite).
-/// Un échec n'empêche pas le démarrage : il est seulement signalé.
+/// No Waystep configuration but Window Maker settings present: automatic
+/// import, only once (the written configuration prevents it afterwards). A
+/// failure does not prevent startup: it is only reported.
 fn first_launch_import() {
-    // `let … else` : si le motif ne correspond pas (l'un des deux chemins
-    // est inconnu), le bloc `else` doit quitter la fonction.
+    // `let … else`: if the pattern does not match (one of the two paths is
+    // unknown), the `else` block must leave the function.
     use waystep_config::wmaker;
     let (Some(config), Some(dir)) = (Config::user_path(), wmaker::defaults_dir()) else {
         return;
@@ -378,16 +376,16 @@ fn first_launch_import() {
     }
 }
 
-/// Point d'entrée. Déroulé : sous-commandes sans session, options, journaux,
-/// configuration, état `Waystep`, backend, programmes de démarrage, puis
-/// boucle d'événements jusqu'à l'arrêt (`loop_signal.stop()`).
+/// Entry point. Sequence: session-less subcommands, options, logging,
+/// configuration, `Waystep` state, backend, startup programs, then the event
+/// loop until shutdown (`loop_signal.stop()`).
 ///
-/// `Box<dyn std::error::Error>` : « n'importe quel type d'erreur », alloué
-/// sur le tas. Cela permet d'utiliser `?` sur des erreurs de types
-/// différents (calloop, Wayland, winit) dans la même fonction.
+/// `Box<dyn std::error::Error>`: "any error type", allocated on the heap.
+/// This allows using `?` on errors of different types (calloop, Wayland,
+/// winit) in the same function.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // Étape 1 : sous-commandes qui ne lancent pas de compositeur.
-    // `waystep msg reload` : client du canal de commande.
+    // Step 1: subcommands that do not start a compositor.
+    // `waystep msg reload`: command channel client.
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("msg") {
         let command = args[1..].join(" ");
@@ -410,7 +408,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
-    // `waystep import-wmaker` : reprise des réglages de Window Maker.
+    // `waystep import-wmaker`: import of Window Maker settings.
     if args.first().map(String::as_str) == Some("import-wmaker") {
         match import_wmaker(&args[1..], true) {
             Ok(()) => return Ok(()),
@@ -420,9 +418,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
-    // Étape 2 : options du compositeur, puis journaux. `tracing` écrit les
-    // messages de journal ; leur niveau se règle par la variable
-    // d'environnement `RUST_LOG` (sinon, réglage par défaut).
+    // Step 2: compositor options, then logging. `tracing` writes the log
+    // messages; their level is set by the `RUST_LOG` environment variable
+    // (otherwise, default setting).
     let cli = match parse_cli() {
         Ok(cli) => cli,
         Err(msg) => {
@@ -437,15 +435,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         tracing_subscriber::fmt().init();
     }
 
-    // Premier lancement d'un ancien utilisateur de Window Maker : ses
-    // réglages sont repris (ses fichiers GNUstep restent intacts).
+    // First launch by a former Window Maker user: their settings are
+    // imported (their GNUstep files stay untouched).
     if cli.config.is_none() && !cli.check_config {
         first_launch_import();
     }
 
-    // Étape 3 : configuration KDL. Avec `--check-config`, on s'arrête au
-    // verdict. Sinon, une configuration invalide ne bloque pas la session :
-    // on démarre avec les valeurs par défaut.
+    // Step 3: KDL configuration. With `--check-config`, we stop at the
+    // verdict. Otherwise, an invalid configuration does not block the
+    // session: we start with the default values.
     let loaded = match &cli.config {
         Some(path) => Config::load_from(path),
         None => Config::load(),
@@ -470,9 +468,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     i18n::apply(&config);
 
-    // Le socket Wayland est créé dans `XDG_RUNTIME_DIR` (dossier propre à
-    // l'utilisateur, fourni par le gestionnaire de session) : sans lui,
-    // aucun client ne pourrait se connecter.
+    // The Wayland socket is created in `XDG_RUNTIME_DIR` (a per-user folder
+    // provided by the session manager): without it, no client could
+    // connect.
     if std::env::var_os("XDG_RUNTIME_DIR").is_none() {
         eprintln!(
             "waystep : XDG_RUNTIME_DIR n'est pas défini (ouvrez une session via logind ou seatd)"
@@ -480,20 +478,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::process::exit(1);
     }
 
-    // Étape 4 : boucle d'événements, objet `Display` (le serveur Wayland
-    // lui-même, qui tient la liste des clients et de leurs objets) et état
-    // central. `'static` est une *durée de vie* : les sources enregistrées
-    // dans la boucle ne contiennent pas de référence temporaire et peuvent
-    // vivre aussi longtemps que le programme.
+    // Step 4: event loop, `Display` object (the Wayland server itself, which
+    // keeps the list of clients and their objects) and central state.
+    // `'static` is a *lifetime*: the sources registered in the loop hold no
+    // temporary reference and may live as long as the program.
     let mut event_loop: EventLoop<'static, CalloopData> = EventLoop::try_new()?;
 
     let display: Display<Waystep> = Display::new()?;
     let mut data = Waystep::new(&mut event_loop, display, config);
 
-    // Étape 5 : choix et initialisation du backend. Sans `--backend`, la
-    // présence de WAYLAND_DISPLAY ou DISPLAY signale une session graphique
-    // déjà ouverte : on s'y affiche en fenêtre. Chaque backend crée ses
-    // sorties (écrans) et enregistre ses propres sources dans la boucle.
+    // Step 5: choose and initialize the backend. Without `--backend`, the
+    // presence of WAYLAND_DISPLAY or DISPLAY signals an already open
+    // graphical session: we show up in a window there. Each backend creates
+    // its outputs (screens) and registers its own sources in the loop.
     let backend = cli.backend.unwrap_or_else(|| {
         let nested =
             std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("DISPLAY").is_some();
@@ -514,11 +511,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    // Étape 6 : état persistant (dock, `state.kdl`), canal de commande, puis
-    // XWayland. Les programmes de démarrage attendent qu'XWayland soit prêt
-    // (c'est `xwayland.rs` qui les lance alors, au plus tard après 5 s), pour
-    // que `DISPLAY` soit défini dans leur environnement ; sans XWayland, ils
-    // partent tout de suite.
+    // Step 6: persistent state (dock, `state.kdl`), command channel, then
+    // XWayland. Startup programs wait for XWayland to be ready (`xwayland.rs`
+    // launches them then, at the latest after 5 s), so that `DISPLAY` is set
+    // in their environment; without XWayland, they start right away.
     data.startup = Some(cli.command.clone());
     data.config_file = cli.config.clone();
     data.load_persisted_state();
@@ -534,12 +530,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         data.launch_startup_programs();
     }
 
-    // Étape 7 : boucle principale. `run` attend qu'une source soit prête,
-    // appelle son gestionnaire, puis la fermeture ci-dessous après chaque
-    // tour : travaux à faire une fois les événements traités (changement de
-    // console, barres des tâches, clients de réglage des écrans, nettoyage
-    // de l'espace et des popups en mode TTY). Elle rend la main quand un
-    // gestionnaire appelle `loop_signal.stop()`.
+    // Step 7: main loop. `run` waits for a source to be ready, calls its
+    // handler, then the closure below after each iteration: work to do once
+    // events are processed (console switch, taskbars, screen settings
+    // clients, cleanup of the space and popups in TTY mode). It returns when
+    // a handler calls `loop_signal.stop()`.
     event_loop.run(None, &mut data, move |data| {
         crate::udev::after_dispatch(data);
         data.refresh_toplevels();
@@ -548,11 +543,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             data.space.refresh();
             data.popups.cleanup();
         }
-        // Les événements destinés aux clients partent sans attendre la trame suivante.
+        // Events meant for clients leave without waiting for the next frame.
         let _ = data.display_handle.flush_clients();
     })?;
 
-    // Étape 8 : fin de session, le socket du canal de commande est retiré.
+    // Step 8: end of session, the command channel socket is removed.
     if let Some(path) = data.ipc_path.take() {
         let _ = std::fs::remove_file(path);
     }

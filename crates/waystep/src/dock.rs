@@ -1,38 +1,37 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Dock interactif : ancrer une application (glisser son appicon sur le
-//! dock, ou « Garder dans le dock »), réordonner et retirer les tuiles,
-//! témoin « lancée », et mémoire du tout dans `state.kdl`.
+//! Interactive dock: docking an application (dragging its appicon onto the
+//! dock, or "Keep in dock"), reordering and removing tiles, "running"
+//! indicator, and remembering all of it in `state.kdl`.
 //!
-//! # Place dans l'ensemble
+//! # Place in the whole
 //!
-//! Le dock est la colonne de tuiles au bord droit de l'écran principal. Ses
-//! tuiles (`self.dock`, construites par `Waystep::build_dock` dans
-//! `shell.rs`) sont rangées ainsi : rang 0, le logo ; rang 1, le Clip ;
-//! à partir de [`FIRST_LAUNCHER`], les lanceurs (dont les tiroirs) ; puis
-//! les dock-apps (`dockapp.rs`). Ce fichier gère le contenu du dock :
+//! The dock is the column of tiles at the right edge of the primary screen.
+//! Its tiles (`self.dock`, built by `Waystep::build_dock` in `shell.rs`)
+//! are laid out as follows: rank 0, the logo; rank 1, the Clip; from
+//! [`FIRST_LAUNCHER`] on, the launchers (drawers included); then the
+//! dock-apps (`dockapp.rs`). This file manages the content of the dock:
 //!
-//! - lecture et écriture de `state.kdl` (dock, dock-apps, Clip, bureau
-//!   courant), via `waystep_config::State` ;
-//! - ancrage, retrait et réordonnancement des lanceurs ;
-//! - glisser-déposer des tuiles, appicons et icônes des rangées (Clip,
-//!   tiroirs, voir `rows.rs`), par un grab du pointeur ([`DockDragGrab`]).
+//! - reading and writing `state.kdl` (dock, dock-apps, Clip, current
+//!   workspace), through `waystep_config::State`;
+//! - docking, removing and reordering launchers;
+//! - drag-and-drop of tiles, appicons and row icons (Clip, drawers, see
+//!   `rows.rs`), through a pointer grab ([`DockDragGrab`]).
 //!
-//! Le dessin du dock est dans `render.rs`, la géométrie des tuiles
-//! (`dock_tile_rect`) dans `shell.rs`, les menus des tuiles dans `menu.rs`.
+//! Drawing the dock is in `render.rs`, tile geometry (`dock_tile_rect`) in
+//! `shell.rs`, tile menus in `menu.rs`.
 //!
-//! # Notions Rust rencontrées ici
+//! # Rust notions met here
 //!
-//! - `#[derive(Debug, Clone, PartialEq)]` : le compilateur écrit
-//!   l'affichage de débogage, la copie et la comparaison du type.
-//! - `enum` dont les variantes portent des données (`Tile(usize)`,
-//!   `AppIcon(Window)`), et `match` sur un triplet avec gardes `if` pour
-//!   traiter chaque combinaison de cas.
-//! - `Option` et ses méthodes (`map`, `and_then`, `unwrap_or`,
-//!   `is_some_and`, `then_some`) ; `checked_sub` et `saturating_sub`,
-//!   soustractions qui ne passent jamais sous zéro.
-//! - Fermetures `move` confiées à la boucle d'événements (`insert_idle`).
-//! - Tests unitaires : `#[cfg(test)] mod tests` n'est compilé que par
-//!   `cargo test`.
+//! - `#[derive(Debug, Clone, PartialEq)]`: the compiler writes the debug
+//!   display, copying and comparison of the type.
+//! - `enum` whose variants carry data (`Tile(usize)`, `AppIcon(Window)`),
+//!   and `match` on a triple with `if` guards to handle each combination of
+//!   cases.
+//! - `Option` and its methods (`map`, `and_then`, `unwrap_or`,
+//!   `is_some_and`, `then_some`); `checked_sub` and `saturating_sub`,
+//!   subtractions that never go below zero.
+//! - `move` closures handed to the event loop (`insert_idle`).
+//! - Unit tests: `#[cfg(test)] mod tests` is only compiled by `cargo test`.
 
 use smithay::{
     desktop::Window,
@@ -51,41 +50,41 @@ use crate::{
     Waystep,
 };
 
-/// Rang du premier lanceur : avant lui, le logo et le Clip.
+/// Rank of the first launcher: before it come the logo and the Clip.
 pub const FIRST_LAUNCHER: usize = 2;
 
-/// Distance (points) au-delà de laquelle un appui devient un glisser.
+/// Distance (points) beyond which a press becomes a drag.
 const DRAG_DISTANCE: f64 = 6.0;
 
-/// Ce qu'on fait glisser.
+/// What is being dragged.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DragSource {
-    /// Tuile du dock `i` (un lanceur).
+    /// Dock tile `i` (a launcher).
     Tile(usize),
-    /// Appicon `i` (fenêtre miniaturisée).
+    /// An appicon (miniaturized window).
     ///
-    /// La variante porte la fenêtre elle-même, pas un rang : c'est d'elle
-    /// que [`Waystep::launcher_for`] tire le lanceur à créer.
+    /// The variant carries the window itself, not a rank: it is from the
+    /// window that [`Waystep::launcher_for`] derives the launcher to create.
     AppIcon(Window),
-    /// Icône `k` d'une rangée (Clip, tiroir).
+    /// Icon `k` of a row (Clip, drawer).
     Row(crate::rows::Row, usize),
 }
 
-/// Glisser en cours, pour l'affichage.
+/// Drag in progress, for display.
 #[derive(Debug, Clone)]
 pub struct DockDrag {
     pub source: DragSource,
-    /// Coin haut gauche de la tuile qui suit le pointeur.
+    /// Top-left corner of the tile that follows the pointer.
     pub at: Point<i32, Logical>,
-    /// Rang d'insertion dans le dock (`None` : hors du dock).
+    /// Insertion rank in the dock (`None`: outside the dock).
     pub slot: Option<usize>,
 }
 
-/// Où va une tuile lâchée au rang `slot` quand elle venait du rang `from`.
+/// Where a tile dropped at rank `slot` goes when it came from rank `from`.
 ///
-/// `slot` est un rang d'insertion (« avant la tuile `slot` ») compté avec la
-/// tuile encore en place. Une fois celle-ci retirée, les rangs situés après
-/// elle reculent d'une case, d'où le `- 1`.
+/// `slot` is an insertion rank ("before tile `slot`") counted with the tile
+/// still in place. Once that tile is removed, the ranks after it move back
+/// by one, hence the `- 1`.
 pub fn move_index(from: usize, slot: usize) -> usize {
     if slot > from {
         slot - 1
@@ -94,22 +93,22 @@ pub fn move_index(from: usize, slot: usize) -> usize {
     }
 }
 
-/// Identifiant de fenêtre (app_id Wayland, classe X11).
+/// Window identifier (Wayland app_id, X11 class).
 ///
-/// C'est lui qui relie une fenêtre à son lanceur et à son appicon ; il peut
-/// être vide si l'application n'en déclare pas.
+/// This is what links a window to its launcher and its appicon; it may be
+/// empty if the application does not declare one.
 pub fn window_id(window: &Window) -> String {
     title_and_app_id(window).1
 }
 
-/// Contenu du dock et glisser-déposer. Un même type (`Waystep`) peut avoir
-/// plusieurs blocs `impl` répartis dans plusieurs fichiers : chaque module
-/// y ajoute les méthodes de son domaine.
+/// Dock content and drag-and-drop. One type (`Waystep`) may have several
+/// `impl` blocks spread across several files: each module adds the methods
+/// of its own area.
 impl Waystep {
-    /// Lanceurs du dock, dans l'ordre.
+    /// Launchers of the dock, in order.
     ///
-    /// Les tuiles sans lanceur (logo, Clip) sont écartées : `filter_map` ne
-    /// garde que les `Some`.
+    /// Tiles without a launcher (logo, Clip) are skipped: `filter_map` keeps
+    /// only the `Some`s.
     pub fn launchers(&self) -> Vec<Launcher> {
         self.dock
             .iter()
@@ -117,18 +116,18 @@ impl Waystep {
             .collect()
     }
 
-    /// Lit `state.kdl` (à côté de la configuration) : dock, dock-apps et
-    /// bureau de la dernière session.
+    /// Reads `state.kdl` (next to the configuration): dock, dock-apps and
+    /// workspace of the last session.
     ///
-    /// Appelé au démarrage. Un fichier illisible n'empêche pas de démarrer :
-    /// on repart des valeurs de la configuration. Sans chemin de
-    /// configuration, rien n'est lu ni, plus tard, écrit (`state_path` reste
-    /// vide).
+    /// Called at startup. An unreadable file does not prevent starting: we
+    /// fall back to the configuration's values. Without a configuration
+    /// path, nothing is read nor, later, written (`state_path` stays empty).
     pub fn load_persisted_state(&mut self) {
         let Some(path) = self.config_path().map(|c| State::path_for(&c)) else {
             return;
         };
-        // `match` sur un `Result` : `Ok` porte la valeur lue, `Err` l'erreur.
+        // `match` on a `Result`: `Ok` carries the value read, `Err` the
+        // error.
         let state = match State::load(&path) {
             Ok(state) => state,
             Err(err) => {
@@ -136,12 +135,13 @@ impl Waystep {
                 State::default()
             }
         };
-        // Dock et dock-apps : ceux de `state.kdl` s'ils y figurent, sinon
-        // ceux de la configuration (choix fait par `State::launchers`).
+        // Dock and dock-apps: those of `state.kdl` if present there,
+        // otherwise those of the configuration (choice made by
+        // `State::launchers`).
         self.dock = Waystep::build_dock(state.launchers(&self.config));
         self.dockapp_commands = state.dockapps(&self.config).to_vec();
-        // Contenu du Clip de chaque bureau. `zip` parcourt les deux listes
-        // en parallèle et s'arrête à la plus courte.
+        // Clip content of each workspace. `zip` walks both lists in
+        // parallel and stops at the shorter one.
         for (ws, clip) in self.workspaces.iter_mut().zip(state.clip.iter()) {
             ws.clip = clip.clone();
         }
@@ -152,12 +152,13 @@ impl Waystep {
         self.state_path = Some(path);
     }
 
-    /// Écrit `state.kdl`. Le dock y est retenu dès qu'il a été modifié.
+    /// Writes `state.kdl`. The dock is recorded there as soon as it has been
+    /// modified.
     ///
-    /// Tant que le dock est identique à celui de la configuration et n'a
-    /// jamais été enregistré, il n'est pas écrit : une modification
-    /// ultérieure de la configuration reste alors prise en compte. Le
-    /// fichier n'est réécrit que si son contenu change.
+    /// As long as the dock is identical to the configuration's and has never
+    /// been saved, it is not written: a later change to the configuration is
+    /// then still taken into account. The file is only rewritten if its
+    /// content changes.
     pub fn persist_state(&self) {
         let Some(path) = &self.state_path else {
             return;
@@ -165,16 +166,16 @@ impl Waystep {
         let previous = State::load(path).unwrap_or_default();
         let launchers = self.launchers();
         let edited = previous.dock.is_some() || launchers != self.config.dock;
-        // `edited.then_some(x)` vaut `Some(x)` si `edited` est vrai, `None`
-        // sinon ; `then(|| …)` fait de même mais ne calcule la valeur que si
-        // nécessaire.
+        // `edited.then_some(x)` is `Some(x)` if `edited` is true, `None`
+        // otherwise; `then(|| …)` does the same but only computes the value
+        // when needed.
         let state = State {
             dock: edited.then_some(launchers),
             dockapps: (edited || previous.dockapps.is_some())
                 .then(|| self.dockapp_commands.clone()),
             workspace: self.current_workspace,
-            // Un bloc `{ … }` est une expression : sa dernière ligne est sa
-            // valeur. Les Clips vides en fin de liste ne sont pas écrits.
+            // A block `{ … }` is an expression: its last line is its value.
+            // Empty Clips at the end of the list are not written.
             clip: {
                 let mut clip: Vec<Vec<Launcher>> =
                     self.workspaces.iter().map(|w| w.clip.clone()).collect();
@@ -192,17 +193,17 @@ impl Waystep {
         }
     }
 
-    /// Remplace le contenu du dock.
+    /// Replaces the content of the dock.
     pub fn set_dock(&mut self, dock: Vec<Launcher>) {
         self.dock_changed(dock);
     }
 
-    /// Le dock a changé : tuiles et zone utile recalculées, état écrit.
+    /// The dock has changed: tiles and usable area recomputed, state
+    /// written.
     ///
-    /// Le nombre de tuiles peut changer le nombre de colonnes du dock, donc
-    /// la zone utile des fenêtres maximisées (`refit_windows`), et ce qui se
-    /// trouve sous le pointeur. Un tiroir ouvert est refermé : ses rangs ne
-    /// sont plus valables.
+    /// The number of tiles may change the number of dock columns, hence the
+    /// usable area of maximized windows (`refit_windows`), and what is under
+    /// the pointer. An open drawer is closed: its ranks are no longer valid.
     fn dock_changed(&mut self, dock: Vec<Launcher>) {
         self.open_drawer = None;
         self.dock = Waystep::build_dock(&dock);
@@ -211,17 +212,16 @@ impl Waystep {
         self.refresh_pointer_focus();
     }
 
-    /// Lanceur pour l'application d'une fenêtre : d'après son fichier
-    /// `.desktop`, sinon d'après la ligne de commande de son processus.
+    /// Launcher for a window's application: from its `.desktop` file,
+    /// otherwise from its process's command line.
     ///
-    /// Renvoie `None` si aucune commande n'a pu être trouvée (pas de
-    /// `.desktop` correspondant, processus inconnu ou ligne de commande
-    /// vide).
+    /// Returns `None` if no command could be found (no matching `.desktop`,
+    /// unknown process or empty command line).
     pub fn launcher_for(&self, window: &Window) -> Option<Launcher> {
         let id = window_id(window);
-        // Cas 1 : un fichier `.desktop` installé correspond à l'identifiant.
-        // Une application à lancer dans un terminal (`Terminal=true`) voit
-        // sa commande préfixée par le terminal de la configuration.
+        // Case 1: an installed `.desktop` file matches the identifier. An
+        // application meant to run in a terminal (`Terminal=true`) gets its
+        // command prefixed with the configured terminal.
         if let Some(app) = crate::apps::scan(
             &crate::apps::application_dirs(),
             crate::apps::locale().as_deref(),
@@ -246,11 +246,11 @@ impl Waystep {
                 drawer: None,
             });
         }
-        // Cas 2 : retrouver le processus de la fenêtre (PID donné par X11,
-        // ou par les identifiants de la connexion Wayland du client), puis
-        // relire sa ligne de commande dans `/proc/PID/cmdline`, où les
-        // arguments sont séparés par des octets nuls. Chaque `?` abandonne
-        // (renvoie `None`) dès qu'une information manque.
+        // Case 2: find the window's process (PID given by X11, or by the
+        // credentials of the client's Wayland connection), then read its
+        // command line back from `/proc/PID/cmdline`, where arguments are
+        // separated by null bytes. Each `?` gives up (returns `None`) as soon
+        // as a piece of information is missing.
         let pid = if let Some(x) = window.x11_surface() {
             x.pid()
         } else {
@@ -278,10 +278,10 @@ impl Waystep {
         })
     }
 
-    /// L'application de cette fenêtre a-t-elle déjà une tuile ?
+    /// Does this window's application already have a tile?
     ///
-    /// Comparaison sans tenir compte de la casse ; une fenêtre sans
-    /// identifiant n'est jamais considérée comme ancrée.
+    /// Case-insensitive comparison; a window without an identifier is never
+    /// considered docked.
     pub fn is_docked(&self, window: &Window) -> bool {
         let id = window_id(window).to_lowercase();
         !id.is_empty()
@@ -291,12 +291,12 @@ impl Waystep {
                 .any(|l| l.window_id().to_lowercase() == id)
     }
 
-    /// Ancre l'application de `window` dans le dock, au rang `slot` (à la
-    /// fin si `None`).
+    /// Docks the application of `window` in the dock, at rank `slot` (at
+    /// the end if `None`).
     ///
-    /// Les rangs du dock comptent le logo et le Clip ; la liste des
-    /// lanceurs non : d'où la soustraction de [`FIRST_LAUNCHER`] pour
-    /// passer de l'un à l'autre (ici et dans les fonctions suivantes).
+    /// Dock ranks count the logo and the Clip; the launcher list does not:
+    /// hence subtracting [`FIRST_LAUNCHER`] to go from one to the other
+    /// (here and in the following functions).
     pub fn keep_in_dock(&mut self, window: &Window, slot: Option<usize>) {
         if self.is_docked(window) {
             return;
@@ -313,10 +313,10 @@ impl Waystep {
         self.dock_changed(dock);
     }
 
-    /// Retire la tuile `i` du dock.
+    /// Removes tile `i` from the dock.
     ///
-    /// Sans effet sur le logo et le Clip (`checked_sub` renvoie `None` sous
-    /// [`FIRST_LAUNCHER`]) et sur un rang hors de la liste.
+    /// No effect on the logo and the Clip (`checked_sub` returns `None`
+    /// below [`FIRST_LAUNCHER`]) or on a rank outside the list.
     pub fn remove_from_dock(&mut self, i: usize) {
         let Some(at) = i.checked_sub(FIRST_LAUNCHER) else {
             return;
@@ -328,10 +328,10 @@ impl Waystep {
         }
     }
 
-    /// Déplace la tuile `from` au rang d'insertion `slot`.
+    /// Moves tile `from` to insertion rank `slot`.
     ///
-    /// Une tuile lâchée à sa propre place ne déclenche ni écriture ni
-    /// recalcul.
+    /// A tile dropped at its own place triggers neither a write nor a
+    /// recomputation.
     pub fn move_in_dock(&mut self, from: usize, slot: usize) {
         let mut dock = self.launchers();
         let Some(from) = from.checked_sub(FIRST_LAUNCHER) else {
@@ -350,17 +350,17 @@ impl Waystep {
         self.dock_changed(dock);
     }
 
-    /// Lance l'application de la tuile `i`.
+    /// Launches the application of tile `i`.
     pub fn launch_tile(&self, i: usize) {
         if let Some(l) = self.dock.get(i).and_then(|t| t.launcher.as_ref()) {
             crate::spawn(&l.command);
         }
     }
 
-    /// Double-clic sur une tuile : l'application revient au premier plan si
-    /// elle tourne (comme dans Window Maker), sinon elle est lancée.
+    /// Double click on a tile: the application comes back to the front if
+    /// it is running (as in Window Maker), otherwise it is launched.
     ///
-    /// Un tiroir n'est pas une application : le double-clic l'ignore.
+    /// A drawer is not an application: the double click ignores it.
     pub fn activate_tile(&mut self, i: usize) {
         let Some(l) = self.dock.get(i).and_then(|t| t.launcher.clone()) else {
             return;
@@ -376,7 +376,7 @@ impl Waystep {
         }
     }
 
-    /// Lanceurs retenus par le Clip du bureau courant.
+    /// Launchers kept by the Clip of the current workspace.
     pub fn clip_launchers(&self) -> &[Launcher] {
         self.workspaces
             .get(self.current_workspace)
@@ -384,14 +384,14 @@ impl Waystep {
             .unwrap_or_default()
     }
 
-    /// Identifiants (en minuscules) des applications qui ont une fenêtre,
-    /// sur n'importe quel bureau ou miniaturisée.
+    /// Identifiers (lowercase) of the applications that have a window, on
+    /// any workspace or miniaturized.
     ///
-    /// Sert au témoin « lancée » des tuiles. Les quatre sources de fenêtres
-    /// (bureau affiché, autres bureaux, miniaturisées, applications
-    /// cachées) sont enchaînées par `chain` en un seul itérateur ; les
-    /// fenêtres non gérées (`unmanaged`, menus X11 et autres) sont exclues.
-    /// Un `HashSet` est un ensemble sans doublons, à recherche rapide.
+    /// Used for the tiles' "running" indicator. The four sources of windows
+    /// (displayed workspace, other workspaces, miniaturized, hidden
+    /// applications) are joined by `chain` into a single iterator;
+    /// unmanaged windows (`unmanaged`, X11 menus and the like) are excluded.
+    /// A `HashSet` is a set without duplicates, with fast lookup.
     pub fn running_ids(&self) -> std::collections::HashSet<String> {
         self.space
             .elements()
@@ -408,30 +408,30 @@ impl Waystep {
             .collect()
     }
 
-    /// Rang d'insertion sous le pointeur pendant un glisser (`None` : hors
-    /// du dock). Les rangs vont de [`FIRST_LAUNCHER`] à la fin des lanceurs.
+    /// Insertion rank under the pointer during a drag (`None`: outside the
+    /// dock). Ranks go from [`FIRST_LAUNCHER`] to the end of the launchers.
     pub fn dock_slot_at(&self, pos: Point<f64, Logical>) -> Option<usize> {
         let last = self.dock.len();
-        // Une case de plus que les tuiles : on peut lâcher après la dernière.
+        // One more cell than there are tiles: one can drop after the last one.
         let total = self.dock.len() + self.dockapps.len() + 1;
         (0..total).find_map(|i| {
             let rect = self.dock_tile_rect(i)?;
             if !rect.to_f64().contains(pos) {
                 return None;
             }
-            // Moitié haute : avant la tuile ; moitié basse : après.
+            // Upper half: before the tile; lower half: after.
             let after = pos.y >= rect.loc.y as f64 + rect.size.h as f64 / 2.0;
             Some((i + after as usize).clamp(FIRST_LAUNCHER, last))
         })
     }
 
-    /// Commence un glisser depuis une tuile ou une appicon (le grab ne fait
-    /// rien tant que le pointeur n'a pas bougé de quelques points).
+    /// Starts a drag from a tile or an appicon (the grab does nothing until
+    /// the pointer has moved a few points).
     ///
-    /// Appelé par `handle_left_press` (`shell.rs`) à l'appui du bouton.
-    /// `rect` est le rectangle de l'élément saisi : on retient l'écart entre
-    /// le pointeur et son coin, pour que la tuile suive la souris sans
-    /// sauter.
+    /// Called by `handle_left_press` (`shell.rs`) when the button is
+    /// pressed. `rect` is the rectangle of the grabbed element: we remember
+    /// the offset between the pointer and its corner, so that the tile
+    /// follows the mouse without jumping.
     pub fn start_dock_drag(
         &mut self,
         source: DragSource,
@@ -456,19 +456,19 @@ impl Waystep {
         pointer.set_grab(self, grab, serial, smithay::input::pointer::Focus::Clear);
     }
 
-    /// Fin d'un glisser lâché en `pos`.
+    /// End of a drag dropped at `pos`.
     ///
-    /// Le résultat dépend de l'origine (tuile, appicon, icône de rangée) et
-    /// de la destination (rangée ouverte, dock, ou nulle part). Une rangée
-    /// ouverte est prioritaire sur le dock. Le `match` sur le triplet
-    /// énumère toutes les combinaisons ; `_` accepte n'importe quelle valeur
-    /// et une garde `if …` ajoute une condition à un cas.
+    /// The result depends on the origin (tile, appicon, row icon) and on the
+    /// destination (open row, dock, or nowhere). An open row takes priority
+    /// over the dock. The `match` on the triple enumerates every
+    /// combination; `_` accepts any value and an `if …` guard adds a
+    /// condition to a case.
     fn finish_dock_drag(&mut self, source: DragSource, pos: Point<f64, Logical>) {
         use crate::rows::Row;
         let row_slot = self.row_slot_at(pos);
         let slot = self.dock_slot_at(pos);
         match (source, row_slot, slot) {
-            // Vers une rangée (Clip, tiroir ouvert).
+            // Onto a row (Clip, open drawer).
             (DragSource::Row(from, k), Some((to, s)), _) if from == to => {
                 self.move_in_row(from, k, s)
             }
@@ -479,12 +479,12 @@ impl Waystep {
                 }
             }
             (DragSource::Tile(i), Some((to, s)), _) => {
-                // Un tiroir ne va pas dans un tiroir, ni le sien.
+                // A drawer does not go into a drawer, nor into its own.
                 let tile = self.dock.get(i).and_then(|t| t.launcher.clone());
                 if let Some(l) = tile.filter(|l| l.drawer.is_none() || to == Row::Clip) {
                     if to != Row::Drawer(i) {
-                        // La tuile quitte le dock : les tiroirs situés après
-                        // elle reculent d'un rang, la destination aussi.
+                        // The tile leaves the dock: the drawers after it move
+                        // back by one rank, and so does the destination.
                         self.remove_from_dock(i);
                         let to = match to {
                             Row::Drawer(d) if d > i => Row::Drawer(d - 1),
@@ -499,11 +499,11 @@ impl Waystep {
                     self.insert_in_row(to, s, l);
                 }
             }
-            // Vers le dock.
+            // Onto the dock.
             (DragSource::Tile(i), None, Some(slot)) => self.move_in_dock(i, slot),
             (DragSource::Row(from, k), None, Some(slot)) => {
-                // L'icône quitte sa rangée ; elle n'est ajoutée au dock que
-                // si l'application n'y a pas déjà une tuile.
+                // The icon leaves its row; it is only added to the dock if
+                // the application does not already have a tile there.
                 if let Some(l) = self.row_item_launcher(from, k) {
                     self.remove_from_row(from, k);
                     let mut dock = self.launchers();
@@ -520,21 +520,21 @@ impl Waystep {
             (DragSource::AppIcon(window), None, Some(slot)) => {
                 self.keep_in_dock(&window, Some(slot))
             }
-            // Lâchée hors de tout : retirée, comme dans Window Maker.
+            // Dropped outside everything: removed, as in Window Maker.
             (DragSource::Tile(i), None, None) => self.remove_from_dock(i),
             (DragSource::Row(from, k), None, None) => {
                 self.remove_from_row(from, k);
             }
-            // Une appicon lâchée hors de tout reste où elle est.
+            // An appicon dropped outside everything stays where it is.
             (DragSource::AppIcon(_), None, None) => {}
         }
     }
 
-    /// Clic sans glisser sur une tuile ou une icône saisie.
+    /// Click without a drag on a grabbed tile or icon.
     ///
-    /// Seul cas traité ici : un clic sur la tuile d'un tiroir l'ouvre ou le
-    /// ferme. `if let Motif = valeur` exécute le bloc seulement si la valeur
-    /// correspond au motif.
+    /// Only case handled here: a click on a drawer's tile opens or closes
+    /// it. `if let Pattern = value` runs the block only if the value matches
+    /// the pattern.
     fn click_dock_source(&mut self, source: DragSource) {
         if let DragSource::Tile(i) = source {
             if self.drawer_of(i).is_some() {
@@ -544,28 +544,27 @@ impl Waystep {
     }
 }
 
-/// Grab du pointeur pendant un glisser depuis le dock, une appicon ou une
-/// rangée.
+/// Pointer grab during a drag from the dock, an appicon or a row.
 ///
-/// Un *grab* capte tous les événements du pointeur jusqu'à sa fin (voir
-/// `grabs/mod.rs`). Celui-ci ne déplace rien lui-même : il tient à jour
-/// `Waystep::dock_drag`, que le rendu dessine, puis applique le résultat au
-/// relâchement.
+/// A *grab* captures every pointer event until it ends (see
+/// `grabs/mod.rs`). This one moves nothing by itself: it keeps
+/// `Waystep::dock_drag` up to date, which the renderer draws, then applies
+/// the result on release.
 pub struct DockDragGrab {
     start_data: GrabStartData<Waystep>,
     source: DragSource,
-    /// Point saisi dans la tuile.
+    /// Point grabbed within the tile.
     offset: Point<f64, Logical>,
-    /// Le pointeur s'est éloigné de plus de [`DRAG_DISTANCE`] : c'est un
-    /// glisser, et non un simple clic.
+    /// The pointer has moved further than [`DRAG_DISTANCE`]: this is a drag,
+    /// not a simple click.
     moved: bool,
 }
 
-/// Comportement du grab : seules `motion`, `button` et `unset` ont une
-/// logique propre ; les autres fonctions transmettent l'événement tel quel.
+/// Behavior of the grab: only `motion`, `button` and `unset` have their own
+/// logic; the other functions forward the event unchanged.
 impl PointerGrab<Waystep> for DockDragGrab {
-    /// Le pointeur bouge : passé le seuil, la tuile fantôme suit le pointeur
-    /// et le rang d'insertion sous lui est recalculé.
+    /// The pointer moves: past the threshold, the ghost tile follows the
+    /// pointer and the insertion rank under it is recomputed.
     fn motion(
         &mut self,
         data: &mut Waystep,
@@ -597,8 +596,8 @@ impl PointerGrab<Waystep> for DockDragGrab {
         handle.relative_motion(data, focus, event);
     }
 
-    /// Tous les boutons relâchés : fin du grab, et dépôt (ou clic) traité
-    /// juste après.
+    /// All buttons released: end of the grab, and the drop (or click) is
+    /// handled right after.
     fn button(
         &mut self,
         data: &mut Waystep,
@@ -610,8 +609,8 @@ impl PointerGrab<Waystep> for DockDragGrab {
             let pos = handle.current_location();
             let source = self.source.clone();
             let moved = self.moved;
-            // Après le grab : la modification du dock rafraîchit le focus
-            // du pointeur, dont le verrou est tenu ici.
+            // After the grab: changing the dock refreshes the pointer focus,
+            // whose lock is held here.
             data.loop_handle.insert_idle(move |state| {
                 if moved {
                     state.finish_dock_drag(source, pos);
@@ -712,23 +711,23 @@ impl PointerGrab<Waystep> for DockDragGrab {
         &self.start_data
     }
 
-    /// Fin du grab, quelle qu'en soit la cause : la tuile fantôme disparaît.
+    /// End of the grab, whatever the cause: the ghost tile disappears.
     fn unset(&mut self, data: &mut Waystep) {
         data.dock_drag = None;
     }
 }
 
-/// Tests unitaires du calcul de rang (fonction pure, sans compositeur).
-/// `use super::*` importe tout ce que le module parent définit.
+/// Unit tests of the rank computation (a pure function, no compositor).
+/// `use super::*` imports everything the parent module defines.
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Garantit que le rang final tient compte du retrait de la tuile
-    /// déplacée (voir [`move_index`]).
+    /// Ensures the final rank accounts for removing the moved tile (see
+    /// [`move_index`]).
     #[test]
     fn move_index_accounts_for_removal() {
-        // Lanceurs a b c (rangs 2 3 4) : a lâché après c (rang 5) → fin.
+        // Launchers a b c (ranks 2 3 4): a dropped after c (rank 5) → end.
         assert_eq!(move_index(0, 3), 2);
         assert_eq!(move_index(2, 0), 0);
         assert_eq!(move_index(1, 1), 1);

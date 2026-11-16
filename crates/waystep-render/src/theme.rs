@@ -1,123 +1,120 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Thème : tailles (logiques) et couleurs. Valeurs par défaut inspirées du
-//! thème d'origine de Window Maker : barre de titre noire quand la fenêtre a le
-//! focus, grise sinon, widgets gris en relief.
+//! Theme: (logical) sizes and colors. Defaults inspired by Window Maker's
+//! original theme: black title bar when the window has the focus, gray
+//! otherwise, raised gray widgets.
 //!
-//! # Rôle dans l'ensemble
+//! # Role in the whole
 //!
-//! Un [`Theme`] est une simple structure de données : il ne dessine rien.
-//! Les fonctions de `draw`, `menu` et `panel` le reçoivent en paramètre et y
-//! lisent couleurs et dimensions. Le compositeur choisit le thème par son nom
-//! dans la configuration KDL (`Theme::built_in`) ; un nom inconnu retombe sur
-//! le thème par défaut (NeXT). Ce fichier calcule aussi la disposition des
-//! zones cliquables des barres de titre et de redimensionnement, pour que le
-//! dessin et le test de position du pointeur utilisent les mêmes rectangles.
+//! A [`Theme`] is a plain data structure: it draws nothing. The functions of
+//! `draw`, `menu` and `panel` receive it as a parameter and read colors and
+//! dimensions from it. The compositor chooses the theme by its name in the
+//! KDL configuration (`Theme::built_in`); an unknown name falls back to the
+//! default theme (NeXT). This file also computes the layout of the clickable
+//! areas of title bars and resize bars, so that drawing and pointer hit
+//! testing use the same rectangles.
 //!
-//! Les tailles sont en points logiques (« pt ») : le compositeur les
-//! multiplie par le facteur d'échelle de la sortie (l'écran) au moment du
-//! dessin.
+//! Sizes are in logical points ("pt"): the compositor multiplies them by the
+//! scale factor of the output (the screen) at drawing time.
 //!
-//! # Notions Rust rencontrées ici
+//! # Rust notions met here
 //!
-//! - **Traits** : un trait est une interface (un ensemble de méthodes).
-//!   `impl Default for Theme` fournit la valeur par défaut standard de Rust,
-//!   que d'autres parties du code obtiennent avec `Theme::default()` ou
+//! - **Traits**: a trait is an interface (a set of methods).
+//!   `impl Default for Theme` provides Rust's standard default value, which
+//!   other parts of the code obtain with `Theme::default()` or
 //!   `unwrap_or_default()`.
-//! - **Mise à jour de structure** (`..Theme::default()`) : construit une
-//!   structure en précisant seulement quelques champs, les autres étant
-//!   recopiés d'une autre valeur. Chaque thème de distribution ne redéfinit
-//!   ainsi que ses couleurs.
-//! - **Durée de vie `'static`** : `&'static str` est une référence vers un
-//!   texte qui existe pendant toute l'exécution du programme (un littéral
-//!   inscrit dans l'exécutable). Le thème peut donc garder ces noms sans
-//!   en posséder de copie.
-//! - **`Option`** : `Option<T>` vaut soit `Some(valeur)`, soit `None`. Rust
-//!   n'a pas de pointeur nul ; l'absence de valeur est explicite et le
-//!   compilateur oblige à traiter les deux cas.
+//! - **Struct update syntax** (`..Theme::default()`): builds a struct by
+//!   specifying only a few fields, the others being copied from another
+//!   value. Each distribution theme thus only redefines its colors.
+//! - **`'static` lifetime**: `&'static str` is a reference to a text that
+//!   exists for the whole run of the program (a literal stored in the
+//!   executable). The theme can therefore keep these names without owning a
+//!   copy of them.
+//! - **`Option`**: `Option<T>` is either `Some(value)` or `None`. Rust has no
+//!   null pointer; the absence of a value is explicit and the compiler
+//!   forces both cases to be handled.
 
 use crate::Rect;
 
-/// Couleur RVBA non prémultipliée.
+/// Non-premultiplied RGBA color.
 ///
-/// C'est une « structure tuple » : ses quatre champs n'ont pas de nom et
-/// se lisent `.0` (rouge), `.1` (vert), `.2` (bleu) et `.3` (opacité).
-/// Elle est `Copy` : la passer à une fonction en fait une copie, comme
-/// pour un entier.
+/// This is a "tuple struct": its four fields have no name and are read as
+/// `.0` (red), `.1` (green), `.2` (blue) and `.3` (opacity). It is `Copy`:
+/// passing it to a function makes a copy, as with an integer.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rgba(pub u8, pub u8, pub u8, pub u8);
 
 impl Rgba {
-    /// Couleur opaque. `const fn` permet de l'utiliser dans des
-    /// constantes et dans les valeurs par défaut des thèmes.
+    /// Opaque color. `const fn` allows using it in constants and in the
+    /// themes' default values.
     pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
         Rgba(r, g, b, 255)
     }
 
-    /// Conversion vers le type couleur de tiny-skia, la bibliothèque de
-    /// dessin. `self` (sans `&`) prend la couleur par valeur, ce qui ne
-    /// coûte rien puisqu'elle est `Copy`.
+    /// Conversion to the color type of tiny-skia, the drawing library.
+    /// `self` (without `&`) takes the color by value, which costs nothing
+    /// since it is `Copy`.
     pub fn skia(self) -> resvg::tiny_skia::Color {
         resvg::tiny_skia::Color::from_rgba8(self.0, self.1, self.2, self.3)
     }
 }
 
-/// Ensemble des tailles et couleurs utilisées pour dessiner la décoration
-/// des fenêtres, le dock, le Clip et les menus.
+/// Set of sizes and colors used to draw window decorations, the dock, the
+/// Clip and menus.
 ///
-/// Le type est `Clone` mais pas `Copy` : il est plus gros, et le copier doit
-/// rester un geste explicite (`.clone()`). `PartialEq` sert aux tests, qui
-/// comparent des thèmes entiers.
+/// The type is `Clone` but not `Copy`: it is bigger, and copying it should
+/// stay an explicit action (`.clone()`). `PartialEq` is for the tests, which
+/// compare whole themes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Theme {
-    /// Hauteur de la barre de titre (pt).
+    /// Height of the title bar (pt).
     pub title_height: f64,
-    /// Hauteur de la barre de redimensionnement (pt).
+    /// Height of the resize bar (pt).
     pub resizebar_height: f64,
-    /// Largeur des poignées d'angle de la barre de redimensionnement (pt).
+    /// Width of the resize bar's corner handles (pt).
     pub resize_handle_width: f64,
-    /// Taille du texte de titre (pt).
+    /// Size of the title text (pt).
     pub title_font_size: f64,
-    /// Taille d'une tuile du dock (pt).
+    /// Size of a dock tile (pt).
     pub tile_size: f64,
 
     pub title_focused: Rgba,
     pub title_focused_text: Rgba,
     pub title_unfocused: Rgba,
     pub title_unfocused_text: Rgba,
-    /// Fond des widgets en relief (boutons, barre de redimensionnement).
+    /// Background of raised widgets (buttons, resize bar).
     pub widget: Rgba,
     pub widget_light: Rgba,
     pub widget_dark: Rgba,
     pub widget_black: Rgba,
     pub glyph: Rgba,
-    /// Dégradé vertical des tuiles du dock (haut, bas).
+    /// Vertical gradient of the dock tiles (top, bottom).
     pub tile_top: Rgba,
     pub tile_bottom: Rgba,
-    /// Hauteur d'une entrée de menu (pt).
+    /// Height of a menu entry (pt).
     pub menu_item_height: f64,
     pub menu_font_size: f64,
     pub menu_text: Rgba,
-    /// Entrée sous le pointeur.
+    /// Entry under the pointer.
     pub menu_highlight: Rgba,
     pub menu_highlight_text: Rgba,
-    /// Entrée inactive (sous-menu vide…).
+    /// Inactive entry (empty submenu…).
     pub menu_disabled_text: Rgba,
-    /// Texture « métal brossé » sur les barres et les tuiles.
+    /// "Brushed metal" texture on bars and tiles.
     pub brushed: bool,
-    /// Tuile d'en-tête du dock : icônes (freedesktop) du logo de la
-    /// distribution, essayées dans l'ordre ; aucune trouvée → logo de Waystep.
-    /// Les logos ne sont pas fournis : ce sont ceux installés sur le système.
+    /// Header tile of the dock: (freedesktop) icons of the distribution
+    /// logo, tried in order; none found → Waystep logo. The logos are not
+    /// shipped: they are the ones installed on the system.
     pub logo_icons: &'static [&'static str],
-    /// `ID` de `/etc/os-release` de la distribution du thème : sur elle, le
-    /// `LOGO=` d'os-release et `distributor-logo` servent aussi.
+    /// `ID` from `/etc/os-release` of the theme's distribution: on it, the
+    /// os-release `LOGO=` and `distributor-logo` are used as well.
     pub distro_id: Option<&'static str>,
 }
 
-/// Thème « next », la référence : les autres thèmes partent de lui et ne
-/// changent que leurs couleurs (voir `..Theme::default()` plus bas).
+/// The "next" theme, the reference: the other themes start from it and only
+/// change their colors (see `..Theme::default()` below).
 impl Default for Theme {
     fn default() -> Self {
-        // Dimensions communes à tous les thèmes intégrés.
+        // Dimensions shared by all built-in themes.
         Theme {
             title_height: 22.0,
             resizebar_height: 8.0,
@@ -125,8 +122,9 @@ impl Default for Theme {
             title_font_size: 12.0,
             tile_size: 64.0,
 
-            // Palette NeXT : noir pour la fenêtre active, gris pour les
-            // autres, widgets gris clair avec reflets blancs et ombres grises.
+            // NeXT palette: black for the active window, gray for the
+            // others, light gray widgets with white highlights and gray
+            // shadows.
             title_focused: Rgba::rgb(0, 0, 0),
             title_focused_text: Rgba::rgb(255, 255, 255),
             title_unfocused: Rgba::rgb(170, 170, 170),
@@ -144,8 +142,8 @@ impl Default for Theme {
             menu_highlight: Rgba::rgb(255, 255, 255),
             menu_highlight_text: Rgba::rgb(0, 0, 0),
             menu_disabled_text: Rgba::rgb(110, 110, 110),
-            // Pas de texture, et pas de logo de distribution : la tuile
-            // d'en-tête du dock affiche le logo de Waystep.
+            // No texture, and no distribution logo: the dock's header tile
+            // shows the Waystep logo.
             brushed: false,
             logo_icons: &[],
             distro_id: None,
@@ -154,12 +152,12 @@ impl Default for Theme {
 }
 
 impl Theme {
-    /// Noms des thèmes intégrés (ceux de `waystep_config::THEMES`).
+    /// Names of the built-in themes (those of `waystep_config::THEMES`).
     ///
-    /// Les deux listes doivent rester alignées : la configuration n'accepte
-    /// que les noms de `THEMES`, et chacun doit être reconnu par
-    /// [`Theme::built_in`]. Le test `every_theme_is_readable` parcourt cette
-    /// liste.
+    /// Both lists must stay in sync: the configuration only accepts the
+    /// names in `THEMES`, and each one must be recognized by
+    /// [`Theme::built_in`]. The `every_theme_is_readable` test walks through
+    /// this list.
     pub const NAMES: [&'static str; 8] = [
         "next",
         "brushed-metal",
@@ -171,14 +169,14 @@ impl Theme {
         "arch",
     ];
 
-    /// Thèmes intégrés, d'après leur nom dans la configuration.
+    /// Built-in themes, by their name in the configuration.
     ///
-    /// Renvoie `None` pour un nom inconnu ; l'appelant décide alors du repli
-    /// (au démarrage, le thème par défaut ; lors d'un rechargement, le thème
-    /// courant est conservé).
+    /// Returns `None` for an unknown name; the caller then decides on the
+    /// fallback (at startup, the default theme; on a reload, the current
+    /// theme is kept).
     ///
-    /// `match` compare la valeur à chaque motif dans l'ordre ; `_` attrape
-    /// tout le reste. Le compilateur vérifie qu'aucun cas n'est oublié.
+    /// `match` compares the value with each pattern in order; `_` catches
+    /// everything else. The compiler checks that no case is forgotten.
     pub fn built_in(name: &str) -> Option<Self> {
         match name {
             "next" => Some(Theme::default()),
@@ -193,8 +191,8 @@ impl Theme {
         }
     }
 
-    /// Métal brossé, d'après le thème éponyme d'Enlightenment DR16 : acier
-    /// gris, barre de titre focalisée plus sombre, texture brossée horizontale.
+    /// Brushed metal, after the Enlightenment DR16 theme of the same name:
+    /// gray steel, darker focused title bar, horizontal brushed texture.
     pub fn brushed_metal() -> Self {
         Theme {
             title_focused: Rgba::rgb(72, 76, 86),
@@ -216,17 +214,17 @@ impl Theme {
     }
 }
 
-// Thèmes des distributions : couleurs inspirées de leurs sites et chartes
-// (voir chaque thème) ; le reste reprend la disposition NeXT.
+// Distribution themes: colors inspired by their websites and brand
+// guidelines (see each theme); the rest reuses the NeXT layout.
 //
-// Un type peut avoir plusieurs blocs `impl` ; on les sépare ici simplement
-// pour regrouper les thèmes de distribution. Chacun renseigne aussi
-// `logo_icons` et `distro_id`, que le compositeur utilise pour trouver le
-// logo de la distribution parmi les icônes installées.
+// A type can have several `impl` blocks; they are split here simply to
+// group the distribution themes. Each one also fills in `logo_icons` and
+// `distro_id`, which the compositor uses to find the distribution logo
+// among the installed icons.
 
 impl Theme {
-    /// Fedora : bleu Fedora #51A2DA (charte, « New Fedora Blue »), bleu
-    /// soutenu #0B57A4 pour la barre active.
+    /// Fedora: Fedora blue #51A2DA (brand guidelines, "New Fedora Blue"),
+    /// deep blue #0B57A4 for the active bar.
     pub fn fedora() -> Self {
         Theme {
             title_focused: Rgba::rgb(0x0B, 0x57, 0xA4),
@@ -248,8 +246,8 @@ impl Theme {
         }
     }
 
-    /// Debian : rouge Debian #CE0056 (PANTONE Strong Red C, page des logos
-    /// de debian.org) sur gris clair.
+    /// Debian: Debian red #CE0056 (PANTONE Strong Red C, logo page of
+    /// debian.org) on light gray.
     pub fn debian() -> Self {
         Theme {
             title_focused: Rgba::rgb(0xCE, 0x00, 0x56),
@@ -271,8 +269,8 @@ impl Theme {
         }
     }
 
-    /// Ubuntu : orange #E95420, aubergines #2C001E / #5E2750 / #77216F,
-    /// gris chaud #AEA79F, gris froid #333333 (design.ubuntu.com).
+    /// Ubuntu: orange #E95420, aubergines #2C001E / #5E2750 / #77216F, warm
+    /// gray #AEA79F, cool gray #333333 (design.ubuntu.com).
     pub fn ubuntu() -> Self {
         Theme {
             title_focused: Rgba::rgb(0x5E, 0x27, 0x50),
@@ -294,7 +292,7 @@ impl Theme {
         }
     }
 
-    /// Linux Mint : vert Mint #86BE43 et gris de son site.
+    /// Linux Mint: Mint green #86BE43 and the grays of its website.
     pub fn mint() -> Self {
         Theme {
             title_focused: Rgba::rgb(0x86, 0xBE, 0x43),
@@ -316,7 +314,7 @@ impl Theme {
         }
     }
 
-    /// Manjaro : vert #34BE5B sur le gris très sombre #1A1A1A de son site.
+    /// Manjaro: green #34BE5B on the very dark gray #1A1A1A of its website.
     pub fn manjaro() -> Self {
         Theme {
             title_focused: Rgba::rgb(0x1A, 0x1A, 0x1A),
@@ -338,7 +336,7 @@ impl Theme {
         }
     }
 
-    /// Arch Linux : bleu Arch #1793D1 et gris #333333 de son site.
+    /// Arch Linux: Arch blue #1793D1 and gray #333333 from its website.
     pub fn arch() -> Self {
         Theme {
             title_focused: Rgba::rgb(0x17, 0x93, 0xD1),
@@ -361,7 +359,7 @@ impl Theme {
     }
 }
 
-/// Zones cliquables d'une barre de titre, en pt, relatives à son coin haut gauche.
+/// Clickable areas of a title bar, in pt, relative to its top-left corner.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TitlebarLayout {
     pub miniaturize: Rect,
@@ -369,7 +367,7 @@ pub struct TitlebarLayout {
     pub title: Rect,
 }
 
-/// Zones d'une barre de redimensionnement : poignée gauche, centre, poignée droite.
+/// Areas of a resize bar: left handle, middle, right handle.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ResizebarLayout {
     pub left: Rect,
@@ -377,17 +375,17 @@ pub struct ResizebarLayout {
     pub right: Rect,
 }
 
-// Disposition des barres : ces calculs servent à la fois au dessin (module
-// `draw`) et au compositeur, qui s'en sert pour savoir quel bouton ou quelle
-// poignée se trouve sous le pointeur.
+// Bar layout: these computations serve both the drawing (module `draw`) and
+// the compositor, which uses them to know which button or handle is under
+// the pointer.
 impl Theme {
-    /// Zones d'une barre de titre de largeur `width` (pt) : bouton de
-    /// miniaturisation à gauche, bouton de fermeture à droite, titre entre
-    /// les deux. Les `max(0.0)` évitent des largeurs négatives quand la
-    /// fenêtre est plus étroite que deux boutons.
+    /// Areas of a title bar of width `width` (pt): miniaturize button on the
+    /// left, close button on the right, title in between. The `max(0.0)`
+    /// calls avoid negative widths when the window is narrower than two
+    /// buttons.
     pub fn titlebar_layout(&self, width: f64) -> TitlebarLayout {
         let h = self.title_height;
-        let b = h; // boutons carrés
+        let b = h; // square buttons
         TitlebarLayout {
             miniaturize: Rect::new(0.0, 0.0, b, h),
             close: Rect::new((width - b).max(0.0), 0.0, b, h),
@@ -395,10 +393,10 @@ impl Theme {
         }
     }
 
-    /// Zones d'une barre de redimensionnement : poignée d'angle gauche,
-    /// partie centrale (redimensionnement vertical seul), poignée d'angle
-    /// droite. Les poignées sont limitées au tiers de la largeur pour que la
-    /// partie centrale existe toujours sur une fenêtre étroite.
+    /// Areas of a resize bar: left corner handle, middle part (vertical
+    /// resizing only), right corner handle. The handles are limited to a
+    /// third of the width so that the middle part always exists on a narrow
+    /// window.
     pub fn resizebar_layout(&self, width: f64) -> ResizebarLayout {
         let h = self.resizebar_height;
         let hw = self.resize_handle_width.min(width / 3.0);
@@ -410,16 +408,16 @@ impl Theme {
     }
 }
 
-// Tests unitaires. `#[cfg(test)]` n'inclut ce module que lors de
-// `cargo test` : il n'alourdit pas le programme final. Chaque fonction
-// marquée `#[test]` est exécutée et échoue si une assertion (`assert!`,
-// `assert_eq!`) est fausse. `use super::*` importe tout le module parent.
+// Unit tests. `#[cfg(test)]` only includes this module for `cargo test`: it
+// does not weigh down the final program. Each function marked `#[test]` is
+// run and fails if an assertion (`assert!`, `assert_eq!`) is false.
+// `use super::*` imports everything from the parent module.
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Les noms se résolvent vers le bon thème, le thème métal brossé hérite
-    /// des dimensions par défaut, et un nom inconnu donne `None`.
+    /// Names resolve to the right theme, the brushed metal theme inherits
+    /// the default dimensions, and an unknown name gives `None`.
     #[test]
     fn built_in_themes() {
         assert_eq!(Theme::built_in("next"), Some(Theme::default()));
@@ -429,11 +427,12 @@ mod tests {
         assert_eq!(Theme::built_in("bogus"), None);
     }
 
-    /// Contraste WCAG entre deux couleurs.
+    /// WCAG contrast between two colors.
     ///
-    /// Calcule la luminance relative de chaque couleur (formule WCAG 2) puis
-    /// leur rapport, de 1 (identiques) à 21 (noir sur blanc). Les fermetures
-    /// `|c: Rgba| { ... }` sont des fonctions anonymes définies sur place.
+    /// Computes the relative luminance of each color (WCAG 2 formula), then
+    /// their ratio, from 1 (identical) to 21 (black on white). The
+    /// `|c: Rgba| { ... }` closures are anonymous functions defined in
+    /// place.
     fn contrast(a: Rgba, b: Rgba) -> f64 {
         let lum = |c: Rgba| {
             let ch = |v: u8| {
@@ -450,9 +449,9 @@ mod tests {
         (x.max(y) + 0.05) / (x.min(y) + 0.05)
     }
 
-    /// Garantit que chaque thème intégré reste lisible : chaque paire
-    /// texte/fond doit atteindre un contraste d'au moins 3:1. Protège contre
-    /// une couleur mal choisie lors de l'ajout ou de la retouche d'un thème.
+    /// Guarantees that every built-in theme stays readable: each text /
+    /// background pair must reach a contrast of at least 3:1. Guards against
+    /// a badly chosen color when a theme is added or retouched.
     #[test]
     fn every_theme_is_readable() {
         for name in Theme::NAMES {
@@ -476,9 +475,9 @@ mod tests {
         }
     }
 
-    /// Un thème qui ne change que des couleurs garde la disposition des
-    /// boutons : le bouton de miniaturisation est carré et celui de
-    /// fermeture touche le bord droit.
+    /// A theme that only changes colors keeps the button layout: the
+    /// miniaturize button is square and the close button touches the right
+    /// edge.
     #[test]
     fn brushed_metal_keeps_the_layouts() {
         let metal = Theme::brushed_metal();

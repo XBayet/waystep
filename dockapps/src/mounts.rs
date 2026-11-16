@@ -1,8 +1,40 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Volumes, d'après wmmount : le dock se déroule en une liste de volumes —
-//! partitions montées avec leur taux d'occupation, partitions présentes mais
-//! non montées — et un clic droit sur un volume le monte ou le démonte via
-//! `udisksctl` (sans privilèges).
+//! Volumes, after wmmount: the tile unrolls into a list of volumes —
+//! mounted partitions with their usage, partitions present but not
+//! mounted — and a right click on a volume mounts or unmounts it through
+//! `udisksctl` (without privileges).
+//!
+//! ## Place in the whole
+//!
+//! The binary `src/bin/waystep-mounts.rs` calls [`crate::launch`] with a
+//! [`Mounts`]. This module also serves as a library for
+//! [`crate::volumes`], which reuses [`volumes`], [`Volume`] and
+//! [`udisks_args`] and adds user-defined volumes on top.
+//!
+//! Where the data comes from (all Linux kernel interfaces, read through
+//! [`Sys`] so tests can supply fake files):
+//! - `/proc/mounts`: one line per mounted file system (device, mount point,
+//!   type, options), with special characters escaped in octal;
+//! - `/sys/block/<disk>/<partition>/dev`: the partitions the kernel knows,
+//!   mounted or not;
+//! - `/sys/block/dm-*/slaves`: the devices hidden behind device-mapper
+//!   volumes (LUKS encryption, LVM).
+//!
+//! Mounting goes through `udisksctl`, the command-line client of the
+//! udisks daemon, which lets a desktop user mount removable disks without
+//! root (polkit may ask for a password). Both the mount command and the
+//! usage measurement (`statvfs`, which may hang on a dead network share)
+//! run in background threads, so the tile never freezes.
+//!
+//! ## Rust notions met here
+//!
+//! - let-else with a tuple of `Option`s: take three fields or skip the line.
+//! - Byte-level string handling (`as_bytes`, `u8::from_str_radix`,
+//!   `String::from_utf8_lossy`) where `char` iteration would be wrong.
+//! - `type` aliases to name a complex type (`Measure`).
+//! - `Option<Option<f32>>` flattened with `.copied().flatten()`.
+//! - Threads with `move` closures and an `mpsc` channel.
+//! - `concat!`: a macro joining string literals at compile time.
 
 use std::path::Path;
 use std::process::Command;
@@ -18,9 +50,9 @@ use waystep_dockapp::{
 
 use crate::sources::{self, Sys};
 
-/// Systèmes de fichiers fictifs ou internes, exclus de la liste des volumes :
-/// pseudo-systèmes du noyau, superpositions et images montées en boucle
-/// (les dizaines de /snap d'Ubuntu, les conteneurs overlay, fuse…).
+/// Virtual or internal file systems, excluded from the list of volumes:
+/// kernel pseudo-file systems, overlays and loop-mounted images (Ubuntu's
+/// dozens of /snap mounts, overlay containers, fuse…).
 const PSEUDO: [&str; 20] = [
     "proc",
     "sysfs",
@@ -44,14 +76,18 @@ const PSEUDO: [&str; 20] = [
     "binfmt_misc",
 ];
 
-/// Décode les échappements octaux de `/proc/mounts` (`\040` = espace,
-/// `\011` = tabulation, `\012` = saut de ligne, `\134` = antislash) ;
-/// chaque octet UTF-8 non ASCII est échappé séparément, le décodage se fait
-/// donc octet par octet avant la conversion en texte.
+/// Decodes the octal escapes of `/proc/mounts` (`\040` = space, `\011` =
+/// tab, `\012` = newline, `\134` = backslash); each non-ASCII UTF-8 byte
+/// is escaped separately, so decoding is done byte by byte before the
+/// conversion to text.
 pub fn unescape(s: &str) -> String {
+    // Fast path: nothing to decode, return a plain copy.
     if !s.contains('\\') {
         return s.to_owned();
     }
+    // A backslash followed by exactly three octal digits becomes one byte;
+    // anything else is copied unchanged. Invalid UTF-8 in the result is
+    // replaced by U+FFFD rather than causing an error.
     let bytes = s.as_bytes();
     let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -74,7 +110,8 @@ pub fn unescape(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Un fstype ou un périphérique est un montage interne à exclure.
+/// Whether a file system type or device denotes an internal mount to
+/// exclude (cgroup and fuse variants are matched by prefix).
 fn internal(fstype: &str, device: &str) -> bool {
     PSEUDO.contains(&fstype)
         || fstype.starts_with("cgroup")
@@ -82,27 +119,31 @@ fn internal(fstype: &str, device: &str) -> bool {
         || device.starts_with("/dev/loop")
 }
 
-/// Volumes affichés au maximum quand le dock est déroulé.
+/// Maximum number of volumes shown when the tile is unrolled.
 const ROWS_MAX: usize = 5;
+/// Height of a row of the list, in pt.
 const ROW_H: f32 = 10.0;
+/// Top of the first row, in pt.
 const ROWS_Y: f32 = 7.0;
 
-/// Volume monté (point de montage connu) ou partition non montée.
+/// Mounted volume (mount point known) or unmounted partition.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Volume {
-    /// Fichier de périphérique (`/dev/sda1`) ou source (`serveur:/export`).
+    /// Device file (`/dev/sda1`) or source (`server:/export`).
     pub device: String,
-    /// Point de montage, vide si la partition n'est pas montée.
+    /// Mount point, empty if the partition is not mounted.
     pub target: String,
+    /// File system type (`ext4`, `nfs4`…), empty if not mounted.
     pub fstype: String,
 }
 
 impl Volume {
+    /// Whether the volume is mounted (it has a mount point).
     pub fn mounted(&self) -> bool {
         !self.target.is_empty()
     }
 
-    /// Nom court affiché : point de montage (ou périphérique si non monté).
+    /// Short name shown: the mount point (or the device if not mounted).
     pub fn label(&self) -> &str {
         if self.mounted() {
             &self.target
@@ -112,7 +153,9 @@ impl Volume {
     }
 }
 
-/// Volumes réels de `/proc/mounts`, pseudo-systèmes de fichiers exclus.
+/// Real volumes of `/proc/mounts`, pseudo-file systems excluded. Each line
+/// reads `device mount-point type options dump pass`; only the first three
+/// fields are used.
 pub fn parse_mounts(text: &str) -> Vec<Volume> {
     let mut out = Vec::new();
     for line in text.lines() {
@@ -134,10 +177,10 @@ pub fn parse_mounts(text: &str) -> Vec<Volume> {
     out
 }
 
-/// Partitions blocs (`/dev/…`) d'après `/sys/block` : une entrée de disque
-/// qui contient un fichier `dev` est une partition. Les disques en boucle,
-/// mémoire et cartes de périphériques (dm) sont exclus : ce sont des
-/// montages internes ou des volumes déjà représentés autrement.
+/// Block partitions (`/dev/…`) from `/sys/block`: an entry of a disk that
+/// contains a `dev` file is a partition. Loop, RAM and device-mapper (dm)
+/// disks are excluded: they are internal mounts or volumes already shown
+/// another way. The result is sorted for a stable order.
 pub fn partitions(sys: &Sys) -> Vec<String> {
     let mut out = Vec::new();
     for disk in sys.list("sys/block") {
@@ -158,9 +201,9 @@ pub fn partitions(sys: &Sys) -> Vec<String> {
     out
 }
 
-/// Périphériques physiques sous-jacents aux cartes de périphériques (dm) :
-/// un volume chiffré y apparaît deux fois (conteneur et volume déchiffré),
-/// on ne garde que le volume déchiffré.
+/// Physical devices underlying device-mapper (dm) volumes: an encrypted
+/// volume appears twice (container and decrypted volume), and only the
+/// decrypted one is kept.
 fn dm_slaves(sys: &Sys) -> Vec<String> {
     let mut out = Vec::new();
     for disk in sys.list("sys/block") {
@@ -173,8 +216,9 @@ fn dm_slaves(sys: &Sys) -> Vec<String> {
     out
 }
 
-/// Volumes à afficher : montés d'abord (ordre de `/proc/mounts`), puis les
-/// partitions non montées (conteneurs chiffrés et disques en boucle exclus).
+/// Volumes to show: mounted first (in `/proc/mounts` order), then the
+/// unmounted partitions (encrypted containers and loop disks excluded). A
+/// missing `/proc/mounts` gives an empty start (`map_or_else`).
 pub fn volumes(sys: &Sys) -> Vec<Volume> {
     let mut out = sys
         .read("proc/mounts")
@@ -192,7 +236,7 @@ pub fn volumes(sys: &Sys) -> Vec<Volume> {
     out
 }
 
-/// Arguments `udisksctl` pour (dé)monter un volume.
+/// `udisksctl` arguments to (un)mount a volume (`-b` = by block device).
 pub fn udisks_args(device: &str, mounted: bool) -> Vec<String> {
     if mounted {
         vec!["unmount".into(), "-b".into(), device.into()]
@@ -201,35 +245,45 @@ pub fn udisks_args(device: &str, mounted: bool) -> Vec<String> {
     }
 }
 
-/// Ligne affichée du dock (tests, galerie).
+/// Row shown on the tile (tests, gallery).
 #[derive(Clone, Debug)]
 pub struct Row {
+    /// Label: mount point or device.
     pub name: String,
-    /// Taux d'occupation, `None` si inconnu (partition non montée).
+    /// Usage ratio, `None` if unknown (unmounted partition).
     pub fraction: Option<f32>,
+    /// Whether the volume is mounted.
     pub mounted: bool,
 }
 
-/// Résultat d'un relevé d'occupation : les cibles mesurées, puis les taux
-/// dans le même ordre (le réalignement se fait par cible dans [`Mounts::collect`]).
+/// Result of a usage reading: the measured targets, then the ratios in
+/// the same order (realignment by target is done in [`Mounts::collect`]).
 type Measure = (Vec<String>, Vec<Option<f32>>);
 
-/// Dock des volumes, déroulant.
+/// Unrolling volumes tile.
 pub struct Mounts {
+    /// Text rasterizer required by `Painter`.
     text: TextRenderer,
+    /// Access to the system files, relative to a root.
     sys: Sys,
+    /// Volumes found at the last refresh.
     volumes: Vec<Volume>,
+    /// Usage of each volume, same order as `volumes`.
     fractions: Vec<Option<f32>>,
+    /// Volume chosen in the list; target of a right click when rolled up.
     selected: usize,
+    /// Whether the list is unrolled.
     expanded: bool,
-    /// Relevé d'occupation en cours (fil de fond) : un partage réseau
-    /// injoignable fige le relevé, jamais l'interface. Le fil renvoie les
-    /// cibles mesurées avec les taux, pour réaligner même si la liste des
-    /// volumes a changé entre-temps.
+    /// Usage reading in progress (background thread): an unreachable
+    /// network share freezes the reading, never the interface. The thread
+    /// sends the measured targets back with the ratios, to realign them
+    /// even if the list of volumes changed meanwhile.
     rx: Option<Receiver<Measure>>,
 }
 
 impl Mounts {
+    /// Tile reading the system through `sys`, rolled up, with a first
+    /// refresh done.
     pub fn new(sys: Sys) -> Self {
         let mut app = Mounts {
             text: TextRenderer::new(),
@@ -244,10 +298,12 @@ impl Mounts {
         app
     }
 
-    /// Relit les volumes et lance le relevé d'occupation en fil de fond.
+    /// Re-reads the volumes and starts the usage reading in a background
+    /// thread.
     pub fn refresh(&mut self) {
         let vols = volumes(&self.sys);
-        // Garde les dernières mesures connues, le temps du relevé.
+        // Keep the last known measures while the reading runs, matching
+        // old and new volumes by mount point.
         self.fractions = vols
             .iter()
             .map(|v| {
@@ -264,9 +320,9 @@ impl Mounts {
         }
     }
 
-    /// Lance un relevé d'occupation en fil de fond (un seul à la fois) :
-    /// `statvfs` peut rester bloqué sur un partage NFS/CIFS injoignable,
-    /// l'interface continue de vivre et garde les dernières mesures.
+    /// Starts a usage reading in a background thread (only one at a time):
+    /// `statvfs` may hang on an unreachable NFS/CIFS share; the interface
+    /// keeps running and keeps the last measures.
     fn spawn_measure(&mut self) {
         if self.rx.is_some() {
             return;
@@ -284,13 +340,14 @@ impl Mounts {
                 .iter()
                 .map(|t| sources::disk_usage(Path::new(t)).map(|u| u.used_fraction()))
                 .collect();
-            // Les cibles accompagnent les taux : `collect` réaligne par
-            // cible, pas par position, si la liste a changé entre-temps.
+            // The targets travel with the ratios: `collect` realigns by
+            // target, not by position, in case the list changed meanwhile.
             let _ = tx.send((targets, fractions));
         });
     }
 
-    /// Récupère le relevé arrivé, s'il y en a un.
+    /// Picks up the reading that arrived, if any (keeping only the most
+    /// recent), and allows a new one to start.
     pub fn collect(&mut self) {
         let Some(rx) = &self.rx else {
             return;
@@ -306,8 +363,8 @@ impl Mounts {
                 .iter()
                 .map(|v| {
                     if v.mounted() {
-                        // Le taux de ce volume est celui mesuré pour sa
-                        // cible, quel que soit l'ordre d'arrivée.
+                        // This volume's ratio is the one measured for its
+                        // target, whatever the order of arrival.
                         targets
                             .iter()
                             .position(|t| *t == v.target)
@@ -320,7 +377,8 @@ impl Mounts {
         }
     }
 
-    /// Version de test ou d'embarquement : volumes fournis directement.
+    /// Test or embedded version: volumes supplied directly; starts
+    /// unrolled. The fake system root makes any later refresh find nothing.
     pub fn preset(volumes: Vec<Volume>, fractions: Vec<Option<f32>>) -> Self {
         Mounts {
             text: TextRenderer::new(),
@@ -333,7 +391,8 @@ impl Mounts {
         }
     }
 
-    /// Ligne sous le curseur quand le dock est déroulé.
+    /// Row under the pointer when the tile is unrolled (`None` when rolled
+    /// up or outside the rows).
     pub fn row_at(&self, y: f64) -> Option<usize> {
         if !self.expanded {
             return None;
@@ -345,9 +404,9 @@ impl Mounts {
         Some(i as usize)
     }
 
-    /// Monte ou démonte le volume `i` via `udisksctl`, lancé en fil de fond
-    /// (une demande de mot de passe système ne doit pas figer le dock) ;
-    /// l'état est relu au tic suivant.
+    /// Mounts or unmounts volume `i` via `udisksctl`, run in a background
+    /// thread (a system password prompt must not freeze the tile); the new
+    /// state is read at the next tick. The command's outcome is ignored.
     pub fn toggle(&mut self, i: usize) -> bool {
         let Some(v) = self.volumes.get(i) else {
             return false;
@@ -359,7 +418,7 @@ impl Mounts {
         true
     }
 
-    /// État affiché (tests, galerie).
+    /// Rows shown (tests, gallery).
     pub fn snapshot(&self) -> Vec<Row> {
         self.volumes
             .iter()
@@ -372,18 +431,22 @@ impl Mounts {
             .collect()
     }
 
+    /// Whether the list is unrolled.
     pub fn expanded(&self) -> bool {
         self.expanded
     }
 
+    /// Index of the selected volume.
     pub fn selected(&self) -> usize {
         self.selected
     }
 
-    /// Dessin d'un état donné (tests, galerie).
+    /// Draws a given state (tests, gallery).
     pub fn draw_at(&mut self, canvas: &mut Pixmap, scale: f64, expanded: bool, rows: &[Row]) {
         let mut g = Painter::new(canvas, scale, &mut self.text);
         g.screen();
+        // Rolled up: one volume with its name, a large usage bar and a
+        // status light (green = mounted).
         if !expanded {
             let Some(row) = rows.first() else {
                 return;
@@ -412,6 +475,8 @@ impl Mounts {
             );
             return;
         }
+        // Unrolled: one row per volume — light, name, small usage bar (an
+        // empty track when the ratio is unknown).
         for (i, row) in rows.iter().take(ROWS_MAX).enumerate() {
             let y = ROWS_Y + i as f32 * ROW_H + ROW_H / 2.0;
             g.disc(
@@ -442,6 +507,7 @@ impl Mounts {
     }
 }
 
+/// The SDK contract: identity, two-second period, refresh, clicks, drawing.
 impl DockApp for Mounts {
     fn app_id(&self) -> String {
         "waystep-mounts".into()
@@ -457,8 +523,11 @@ impl DockApp for Mounts {
         true
     }
 
+    /// Linux button codes: 0x110 = `BTN_LEFT`, 0x111 = `BTN_RIGHT`.
     fn on_click(&mut self, _x: f64, y: f64, button: u32) -> bool {
         match button {
+            // Left: unroll; when unrolled, select the row clicked and roll
+            // up again.
             0x110 => {
                 if self.expanded {
                     if let Some(i) = self.row_at(y) {
@@ -470,6 +539,8 @@ impl DockApp for Mounts {
                 }
                 true
             }
+            // Right: (un)mount the row under the pointer, or the selected
+            // volume when rolled up.
             0x111 => {
                 let i = if self.expanded {
                     self.row_at(y)
@@ -488,6 +559,8 @@ impl DockApp for Mounts {
     }
 }
 
+// Unit tests, compiled only by `cargo test`. `MOUNTS` mixes real volumes
+// with every kind of internal mount that must be filtered out.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -506,6 +579,9 @@ mod tests {
         "overlay /var/lib/docker/merged overlay rw 0 0\n",
     );
 
+    /// Fake system root: the mounts above, plus `/sys/block` with an
+    /// unmounted partition (sdb1), an encrypted container behind `dm-0`
+    /// (sdc1) and a loop device.
     fn sys_with_partitions() -> Sys {
         crate::testutil::fixture(
             "mounts",
@@ -662,15 +738,15 @@ mod tests {
         assert!(!rows[1].mounted);
     }
 
-    /// Le relevé arrivé du fil de fond est réaligné par cible, pas par
-    /// position : si la liste des volumes a changé pendant le relevé (un
-    /// volume monté ou démonté entre-temps), chaque taux reste celui de
-    /// son point de montage.
+    /// The reading coming from the background thread is realigned by
+    /// target, not by position: if the list of volumes changed during the
+    /// reading (a volume mounted or unmounted meanwhile), each ratio stays
+    /// that of its own mount point.
     #[test]
     fn collect_realigns_fractions_by_target() {
         let (tx, rx) = mpsc::channel();
-        // Le fil a mesuré "/b" d'abord, "/a" ensuite (ordre différent de la
-        // liste des volumes) ; le volume "/c" a été démonté entre-temps.
+        // The thread measured "/b" first, then "/a" (an order different
+        // from the list of volumes); volume "/c" was unmounted meanwhile.
         tx.send((
             vec!["/b".to_owned(), "/a".to_owned()],
             vec![Some(0.7), Some(0.2)],

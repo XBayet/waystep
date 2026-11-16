@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! `waystep-cpufreq` : fréquence du processeur.
+//! `waystep-cpufreq`: CPU frequency.
 //!
-//! Programme minimal construit sur `launch` ; le motif commun est expliqué
-//! dans `waystep-clock.rs`.
+//! Minimal program built on `launch`; the common pattern is explained
+//! in `waystep-clock.rs`.
 //!
-//! Construit un `CpuFreq` (module `cpufreq`) qui lit
-//! `/sys` sur la vraie racine. Ni argument ni langue.
+//! Builds a `CpuFreq` (module `cpufreq`) that reads
+//! `/sys` on the real root. No arguments and no language.
 
 use waystep_dockapps::{cpufreq::CpuFreq, launch, sources::Sys};
 

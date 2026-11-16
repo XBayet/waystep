@@ -1,36 +1,34 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Réglages des sorties communs aux backends : rotation (paysage / portrait)
-//! et résolution propres à chaque écran.
+//! Output settings shared by the backends: rotation (landscape / portrait)
+//! and per-screen resolution.
 //!
-//! En mode imbriqué (winit), le tampon OpenGL est retourné verticalement :
-//! la transformation réelle de la sortie compose ce retournement avec la
-//! rotation voulue par l'utilisateur, seule montrée aux clients de réglage.
+//! In nested mode (winit), the OpenGL buffer is flipped vertically: the
+//! output's actual transform composes that flip with the rotation the user
+//! wants, which is the only one shown to configuration clients.
 //!
-//! # Place dans l'ensemble
+//! # Place in the whole
 //!
-//! Une *sortie* (output) est un écran. Waystep a deux *backends* : `udev.rs`
-//! pilote directement les écrans depuis une console (TTY, via DRM, l'accès
-//! du noyau Linux aux cartes graphiques) ; `winit.rs` ouvre une fenêtre dans
-//! une session graphique existante (mode imbriqué, utile pour le
-//! développement). Ce fichier contient ce qui ne dépend pas du backend ; il
-//! est utilisé par la configuration des écrans (`output_management.rs`,
-//! `ipc.rs`), par l'entrée (`input.rs`, pointeurs absolus) et par les
-//! backends.
+//! An *output* is a screen. Waystep has two *backends*: `udev.rs` drives
+//! the screens directly from a console (TTY, through DRM, the Linux
+//! kernel's access to graphics cards); `winit.rs` opens a window inside an
+//! existing graphical session (nested mode, useful for development). This
+//! file holds what does not depend on the backend; it is used by screen
+//! configuration (`output_management.rs`, `ipc.rs`), by input (`input.rs`,
+//! absolute pointers) and by the backends.
 //!
-//! Une `Transform` décrit la rotation (0, 90, 180, 270°) et le
-//! retournement éventuel d'une image : 8 combinaisons en tout.
+//! A `Transform` describes the rotation (0, 90, 180, 270°) and the optional
+//! flip of an image: 8 combinations in all.
 //!
-//! # Notions Rust rencontrées ici
+//! # Rust notions met here
 //!
-//! - `Cell<T>` : mutabilité intérieure pour une valeur simple copiable ;
-//!   on peut la changer (`set`) à travers une référence partagée, ce
-//!   qu'exige la table `user_data()` de l'`Output`, accessible seulement en
-//!   lecture.
-//! - Structure-tuple `struct UserTransform(Cell<Transform>)` : un type à un
-//!   seul champ, accessible par `.0`. Il sert ici de clé unique dans la
-//!   table typée `user_data()` (une entrée par type).
-//! - `const` : valeur fixée à la compilation.
-//! - Tests unitaires (`#[cfg(test)]`, `#[test]`, `assert_eq!`).
+//! - `Cell<T>`: interior mutability for a simple copyable value; it can be
+//!   changed (`set`) through a shared reference, which is required by the
+//!   `Output`'s `user_data()` table, accessible only for reading.
+//! - Tuple struct `struct UserTransform(Cell<Transform>)`: a type with a
+//!   single field, accessed through `.0`. Here it serves as a unique key in
+//!   the typed `user_data()` table (one entry per type).
+//! - `const`: a value fixed at compile time.
+//! - Unit tests (`#[cfg(test)]`, `#[test]`, `assert_eq!`).
 
 use std::cell::Cell;
 
@@ -42,11 +40,11 @@ use waystep_config::OutputTransform;
 
 use crate::Waystep;
 
-/// Rotation choisie par l'utilisateur, rangée dans la sortie.
+/// Rotation chosen by the user, stored in the output.
 struct UserTransform(Cell<Transform>);
 
-/// Les huit transformations possibles, pour les recherches par essai
-/// ([`compose`]) et les tests.
+/// The eight possible transforms, for trial searches ([`compose`]) and
+/// tests.
 const ALL: [Transform; 8] = [
     Transform::Normal,
     Transform::_90,
@@ -58,8 +56,9 @@ const ALL: [Transform; 8] = [
     Transform::Flipped270,
 ];
 
-/// Traduit la rotation lue dans la configuration (type du crate
-/// `waystep-config`, indépendant de Smithay) en `Transform` de Smithay.
+/// Translates the rotation read from the configuration (a type of the
+/// `waystep-config` crate, independent of Smithay) into a Smithay
+/// `Transform`.
 pub fn from_config(t: OutputTransform) -> Transform {
     match t {
         OutputTransform::Normal => Transform::Normal,
@@ -73,18 +72,18 @@ pub fn from_config(t: OutputTransform) -> Transform {
     }
 }
 
-/// Sortie imbriquée (fenêtre du backend winit) ?
+/// Nested output (window of the winit backend)?
 pub fn is_nested(output: &Output) -> bool {
     output.name() == "winit"
 }
 
-/// Transformation qui applique `first` puis `then`.
+/// Transform that applies `first` then `then`.
 ///
-/// Plutôt que d'écrire la table de composition des huit transformations,
-/// on cherche celle qui envoie trois points d'essai au même endroit que
-/// l'application successive de `first` et `then`. Trois points non alignés
-/// suffisent à distinguer les huit cas. Si aucune ne convient (ce qui ne
-/// devrait pas arriver), `first` est renvoyée.
+/// Rather than writing out the composition table of the eight transforms,
+/// we look for the one that sends three probe points to the same place as
+/// applying `first` and then `then`. Three non-aligned points are enough to
+/// tell the eight cases apart. If none fits (which should not happen),
+/// `first` is returned.
 fn compose(first: Transform, then: Transform) -> Transform {
     let size: Size<f64, Logical> = (10.0, 10.0).into();
     let probes = [(1.0, 2.0), (7.0, 3.0), (4.0, 9.0)];
@@ -100,10 +99,10 @@ fn compose(first: Transform, then: Transform) -> Transform {
         .unwrap_or(first)
 }
 
-/// Rotation telle que l'utilisateur la voit.
+/// Rotation as the user sees it.
 ///
-/// Sans rotation enregistrée par [`set_user_transform`], c'est la
-/// transformation courante de la sortie.
+/// Without a rotation recorded by [`set_user_transform`], it is the
+/// output's current transform.
 pub fn user_transform(output: &Output) -> Transform {
     output
         .user_data()
@@ -112,7 +111,7 @@ pub fn user_transform(output: &Output) -> Transform {
         .unwrap_or_else(|| output.current_transform())
 }
 
-/// Transformation réelle à donner à la sortie pour la rotation `user`.
+/// Actual transform to give the output for the rotation `user`.
 pub fn backend_transform(output: &Output, user: Transform) -> Transform {
     if is_nested(output) {
         compose(user, Transform::Flipped180)
@@ -121,11 +120,11 @@ pub fn backend_transform(output: &Output, user: Transform) -> Transform {
     }
 }
 
-/// Tourne une sortie.
+/// Rotates an output.
 ///
-/// La rotation voulue est retenue dans la sortie (créée au premier appel,
-/// mise à jour ensuite), puis la transformation réelle est appliquée ;
-/// Smithay en informe alors les clients.
+/// The desired rotation is remembered in the output (created on the first
+/// call, updated afterwards), then the actual transform is applied; Smithay
+/// then informs the clients.
 pub fn set_user_transform(output: &Output, user: Transform) {
     output
         .user_data()
@@ -136,15 +135,15 @@ pub fn set_user_transform(output: &Output, user: Transform) {
     output.change_current_state(None, Some(backend_transform(output, user)), None, None);
 }
 
-/// Conversions de coordonnées et changement de mode des sorties.
+/// Coordinate conversions and mode changes of outputs.
 impl Waystep {
-    /// Point d'un périphérique absolu (fenêtre hôte, tablette), en pixels de
-    /// la sortie non tournée, vers l'espace global.
+    /// A point from an absolute device (host window, tablet), in pixels of
+    /// the unrotated output, converted to the global space.
     ///
-    /// Trois repères se succèdent : pixels du tampon de la sortie (avant
-    /// rotation), pixels de l'image tournée, puis coordonnées *logiques*
-    /// (pixels divisés par l'échelle de l'écran) dans l'espace global où
-    /// toutes les sorties sont placées côte à côte.
+    /// Three coordinate systems follow one another: pixels of the output's
+    /// buffer (before rotation), pixels of the rotated image, then *logical*
+    /// coordinates (pixels divided by the screen's scale) in the global
+    /// space where all outputs are placed side by side.
     pub fn absolute_to_global(
         &self,
         output: &Output,
@@ -154,30 +153,29 @@ impl Waystep {
         let geo = self.space.output_geometry(output)?;
         let user = user_transform(output);
         let mode_size = mode.size.to_f64();
-        // Pixel du tampon → pixel de l'image tournée (ce que voit l'utilisateur).
+        // Buffer pixel → pixel of the rotated image (what the user sees).
         let rotated = user
             .invert()
             .transform_point_in(Point::<f64, Physical>::from((pixel.x, pixel.y)), &mode_size);
         let rotated_size = user.transform_size(mode.size).to_f64();
-        // Image tournée → espace logique : règle de trois sur chaque axe,
-        // puis décalage de la position de la sortie.
+        // Rotated image → logical space: rule of three on each axis, then
+        // offset by the output's position.
         let x = rotated.x / rotated_size.w * geo.size.w as f64;
         let y = rotated.y / rotated_size.h * geo.size.h as f64;
         Some(Point::<f64, Logical>::from((x, y)) + geo.loc.to_f64())
     }
 
-    /// Change la résolution d'une sortie. Renvoie faux si le backend ne
-    /// peut pas (mode inconnu de l'écran…).
+    /// Changes the resolution of an output. Returns false if the backend
+    /// cannot (mode unknown to the screen…).
     ///
-    /// `custom` : mode demandé hors de la liste annoncée par l'écran ; seul
-    /// le mode imbriqué l'accepte, la fenêtre hôte pouvant prendre n'importe
-    /// quelle taille.
+    /// `custom`: a mode requested outside the list advertised by the screen;
+    /// only nested mode accepts it, since the host window can take any size.
     pub fn set_output_mode(&mut self, output: &Output, mode: Mode, custom: bool) -> bool {
         if output.current_mode() == Some(mode) {
             return true;
         }
         if is_nested(output) {
-            // Mode imbriqué : la fenêtre hôte prend la taille demandée.
+            // Nested mode: the host window takes the requested size.
             self.winit_resize = Some(mode.size);
             return true;
         }
@@ -188,15 +186,15 @@ impl Waystep {
     }
 }
 
-/// Tests de la composition des transformations.
+/// Tests of transform composition.
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Cas connus (rotations qui s'additionnent) et propriété générale :
-    /// appliquer deux fois le retournement du mode imbriqué ramène à la
-    /// transformation de départ, ce qui garantit que la rotation vue par
-    /// l'utilisateur se retrouve à partir de la transformation réelle.
+    /// Known cases (rotations that add up) and a general property: applying
+    /// the nested mode's flip twice brings back the starting transform,
+    /// which guarantees that the rotation seen by the user can be recovered
+    /// from the actual transform.
     #[test]
     fn composition() {
         assert_eq!(
@@ -205,7 +203,7 @@ mod tests {
         );
         assert_eq!(compose(Transform::_90, Transform::_90), Transform::_180);
         assert_eq!(compose(Transform::_180, Transform::_180), Transform::Normal);
-        // Retourner deux fois revient au point de départ.
+        // Flipping twice returns to the starting point.
         for t in ALL {
             let flipped = compose(t, Transform::Flipped180);
             assert_eq!(compose(flipped, Transform::Flipped180), t);

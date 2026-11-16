@@ -1,38 +1,38 @@
-//! `xdg_shell` : fenêtres d'application (`xdg_toplevel`) et menus
+//! `xdg_shell`: application windows (`xdg_toplevel`) and menus
 //! (`xdg_popup`).
 //!
-//! # Place dans l'ensemble
+//! # Place in the whole
 //!
-//! `xdg_shell` est le protocole par lequel une surface Wayland devient une
-//! fenêtre ordinaire (titre, maximiser, plein écran, réduire…) ou un menu
-//! attaché à une autre surface. Ce fichier implémente
-//! [`XdgShellHandler`] selon le modèle de délégation décrit dans
-//! `handlers/mod.rs` ; les décisions de placement et d'état sont prises
-//! ailleurs (`layout.rs`, `shell.rs`), ce fichier ne fait que traduire les
-//! requêtes des clients en appels à ces fonctions.
+//! `xdg_shell` is the protocol through which a Wayland surface becomes an
+//! ordinary window (title, maximize, fullscreen, minimize…) or a menu
+//! attached to another surface. This file implements [`XdgShellHandler`]
+//! following the delegation model described in `handlers/mod.rs`; the
+//! placement and state decisions are made elsewhere (`layout.rs`,
+//! `shell.rs`), this file only translates client requests into calls to
+//! those functions.
 //!
-//! Le dialogue suit un schéma *configure / ack / commit* : le compositeur
-//! propose un état (taille, maximisé…) par un `configure`, le client
-//! l'accepte, dessine, puis valide par un `commit`. Les fonctions
-//! `with_pending_state` + `send_pending_configure` préparent puis envoient
-//! cette proposition.
+//! The dialogue follows a *configure / ack / commit* pattern: the
+//! compositor proposes a state (size, maximized…) with a `configure`, the
+//! client accepts it, draws, then validates with a `commit`. The functions
+//! `with_pending_state` + `send_pending_configure` prepare and then send
+//! that proposal.
 //!
-//! Les déplacements et redimensionnements demandés par le client (clic dans
-//! une barre de titre dessinée par l'application) démarrent un *grab* du
-//! pointeur défini dans `grabs/` : tant qu'il dure, tous les mouvements de
-//! la souris lui sont envoyés au lieu d'aller aux clients.
+//! Moves and resizes requested by the client (click in a title bar drawn by
+//! the application) start a pointer *grab* defined in `grabs/`: as long as
+//! it lasts, every mouse movement is sent to it instead of going to the
+//! clients.
 //!
-//! # Notions Rust rencontrées ici
+//! # Rust notions met here
 //!
-//! - `let (Some(a), Some(b)) = (…, …) else { return; }` : motif sur un
-//!   couple, qui exige que les deux valeurs soient présentes.
-//! - `match` sur un `enum` (`PopupKind::Xdg`, `PopupKind::InputMethod`) :
-//!   chaque variante est traitée ; le compilateur refuse un `match` qui en
-//!   oublie une.
-//! - `let _ = …;` : ignorer volontairement un résultat (ici une erreur sans
-//!   conséquence), ce qui fait taire l'avertissement du compilateur.
-//! - Visibilité : `fn check_grab` (privée au module) contre
-//!   `pub fn handle_commit` (appelée depuis `compositor.rs`).
+//! - `let (Some(a), Some(b)) = (…, …) else { return; }`: a pattern on a
+//!   pair, requiring both values to be present.
+//! - `match` on an `enum` (`PopupKind::Xdg`, `PopupKind::InputMethod`):
+//!   every variant is handled; the compiler rejects a `match` that forgets
+//!   one.
+//! - `let _ = …;`: deliberately ignore a result (here an inconsequential
+//!   error), which silences the compiler's warning.
+//! - Visibility: `fn check_grab` (private to the module) versus
+//!   `pub fn handle_commit` (called from `compositor.rs`).
 
 use smithay::{
     delegate_xdg_shell,
@@ -64,38 +64,38 @@ use crate::{
     Waystep,
 };
 
-/// Réactions de Waystep aux fenêtres et menus `xdg_shell`.
+/// Waystep's reactions to `xdg_shell` windows and menus.
 impl XdgShellHandler for Waystep {
     fn xdg_shell_state(&mut self) -> &mut XdgShellState {
         &mut self.xdg_shell_state
     }
 
-    /// Une application crée une fenêtre. Elle n'a encore ni contenu ni
-    /// taille : on l'ajoute à l'espace (`Space`, l'ensemble des fenêtres
-    /// affichées avec leur position) et on attend son premier commit.
+    /// An application creates a window. It has neither content nor size
+    /// yet: we add it to the space (`Space`, the set of displayed windows
+    /// with their positions) and wait for its first commit.
     fn new_toplevel(&mut self, surface: ToplevelSurface) {
         let wl_surface = surface.wl_surface().clone();
         let window = Window::new_wayland_window(surface);
-        // Position provisoire : la vraie place est choisie au premier
-        // affichage, quand la taille de la fenêtre est connue.
+        // Provisional position: the real place is chosen when it is first
+        // displayed, once the window's size is known.
         let title = self.theme.title_height.round() as i32;
         self.space.map_element(window, (48, 48 + title), false);
 
-        // Comme Window Maker, la nouvelle fenêtre recevra le focus à son premier affichage.
-        // (voir `handlers/compositor.rs`, `commit`).
+        // Like Window Maker, the new window will receive focus when it is first displayed.
+        // (see `handlers/compositor.rs`, `commit`).
         self.pending_focus.push(wl_surface);
     }
 
-    /// Un menu est créé : on le recadre dans l'écran et on le confie au
-    /// `PopupManager` de Smithay, qui suit l'arbre des menus imbriqués.
+    /// A menu is created: we fit it into the screen and hand it over to
+    /// Smithay's `PopupManager`, which tracks the tree of nested menus.
     fn new_popup(&mut self, surface: PopupSurface, _positioner: PositionerState) {
         self.unconstrain_popup(&surface);
         let _ = self.popups.track_popup(PopupKind::Xdg(surface));
     }
 
-    /// Le client demande à replacer un menu existant (nouveau *positioner*,
-    /// les règles de placement relatives au parent). `token` identifie la
-    /// demande dans la réponse `repositioned`.
+    /// The client asks to reposition an existing menu (new *positioner*, the
+    /// placement rules relative to the parent). `token` identifies the
+    /// request in the `repositioned` answer.
     fn reposition_request(
         &mut self,
         surface: PopupSurface,
@@ -111,30 +111,30 @@ impl XdgShellHandler for Waystep {
         surface.send_repositioned(token);
     }
 
-    /// La fenêtre est détruite par son client : on l'oublie partout où elle
-    /// peut se trouver (en attente de focus, miniaturisée, sur un autre
-    /// bureau, à l'écran).
+    /// The window is destroyed by its client: we forget it everywhere it may
+    /// be (waiting for focus, miniaturized, on another workspace, on
+    /// screen).
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
         let wl_surface = surface.wl_surface().clone();
-        // Étape 1 : listes annexes.
+        // Step 1: side lists.
         self.pending_focus.retain(|s| *s != wl_surface);
         self.miniaturized
             .retain(|m| toplevel_surface(&m.window).as_ref() != Some(&wl_surface));
         self.forget_hidden_window(&wl_surface);
-        // Étape 2 : fenêtre affichée. Si elle n'est pas à l'écran, rien de
-        // plus à faire.
+        // Step 2: displayed window. If it is not on screen, nothing more to
+        // do.
         let Some(window) = self.window_for(&wl_surface) else {
             return;
         };
-        // Avait-elle le focus clavier ? (Un focus déjà mort compte aussi :
-        // le client a pu détruire la surface avant l'objet fenêtre.)
+        // Did it have keyboard focus? (An already dead focus counts too: the
+        // client may have destroyed the surface before the window object.)
         let had_focus = self
             .seat
             .get_keyboard()
             .and_then(|k| k.current_focus())
             .is_some_and(|f| f.surface().as_ref() == Some(&wl_surface) || !f.alive());
         self.space.unmap_elem(&window);
-        // Comme Window Maker : le focus passe à la fenêtre la plus haute restante.
+        // Like Window Maker: focus moves to the highest remaining window.
         if had_focus {
             let next = self.space.elements().next_back().cloned();
             self.focus_window(next.as_ref(), SERIAL_COUNTER.next_serial());
@@ -142,8 +142,8 @@ impl XdgShellHandler for Waystep {
         self.refresh_pointer_focus();
     }
 
-    // Les requêtes d'état suivantes (maximiser, plein écran, réduire) ne
-    // concernent que les fenêtres affichées ; les autres sont ignorées.
+    // The following state requests (maximize, fullscreen, minimize) only
+    // concern displayed windows; the others are ignored.
 
     fn maximize_request(&mut self, surface: ToplevelSurface) {
         if let Some(window) = self.window_for(surface.wl_surface()) {
@@ -157,7 +157,7 @@ impl XdgShellHandler for Waystep {
         }
     }
 
-    /// Plein écran, sur la sortie demandée par le client s'il en nomme une.
+    /// Fullscreen, on the output requested by the client if it names one.
     fn fullscreen_request(
         &mut self,
         surface: ToplevelSurface,
@@ -176,15 +176,15 @@ impl XdgShellHandler for Waystep {
     }
 
     fn minimize_request(&mut self, surface: ToplevelSurface) {
-        // Bouton « réduire » des applications qui dessinent leurs propres décorations.
+        // "Minimize" button of applications that draw their own decorations.
         if let Some(window) = self.window_for(surface.wl_surface()) {
             self.miniaturize(&window, SERIAL_COUNTER.next_serial());
         }
     }
 
-    /// Le client demande un déplacement interactif (appui dans sa propre
-    /// barre de titre). Accepté seulement si le bouton est encore enfoncé
-    /// (voir [`check_grab`]) ; on lance alors le grab de déplacement.
+    /// The client asks for an interactive move (press in its own title
+    /// bar). Accepted only if the button is still held (see
+    /// [`check_grab`]); we then start the move grab.
     fn move_request(&mut self, surface: ToplevelSurface, seat: wl_seat::WlSeat, serial: Serial) {
         let Some(seat) = Seat::from_resource(&seat) else {
             return;
@@ -193,13 +193,13 @@ impl XdgShellHandler for Waystep {
         let wl_surface = surface.wl_surface();
 
         if let Some(start_data) = check_grab(&seat, wl_surface, serial) {
-            // Une requête pour une fenêtre non affichée (miniaturisée…) est ignorée :
-            // un client ne doit pas pouvoir faire tomber le compositeur.
+            // A request for a window that is not displayed (miniaturized…) is ignored:
+            // a client must not be able to bring the compositor down.
             let (Some(pointer), Some(window)) = (seat.get_pointer(), self.window_for(wl_surface))
             else {
                 return;
             };
-            // Plein écran : pas de déplacement (voir `shell.rs`).
+            // Fullscreen: no move (see `shell.rs`).
             if !self.can_move_or_resize(&window, true) {
                 return;
             }
@@ -209,15 +209,14 @@ impl XdgShellHandler for Waystep {
 
             let grab = MoveSurfaceGrab::new(start_data, window, initial_window_location);
 
-            // `Focus::Clear` : pendant le grab, aucun client n'a le focus du
-            // pointeur.
+            // `Focus::Clear`: during the grab, no client has pointer focus.
             pointer.set_grab(self, grab, serial, Focus::Clear);
         }
     }
 
-    /// Le client demande un redimensionnement interactif par le bord
-    /// `edges`. Même vérification que pour le déplacement ; la fenêtre est
-    /// en plus prévenue qu'elle entre dans l'état « Resizing ».
+    /// The client asks for an interactive resize by the edge `edges`. Same
+    /// check as for moving; in addition the window is told that it enters
+    /// the "Resizing" state.
     fn resize_request(
         &mut self,
         surface: ToplevelSurface,
@@ -250,8 +249,8 @@ impl XdgShellHandler for Waystep {
 
             surface.send_pending_configure();
 
-            // `edges.into()` convertit le bord du protocole en
-            // `ResizeEdge` de Waystep, grâce à `impl From` dans
+            // `edges.into()` converts the protocol's edge into Waystep's
+            // `ResizeEdge`, thanks to the `impl From` in
             // `grabs/resize_grab.rs`.
             let grab = ResizeSurfaceGrab::start(
                 start_data,
@@ -264,12 +263,13 @@ impl XdgShellHandler for Waystep {
         }
     }
 
-    /// Menu ou liste déroulante d'une application : tant qu'il est ouvert, le
-    /// clavier lui est réservé et un clic hors de l'application le ferme.
+    /// An application's menu or drop-down list: while it is open, the
+    /// keyboard is reserved for it and a click outside the application
+    /// closes it.
     ///
-    /// Le protocole n'accepte un tel grab qu'en réponse à une action récente
-    /// de l'utilisateur, identifiée par `serial` ; s'il ne correspond pas au
-    /// grab en cours, le menu est fermé aussitôt.
+    /// The protocol only accepts such a grab in response to a recent user
+    /// action, identified by `serial`; if it does not match the current
+    /// grab, the menu is closed right away.
     fn grab(&mut self, surface: PopupSurface, seat: wl_seat::WlSeat, serial: Serial) {
         let Some(seat) = Seat::<Self>::from_resource(&seat) else {
             return;
@@ -278,10 +278,10 @@ impl XdgShellHandler for Waystep {
         let Ok(root) = find_popup_root_surface(&kind) else {
             return;
         };
-        // Seules les fenêtres affichées (et plus tard les surfaces layer-shell)
-        // peuvent ouvrir un menu avec grab.
-        // Session verrouillée : aucun menu ne doit prendre le clavier (la
-        // saisie du mot de passe irait au client).
+        // Only displayed windows (and later layer-shell surfaces) may open a
+        // menu with a grab.
+        // Locked session: no menu may take the keyboard (the password input
+        // would go to the client).
         if self.is_locked() || !self.can_grab_popup(&root) {
             let _ = PopupManager::dismiss_popup(&root, &kind);
             return;
@@ -289,9 +289,9 @@ impl XdgShellHandler for Waystep {
         let Ok(mut grab) = self.popups.grab_popup(root.into(), kind, &seat, serial) else {
             return;
         };
-        // Clavier : un autre grab est actif et ce menu n'en est pas la suite
-        // (ni le même sérial, ni celui du menu parent) ? On renonce. Sinon le
-        // menu prend le focus et le grab du clavier.
+        // Keyboard: another grab is active and this menu is not its
+        // continuation (neither the same serial nor the parent menu's)? We
+        // give up. Otherwise the menu takes focus and the keyboard grab.
         if let Some(keyboard) = seat.get_keyboard() {
             if keyboard.is_grabbed()
                 && !(keyboard.has_grab(serial)
@@ -303,8 +303,8 @@ impl XdgShellHandler for Waystep {
             keyboard.set_focus(self, grab.current_grab(), serial);
             keyboard.set_grab(self, PopupKeyboardGrab::new(&grab), serial);
         }
-        // Pointeur : même règle ; `Focus::Keep` laisse le pointeur sur la
-        // surface où il est.
+        // Pointer: same rule; `Focus::Keep` leaves the pointer on the
+        // surface it is on.
         if let Some(pointer) = seat.get_pointer() {
             if pointer.is_grabbed()
                 && !(pointer.has_grab(serial)
@@ -319,18 +319,18 @@ impl XdgShellHandler for Waystep {
 }
 
 // Xdg Shell
-// Génère les `Dispatch` de `xdg_wm_base`, `xdg_surface`, `xdg_toplevel`,
-// `xdg_popup`, `xdg_positioner` (voir `handlers/mod.rs`).
+// Generates the `Dispatch` impls of `xdg_wm_base`, `xdg_surface`,
+// `xdg_toplevel`, `xdg_popup`, `xdg_positioner` (see `handlers/mod.rs`).
 delegate_xdg_shell!(Waystep);
 
-/// Vérifie qu'une demande de déplacement ou de redimensionnement répond bien
-/// à un appui en cours sur une surface du même client, et renvoie les
-/// données de départ du grab implicite du bouton.
+/// Checks that a move or resize request does answer an ongoing press on a
+/// surface of the same client, and returns the start data of the button's
+/// implicit grab.
 ///
-/// Quand un bouton est enfoncé, Smithay ouvre un grab « clic » qui envoie
-/// les événements à la surface appuyée jusqu'au relâchement. Un client ne
-/// peut demander un déplacement que pendant ce grab, avec son sérial ; cela
-/// empêche une application de s'emparer du pointeur à tout moment.
+/// When a button is pressed, Smithay opens a "click" grab that sends events
+/// to the pressed surface until release. A client can only request a move
+/// during that grab, with its serial; this prevents an application from
+/// seizing the pointer at any time.
 fn check_grab(
     seat: &Seat<Waystep>,
     surface: &WlSurface,
@@ -347,8 +347,8 @@ fn check_grab(
 
     let (focus, _) = start_data.focus.as_ref()?;
     // If the focus was for a different surface, ignore the request.
-    // (En pratique, on compare les clients : une sous-surface du même client
-    // suffit.)
+    // (In practice we compare clients: a subsurface of the same client is
+    // enough.)
     if !smithay::wayland::seat::WaylandFocus::same_client_as(focus, &surface.id()) {
         return None;
     }
@@ -358,14 +358,14 @@ fn check_grab(
 
 /// Should be called on `WlSurface::commit`
 ///
-/// Envoie le premier `configure` d'une fenêtre ou d'un menu à son premier
-/// commit : le protocole veut que le client ait d'abord validé son rôle
-/// avant de recevoir son état initial. Appelé par
-/// `handlers/compositor.rs` pour chaque commit.
+/// Sends the first `configure` of a window or a menu on its first commit:
+/// the protocol wants the client to have validated its role before it
+/// receives its initial state. Called by `handlers/compositor.rs` for every
+/// commit.
 pub fn handle_commit(popups: &mut PopupManager, space: &Space<Window>, surface: &WlSurface) {
     // Handle toplevel commits.
-    // `filter_map` garde les fenêtres Wayland (les fenêtres X11 n'ont pas
-    // de `toplevel()`) et en extrait l'objet `xdg_toplevel`.
+    // `filter_map` keeps the Wayland windows (X11 windows have no
+    // `toplevel()`) and extracts their `xdg_toplevel` object.
     if let Some(toplevel) = space
         .elements()
         .filter_map(|w| w.toplevel())
@@ -387,31 +387,31 @@ pub fn handle_commit(popups: &mut PopupManager, space: &Space<Window>, surface: 
                     }
                 }
             }
-            // Popups des méthodes de saisie : rien à configurer ici.
+            // Input method popups: nothing to configure here.
             PopupKind::InputMethod(ref _input_method) => {}
         }
     }
 }
 
-/// Aides propres aux menus d'application.
+/// Helpers specific to application menus.
 impl Waystep {
-    /// La surface racine d'un menu peut-elle en prendre le grab ?
+    /// May the root surface of a menu take its grab?
     fn can_grab_popup(&self, root: &WlSurface) -> bool {
         self.window_for(root).is_some() || self.placed_layer_for(root).is_some()
     }
 
-    /// Recadre un menu pour qu'il tienne dans l'écran.
+    /// Fits a menu so that it stays within the screen.
     ///
-    /// Smithay sait déplacer ou retourner un menu selon les règles de son
-    /// *positioner* (`get_unconstrained_geometry`), à condition de lui
-    /// donner la zone autorisée dans le repère de la fenêtre parente. Le
-    /// calcul ci-dessous fait ce changement de repère.
+    /// Smithay knows how to move or flip a menu according to the rules of
+    /// its *positioner* (`get_unconstrained_geometry`), provided it is given
+    /// the allowed area in the parent window's coordinate system. The
+    /// computation below performs that change of coordinates.
     pub fn unconstrain_popup(&self, popup: &PopupSurface) {
         let Ok(root) = find_popup_root_surface(&PopupKind::Xdg(popup.clone())) else {
             return;
         };
         let Some(window) = self.window_for(&root) else {
-            // Menu d'une barre layer-shell : contraint à la sortie de la barre.
+            // Menu of a layer-shell bar: constrained to the bar's output.
             if let Some(mut target) = self.layer_popup_target(&root) {
                 target.loc -= get_popup_toplevel_coords(&PopupKind::Xdg(popup.clone()));
                 popup.with_pending_state(|state| {
@@ -420,7 +420,7 @@ impl Waystep {
             }
             return;
         };
-        // Sortie qui contient la fenêtre, à défaut la première.
+        // Output that contains the window, failing that the first one.
         let Some(window_geo) = self.space.element_geometry(&window) else {
             return;
         };

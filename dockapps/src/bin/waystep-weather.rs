@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! `waystep-weather` : météo locale.
+//! `waystep-weather`: local weather.
 //!
-//! Programme minimal construit sur `launch` ; le motif commun est expliqué
-//! dans `waystep-clock.rs`.
+//! Minimal program built on `launch`; the common pattern is explained
+//! in `waystep-clock.rs`.
 //!
-//! Construit un `Weather` (module `weather`).
-//! `weather::config_from_args` renvoie un tuple `(lat, lon, city)` que
-//! `let (lat, lon, city) = …` décompose en trois variables (déstructuration).
-//! La langue est ignorée.
+//! Builds a `Weather` (module `weather`).
+//! `weather::config_from_args` returns a tuple `(lat, lon, city)` that
+//! `let (lat, lon, city) = …` splits into three variables (destructuring).
+//! The language is ignored.
 
 use waystep_dockapps::{
     launch,

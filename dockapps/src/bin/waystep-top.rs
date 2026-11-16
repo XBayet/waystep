@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! `waystep-top` : processus les plus gourmands.
+//! `waystep-top`: most demanding processes.
 //!
-//! Programme minimal construit sur `launch` ; le motif commun est expliqué
-//! dans `waystep-clock.rs`.
+//! Minimal program built on `launch`; the common pattern is explained
+//! in `waystep-clock.rs`.
 //!
-//! Construit un `Top` (module `top`) sur la vraie racine. Ni
-//! argument ni langue.
+//! Builds a `Top` (module `top`) on the real root. No
+//! arguments and no language.
 
 use waystep_dockapps::{launch, sources::Sys, top::Top};
 

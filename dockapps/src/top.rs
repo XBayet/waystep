@@ -1,26 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Top des processus, d'après wmtop : les trois processus les plus gourmands,
-//! en processeur ou en mémoire, depuis `/proc`. Un clic bascule le tri.
+//! Process top, after wmtop: the three most demanding processes, by CPU or
+//! by memory, from `/proc`. A click toggles the sort order.
 //!
-//! # Place dans l'ensemble
+//! # Place in the whole
 //!
-//! Lancé par le binaire `waystep-top`. Le module lit lui-même les fichiers
-//! `/proc/<pid>/stat` (un dossier par processus, nommé par son identifiant
-//! numérique, le PID), et s'appuie sur `sources` pour `/proc/stat` et
-//! `/proc/meminfo`. Comme pour l'occupation du processeur dans `monitors`,
-//! la part de processeur d'un processus est une différence de compteurs
-//! entre deux relevés : le premier relevé n'affiche donc que des 0 %.
+//! Launched by the `waystep-top` binary. The module reads the
+//! `/proc/<pid>/stat` files itself (one directory per process, named after
+//! its numeric identifier, the PID), and relies on `sources` for `/proc/stat`
+//! and `/proc/meminfo`. As with CPU usage in `monitors`, a process's CPU
+//! share is a difference of counters between two samples: the first sample
+//! therefore only shows 0 %.
 //!
-//! # Notions Rust rencontrées ici
+//! # Rust notions met here
 //!
-//! - `HashMap<i32, (u64, u64)>` : table associative PID → compteurs, pour
-//!   retrouver le relevé précédent de chaque processus.
-//! - Tuples `(String, u64, u64)` : regrouper plusieurs valeurs de retour sans
-//!   déclarer de structure.
-//! - Découpage de chaîne par index d'octets (`text[a..b]`) et sa variante
-//!   sûre `get(a..)`, qui renvoie `None` au lieu de planter.
-//! - `sort_by` avec un comparateur, et `truncate` pour ne garder que les
-//!   trois premiers.
+//! - `HashMap<i32, (u64, u64)>`: an associative table PID → counters, to
+//!   find the previous sample of each process.
+//! - Tuples `(String, u64, u64)`: group several return values without
+//!   declaring a structure.
+//! - String slicing by byte index (`text[a..b]`) and its safe variant
+//!   `get(a..)`, which returns `None` instead of panicking.
+//! - `sort_by` with a comparator, and `truncate` to keep only the first
+//!   three.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -33,27 +33,26 @@ use waystep_dockapp::{
 
 use crate::sources::{self, Sys};
 
-/// Taille de page pour `rss` (pages → kB).
+/// Page size for `rss` (pages → kB).
 ///
-/// Valeur fixe de 4 Kio, celle des PC x86-64 ; elle n'est pas lue sur le
-/// système.
+/// Fixed value of 4 KiB, that of x86-64 PCs; it is not read from the
+/// system.
 const PAGE_SIZE: u64 = 4096;
 
-/// Analyse `/proc/<pid>/stat` : (commande, ticks utilisateur, ticks système).
-/// La commande peut contenir espaces et parenthèses : entre la première `(`
-/// et la dernière `)`.
+/// Parses `/proc/<pid>/stat`: (command, user ticks, system ticks).
+/// The command may contain spaces and parentheses: it lies between the first
+/// `(` and the last `)`.
 ///
-/// Le fichier est une ligne de champs séparés par des espaces ; le deuxième
-/// est le nom de la commande entre parenthèses. Comme ce nom est choisi par
-/// le programme, il peut contenir `) ` : on ne peut pas découper bêtement
-/// sur les espaces, d'où la recherche de la *dernière* `)`. Les champs
-/// suivants sont alors numérotés à partir de l'état (champ 3 de la
-/// documentation `proc(5)`). `utime` et `stime` sont les temps passés par le
-/// processus en mode utilisateur et en mode noyau, en ticks. La mémoire
-/// résidente (`rss`) n'est pas renvoyée ici : `Top::sample` la lit
-/// directement.
+/// The file is one line of space-separated fields; the second one is the
+/// command name in parentheses. Since that name is chosen by the program,
+/// it may contain `) `: one cannot naively split on spaces, hence the search
+/// for the *last* `)`. The following fields are then numbered starting from
+/// the state (field 3 in the `proc(5)` documentation). `utime` and `stime`
+/// are the times the process spent in user mode and in kernel mode, in
+/// ticks. Resident memory (`rss`) is not returned here: `Top::sample` reads
+/// it directly.
 ///
-/// `None` si le texte est tronqué ou mal formé.
+/// `None` if the text is truncated or malformed.
 pub fn parse_proc_stat(text: &str) -> Option<(String, u64, u64)> {
     let open = text.find('(')?;
     let close = text.rfind(')')?;
@@ -62,17 +61,17 @@ pub fn parse_proc_stat(text: &str) -> Option<(String, u64, u64)> {
     }
     let comm = text[open + 1..close].to_owned();
     let fields: Vec<&str> = text.get(close + 1..)?.split_whitespace().collect();
-    // Après l'état (champ 3), utime = 14, stime = 15 : index 11 et 12 ici.
+    // After the state (field 3), utime = 14, stime = 15: indexes 11 and 12 here.
     let utime: u64 = fields.get(11)?.parse().ok()?;
     let stime: u64 = fields.get(12)?.parse().ok()?;
     Some((comm, utime, stime))
 }
 
-/// Nombre de cœurs d'après `/proc/stat` (lignes `cpuN`).
+/// Number of cores according to `/proc/stat` (`cpuN` lines).
 ///
-/// La ligne `cpu` sans chiffre (le total) est exclue. Au moins 1, pour ne
-/// jamais diviser par zéro. `is_some_and` teste à la fois la présence d'un
-/// quatrième octet et qu'il est un chiffre.
+/// The `cpu` line without a digit (the total) is excluded. At least 1, so
+/// there is never a division by zero. `is_some_and` checks both that a
+/// fourth byte exists and that it is a digit.
 pub fn core_count(text: &str) -> usize {
     text.lines()
         .filter(|l| l.starts_with("cpu") && l.as_bytes().get(3).is_some_and(|b| b.is_ascii_digit()))
@@ -80,11 +79,11 @@ pub fn core_count(text: &str) -> usize {
         .max(1)
 }
 
-/// Un processus affiché.
+/// A displayed process.
 ///
-/// `cpu` est en pourcentage d'un cœur (0 à 100 par cœur, donc plus de 100
-/// pour un programme multitâche) ; `mem` est une fraction (0 à 1) de la
-/// mémoire totale. L'affichage multiplie `mem` par 100.
+/// `cpu` is a percentage of one core (0 to 100 per core, hence more than 100
+/// for a multithreaded program); `mem` is a fraction (0 to 1) of total
+/// memory. The display multiplies `mem` by 100.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Proc {
     pub name: String,
@@ -92,13 +91,12 @@ pub struct Proc {
     pub mem: f32,
 }
 
-/// Top des processus ; un clic bascule le tri processeur ↔ mémoire.
+/// Process top; a click toggles the sort CPU ↔ memory.
 ///
-/// Les champs `prev*` gardent le relevé précédent : compteurs par PID, total
-/// des ticks de la machine et nombre de cœurs. `rows` contient les trois
-/// lignes affichées. `by_cpu` et `rows` sont publics (`pub`) : un code
-/// extérieur au module peut les lire ou régler le tri ; les autres champs
-/// restent privés.
+/// The `prev*` fields keep the previous sample: counters per PID, machine
+/// tick total and number of cores. `rows` holds the three displayed rows.
+/// `by_cpu` and `rows` are public (`pub`): code outside the module can read
+/// them or set the sort order; the other fields stay private.
 pub struct Top {
     text: TextRenderer,
     sys: Sys,
@@ -110,8 +108,8 @@ pub struct Top {
 }
 
 impl Top {
-    /// Crée le moniteur sans relever : la liste reste vide (affichage « … »)
-    /// jusqu'au premier `tick`.
+    /// Creates the monitor without sampling: the list stays empty ("…"
+    /// displayed) until the first `tick`.
     pub fn new(sys: Sys) -> Self {
         Top {
             text: TextRenderer::new(),
@@ -124,18 +122,18 @@ impl Top {
         }
     }
 
-    /// Parcourt tous les processus, calcule leur part de processeur depuis le
-    /// relevé précédent et leur part de mémoire, puis garde les trois
-    /// premiers selon le tri courant. Renvoie vrai si les lignes affichées
-    /// ont changé.
+    /// Walks every process, computes its CPU share since the previous
+    /// sample and its memory share, then keeps the first three according
+    /// to the current sort order. Returns true if the displayed rows
+    /// changed.
     ///
-    /// Un processus apparu depuis le relevé précédent compte pour 0 % de
-    /// processeur ; un processus disparu entre la liste du dossier et la
-    /// lecture de son fichier est simplement ignoré.
+    /// A process that appeared since the previous sample counts as 0 %
+    /// CPU; a process that disappeared between listing the directory and
+    /// reading its file is simply ignored.
     pub fn sample(&mut self) -> bool {
-        // Étape 1 : grandeurs de la machine. Total des ticks (pour le temps
-        // écoulé), nombre de cœurs, mémoire totale (1 kio par défaut pour ne
-        // pas diviser par zéro si `/proc/meminfo` est illisible).
+        // Step 1: machine-wide quantities. Tick total (for the elapsed
+        // time), number of cores, total memory (1 KiB by default so there is
+        // no division by zero if `/proc/meminfo` is unreadable).
         let (total, cores) = match self.sys.read("proc/stat") {
             Some(stat) => {
                 let (total, per_core) = sources::parse_stat(&stat);
@@ -154,11 +152,11 @@ impl Top {
             .map(|m| m.total as f64)
             .unwrap_or(1.0);
 
-        // Étape 2 : un relevé par processus. Seules les entrées de `/proc`
-        // dont le nom est un nombre sont des processus ; les autres
-        // (`stat`, `meminfo`, `self`…) sont écartées par l'échec du `parse`.
-        // `rss` est le champ 24 de la documentation, soit l'index 21 après
-        // la parenthèse fermante ; il est exprimé en pages.
+        // Step 2: one sample per process. Only the entries of `/proc` whose
+        // name is a number are processes; the others (`stat`, `meminfo`,
+        // `self`…) are dropped by the failing `parse`.
+        // `rss` is field 24 in the documentation, i.e. index 21 after the
+        // closing parenthesis; it is expressed in pages.
         let mut now: HashMap<i32, (u64, u64)> = HashMap::new();
         let mut infos: Vec<(i32, String, u64, u64, f64)> = Vec::new();
         for entry in self.sys.list("proc") {
@@ -181,9 +179,9 @@ impl Top {
             infos.push((pid, name, utime, stime, rss_kb));
         }
 
-        // Étape 3 : convertir en pourcentages.
-        // Ticks consommés depuis le relevé précédent, ramenés à un cœur
-        // (comme `top`) : un cœur plein affiche 100 %.
+        // Step 3: convert to percentages.
+        // Ticks consumed since the previous sample, brought back to one core
+        // (like `top`): a fully busy core shows 100 %.
         let dt_per_core = if self.prev_total > 0 {
             total.saturating_sub(self.prev_total) as f64 / self.prev_cores.max(cores) as f64
         } else {
@@ -206,10 +204,10 @@ impl Top {
                 }
             })
             .collect();
-        // Étape 4 : le relevé courant devient la référence, puis tri
-        // décroissant selon le critère choisi et conservation des trois
-        // premiers. `self.prev = now` *déplace* la table : `now` n'est plus
-        // utilisable ensuite, sans aucune copie.
+        // Step 4: the current sample becomes the reference, then sort in
+        // decreasing order by the chosen criterion and keep the first three.
+        // `self.prev = now` *moves* the table: `now` can no longer be used
+        // afterwards, with no copy at all.
         self.prev_total = total;
         self.prev_cores = cores;
         self.prev = now;
@@ -224,8 +222,8 @@ impl Top {
     }
 }
 
-/// Relevé toutes les 3 s : parcourir tout `/proc` coûte plus cher que les
-/// autres relevés.
+/// Sampled every 3 s: walking the whole of `/proc` costs more than the
+/// other samples.
 impl DockApp for Top {
     fn app_id(&self) -> String {
         "waystep-top".into()
@@ -239,8 +237,8 @@ impl DockApp for Top {
         self.sample()
     }
 
-    // Le clic ne change que le critère ; le nouveau tri s'applique au
-    // relevé suivant.
+    // The click only changes the criterion; the new sort order applies at
+    // the next sample.
     fn on_click(&mut self, _x: f64, _y: f64, _button: u32) -> bool {
         self.by_cpu = !self.by_cpu;
         true
@@ -269,8 +267,8 @@ impl DockApp for Top {
             11.0,
             Align::Right,
         );
-        // Une ligne par processus : nom à gauche (tronqué si trop long),
-        // pourcentage coloré à droite. Liste vide : « … » au centre.
+        // One row per process: name on the left (truncated if too long),
+        // colored percentage on the right. Empty list: "…" in the center.
         for (i, p) in self.rows.iter().enumerate() {
             let y = 22.0 + 13.0 * i as f32;
             let pct = if self.by_cpu { p.cpu } else { p.mem * 100.0 };
@@ -310,9 +308,9 @@ impl DockApp for Top {
     }
 }
 
-// Tests : analyse de `/proc/<pid>/stat` sur une ligne réelle dont le nom
-// contient un espace, comptage des cœurs, puis classement sur deux relevés
-// successifs d'un `/proc` factice à deux processus.
+// Tests: parsing `/proc/<pid>/stat` on a real line whose name contains a
+// space, counting cores, then ranking over two successive samples of a fake
+// `/proc` with two processes.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -358,7 +356,7 @@ mod tests {
         assert_eq!(t.rows[0].name, "mon app");
         assert!(t.rows[0].mem > t.rows[1].mem);
 
-        // Deuxième relevé : le cpu a avancé pour les deux processus.
+        // Second sample: CPU time advanced for both processes.
         std::fs::write(
             sys.path("proc/stat"),
             "cpu  400 0 0 800 0 0 0 0 0 0\ncpu0 200 0 0 400 0 0 0 0 0 0\ncpu1 200 0 0 400 0 0 0 0 0 0\nintr 0\n",
@@ -378,7 +376,7 @@ mod tests {
         assert_eq!(t.rows[0].name, "mon app");
         assert!(t.rows[0].cpu > t.rows[1].cpu);
 
-        // Tri par mémoire au clic.
+        // Sort by memory on click.
         assert!(t.on_click(0.0, 0.0, 0x110));
         assert!(!t.by_cpu);
         t.sample();

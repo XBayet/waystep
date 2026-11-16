@@ -1,43 +1,42 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Appicons d'application, comme dans Window Maker : chaque application
-//! lancée qui n'a pas de tuile dans le dock (ni dans le Clip) a son icône
-//! en bas de l'écran, avant les icônes des fenêtres miniaturisées.
-//! Double-clic : l'application revient au premier plan (montrée si elle
-//! était cachée). Clic droit : Lancer, Cacher / Montrer, Cacher les autres,
-//! Garder dans le dock, Fermer les fenêtres.
+//! Application appicons, as in Window Maker: every running application that
+//! has no tile in the dock (nor in the Clip) gets its icon at the bottom of
+//! the screen, before the icons of miniaturized windows. Double click: the
+//! application comes back to the foreground (shown if it was hidden). Right
+//! click: Launch, Hide / Show, Hide others, Keep in dock, Close windows.
 //!
-//! « Cacher » retire toutes les fenêtres de l'application de l'écran (et
-//! des autres bureaux) sans les miniaturiser ; elles reviennent où elles
-//! étaient.
+//! "Hide" removes all of the application's windows from the screen (and
+//! from the other workspaces) without miniaturizing them; they come back
+//! where they were.
 //!
-//! # Rôle dans l'ensemble
+//! # Role in the whole
 //!
-//! Une application est désignée par l'identifiant de ses fenêtres
-//! (`dock::window_id` : l'app_id Wayland ou la classe X11), comparé sans
-//! tenir compte de la casse. Ce module :
-//! - tient à jour la liste `state.app_icons` des applications lancées sans
-//!   tuile, et la liste `state.clip_attracted` des applications que le Clip
-//!   attire ([`Waystep::refresh_app_icons`], appelée par `render.rs` avant
-//!   chaque rendu de la sortie principale) ;
-//! - cache et montre les applications (`state.hidden`) ;
-//! - fournit les entrées de menu communes aux appicons, aux tuiles du dock
-//!   et aux icônes de rangée ([`Waystep::app_entries`]).
+//! An application is identified by the identifier of its windows
+//! (`dock::window_id`: the Wayland app_id or the X11 class), compared
+//! case-insensitively. This module:
+//! - keeps up to date the list `state.app_icons` of applications running
+//!   without a tile, and the list `state.clip_attracted` of applications the
+//!   Clip attracts ([`Waystep::refresh_app_icons`], called by `render.rs`
+//!   before each render of the primary output);
+//! - hides and shows applications (`state.hidden`);
+//! - provides the menu entries shared by appicons, dock tiles and row icons
+//!   ([`Waystep::app_entries`]).
 //!
-//! Le rendu des appicons est dans `render.rs`, leur position dans `shell.rs`
+//! Appicons are rendered in `render.rs`, and positioned in `shell.rs`
 //! (`icon_slot_rect`).
 //!
-//! Rappel : une fenêtre peut se trouver à quatre endroits. Dans l'« espace »
-//! Smithay (`state.space`), qui contient les fenêtres affichées du bureau
-//! courant ; dans la liste d'un autre bureau (`workspaces[i].windows`) ;
-//! parmi les miniaturisées ; ou parmi les cachées. Cacher retire la fenêtre
-//! de l'espace (`unmap_elem`) sans la détruire : le client n'en sait rien,
-//! à part la perte de l'état « activée ».
+//! Reminder: a window can be in four places. In the Smithay "space"
+//! (`state.space`), which holds the shown windows of the current workspace;
+//! in another workspace's list (`workspaces[i].windows`); among the
+//! miniaturized ones; or among the hidden ones. Hiding removes the window
+//! from the space (`unmap_elem`) without destroying it: the client knows
+//! nothing about it, apart from losing the "activated" state.
 //!
-//! Notions Rust : itérateurs chaînés sur plusieurs sources (`chain`,
-//! `flat_map`), `retain` (filtrage d'un vecteur sur place),
-//! `std::mem::take` (prendre le contenu d'un champ en y laissant une valeur
-//! vide, pour pouvoir le consommer puis le remettre), `partition` (couper
-//! une liste en deux selon un critère).
+//! Rust notions: iterators chained over several sources (`chain`,
+//! `flat_map`), `retain` (in-place filtering of a vector), `std::mem::take`
+//! (take a field's contents while leaving an empty value in it, so that it
+//! can be consumed then put back), `partition` (split a list in two
+//! according to a criterion).
 
 use smithay::{
     desktop::Window,
@@ -51,31 +50,31 @@ use crate::{
     Waystep,
 };
 
-/// Icône d'une application lancée.
+/// Icon of a running application.
 ///
-/// Le cache a pour clé (scale, cachée) : une application cachée a son
-/// appicon atténuée.
+/// The cache is keyed by (scale, hidden): a hidden application has its
+/// appicon dimmed.
 pub struct AppIcon {
-    /// Identifiant des fenêtres (en minuscules).
+    /// Identifier of the windows (lowercase).
     pub id: String,
     pub cache: Option<Cached<(f64, bool)>>,
 }
 
-/// Fenêtre d'une application cachée.
+/// Window of a hidden application.
 ///
-/// Garde ce qu'il faut pour remettre la fenêtre exactement où elle était :
-/// sa position et son bureau.
+/// Keeps what is needed to put the window back exactly where it was: its
+/// position and its workspace.
 pub struct HiddenWindow {
     pub window: Window,
     pub location: Point<i32, Logical>,
-    /// Bureau où elle se trouvait.
+    /// Workspace it was on.
     pub workspace: usize,
 }
 
-/// Ce qu'on fait d'une application depuis son menu.
+/// What to do with an application from its menu.
 ///
-/// Portée par `menu::Command::App` avec l'identifiant de l'application ;
-/// exécutée par [`Waystep::app_op`].
+/// Carried by `menu::Command::App` together with the application's
+/// identifier; run by [`Waystep::app_op`].
 #[derive(Debug, Clone)]
 pub enum AppOp {
     Launch,
@@ -87,13 +86,13 @@ pub enum AppOp {
 }
 
 impl Waystep {
-    /// Fenêtres d'une application, où qu'elles soient (affichées, sur un
-    /// autre bureau, miniaturisées, cachées).
+    /// Windows of an application, wherever they are (shown, on another
+    /// workspace, miniaturized, hidden).
     ///
-    /// Les quatre sources sont enchaînées en un seul itérateur, filtrées
-    /// (fenêtres vivantes et gérées, identifiant égal sans casse), puis
-    /// copiées dans un vecteur. `flat_map` aplatit la liste des fenêtres de
-    /// chaque bureau en une seule suite.
+    /// The four sources are chained into a single iterator, filtered (live,
+    /// managed windows, case-insensitively equal identifier), then copied
+    /// into a vector. `flat_map` flattens each workspace's window list into
+    /// a single sequence.
     pub fn app_windows(&self, id: &str) -> Vec<Window> {
         self.space
             .elements()
@@ -110,24 +109,24 @@ impl Waystep {
             .collect()
     }
 
-    /// Vrai si au moins une fenêtre de l'application est cachée.
+    /// True if at least one window of the application is hidden.
     pub fn is_hidden(&self, id: &str) -> bool {
         self.hidden
             .iter()
             .any(|h| window_id(&h.window).eq_ignore_ascii_case(id))
     }
 
-    /// Met à jour la rangée d'appicons : une par application lancée sans
-    /// tuile, dans l'ordre d'apparition. Rend vrai si elle a changé.
+    /// Updates the row of appicons: one per application running without a
+    /// tile, in order of appearance. Returns true if it changed.
     ///
-    /// Appelée par `render.rs` à chaque trame de la sortie principale ; la
-    /// valeur rendue n'y est pas utilisée.
+    /// Called by `render.rs` on every frame of the primary output; the
+    /// returned value is not used there.
     pub fn refresh_app_icons(&mut self) -> bool {
-        // Étape 1 : oublier les fenêtres cachées dont le client est parti,
-        // puis relever les identifiants déjà représentés par une tuile : dock,
-        // Clip du bureau courant, et contenu des tiroirs. `std::iter::once`
-        // fabrique un itérateur d'un seul élément, ce qui permet de mettre
-        // chaque lanceur suivi de son tiroir éventuel dans une même suite.
+        // Step 1: forget hidden windows whose client has gone, then collect
+        // the identifiers already represented by a tile: dock, Clip of the
+        // current workspace, and drawer contents. `std::iter::once` builds a
+        // one-item iterator, which allows putting each launcher followed by
+        // its possible drawer into a single sequence.
         self.hidden.retain(|h| h.window.alive());
         let docked: Vec<String> = self
             .launchers()
@@ -137,16 +136,16 @@ impl Waystep {
             .map(|l| l.window_id().to_lowercase())
             .filter(|id| !id.is_empty())
             .collect();
-        // Étape 2 : applications lancées sans tuile, sans doublon, dans
-        // l'ordre stable de `running_ids_ordered`.
+        // Step 2: applications running without a tile, without duplicates, in
+        // the stable order of `running_ids_ordered`.
         let mut running: Vec<String> = Vec::new();
         for id in self.running_ids_ordered() {
             if !docked.contains(&id) && !running.contains(&id) {
                 running.push(id);
             }
         }
-        // Clip qui attire : les applications ouvertes sur ce bureau vont
-        // dans sa rangée plutôt qu'en bas de l'écran.
+        // Attracting Clip: applications open on this workspace go into its
+        // row rather than at the bottom of the screen.
         let attracted: Vec<String> = if self.config.clip_attract {
             running
                 .iter()
@@ -160,14 +159,14 @@ impl Waystep {
         } else {
             Vec::new()
         };
-        // Étape 3 : les applications attirées quittent la rangée du bas.
+        // Step 3: attracted applications leave the bottom row.
         running.retain(|id| !attracted.contains(id));
         let changed_attracted = attracted != self.clip_attracted;
         self.clip_attracted = attracted;
-        // Étape 4 : mettre à jour `app_icons` en gardant les entrées
-        // existantes (et leur cache), et comparer la liste avant et après.
+        // Step 4: update `app_icons` while keeping the existing entries (and
+        // their cache), and compare the list before and after.
         let before: Vec<String> = self.app_icons.iter().map(|a| a.id.clone()).collect();
-        // Ordre d'apparition gardé ; les nouvelles à la fin.
+        // Order of appearance kept; new ones at the end.
         self.app_icons.retain(|a| running.contains(&a.id));
         for id in running {
             if !self.app_icons.iter().any(|a| a.id == id) {
@@ -178,8 +177,8 @@ impl Waystep {
         before != after || changed_attracted
     }
 
-    /// Identifiants des applications lancées, dans un ordre stable (celui
-    /// de l'espace, puis des bureaux, miniaturisées, cachées).
+    /// Identifiers of running applications, in a stable order (that of the
+    /// space, then the workspaces, miniaturized, hidden).
     fn running_ids_ordered(&self) -> Vec<String> {
         self.space
             .elements()
@@ -196,24 +195,23 @@ impl Waystep {
             .collect()
     }
 
-    /// Rectangle de l'appicon d'application `j` (avant les miniaturisées).
+    /// Rectangle of application appicon `j` (before the miniaturized ones).
     pub fn app_icon_rect(&self, j: usize) -> Option<Rectangle<i32, Logical>> {
         self.icon_slot_rect(j)
     }
 
-    /// Cache toutes les fenêtres de l'application `id`.
+    /// Hides all windows of application `id`.
     ///
-    /// Étape 1 : les fenêtres affichées sont retirées de l'espace, perdent
-    /// l'état « activée », et sont mémorisées avec leur position. Étape 2 :
-    /// celles des autres bureaux sont retirées de leur liste de la même
-    /// façon. Étape 3 : si la fenêtre active a été cachée, le focus passe à
-    /// la fenêtre du haut de la pile restante. Les fenêtres miniaturisées
-    /// ne sont pas touchées.
+    /// Step 1: shown windows are removed from the space, lose the
+    /// "activated" state, and are remembered with their position. Step 2:
+    /// those of the other workspaces are removed from their list in the same
+    /// way. Step 3: if the active window was hidden, focus moves to the top
+    /// window of the remaining stack. Miniaturized windows are not touched.
     ///
-    /// `hid_focus |= …` est un « ou » cumulatif : il devient vrai dès qu'une
-    /// des fenêtres cachées avait le focus. Les fenêtres affichées sont
-    /// d'abord copiées dans `shown`, car on ne peut pas modifier l'espace
-    /// pendant qu'on l'itère.
+    /// `hid_focus |= …` is a cumulative "or": it becomes true as soon as one
+    /// of the hidden windows had the focus. Shown windows are first copied
+    /// into `shown`, because the space cannot be modified while it is being
+    /// iterated.
     pub fn hide_app(&mut self, id: &str) {
         let focused = self.focused_window();
         let mut hid_focus = false;
@@ -255,12 +253,12 @@ impl Waystep {
         self.refresh_pointer_focus();
     }
 
-    /// Remet à leur place les fenêtres cachées de l'application `id`.
+    /// Puts the hidden windows of application `id` back in place.
     ///
-    /// Chaque fenêtre revient sur son bureau : dans l'espace si c'est le
-    /// bureau courant (ou si son bureau n'existe plus), sinon dans la liste de
-    /// ce bureau. `restack` remet ensuite les couches en ordre (fenêtres
-    /// toujours au-dessus ou en dessous).
+    /// Each window goes back to its workspace: into the space if it is the
+    /// current workspace (or if its workspace no longer exists), otherwise
+    /// into that workspace's list. `restack` then puts the layers back in
+    /// order (always-on-top or always-below windows).
     pub fn show_app(&mut self, id: &str) {
         let (back, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.hidden)
             .into_iter()
@@ -278,13 +276,14 @@ impl Waystep {
         self.restack();
     }
 
-    /// Ramène l'application au premier plan : montrée si elle était cachée,
-    /// puis sa fenêtre la plus récente prend le focus (sur son bureau,
-    /// restaurée si elle est miniaturisée).
+    /// Brings the application back to the foreground: shown if it was
+    /// hidden, then its most recent window takes the focus (on its
+    /// workspace, restored if it is miniaturized).
     ///
-    /// La fenêtre la plus récente est la plus haute dans l'espace ; à défaut
-    /// (application sur un autre bureau ou miniaturisée), la première trouvée
-    /// par `app_windows`. `show_window` change de bureau ou restaure au besoin.
+    /// The most recent window is the topmost in the space; failing that
+    /// (application on another workspace or miniaturized), the first one
+    /// found by `app_windows`. `show_window` switches workspace or restores
+    /// as needed.
     pub fn raise_app(&mut self, id: &str) {
         if self.is_hidden(id) {
             self.show_app(id);
@@ -300,12 +299,12 @@ impl Waystep {
         }
     }
 
-    /// Une fenêtre cachée qu'on veut voir (barre des tâches…) : son
-    /// application revient.
+    /// A hidden window that someone wants to see (task bar…): its
+    /// application comes back.
     ///
-    /// Utilisée par `workspace.rs` quand une fenêtre précise doit être
-    /// montrée. Rend faux si la fenêtre n'était pas cachée. Toute
-    /// l'application revient, pas seulement cette fenêtre.
+    /// Used by `workspace.rs` when a specific window must be shown. Returns
+    /// false if the window was not hidden. The whole application comes back,
+    /// not just this window.
     pub fn unhide_window(&mut self, window: &Window) -> bool {
         if !self.hidden.iter().any(|h| &h.window == window) {
             return false;
@@ -315,14 +314,13 @@ impl Waystep {
         true
     }
 
-    /// Exécute une opération du menu d'application.
+    /// Runs an operation from the application menu.
     ///
-    /// « Lancer » démarre une nouvelle instance d'après le lanceur déduit de
-    /// l'une de ses fenêtres. « Cacher les autres » cache les applications
-    /// affichées sur le bureau courant (et leurs fenêtres des autres bureaux),
-    /// puis ramène celle-ci. « Fermer les fenêtres » demande poliment à chaque
-    /// fenêtre de se fermer (le client peut refuser, par exemple pour
-    /// proposer d'enregistrer).
+    /// "Launch" starts a new instance from the launcher derived from one of
+    /// its windows. "Hide others" hides the applications shown on the
+    /// current workspace (and their windows on the other workspaces), then
+    /// brings this one back. "Close windows" politely asks each window to
+    /// close (the client may refuse, for example to offer to save).
     pub fn app_op(&mut self, op: AppOp, id: &str) {
         match op {
             AppOp::Launch => {
@@ -361,13 +359,13 @@ impl Waystep {
         }
     }
 
-    /// Entrées propres à une application lancée (menu d'appicon, et menu
-    /// d'une tuile du dock dont l'application tourne).
+    /// Entries specific to a running application (appicon menu, and menu of
+    /// a dock tile whose application is running).
     ///
-    /// `docked` vrai (tuile du dock, lanceur de rangée) : « Lancer » et
-    /// « Garder dans le dock » sont omis, l'appelant ayant déjà ses propres
-    /// entrées. La fermeture `cmd` capture `id` par référence et fabrique une
-    /// entrée par opération.
+    /// `docked` true (dock tile, row launcher): "Launch" and "Keep in dock"
+    /// are left out, since the caller already has its own entries. The
+    /// closure `cmd` captures `id` by reference and builds one entry per
+    /// operation.
     pub fn app_entries(&self, id: &str, docked: bool) -> Vec<Entry> {
         let tr = crate::i18n::tr;
         let cmd = |label: &str, op: AppOp| Entry {
@@ -391,10 +389,10 @@ impl Waystep {
         entries
     }
 
-    /// Menu de l'appicon d'application `j`.
+    /// Menu of application appicon `j`.
     ///
-    /// Le titre est l'app_id de l'une de ses fenêtres, sinon l'identifiant
-    /// en minuscules de l'appicon.
+    /// The title is the app_id of one of its windows, otherwise the
+    /// appicon's lowercase identifier.
     pub fn app_icon_menu(&self, j: usize) -> Option<Menu> {
         let id = &self.app_icons.get(j)?.id;
         let title = self

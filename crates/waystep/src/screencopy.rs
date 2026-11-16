@@ -1,45 +1,47 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Captures d'écran : `wlr-screencopy-unstable-v1` (grim, wf-recorder…),
-//! tampons en mémoire partagée (XRGB8888).
+//! Screen captures: `wlr-screencopy-unstable-v1` (grim, wf-recorder…),
+//! shared-memory buffers (XRGB8888).
 //!
-//! Une copie demandée est faite à la trame suivante de la sortie : la scène
-//! est rendue à part dans une texture, puis relue dans le tampon du client.
+//! A requested copy is made at the output's next frame: the scene is
+//! rendered separately into a texture, then read back into the client's
+//! buffer.
 //!
-//! # Déroulé du protocole
+//! # Protocol flow
 //!
-//! 1. Le client demande la capture d'une sortie entière ou d'une région
-//!    (`capture_output`, `capture_output_region`) ; on lui répond par un
-//!    objet « frame » et le format de tampon attendu (`buffer`, puis
-//!    `buffer_done` en version 3).
-//! 2. Il alloue un tampon **wl_shm** (mémoire partagée entre le client et
-//!    le compositeur) au bon format et demande `copy` ; la copie est mise
-//!    en attente dans `Waystep::screencopies`.
-//! 3. Après le rendu suivant de la sortie, le backend (`udev.rs` ou
-//!    `winit.rs`) appelle [`process`] : la scène est redessinée hors écran,
-//!    relue, convertie et écrite dans le tampon, puis le client reçoit
-//!    `ready` (ou `failed`).
+//! 1. The client asks to capture a whole output or a region
+//!    (`capture_output`, `capture_output_region`); we answer with a "frame"
+//!    object and the expected buffer format (`buffer`, then `buffer_done`
+//!    in version 3).
+//! 2. It allocates a **wl_shm** buffer (memory shared between the client and
+//!    the compositor) in the right format and asks for `copy`; the copy is
+//!    queued in `Waystep::screencopies`.
+//! 3. After the output's next render, the backend (`udev.rs` or `winit.rs`)
+//!    calls [`process`]: the scene is redrawn offscreen, read back,
+//!    converted and written into the buffer, then the client receives
+//!    `ready` (or `failed`).
 //!
-//! # Garde-fous
+//! # Safeguards
 //!
-//! Le global n'est visible que des clients de confiance (non isolés), et
-//! rien n'est capturé tant que la session est verrouillée. Le tampon fourni
-//! par le client est vérifié (format, taille, débordement) avant toute
-//! écriture.
+//! The global is only visible to trusted (non-sandboxed) clients, and
+//! nothing is captured while the session is locked. The buffer provided by
+//! the client is checked (format, size, overflow) before anything is
+//! written.
 //!
-//! # Notions rencontrées
+//! # Notions met here
 //!
-//! - **`AtomicBool`** : booléen modifiable à travers une référence partagée,
-//!   sans verrou. Les données d'un objet Wayland ne sont accessibles qu'en
-//!   lecture (`&FrameData`) ; l'atomique permet d'y noter « déjà utilisé ».
-//! - **rendu hors écran (offscreen)** : on dessine dans une texture GPU au
-//!   lieu de l'écran, puis on relit ses pixels en mémoire.
-//! - **pointeur brut et `unsafe`** : la mémoire partagée du client arrive
-//!   sous forme de pointeur (`*mut u8`) ; en faire une tranche Rust
-//!   (`&mut [u8]`) suppose de garantir soi-même sa taille, d'où le bloc
-//!   `unsafe` justifié par un commentaire `SAFETY`.
-//! - **coordonnées** : `Logical` (indépendantes de l'échelle) et `Physical`
-//!   (pixels réels) sont des types distincts dans Smithay, pour ne pas les
-//!   confondre ; `to_physical(scale)` convertit.
+//! - **`AtomicBool`**: a boolean that can be modified through a shared
+//!   reference, without a lock. A Wayland object's data is only reachable
+//!   read-only (`&FrameData`); the atomic lets us record "already used" in
+//!   it.
+//! - **offscreen rendering**: drawing into a GPU texture instead of the
+//!   screen, then reading its pixels back into memory.
+//! - **raw pointer and `unsafe`**: the client's shared memory arrives as a
+//!   pointer (`*mut u8`); turning it into a Rust slice (`&mut [u8]`) means
+//!   guaranteeing its size ourselves, hence the `unsafe` block justified by
+//!   a `SAFETY` comment.
+//! - **coordinates**: `Logical` (scale-independent) and `Physical` (actual
+//!   pixels) are distinct types in Smithay, so they cannot be mixed up;
+//!   `to_physical(scale)` converts.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -69,54 +71,54 @@ use smithay::{
 
 use crate::{render, Waystep};
 
-/// Version du protocole annoncée (la 3 ajoute `buffer_done`).
+/// Advertised protocol version (version 3 adds `buffer_done`).
 const VERSION: u32 = 3;
 
-/// Crée le global du protocole ; appelée une fois au démarrage.
+/// Creates the protocol's global; called once at startup.
 pub fn create_global(dh: &DisplayHandle) {
     dh.create_global::<Waystep, ZwlrScreencopyManagerV1, _>(VERSION, ());
 }
 
-/// Ce que vise une capture.
+/// What a capture targets.
 ///
-/// Données attachées à chaque objet « frame » ; fixées à sa création.
+/// Data attached to each "frame" object; fixed when it is created.
 pub struct FrameData {
     output: Output,
-    /// Zone de la sortie, en pixels physiques (relatifs à la sortie).
+    /// Area of the output, in physical pixels (relative to the output).
     region: Rectangle<i32, Physical>,
-    /// Le client veut le curseur dans l'image.
+    /// The client wants the cursor in the image.
     overlay_cursor: bool,
-    /// `copy` déjà reçu (une seule copie par objet).
+    /// `copy` already received (only one copy per object).
     used: AtomicBool,
 }
 
-/// Copie en attente de la prochaine trame.
+/// Copy waiting for the next frame.
 ///
-/// Rangée dans `Waystep::screencopies` par la requête `copy`, consommée par
+/// Stored in `Waystep::screencopies` by the `copy` request, consumed by
 /// [`process`].
 pub struct PendingCopy {
     frame: ZwlrScreencopyFrameV1,
-    /// Tampon wl_shm du client, à remplir.
+    /// The client's wl_shm buffer, to be filled.
     buffer: WlBuffer,
     output: Output,
     region: Rectangle<i32, Physical>,
     overlay_cursor: bool,
-    /// Requête `copy_with_damage` : le client attend aussi les zones modifiées.
+    /// `copy_with_damage` request: the client also expects the damaged areas.
     with_damage: bool,
 }
 
-/// Taille physique d'une sortie (mode courant, transformation appliquée).
+/// Physical size of an output (current mode, with its transform applied).
 ///
-/// Un écran tourné de 90° échange largeur et hauteur. `None` si la sortie
-/// n'a pas de mode (cas d'une sortie en cours de retrait).
+/// A screen rotated by 90° swaps width and height. `None` if the output has
+/// no mode (the case of an output being removed).
 fn output_size(output: &Output) -> Option<Size<i32, Physical>> {
     let mode = output.current_mode()?;
     Some(output.current_transform().transform_size(mode.size))
 }
 
-/// Attachement au global, réservé aux clients de confiance.
+/// Binding to the global, reserved for trusted clients.
 impl GlobalDispatch<ZwlrScreencopyManagerV1, (), Waystep> for Waystep {
-    /// Invisible aux applications isolées (voir [`crate::state::trusted`]).
+    /// Invisible to sandboxed applications (see [`crate::state::trusted`]).
     fn can_view(client: smithay::reexports::wayland_server::Client, _: &()) -> bool {
         crate::state::trusted(&client)
     }
@@ -133,8 +135,8 @@ impl GlobalDispatch<ZwlrScreencopyManagerV1, (), Waystep> for Waystep {
     }
 }
 
-/// Demandes de capture : création de l'objet « frame » et annonce du
-/// tampon attendu.
+/// Capture requests: creation of the "frame" object and announcement of the
+/// expected buffer.
 impl Dispatch<ZwlrScreencopyManagerV1, (), Waystep> for Waystep {
     fn request(
         state: &mut Waystep,
@@ -145,9 +147,9 @@ impl Dispatch<ZwlrScreencopyManagerV1, (), Waystep> for Waystep {
         _: &DisplayHandle,
         data_init: &mut DataInit<'_, Waystep>,
     ) {
-        // Étape 1 : les deux formes de demande sont ramenées à un même
-        // quadruplet ; la région (en coordonnées logiques) est `None` pour
-        // une sortie entière.
+        // Step 1: both forms of the request are reduced to the same
+        // quadruple; the region (in logical coordinates) is `None` for a
+        // whole output.
         let (frame, overlay_cursor, output, region) = match request {
             zwlr_screencopy_manager_v1::Request::CaptureOutput {
                 frame,
@@ -174,19 +176,19 @@ impl Dispatch<ZwlrScreencopyManagerV1, (), Waystep> for Waystep {
             zwlr_screencopy_manager_v1::Request::Destroy => return,
             _ => return,
         };
-        // Étape 2 : sortie visée. Le protocole impose de créer l'objet
-        // frame même en cas d'échec ; il reçoit alors des données factices
-        // (`FrameData::failed`) et l'événement `failed`.
+        // Step 2: target output. The protocol requires creating the frame
+        // object even on failure; it then gets dummy data
+        // (`FrameData::failed`) and the `failed` event.
         let output = Output::from_resource(&output);
         let size = output.as_ref().and_then(output_size);
         let (Some(output), Some(size)) = (output, size) else {
-            // Sortie inconnue (débranchée) : la capture échoue.
+            // Unknown output (unplugged): the capture fails.
             let frame = data_init.init(frame, FrameData::failed());
             frame.failed();
             return;
         };
-        // Étape 3 : région en pixels physiques, rognée à la sortie. Une
-        // région vide après rognage fait échouer la capture.
+        // Step 3: region in physical pixels, clipped to the output. A region
+        // that is empty after clipping makes the capture fail.
         let full = Rectangle::from_size(size);
         let region = match region {
             None => Some(full),
@@ -204,9 +206,9 @@ impl Dispatch<ZwlrScreencopyManagerV1, (), Waystep> for Waystep {
             frame.failed();
             return;
         };
-        // Étape 4 : création de l'objet frame. Pendant le verrouillage, il
-        // naît « déjà utilisé » et échoue aussitôt.
-        // Pendant le verrouillage, rien ne doit pouvoir être capturé.
+        // Step 4: creation of the frame object. While the session is locked,
+        // it is born "already used" and fails right away.
+        // Nothing must be capturable while the session is locked.
         let locked = state.is_locked();
         let frame = data_init.init(
             frame,
@@ -221,7 +223,7 @@ impl Dispatch<ZwlrScreencopyManagerV1, (), Waystep> for Waystep {
             frame.failed();
             return;
         }
-        // Étape 5 : format attendu, 4 octets par pixel, lignes jointives.
+        // Step 5: expected format, 4 bytes per pixel, contiguous rows.
         let (w, h) = (region.size.w as u32, region.size.h as u32);
         frame.buffer(wl_shm::Format::Xrgb8888, w, h, w * 4);
         if frame.version() >= 3 {
@@ -231,9 +233,8 @@ impl Dispatch<ZwlrScreencopyManagerV1, (), Waystep> for Waystep {
 }
 
 impl FrameData {
-    /// Données factices d'une capture vouée à l'échec : sortie fictive,
-    /// région vide, et déjà « utilisée » pour qu'un `copy` ultérieur soit
-    /// refusé.
+    /// Dummy data of a capture doomed to fail: fake output, empty region,
+    /// and already "used" so that a later `copy` is rejected.
     fn failed() -> Self {
         FrameData {
             output: Output::new(
@@ -252,7 +253,7 @@ impl FrameData {
     }
 }
 
-/// Requête `copy` du client : vérification du tampon, puis mise en attente.
+/// The client's `copy` request: buffer check, then queuing.
 impl Dispatch<ZwlrScreencopyFrameV1, FrameData, Waystep> for Waystep {
     fn request(
         state: &mut Waystep,
@@ -268,9 +269,9 @@ impl Dispatch<ZwlrScreencopyFrameV1, FrameData, Waystep> for Waystep {
             zwlr_screencopy_frame_v1::Request::CopyWithDamage { buffer } => (buffer, true),
             _ => return,
         };
-        // `swap(true)` écrit `true` et rend l'ancienne valeur, en une seule
-        // opération : vrai = une copie a déjà été demandée (ou la capture
-        // est vouée à l'échec).
+        // `swap(true)` writes `true` and returns the previous value, in a
+        // single operation: true = a copy was already requested (or the
+        // capture is doomed to fail).
         if data.used.swap(true, Ordering::SeqCst) {
             frame.post_error(
                 zwlr_screencopy_frame_v1::Error::AlreadyUsed,
@@ -278,8 +279,8 @@ impl Dispatch<ZwlrScreencopyFrameV1, FrameData, Waystep> for Waystep {
             );
             return;
         }
-        // Le tampon doit correspondre à ce qui a été annoncé.
-        // `with_buffer_contents_mut` échoue si ce n'est pas un tampon wl_shm.
+        // The buffer must match what was announced.
+        // `with_buffer_contents_mut` fails if it is not a wl_shm buffer.
         let (w, h) = (data.region.size.w, data.region.size.h);
         let valid = with_buffer_contents_mut(&buffer, |_, len, b| {
             b.format == wl_shm::Format::Xrgb8888
@@ -304,26 +305,26 @@ impl Dispatch<ZwlrScreencopyFrameV1, FrameData, Waystep> for Waystep {
             overlay_cursor: data.overlay_cursor,
             with_damage,
         });
-        // Le rendu à la demande doit produire une trame.
-        // `full_redraw` sert au backend imbriqué ; sur TTY, la boucle
-        // réveille les écrans au repos après chaque lot de requêtes clients.
+        // On-demand rendering must produce a frame.
+        // `full_redraw` is used by the nested backend; on the TTY, the loop
+        // wakes idle screens up after each batch of client requests.
         state.full_redraw = state.full_redraw.max(1);
     }
 }
 
-/// Fait les copies en attente pour `output` (appelé après le rendu d'une trame).
+/// Performs the pending copies for `output` (called after a frame is rendered).
 ///
-/// Une seule capture de la sortie sert à toutes les copies en attente
-/// (curseur inclus si au moins une le demande). Chaque copie reçoit
-/// ensuite `ready` avec l'horodatage, ou `failed` si son tampon ne peut pas
-/// être rempli. Session verrouillée : toutes échouent.
+/// A single capture of the output serves every pending copy (cursor
+/// included if at least one asks for it). Each copy then receives `ready`
+/// with the timestamp, or `failed` if its buffer cannot be filled. Session
+/// locked: they all fail.
 pub fn process(state: &mut Waystep, renderer: &mut GlesRenderer, output: &Output) {
     if !state.screencopies.iter().any(|c| c.output == *output) {
         return;
     }
-    // Étape 1 : séparer les copies de cette sortie (`partition` répartit
-    // les éléments en deux listes selon la condition) des autres, qui
-    // restent en attente.
+    // Step 1: separate the copies for this output (`partition` splits the
+    // elements into two lists according to the condition) from the others,
+    // which stay pending.
     let (copies, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut state.screencopies)
         .into_iter()
         .partition(|c| c.output == *output);
@@ -334,7 +335,7 @@ pub fn process(state: &mut Waystep, renderer: &mut GlesRenderer, output: &Output
         }
         return;
     }
-    // Étape 2 : capture de la sortie entière.
+    // Step 2: capture of the whole output.
     let cursor = copies.iter().any(|c| c.overlay_cursor);
     let pixels = match capture(state, renderer, output, cursor) {
         Ok(p) => p,
@@ -346,7 +347,7 @@ pub fn process(state: &mut Waystep, renderer: &mut GlesRenderer, output: &Output
             return;
         }
     };
-    // Étape 3 : écriture de la région de chaque copie dans son tampon.
+    // Step 3: write each copy's region into its buffer.
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
@@ -359,46 +360,46 @@ pub fn process(state: &mut Waystep, renderer: &mut GlesRenderer, output: &Output
             continue;
         }
         copy.frame.flags(zwlr_screencopy_frame_v1::Flags::empty());
-        // Pas de suivi des dégâts entre captures : toute la région est
-        // déclarée modifiée.
+        // No damage tracking between captures: the whole region is declared
+        // damaged.
         if copy.with_damage {
             copy.frame
                 .damage(0, 0, copy.region.size.w as u32, copy.region.size.h as u32);
         }
-        // Le protocole découpe les secondes (64 bits) en deux mots de 32 bits.
+        // The protocol splits the seconds (64 bits) into two 32-bit words.
         let secs = now.as_secs();
         copy.frame
             .ready((secs >> 32) as u32, secs as u32, now.subsec_nanos());
     }
 }
 
-/// Image d'une sortie entière : largeur, hauteur, pixels RGBA (haut en premier).
+/// Image of a whole output: width, height, RGBA pixels (top row first).
 struct Pixels {
     width: i32,
     height: i32,
     rgba: Vec<u8>,
 }
 
-/// Rend la sortie dans une texture hors écran et en relit les pixels.
+/// Renders the output into an offscreen texture and reads its pixels back.
 ///
-/// Mêmes éléments que pour l'écran (`render.rs`), curseur en option. Le
-/// rendu est complet (âge 0) et sans transformation : l'image est dans le
-/// sens où l'utilisateur voit l'écran. Toute erreur est convertie en texte
-/// (`map_err`) et remontée par `?`.
+/// Same elements as for the screen (`render.rs`), cursor optional. The
+/// render is full (age 0) and without transform: the image is oriented the
+/// way the user sees the screen. Every error is turned into text
+/// (`map_err`) and propagated with `?`.
 fn capture(
     state: &mut Waystep,
     renderer: &mut GlesRenderer,
     output: &Output,
     cursor: bool,
 ) -> Result<Pixels, String> {
-    // Étape 1 : texture de la taille de la sortie.
+    // Step 1: texture the size of the output.
     let size = output_size(output).ok_or("sortie sans mode")?;
     let scale = output.current_scale().fractional_scale();
     let buffer_size: Size<i32, BufferCoord> = (size.w, size.h).into();
     let mut texture: GlesTexture =
         Offscreen::<GlesTexture>::create_buffer(renderer, Fourcc::Abgr8888, buffer_size)
             .map_err(|e| e.to_string())?;
-    // Étape 2 : éléments de la scène, puis rendu dans la texture.
+    // Step 2: scene elements, then rendering into the texture.
     let mut elements = if cursor {
         render::cursor_elements(state, renderer, output)
     } else {
@@ -416,8 +417,8 @@ fn capture(
             render::CLEAR_COLOR,
         )
         .map_err(|e| format!("{e:?}"))?;
-    // Étape 3 : relecture en mémoire. OpenGL peut rendre les lignes de bas
-    // en haut (`flipped`) : on les remet alors dans l'ordre.
+    // Step 3: read back into memory. OpenGL may return the rows bottom to
+    // top (`flipped`): they are then put back in order.
     let mapping = renderer
         .copy_framebuffer(
             &framebuffer,
@@ -443,11 +444,11 @@ fn capture(
     })
 }
 
-/// Copie `region` de l'image (RGBA) dans un tampon XRGB8888 (BGRX en mémoire).
+/// Copies `region` of the image (RGBA) into an XRGB8888 buffer (BGRX in memory).
 ///
-/// Renvoie `false`, sans rien écrire, si la région sort de l'image ou si le
-/// tampon n'a pas la taille attendue. Séparée de `process` pour être
-/// testable sans GPU ni client.
+/// Returns `false`, without writing anything, if the region goes outside
+/// the image or if the buffer does not have the expected size. Kept apart
+/// from `process` so it can be tested without a GPU or a client.
 fn write_region(
     pixels: &Pixels,
     region: Rectangle<i32, Physical>,
@@ -455,7 +456,7 @@ fn write_region(
     len: usize,
     b: smithay::wayland::shm::BufferData,
 ) -> bool {
-    // Contrôles de bornes, côté image puis côté tampon.
+    // Bounds checks, on the image side then on the buffer side.
     if region.loc.x < 0
         || region.loc.y < 0
         || region.loc.x + region.size.w > pixels.width
@@ -467,12 +468,12 @@ fn write_region(
     if needed > len || b.width != region.size.w || b.height != region.size.h {
         return false;
     }
-    // SAFETY : la zone [offset, offset + stride × hauteur) est dans le pool
-    // (vérifié ci-dessus) ; smithay protège l'accès contre un SIGBUS.
+    // SAFETY: the range [offset, offset + stride × height) lies within the
+    // pool (checked above); smithay guards the access against SIGBUS.
     let dst = unsafe { std::slice::from_raw_parts_mut(ptr, len) };
-    // Copie ligne par ligne : la ligne `y` de la région commence à
-    // `offset + y × stride` dans le tampon (le stride peut dépasser la
-    // largeur utile), et chaque pixel change d'ordre de composantes.
+    // Row-by-row copy: row `y` of the region starts at `offset + y × stride`
+    // in the buffer (the stride may exceed the useful width), and each pixel
+    // has its components reordered.
     let src_row = pixels.width as usize * 4;
     for y in 0..region.size.h as usize {
         let src = (region.loc.y as usize + y) * src_row + region.loc.x as usize * 4;
@@ -480,7 +481,7 @@ fn write_region(
         for x in 0..region.size.w as usize {
             let s = &pixels.rgba[src + x * 4..src + x * 4 + 4];
             let d = &mut dst[out + x * 4..out + x * 4 + 4];
-            // XRGB8888 petit-boutiste : B, G, R, X.
+            // Little-endian XRGB8888: B, G, R, X.
             d[0] = s[2];
             d[1] = s[1];
             d[2] = s[0];
@@ -490,18 +491,18 @@ fn write_region(
     true
 }
 
-/// Tests de la conversion de pixels, sans GPU : un tampon ordinaire tient
-/// lieu de mémoire partagée.
+/// Pixel conversion tests, without a GPU: an ordinary buffer stands in for
+/// shared memory.
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Garantit que la bonne région est copiée (décalage, stride), que
-    /// l'ordre RGBA → BGRX est respecté, et qu'une région qui déborde de
-    /// l'image est refusée.
+    /// Ensures that the right region is copied (offset, stride), that the
+    /// RGBA → BGRX order is respected, and that a region overflowing the
+    /// image is rejected.
     #[test]
     fn region_is_copied_as_bgrx() {
-        // Image 3×2 : pixel (x, y) = (R=x, G=y, B=9).
+        // 3×2 image: pixel (x, y) = (R=x, G=y, B=9).
         let mut rgba = Vec::new();
         for y in 0..2u8 {
             for x in 0..3u8 {
@@ -525,7 +526,7 @@ mod tests {
         let len = buf.len();
         assert!(write_region(&pixels, region, buf.as_mut_ptr(), len, b));
         assert_eq!(&buf[4..], &[9, 1, 1, 255, 9, 1, 2, 255]);
-        // Zone hors de l'image : refusée.
+        // Area outside the image: rejected.
         let outside = Rectangle::new((2, 1).into(), (2, 1).into());
         assert!(!write_region(&pixels, outside, buf.as_mut_ptr(), len, b));
     }

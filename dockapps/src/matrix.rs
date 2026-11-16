@@ -1,7 +1,28 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Pluie numérique, d'après wmMatrix : des colonnes de glyphes tombent à
-//! leur propre vitesse, la tête brillante suivie d'une traînée qui s'éteint ;
-//! un clic relance les colonnes.
+//! Digital rain, after wmMatrix: columns of glyphs fall each at its own
+//! speed, a bright head followed by a fading trail; a click restarts the
+//! columns.
+//!
+//! ## Place in the whole
+//!
+//! The binary `src/bin/waystep-matrix.rs` calls [`crate::launch`] with a
+//! [`Matrix`]. The `waystep_dockapp` SDK calls [`DockApp::tick`] every
+//! 120 ms, which moves the heads down, then redraws.
+//!
+//! The glyphs are not text: each one is a tiny 3 × 2 dot pattern drawn
+//! with rectangles, its bits derived from the cell position by a hash. No
+//! font is needed and the result stays sharp at every scale.
+//!
+//! ## Rust notions met here
+//!
+//! - A free function taking `&mut u64` (`lcg`): the caller lends its seed
+//!   for modification; `*seed` dereferences the borrow to read or write it.
+//! - `for c in &mut self.columns`: iterating with mutable access to each
+//!   element.
+//! - Associated function without `self` (`Self::glyph`), called on the
+//!   type rather than on an instance.
+//! - Range patterns in `match` (`1..=2 =>`).
+//! - Bit operations (`>>`, `&`, `|`) to read a pattern.
 
 use std::time::Duration;
 
@@ -11,19 +32,24 @@ use waystep_dockapp::{
     DockApp, Rgba, TextRenderer,
 };
 
-/// Grille : colonnes × rangées de cellules de 5 pt.
+/// Grid: columns × rows of 5 pt cells.
 const COLS: usize = 10;
+/// Number of rows.
 const ROWS: usize = 10;
+/// Side of a cell, in pt.
 const CELL_PT: f32 = 5.0;
 
-/// Longueur de la traînée, en cellules.
+/// Length of the trail, in cells (head included).
 const TRAIL: usize = 6;
 
+/// Head of a column: almost white green.
 const HEAD: Rgba = Rgba::rgb(190, 255, 190);
+/// First links of the trail.
 const MID: Rgba = Rgba::rgb(0, 150, 60);
+/// End of the trail, dim.
 const TAIL: Rgba = Rgba::rgb(0, 80, 30);
 
-/// Couleur d'un maillon de traînée (0 = tête).
+/// Colour of a link of the trail (0 = head).
 pub fn trail_color(k: usize) -> Rgba {
     match k {
         0 => HEAD,
@@ -32,12 +58,17 @@ pub fn trail_color(k: usize) -> Rgba {
     }
 }
 
-/// Une colonne de pluie : position de la tête et vitesse, en cellules par tic.
+/// A column of rain: head position and speed, in cells per tick.
 pub struct Column {
+    /// Row of the head (fractional; negative = still above the grid).
     pub head: f32,
+    /// Cells per tick, between 0.3 and about 0.84.
     pub speed: f32,
 }
 
+/// Next pseudo-random number from a linear congruential generator
+/// (Knuth's MMIX constants), updating `seed` in place; the high bits are
+/// returned.
 fn lcg(seed: &mut u64) -> u64 {
     *seed = seed
         .wrapping_mul(6_364_136_223_846_793_005)
@@ -45,14 +76,20 @@ fn lcg(seed: &mut u64) -> u64 {
     *seed >> 33
 }
 
-/// Pluie numérique animée.
+/// Animated digital rain.
 pub struct Matrix {
+    /// Text rasterizer required by `Painter` (no text is drawn).
     text: TextRenderer,
+    /// One entry per column, left to right.
     columns: Vec<Column>,
+    /// State of the pseudo-random generator.
     seed: u64,
 }
 
 impl Matrix {
+    /// Rain with random heads and speeds, seeded from the clock's
+    /// nanoseconds. Heads start between 6 rows above the grid and the
+    /// bottom, so the first frame is already partly filled.
     pub fn new() -> Self {
         let mut seed = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -71,6 +108,7 @@ impl Matrix {
         }
     }
 
+    /// Draws new random heads and speeds for every column (left click).
     fn reseed(&mut self) {
         for c in &mut self.columns {
             c.head = (lcg(&mut self.seed) % (ROWS as u64 + 12)) as f32 - 6.0;
@@ -78,7 +116,8 @@ impl Matrix {
         }
     }
 
-    /// Fait tomber les têtes ; au-delà de la grille, la colonne repart en haut.
+    /// Moves the heads down; once the whole trail has left the grid, the
+    /// column restarts above the top with a new speed.
     pub fn fall(&mut self) {
         for c in &mut self.columns {
             c.head += c.speed;
@@ -89,7 +128,8 @@ impl Matrix {
         }
     }
 
-    /// Petit glyphe de 3×2 points déterministe (pluie sans police).
+    /// Small deterministic 3 × 2 dot glyph (rain without a font): bit `i`
+    /// of `bits` lights dot `i`, read left to right then top to bottom.
     fn glyph(g: &mut Painter, x: f32, y: f32, bits: u64, c: Rgba) {
         for i in 0..6u64 {
             if bits >> i & 1 == 1 {
@@ -104,10 +144,12 @@ impl Matrix {
         }
     }
 
-    /// Dessin d'un état donné (tests, galerie).
+    /// Draws a given state (tests, gallery): for each column, the head and
+    /// the `TRAIL - 1` cells above it, skipping those outside the grid.
     pub fn draw_at(&mut self, canvas: &mut Pixmap, scale: f64, heads: &[f32]) {
         let mut g = Painter::new(canvas, scale, &mut self.text);
         g.screen();
+        // Grid centred in the inner area.
         let x0 = INNER.x + (INNER.w - COLS as f32 * CELL_PT) / 2.0;
         let y0 = INNER.y + (INNER.h - ROWS as f32 * CELL_PT) / 2.0;
         for (col, &head) in heads.iter().enumerate().take(COLS) {
@@ -120,6 +162,8 @@ impl Matrix {
                     x0 + col as f32 * CELL_PT + 1.0,
                     y0 + row as f32 * CELL_PT + 1.5,
                 );
+                // Hash of the cell position: the same cell always shows the
+                // same glyph; `| 0b1001` guarantees at least two lit dots.
                 let bits = (((col as u64 + 7) * 31 + (row as u64 + 3)) * 2_525_212_933) | 0b1001;
                 Self::glyph(&mut g, x, y, bits, trail_color(k));
             }
@@ -127,12 +171,14 @@ impl Matrix {
     }
 }
 
+/// Standard "initial value" trait, mirrors `new()`.
 impl Default for Matrix {
     fn default() -> Self {
         Self::new()
     }
 }
 
+/// The SDK contract: identity, 120 ms period, animation, clicks, drawing.
 impl DockApp for Matrix {
     fn app_id(&self) -> String {
         "waystep-matrix".into()
@@ -147,6 +193,7 @@ impl DockApp for Matrix {
         true
     }
 
+    /// Left click (Linux `BTN_LEFT` = 0x110) restarts the columns.
     fn on_click(&mut self, _x: f64, _y: f64, button: u32) -> bool {
         if button == 0x110 {
             self.reseed();
@@ -162,6 +209,7 @@ impl DockApp for Matrix {
     }
 }
 
+// Unit tests, compiled only by `cargo test`.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -184,7 +232,7 @@ mod tests {
         }
     }
 
-    /// Canal vert maximal d'une zone de pixels.
+    /// Maximum green channel over a pixel area.
     fn max_green(p: &Pixmap, x0: u32, y0: u32, x1: u32, y1: u32) -> u8 {
         let mut m = 0;
         for y in y0..y1 {
@@ -204,8 +252,8 @@ mod tests {
             let mut p = Pixmap::new(px, px).unwrap();
             m.draw_at(&mut p, scale, &heads);
             let s = scale as f32;
-            // Cellule (colonne 5, rangée 5) = tête ; rangée 2 = maillon de
-            // traînée trois rangées plus haut.
+            // Cell (column 5, row 5) = head; row 2 = trail link three rows
+            // higher.
             let head = max_green(
                 &p,
                 (33.0 * s) as u32,

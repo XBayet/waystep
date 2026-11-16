@@ -1,32 +1,31 @@
-//! `wl_compositor` et `wl_shm` : création des surfaces et réception de leur
-//! contenu.
+//! `wl_compositor` and `wl_shm`: creating surfaces and receiving their
+//! content.
 //!
-//! # Place dans l'ensemble
+//! # Place in the whole
 //!
-//! Une *surface* (`wl_surface`) est un rectangle d'image appartenant à un
-//! client ; elle ne devient une fenêtre, un menu ou une barre qu'une fois
-//! qu'un autre protocole lui donne un *rôle* (`xdg_toplevel`,
-//! `xdg_popup`, `layer_surface`…). Le client prépare l'état de sa surface
-//! (tampon d'image, zone abîmée, taille…) puis l'applique d'un coup par un
-//! *commit*. Ce fichier reçoit tous les commits et les redistribue :
-//! fenêtres (`shell.rs`, `layout.rs`), surfaces layer-shell
-//! (`layer_shell.rs`), menus (`xdg_shell.rs`), redimensionnement en cours
+//! A *surface* (`wl_surface`) is a rectangle of image owned by a client; it
+//! only becomes a window, a menu or a bar once another protocol gives it a
+//! *role* (`xdg_toplevel`, `xdg_popup`, `layer_surface`…). The client
+//! prepares the state of its surface (image buffer, damaged area, size…)
+//! then applies it all at once with a *commit*. This file receives every
+//! commit and dispatches it: windows (`shell.rs`, `layout.rs`), layer-shell
+//! surfaces (`layer_shell.rs`), menus (`xdg_shell.rs`), ongoing resize
 //! (`grabs/resize_grab.rs`).
 //!
-//! `wl_shm` (*shared memory*) permet aux clients de fournir leurs images
-//! dans une mémoire partagée avec le compositeur ; Smithay s'en charge.
+//! `wl_shm` (*shared memory*) lets clients provide their images in memory
+//! shared with the compositor; Smithay takes care of it.
 //!
-//! Ce fichier suit le modèle de délégation de Smithay décrit dans
-//! `handlers/mod.rs` : trait `*Handler` + macro `delegate_*!`.
+//! This file follows Smithay's delegation model described in
+//! `handlers/mod.rs`: a `*Handler` trait + a `delegate_*!` macro.
 //!
-//! # Notions Rust rencontrées ici
+//! # Rust notions met here
 //!
-//! - Durée de vie `'a` dans `client_compositor_state<'a>` : la référence
-//!   renvoyée est valable aussi longtemps que le `client` reçu, pas plus.
-//! - `if let Some(x) = …` et `while let` : exécuter un bloc seulement si
-//!   une valeur optionnelle est présente (motif).
-//! - Génériques explicites `on_commit_buffer_handler::<Self>` : on précise
-//!   le type pour lequel la fonction générique est appelée.
+//! - Lifetime `'a` in `client_compositor_state<'a>`: the returned reference
+//!   is valid as long as the `client` passed in, no longer.
+//! - `if let Some(x) = …` and `while let`: run a block only if an optional
+//!   value is present (pattern matching).
+//! - Explicit generics `on_commit_buffer_handler::<Self>`: we state the type
+//!   for which the generic function is called.
 
 use crate::{grabs::resize_grab, shell::toplevel_surface, state::ClientState, Waystep};
 use smithay::{
@@ -48,21 +47,21 @@ use smithay::{
 
 use super::xdg_shell;
 
-/// Réactions de Waystep aux surfaces et à leurs commits.
+/// Waystep's reactions to surfaces and their commits.
 impl CompositorHandler for Waystep {
     fn compositor_state(&mut self) -> &mut CompositorState {
         &mut self.compositor_state
     }
 
-    /// Données de compositeur propres à un client. Chaque client porte des
-    /// données attachées à sa connexion : celles des clients XWayland sont
-    /// d'un autre type (`XWaylandClientData`) que celles des clients
-    /// Wayland ordinaires (`ClientState`), d'où les deux essais.
+    /// Per-client compositor data. Each client carries data attached to its
+    /// connection: XWayland clients carry a different type
+    /// (`XWaylandClientData`) from ordinary Wayland clients (`ClientState`),
+    /// hence the two attempts.
     ///
-    /// Le `unwrap()` final suppose que tout client non XWayland a été
-    /// enregistré avec un `ClientState` (c'est le cas dans `state.rs` et
-    /// pour les clients isolés de `protocols.rs`) ; sinon le programme
-    /// s'arrêterait (*panic*).
+    /// The final `unwrap()` assumes that every non-XWayland client was
+    /// registered with a `ClientState` (true in `state.rs` and for the
+    /// sandboxed clients of `protocols.rs`); otherwise the program would
+    /// abort (*panic*).
     fn client_compositor_state<'a>(&self, client: &'a Client) -> &'a CompositorClientState {
         if let Some(x) = client.get_data::<smithay::xwayland::XWaylandClientData>() {
             return &x.compositor_state;
@@ -70,27 +69,27 @@ impl CompositorHandler for Waystep {
         &client.get_data::<ClientState>().unwrap().compositor_state
     }
 
-    /// Un client a validé l'état de l'une de ses surfaces. Appelé par
-    /// Smithay pour chaque `wl_surface.commit`, quel que soit le rôle de la
+    /// A client has committed the state of one of its surfaces. Called by
+    /// Smithay for every `wl_surface.commit`, whatever the role of the
     /// surface.
     fn commit(&mut self, surface: &WlSurface) {
-        // Étape 1 : prendre en compte le nouveau tampon d'image (Smithay le
-        // garde pour le rendu).
+        // Step 1: take the new image buffer into account (Smithay keeps it
+        // for rendering).
         on_commit_buffer_handler::<Self>(surface);
-        // Étape 2 : fenêtres. Une sous-surface synchronisée n'applique son
-        // état qu'avec le commit de son parent ; on attend donc celui-ci.
+        // Step 2: windows. A synchronized subsurface only applies its state
+        // together with its parent's commit, so we wait for that one.
         if !is_sync_subsurface(surface) {
-            // Remonter jusqu'à la surface racine (celle de la fenêtre) : une
-            // fenêtre peut être faite de plusieurs sous-surfaces empilées.
+            // Walk up to the root surface (the window's): a window can be
+            // made of several stacked subsurfaces.
             let mut root = surface.clone();
             while let Some(parent) = get_parent(&root) {
                 root = parent;
             }
-            // Y compris les fenêtres miniaturisées ou sur un autre bureau, absentes de l'espace.
-            // `or_else` n'évalue la recherche suivante que si la précédente
-            // n'a rien donné ; `cloned()` copie le `Window` trouvé (un
-            // pointeur partagé, la copie est peu coûteuse) pour ne pas
-            // garder d'emprunt sur `self`.
+            // Including miniaturized windows or windows on another workspace, which are not in the space.
+            // `or_else` only evaluates the next lookup if the previous one
+            // found nothing; `cloned()` copies the `Window` found (a shared
+            // pointer, so the copy is cheap) so as not to keep a borrow on
+            // `self`.
             if let Some(window) = self.window_for(&root).or_else(|| {
                 self.miniaturized
                     .iter()
@@ -102,10 +101,10 @@ impl CompositorHandler for Waystep {
                 window.on_commit();
             }
 
-            // Premier commit avec contenu d'une nouvelle fenêtre : lui donner le focus.
-            // `pending_focus` est rempli par `new_toplevel` (xdg_shell.rs) ;
-            // tant que la fenêtre n'a pas de taille, sa place définitive ne
-            // peut pas être choisie, on attend donc un commit suivant.
+            // First commit with content of a new window: give it focus.
+            // `pending_focus` is filled by `new_toplevel` (xdg_shell.rs); as
+            // long as the window has no size, its final position cannot be
+            // chosen, so we wait for a later commit.
             if let Some(idx) = self.pending_focus.iter().position(|s| *s == root) {
                 let window = self.window_for(&root).filter(|w| w.geometry().size.w > 0);
                 if let Some(window) = window {
@@ -117,27 +116,27 @@ impl CompositorHandler for Waystep {
             }
         };
 
-        // Étape 3 : les autres rôles possibles. Chaque fonction vérifie
-        // elle-même si la surface la concerne et ne fait rien sinon.
+        // Step 3: the other possible roles. Each function checks by itself
+        // whether the surface concerns it and does nothing otherwise.
         self.layer_commit(surface);
         xdg_shell::handle_commit(&mut self.popups, &self.space, surface);
         resize_grab::handle_commit(&mut self.space, surface);
     }
 }
 
-/// Tampons d'image : rien à faire quand un client en détruit un.
+/// Image buffers: nothing to do when a client destroys one.
 impl BufferHandler for Waystep {
     fn buffer_destroyed(&mut self, _buffer: &wl_buffer::WlBuffer) {}
 }
 
-/// Accès à l'état `wl_shm` (formats de pixels annoncés, pools de mémoire).
+/// Access to the `wl_shm` state (advertised pixel formats, memory pools).
 impl ShmHandler for Waystep {
     fn shm_state(&self) -> &ShmState {
         &self.shm_state
     }
 }
 
-// Génère les `Dispatch` de `wl_compositor`, `wl_surface`, `wl_subsurface`,
-// `wl_region`, `wl_shm`… (voir `handlers/mod.rs`).
+// Generates the `Dispatch` impls of `wl_compositor`, `wl_surface`,
+// `wl_subsurface`, `wl_region`, `wl_shm`… (see `handlers/mod.rs`).
 delegate_compositor!(Waystep);
 delegate_shm!(Waystep);

@@ -1,27 +1,24 @@
-//! Grabs du pointeur : déplacement et redimensionnement interactifs des
-//! fenêtres.
+//! Pointer grabs: interactive moving and resizing of windows.
 //!
-//! # Place dans l'ensemble
+//! # Place in the whole
 //!
-//! Un *grab* est un mode temporaire où un objet du compositeur reçoit tous
-//! les événements du pointeur (mouvements, boutons, molette, gestes), au
-//! lieu que Smithay les envoie au client sous le pointeur. On l'installe
-//! par `pointer.set_grab(…)` et il se termine par `unset_grab`, en général
-//! au relâchement du bouton.
+//! A *grab* is a temporary mode in which one object of the compositor
+//! receives every pointer event (motion, buttons, scroll wheel, gestures),
+//! instead of Smithay sending them to the client under the pointer. It is
+//! installed with `pointer.set_grab(…)` and ends with `unset_grab`, usually
+//! when the button is released.
 //!
-//! Chaque grab est une structure qui implémente le trait
-//! `smithay::input::pointer::PointerGrab` : une fonction par type
-//! d'événement. La plupart se contentent de transmettre l'événement tel
-//! quel (`handle.axis(…)`…) ; seules `motion`, `button` et `unset`
-//! portent la logique propre au grab.
+//! Each grab is a struct that implements the trait
+//! `smithay::input::pointer::PointerGrab`: one function per event type.
+//! Most of them simply forward the event unchanged (`handle.axis(…)`…);
+//! only `motion`, `button` and `unset` carry the grab's own logic.
 //!
-//! Les grabs sont lancés depuis `handlers/xdg_shell.rs` (demande du
-//! client) et depuis `shell.rs` (clic sur la barre de titre ou la barre de
-//! redimensionnement dessinées par Waystep, Alt + clic). Le dock a son
-//! propre grab de glisser, dans `dock.rs`.
+//! Grabs are started from `handlers/xdg_shell.rs` (request from the client)
+//! and from `shell.rs` (click on the title bar or the resize bar drawn by
+//! Waystep, Alt + click). The dock has its own drag grab, in `dock.rs`.
 //!
-//! Notion Rust : `pub mod x;` déclare le sous-module `x.rs` et le rend
-//! public ; `pub use x::Type;` permet d'écrire `grabs::Type` au lieu de
+//! Rust notion: `pub mod x;` declares the submodule `x.rs` and makes it
+//! public; `pub use x::Type;` lets other code write `grabs::Type` instead of
 //! `grabs::x::Type`.
 
 pub mod move_grab;

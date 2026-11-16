@@ -1,35 +1,35 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Bureaux virtuels. Les fenêtres du bureau courant vivent dans l'espace
-//! Smithay ; celles des autres bureaux sont mises de côté avec leur position
-//! et leur ordre d'empilement, et retrouvent l'espace au retour.
+//! Virtual workspaces. The windows of the current workspace live in the
+//! Smithay space; those of the other workspaces are set aside with their
+//! position and stacking order, and get back into the space on return.
 //!
-//! # Place dans l'ensemble
+//! # Place in the whole
 //!
-//! Smithay ne connaît pas les bureaux : son `Space` est un seul plan. Waystep
-//! simule les bureaux en retirant de l'espace (`unmap_elem`) les fenêtres
-//! du bureau qu'on quitte, rangées dans `Waystep::workspaces`, et en y
-//! remettant (`map_element`) celles du bureau qu'on rejoint. Une fenêtre
-//! d'un bureau caché n'est pas fermée : son client continue de tourner, il
-//! n'est simplement plus affiché.
+//! Smithay knows nothing about workspaces: its `Space` is a single plane.
+//! Waystep simulates workspaces by removing from the space (`unmap_elem`)
+//! the windows of the workspace being left, stored in
+//! `Waystep::workspaces`, and putting back (`map_element`) those of the
+//! workspace being joined. A window on a hidden workspace is not closed: its
+//! client keeps running, it is simply no longer displayed.
 //!
-//! Le changement de bureau est demandé par le Clip (`shell.rs`), les
-//! raccourcis (`input.rs`), les menus, le bord de l'écran (`edges.rs`) ou une
-//! barre des tâches qui active une fenêtre d'un autre bureau
-//! (`show_window`). Le nombre et les noms des bureaux viennent de la
-//! configuration (et changent au rechargement, voir `ipc.rs`).
+//! A workspace switch is requested by the Clip (`shell.rs`), the shortcuts
+//! (`input.rs`), the menus, the screen edge (`edges.rs`) or a taskbar that
+//! activates a window on another workspace (`show_window`). The number and
+//! names of the workspaces come from the configuration (and change on
+//! reload, see `ipc.rs`).
 //!
-//! # Notions rencontrées ici
+//! # Notions met here
 //!
-//! - *Popup* (Wayland) : menu ou info-bulle d'un client, rattaché à sa
-//!   fenêtre ; on les ferme avant de cacher la fenêtre.
-//! - *Sérial* : `SERIAL_COUNTER.next_serial()` fabrique un nouveau numéro
-//!   d'événement quand le compositeur change le focus de lui-même, sans
-//!   action directe de l'utilisateur à citer.
-//! - `std::mem::take` : prend le contenu d'un champ en y laissant une valeur
-//!   vide ; utile pour déplacer une liste hors d'une structure qu'on ne
-//!   possède pas entièrement.
-//! - `rem_euclid` : reste toujours positif, pour boucler du premier bureau
-//!   au dernier (`-1 mod 4 = 3`).
+//! - *Popup* (Wayland): a client's menu or tooltip, attached to its window;
+//!   they are closed before hiding the window.
+//! - *Serial*: `SERIAL_COUNTER.next_serial()` makes a new event number when
+//!   the compositor changes the focus on its own, with no direct user action
+//!   to quote.
+//! - `std::mem::take`: takes the content of a field, leaving an empty value
+//!   in its place; handy to move a list out of a structure we do not fully
+//!   own.
+//! - `rem_euclid`: a remainder that is always positive, to wrap around from
+//!   the first workspace to the last (`-1 mod 4 = 3`).
 
 use smithay::{
     desktop::{PopupManager, Window},
@@ -42,24 +42,24 @@ use crate::{
     Waystep,
 };
 
-/// Un bureau virtuel.
+/// A virtual workspace.
 ///
-/// Pour le bureau affiché, `windows` est vide : ses fenêtres sont dans
-/// l'espace Smithay. La liste n'est remplie que quand on le quitte.
+/// For the displayed workspace, `windows` is empty: its windows are in the
+/// Smithay space. The list is only filled when the workspace is left.
 pub struct Workspace {
-    /// Nom affiché (Clip, menus, sélecteur).
+    /// Displayed name (Clip, menus, switcher).
     pub name: String,
-    /// Fenêtres mises de côté (bureau non affiché), de la plus basse à la plus haute.
+    /// Windows set aside (workspace not displayed), from lowest to highest.
     pub windows: Vec<(Window, Point<i32, Logical>)>,
-    /// Fenêtre qui avait le focus quand on a quitté ce bureau.
+    /// Window that had the focus when this workspace was left.
     pub focus: Option<Window>,
-    /// Lanceurs retenus par le Clip sur ce bureau.
+    /// Launchers retained by the Clip on this workspace.
     pub clip: Vec<waystep_config::Launcher>,
 }
 
 impl Workspace {
-    /// Bureau vide. Le nom est pris *par valeur* (`String`) : le bureau en
-    /// devient propriétaire.
+    /// Empty workspace. The name is taken *by value* (`String`): the
+    /// workspace becomes its owner.
     pub fn new(name: String) -> Self {
         Workspace {
             name,
@@ -70,10 +70,10 @@ impl Workspace {
     }
 }
 
-/// Ferme les menus (popups) ouverts par une fenêtre.
+/// Closes the menus (popups) opened by a window.
 ///
-/// La liste est d'abord copiée dans un `Vec` : on ne peut pas fermer des
-/// popups tout en parcourant la liste que Smithay en tient.
+/// The list is first copied into a `Vec`: popups cannot be closed while
+/// iterating over the list Smithay keeps of them.
 fn dismiss_popups(window: &Window) {
     let Some(surface) = toplevel_surface(window) else {
         return;
@@ -87,13 +87,14 @@ fn dismiss_popups(window: &Window) {
 }
 
 impl Waystep {
+    /// Number of configured workspaces.
     pub fn workspace_count(&self) -> usize {
         self.workspaces.len()
     }
 
-    /// Fenêtre d'un bureau non affiché dont `surface` est la surface principale.
-    /// Rend aussi le rang du bureau. `find_map` s'arrête au premier bureau
-    /// pour lequel la fermeture rend `Some`.
+    /// Window of a non-displayed workspace whose main surface is `surface`.
+    /// Also returns the workspace index. `find_map` stops at the first
+    /// workspace for which the closure returns `Some`.
     pub fn hidden_window_for(&self, surface: &WlSurface) -> Option<(usize, Window)> {
         self.workspaces.iter().enumerate().find_map(|(i, ws)| {
             ws.windows
@@ -103,7 +104,7 @@ impl Waystep {
         })
     }
 
-    /// Bureau d'une fenêtre (affichée ou non) ; `None` si elle est miniaturisée.
+    /// Workspace of a window (displayed or not); `None` if it is miniaturized.
     pub fn workspace_of(&self, window: &Window) -> Option<usize> {
         if self.space.elements().any(|w| w == window) {
             return Some(self.current_workspace);
@@ -113,8 +114,8 @@ impl Waystep {
             .position(|ws| ws.windows.iter().any(|(w, _)| w == window))
     }
 
-    /// Oublie une fenêtre détruite : retirée des bureaux cachés et de leur
-    /// mémoire du focus (sinon on garderait une fenêtre morte).
+    /// Forgets a destroyed window: removed from the hidden workspaces and
+    /// from their focus memory (otherwise a dead window would be kept).
     pub fn forget_hidden_window(&mut self, surface: &WlSurface) {
         for ws in &mut self.workspaces {
             ws.windows
@@ -129,21 +130,21 @@ impl Waystep {
         }
     }
 
-    /// Passe au bureau `index`.
+    /// Switches to workspace `index`.
     ///
-    /// Déroulé : les fenêtres du bureau courant (sauf les omniprésentes)
-    /// sont retirées de l'espace avec leur position, de la plus basse à la
-    /// plus haute ; celles du bureau demandé y sont remises dans le même
-    /// ordre ; le focus revient à la fenêtre qui l'avait, à défaut à celle du
-    /// dessus. Le bureau courant est enregistré dans `state.kdl`.
+    /// Sequence: the windows of the current workspace (except omnipresent
+    /// ones) are removed from the space with their position, from lowest to
+    /// highest; those of the requested workspace are put back in the same
+    /// order; the focus returns to the window that had it, otherwise to the
+    /// topmost one. The current workspace is saved in `state.kdl`.
     pub fn switch_workspace(&mut self, index: usize) {
         if index == self.current_workspace || index >= self.workspaces.len() {
             return;
         }
         let serial = SERIAL_COUNTER.next_serial();
-        // Mettre de côté les fenêtres du bureau courant.
+        // Set aside the windows of the current workspace.
         let focus = self.focused_window();
-        // Les fenêtres présentes sur tous les bureaux restent affichées.
+        // Windows present on all workspaces stay displayed.
         let windows: Vec<Window> = self
             .space
             .elements()
@@ -160,13 +161,13 @@ impl Waystep {
             set_activated(&window, false);
             saved.push((window, loc));
         }
-        // `&mut self.workspaces[…]` : emprunt modifiable d'un seul élément du
-        // vecteur, le temps de deux affectations.
+        // `&mut self.workspaces[…]`: mutable borrow of a single element of
+        // the vector, for the duration of two assignments.
         let current = &mut self.workspaces[self.current_workspace];
         current.windows = saved;
         current.focus = focus;
 
-        // Afficher celles du bureau demandé.
+        // Show those of the requested workspace.
         self.current_workspace = index;
         let target = &mut self.workspaces[index];
         let windows = std::mem::take(&mut target.windows);
@@ -176,7 +177,7 @@ impl Waystep {
                 self.space.map_element(window, loc, false);
             }
         }
-        // Omniprésentes devant les fenêtres du bureau, puis couches.
+        // Omnipresent windows in front of the workspace's windows, then layers.
         let omni: Vec<Window> = self
             .space
             .elements()
@@ -187,8 +188,8 @@ impl Waystep {
             self.space.raise_element(w, false);
         }
         self.restack();
-        // Focus : la fenêtre mémorisée si elle existe encore et est affichée,
-        // sinon la plus haute de l'espace.
+        // Focus: the remembered window if it still exists and is displayed,
+        // otherwise the topmost one of the space.
         let focus = focus
             .filter(|w| w.alive() && self.space.elements().any(|e| e == w))
             .or_else(|| self.space.elements().next_back().cloned());
@@ -198,23 +199,24 @@ impl Waystep {
         self.persist_state();
     }
 
-    /// Passe au bureau suivant (`delta` = 1) ou précédent (-1), en boucle.
-    /// `isize` est un entier signé, nécessaire pour un décalage négatif.
+    /// Switches to the next (`delta` = 1) or previous (-1) workspace,
+    /// wrapping around. `isize` is a signed integer, needed for a negative
+    /// offset.
     pub fn switch_workspace_relative(&mut self, delta: isize) {
         let n = self.workspaces.len() as isize;
         let next = (self.current_workspace as isize + delta).rem_euclid(n);
         self.switch_workspace(next as usize);
     }
 
-    /// Fenêtre sur tous les bureaux, ou seulement sur le courant. Une fenêtre
-    /// omniprésente reste simplement dans l'espace aux changements de bureau.
+    /// Window on all workspaces, or only on the current one. An omnipresent
+    /// window simply stays in the space on workspace switches.
     pub fn toggle_omnipresent(&mut self, window: &Window) {
         let mut data = window_data(window).borrow_mut();
         data.omnipresent = !data.omnipresent;
     }
 
-    /// Toujours au-dessus (1), normale (0), toujours en dessous (-1) :
-    /// demander la couche actuelle la remet à normale.
+    /// Always on top (1), normal (0), always below (-1): requesting the
+    /// current layer resets it to normal.
     pub fn set_stacking(&mut self, window: &Window, layer: i8) {
         {
             let mut data = window_data(window).borrow_mut();
@@ -226,11 +228,12 @@ impl Waystep {
         }
     }
 
-    /// Envoie une fenêtre affichée sur le bureau `index` (au premier plan).
+    /// Sends a displayed window to workspace `index` (on top).
     ///
-    /// La fenêtre perd son omniprésence. Elle est ajoutée en fin de liste du
-    /// bureau cible, donc au sommet de sa pile. Si elle avait le focus, il
-    /// passe à la fenêtre du dessus du bureau courant.
+    /// The window loses its omnipresence. It is appended to the end of the
+    /// target workspace's list, hence at the top of its stack. If it had the
+    /// focus, the focus passes to the topmost window of the current
+    /// workspace.
     pub fn move_to_workspace(&mut self, window: &Window, index: usize) {
         window_data(window).borrow_mut().omnipresent = false;
         if index == self.current_workspace || index >= self.workspaces.len() {
@@ -251,17 +254,17 @@ impl Waystep {
         self.refresh_pointer_focus();
     }
 
-    /// Montre une fenêtre où qu'elle soit : change de bureau si besoin,
-    /// la restaure si elle est miniaturisée, puis lui donne le focus.
+    /// Shows a window wherever it is: switches workspace if needed, restores
+    /// it if it is miniaturized, then gives it the focus.
     ///
-    /// Utilisée quand on choisit une fenêtre dans le menu des fenêtres, par
-    /// une appicon d'application ou depuis une barre des tâches.
+    /// Used when a window is chosen in the window list menu, through an
+    /// application appicon or from a taskbar.
     pub fn show_window(&mut self, window: &Window) {
         if !window.alive() {
             return;
         }
         let serial = SERIAL_COUNTER.next_serial();
-        // Application cachée : elle revient d'abord.
+        // Hidden application: it comes back first.
         self.unhide_window(window);
         if let Some(i) = self.miniaturized.iter().position(|m| m.window == *window) {
             self.restore(i, serial);

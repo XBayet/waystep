@@ -1,29 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Modification du fichier de configuration par programme (outil de
-//! préférences), en gardant les commentaires et la mise en forme de ce que
-//! l'on ne touche pas.
+//! Programmatic editing of the configuration file (preferences tool),
+//! keeping the comments and the formatting of everything that is not
+//! touched.
 //!
-//! Qui s'en sert : l'outil de préférences (`waystep-prefs`, en ligne de
-//! commande et en GTK4), le menu du compositeur (choix d'un thème,
-//! attraction du Clip : appliqués puis enregistrés) et l'import Window Maker
-//! ([`crate::wmaker`]). Tous passent par [`ConfigEditor`].
+//! Who uses it: the preferences tool (`waystep-prefs`, both the command
+//! line and the GTK4 interface), the compositor's menu (theme choice, Clip
+//! attraction: applied, then saved) and the Window Maker import
+//! ([`crate::wmaker`]). All of them go through [`ConfigEditor`].
 //!
-//! Principe : le fichier n'est pas regénéré à partir de [`Config`]. On
-//! garde le document KDL tel qu'il a été lu (la bibliothèque `kdl` conserve
-//! les commentaires et les espaces de chaque nœud) et l'on remplace
-//! seulement le nœud concerné, écrit sous forme de petit fragment KDL. Ce
-//! qui n'est pas modifié reste octet pour octet ; les commentaires placés
-//! avant un nœud remplacé sont reportés sur le nouveau.
+//! Principle: the file is not regenerated from [`Config`]. We keep the KDL
+//! document as it was read (the `kdl` library preserves the comments and
+//! whitespace of each node) and replace only the node concerned, written
+//! as a small KDL fragment. What is not modified stays byte for byte the
+//! same; comments placed before a replaced node are carried over to the
+//! new one.
 //!
-//! Avant d'écrire, [`ConfigEditor::save`] relit le résultat avec
-//! [`Config::parse`] : on n'enregistre jamais un fichier que Waystep ne
-//! saurait pas charger. L'écriture elle-même est atomique
-//! (`write_atomic`), aussi utilisée par `state.rs`.
+//! Before writing, [`ConfigEditor::save`] parses the result again with
+//! [`Config::parse`]: we never save a file that Waystep could not load.
+//! The write itself is atomic (`write_atomic`), also used by
+//! `state.rs`.
 //!
-//! Notions Rust rencontrées ici : `&mut self` (méthodes qui modifient
-//! l'objet), `Option<&str>` en paramètre (argument facultatif), fermetures
-//! appelées immédiatement pour regrouper des `?`, `pub(crate)` (visible
-//! dans la crate, pas au-dehors), `use` local à une fonction.
+//! Rust notions met here: `&mut self` (methods that modify the object),
+//! `Option<&str>` as a parameter (optional argument), closures called
+//! immediately to group several `?`, `pub(crate)` (visible inside the
+//! crate, not outside), `use` local to a function.
 
 use std::path::{Path, PathBuf};
 
@@ -34,18 +34,18 @@ use crate::{
     Placement, DEFAULT_CONFIG,
 };
 
-/// Valeur KDL d'une chaîne, guillemets et échappements compris.
+/// KDL value of a string, quotes and escapes included.
 ///
-/// On délègue à la bibliothèque `kdl` plutôt que d'ajouter des guillemets
-/// à la main : une commande contenant `"` ou `\` reste ainsi correctement
-/// échappée. Toutes les chaînes écrites dans les fragments passent par ici.
+/// We delegate to the `kdl` library rather than adding quotes by hand: a
+/// command containing `"` or `\` thus stays correctly escaped. Every
+/// string written into the fragments goes through here.
 pub fn quote(s: &str) -> String {
     KdlValue::String(s.to_owned()).to_string()
 }
 
-/// Inverse de `OutputTransform::from_str` (dans `lib.rs`) : le nom à écrire
-/// dans le fichier. `&'static str` : chaîne littérale, valable pendant
-/// toute l'exécution du programme, donc renvoyable sans propriétaire.
+/// Inverse of `OutputTransform::from_str` (in `lib.rs`): the name to write
+/// to the file. `&'static str`: a string literal, valid for the whole run
+/// of the program, so it can be returned without an owner.
 fn transform_name(t: OutputTransform) -> &'static str {
     match t {
         OutputTransform::Normal => "normal",
@@ -59,25 +59,25 @@ fn transform_name(t: OutputTransform) -> &'static str {
     }
 }
 
-/// Fichier de configuration ouvert en modification.
+/// Configuration file opened for editing.
 ///
-/// Les champs sont privés (pas de `pub`) : on ne modifie le document que
-/// par les méthodes `set_…`, qui produisent toujours du KDL valide. Rien
-/// n'est écrit sur disque avant [`ConfigEditor::save`].
+/// The fields are private (no `pub`): the document is only modified
+/// through the `set_…` methods, which always produce valid KDL. Nothing
+/// is written to disk before [`ConfigEditor::save`].
 pub struct ConfigEditor {
-    /// Document KDL en mémoire, avec ses commentaires et sa mise en forme.
+    /// KDL document in memory, with its comments and formatting.
     doc: KdlDocument,
-    /// Fichier d'origine, où `save` écrira.
+    /// Original file, where `save` will write.
     path: PathBuf,
 }
 
 impl ConfigEditor {
-    /// Ouvre le fichier ; s'il n'existe pas, part de la configuration par
-    /// défaut (commentée), qui sera écrite à l'enregistrement.
+    /// Opens the file; if it does not exist, starts from the (commented)
+    /// default configuration, which will be written on save.
     ///
-    /// `Self` désigne le type de l'`impl`, ici `ConfigEditor`. La garde
-    /// `if e.kind() == NotFound` distingue le fichier absent (cas normal à
-    /// la première utilisation) des vraies erreurs de lecture.
+    /// `Self` designates the type of the `impl`, here `ConfigEditor`. The
+    /// guard `if e.kind() == NotFound` tells a missing file (the normal case
+    /// on first use) apart from real read errors.
     pub fn open(path: &Path) -> Result<Self, ConfigError> {
         let text = match std::fs::read_to_string(path) {
             Ok(t) => t,
@@ -95,11 +95,11 @@ impl ConfigEditor {
         })
     }
 
-    /// Ouvre le fichier de l'utilisateur (~/.config/waystep/waystep.kdl).
+    /// Opens the user's file (~/.config/waystep/waystep.kdl).
     ///
-    /// `ok_or_else` transforme l'`Option` de `user_path` en `Result` : si
-    /// aucun chemin ne peut être déterminé, on fabrique une erreur
-    /// d'entrée-sortie explicite plutôt que de paniquer.
+    /// `ok_or_else` turns the `Option` from `user_path` into a `Result`: if
+    /// no path can be determined, we build an explicit I/O error rather
+    /// than panicking.
     pub fn open_user() -> Result<Self, ConfigError> {
         let path = Config::user_path().ok_or_else(|| ConfigError::Io {
             path: PathBuf::from("~/.config/waystep/waystep.kdl"),
@@ -108,58 +108,58 @@ impl ConfigEditor {
         Self::open(&path)
     }
 
-    /// Chemin du fichier édité.
+    /// Path of the edited file.
     pub fn path(&self) -> &Path {
         &self.path
     }
 
-    /// Texte KDL actuel du document, modifications comprises.
+    /// Current KDL text of the document, modifications included.
     pub fn text(&self) -> String {
         self.doc.to_string()
     }
 
-    /// Configuration telle qu'elle serait chargée.
+    /// Configuration as it would be loaded.
     pub fn config(&self) -> Result<Config, ConfigError> {
         Config::parse(&self.text())
     }
 
-    /// Remplace le nœud racine `name` dont le premier argument vaut
-    /// `first_arg` (ou le premier nœud `name` si `None`) par le KDL `snippet`
-    /// (un seul nœud) ; l'ajoute à la fin s'il n'existe pas. Les commentaires
-    /// qui précédaient l'ancien nœud sont gardés.
+    /// Replaces the root node `name` whose first argument is `first_arg`
+    /// (or the first `name` node if `None`) with the KDL `snippet` (a
+    /// single node); appends it at the end if it does not exist. The
+    /// comments that preceded the old node are kept.
     ///
-    /// C'est le cœur du module : presque toutes les méthodes `set_…`
-    /// construisent un fragment de texte puis appellent `put`. Passer par
-    /// du texte KDL, relu par la bibliothèque, garantit un nœud bien formé
-    /// et lisible, sans construire l'arbre à la main.
+    /// This is the heart of the module: almost every `set_…` method builds
+    /// a text fragment and then calls `put`. Going through KDL text, parsed
+    /// again by the library, guarantees a well-formed and readable node,
+    /// without building the tree by hand.
     fn put(
         &mut self,
         name: &str,
         first_arg: Option<&str>,
         snippet: &str,
     ) -> Result<(), ConfigError> {
-        // Étape 1 : analyser le fragment et en extraire le nœud. `expect`
-        // arrête le programme avec ce message si le fragment est vide :
-        // c'est une erreur de programmation (les appelants fournissent
-        // toujours un nœud), pas une erreur de l'utilisateur.
+        // Step 1: parse the fragment and extract the node from it. `expect`
+        // stops the program with this message if the fragment is empty:
+        // that is a programming error (callers always provide a node), not
+        // a user error.
         let parsed: KdlDocument = snippet.parse()?;
         let mut node = parsed
             .nodes()
             .first()
             .cloned()
             .expect("fragment KDL d'un seul nœud");
-        // Étape 2 : chercher le nœud à remplacer, puis emprunter la liste
-        // des nœuds en écriture. L'ordre compte : `find` emprunte `self`
-        // en lecture, ce qui est impossible tant que `nodes` (emprunt en
-        // écriture) est vivant. Le compilateur interdit ce chevauchement.
+        // Step 2: find the node to replace, then borrow the node list for
+        // writing. The order matters: `find` borrows `self` for reading,
+        // which is impossible while `nodes` (a mutable borrow) is alive.
+        // The compiler forbids this overlap.
         let index = self.find(name, first_arg);
         let nodes = self.doc.nodes_mut();
-        // Étape 3 : remplacement sur place, ou ajout en fin de document.
+        // Step 3: replace in place, or append at the end of the document.
         match index {
             Some(i) => {
-                // Le nouveau nœud reprend ce qui entourait l'ancien : les
-                // commentaires qui le précèdent et sa fin de ligne (sinon le
-                // nœud suivant se collerait à lui).
+                // The new node takes over what surrounded the old one: the
+                // comments that precede it and its line ending (otherwise
+                // the next node would be glued to it).
                 let old = nodes[i]
                     .format()
                     .map(|f| (f.leading.clone(), f.terminator.clone()));
@@ -173,8 +173,8 @@ impl ConfigEditor {
                 }
                 nodes[i] = node;
             }
-            // Nœud nouveau : précédé d'une ligne vide, pour le séparer
-            // visuellement de ce qui précède.
+            // New node: preceded by an empty line, to separate it visually
+            // from what comes before.
             None => {
                 if let Some(f) = node.format_mut() {
                     f.leading = "\n".into();
@@ -185,14 +185,14 @@ impl ConfigEditor {
         Ok(())
     }
 
-    /// Indice du nœud racine `name` (dont le premier argument chaîne vaut
-    /// `first_arg`, si donné), ou `None`.
+    /// Index of the root node `name` (whose first string argument is
+    /// `first_arg`, if given), or `None`.
     ///
-    /// `is_none_or` : vrai si aucun `first_arg` n'est demandé, sinon on
-    /// applique la condition. Le motif `Some(KdlValue::String(s)) if s == a`
-    /// dans `matches!` ouvre deux niveaux d'enveloppe d'un coup.
+    /// `is_none_or`: true if no `first_arg` is requested, otherwise the
+    /// condition is applied. The pattern `Some(KdlValue::String(s)) if s == a`
+    /// in `matches!` opens two levels of wrapping at once.
     fn find(&self, name: &str, first_arg: Option<&str>) -> Option<usize> {
-        // Le dernier nœud du nom : c'est lui que la lecture retient.
+        // The last node with that name: it is the one parsing keeps.
         self.doc.nodes().iter().rposition(|n| {
             n.name().value() == name
                 && first_arg.is_none_or(|a| {
@@ -201,20 +201,20 @@ impl ConfigEditor {
         })
     }
 
-    /// Supprime le nœud racine `name` (celui dont le premier argument vaut
-    /// `first_arg`, si donné).
+    /// Removes the root node `name` (the one whose first argument is
+    /// `first_arg`, if given).
     pub fn remove(&mut self, name: &str, first_arg: Option<&str>) {
         if let Some(i) = self.find(name, first_arg) {
             self.doc.nodes_mut().remove(i);
         }
     }
 
-    /// Remplace (ou ajoute) un nœud racine entier, écrit en KDL : `menu`
-    /// complet, `autostart "prog"`… `first_arg` distingue les nœuds répétés.
+    /// Replaces (or adds) a whole root node, written in KDL: a complete
+    /// `menu`, `autostart "prog"`… `first_arg` tells repeated nodes apart.
     ///
-    /// Variante publique de `put` : le nom du nœud est lu dans le fragment
-    /// lui-même. Utilisée par l'import Window Maker et l'éditeur de menu.
-    /// Un fragment vide donne une erreur `ConfigError::Invalid`.
+    /// Public variant of `put`: the node name is read from the fragment
+    /// itself. Used by the Window Maker import and the menu editor. An
+    /// empty fragment gives a `ConfigError::Invalid` error.
     pub fn put_node(&mut self, first_arg: Option<&str>, snippet: &str) -> Result<(), ConfigError> {
         let parsed: KdlDocument = snippet.parse()?;
         let name = parsed
@@ -225,24 +225,24 @@ impl ConfigEditor {
         self.put(&name, first_arg, snippet)
     }
 
-    /// Raccourci `combo` → `action` (KDL d'une action, `workspace 2`) dans
-    /// le bloc `binds`, remplaçant celui de même combinaison ; les autres
-    /// raccourcis et les commentaires restent.
+    /// Shortcut `combo` → `action` (KDL of an action, `workspace 2`) in
+    /// the `binds` block, replacing the one with the same combination; the
+    /// other shortcuts and the comments stay.
     ///
-    /// La combinaison est comparée telle qu'écrite (`Alt+1` et `Mod1+1`
-    /// sont deux nœuds différents). `format!` : `{action}` insère la
-    /// variable du même nom, `{{` et `}}` donnent des accolades littérales.
+    /// The combination is compared as written (`Alt+1` and `Mod1+1` are
+    /// two different nodes). `format!`: `{action}` inserts the variable of
+    /// the same name, `{{` and `}}` give literal braces.
     pub fn set_bind(&mut self, combo: &str, action: &str) -> Result<(), ConfigError> {
         let snippet = format!("{} {{ {action}; }}", quote(combo));
         self.set_child("binds", combo, Some(&snippet))
     }
 
-    /// Entier racine : `raise-delay 300`.
+    /// Root integer: `raise-delay 300`.
     pub fn set_int(&mut self, name: &str, value: i64) -> Result<(), ConfigError> {
         self.put(name, None, &format!("{name} {value}"))
     }
 
-    /// Coin actif `corner` (`top-left`…) → action KDL, ou aucun.
+    /// Hot corner `corner` (`top-left`…) → KDL action, or none.
     pub fn set_hot_corner(
         &mut self,
         corner: &str,
@@ -252,26 +252,26 @@ impl ConfigEditor {
         self.set_child("hot-corners", corner, snippet.as_deref())
     }
 
-    /// Délai des coins actifs (ms).
+    /// Delay of the hot corners (ms).
     pub fn set_hot_corner_delay(&mut self, ms: u32) -> Result<(), ConfigError> {
         self.set_child("hot-corners", "delay", Some(&format!("delay {ms}")))
     }
 
-    /// Enfant `child` du bloc racine `block` remplacé par `snippet` (ou
-    /// retiré) ; les autres enfants et les commentaires restent.
+    /// Child `child` of the root block `block` replaced by `snippet` (or
+    /// removed); the other children and the comments stay.
     ///
-    /// Sert aux blocs dont chaque enfant est un réglage indépendant :
-    /// `binds` (un enfant par combinaison) et `hot-corners` (un enfant par
-    /// coin, plus `delay`). Le nom de la variable `bind` vient du premier
-    /// usage, mais l'enfant peut être n'importe lequel.
+    /// Used for blocks in which each child is an independent setting:
+    /// `binds` (one child per combination) and `hot-corners` (one child per
+    /// corner, plus `delay`). The variable name `bind` comes from the first
+    /// use, but the child can be any of them.
     fn set_child(
         &mut self,
         block: &str,
         child: &str,
         snippet: Option<&str>,
     ) -> Result<(), ConfigError> {
-        // Étape 1 : analyser le fragment de l'enfant, s'il y en a un
-        // (`None` : retirer l'enfant).
+        // Step 1: parse the child's fragment, if there is one (`None`:
+        // remove the child).
         let mut bind = match snippet {
             Some(s) => {
                 let parsed: KdlDocument = s.parse()?;
@@ -279,42 +279,42 @@ impl ConfigEditor {
             }
             None => None,
         };
-        // Étape 2 : s'assurer que le bloc parent existe. Retirer un enfant
-        // d'un bloc absent n'a rien à faire ; en ajouter un crée d'abord le
-        // bloc vide.
+        // Step 2: make sure the parent block exists. Removing a child from
+        // a missing block has nothing to do; adding one first creates the
+        // empty block.
         if self.find(block, None).is_none() {
             if bind.is_none() {
                 return Ok(());
             }
             self.put(block, None, &format!("{block} {{\n}}"))?;
         }
-        // Étape 3 : accéder aux enfants du bloc (`ensure_children` crée la
-        // partie `{ }` si le nœud n'en avait pas).
+        // Step 3: access the block's children (`ensure_children` creates
+        // the `{ }` part if the node had none).
         let i = self.find(block, None).expect("bloc présent");
         let binds = &mut self.doc.nodes_mut()[i];
         let children = binds.ensure_children();
         let nodes = children.nodes_mut();
-        // Étape 4 : suppression. `take()` sort la valeur de l'`Option` en y
-        // laissant `None` ; `retain` garde les enfants qui ne portent pas
-        // ce nom.
+        // Step 4: removal. `take()` moves the value out of the `Option`,
+        // leaving `None` in its place; `retain` keeps the children that do
+        // not have this name.
         let Some(mut bind) = bind.take() else {
             nodes.retain(|n| n.name().value() != child);
             return Ok(());
         };
-        // Étape 5 : ajout ou remplacement. Mise en forme d'un nouvel
-        // enfant : indenté de quatre espaces, une ligne par enfant.
+        // Step 5: add or replace. Formatting of a new child: indented by
+        // four spaces, one line per child.
         if let Some(f) = bind.format_mut() {
             f.leading = "    ".into();
             f.terminator = "\n".into();
         }
-        // Le dernier raccourci existant passe à la ligne avant le nouveau.
+        // The last existing shortcut gets a line break before the new one.
         if let Some(f) = nodes.last_mut().and_then(|n| n.format_mut()) {
             if !f.terminator.contains('\n') {
                 f.terminator = "\n".into();
             }
         }
-        // Un enfant du même nom existe : il est remplacé à sa place, avec
-        // sa mise en forme (et donc ses commentaires). Sinon, ajout en fin.
+        // A child with the same name exists: it is replaced in place, with
+        // its formatting (and therefore its comments). Otherwise, append.
         match nodes.iter().position(|n| n.name().value() == child) {
             Some(j) => {
                 if let (Some(old), Some(f)) = (nodes[j].format().cloned(), bind.format_mut()) {
@@ -328,18 +328,18 @@ impl ConfigEditor {
         Ok(())
     }
 
-    /// Nœud racine à arguments chaînes : `terminal "foot" "-e"`, `icon-theme "Papirus"`.
+    /// Root node with string arguments: `terminal "foot" "-e"`, `icon-theme "Papirus"`.
     ///
-    /// `args.iter().map(…).collect()` : on transforme chaque argument en
-    /// chaîne KDL échappée et l'on rassemble le tout dans un nouveau `Vec`,
-    /// que `join` assemble avec des espaces.
+    /// `args.iter().map(…).collect()`: each argument is turned into an
+    /// escaped KDL string and the whole is gathered into a new `Vec`,
+    /// which `join` assembles with spaces.
     pub fn set_strings(&mut self, name: &str, args: &[String]) -> Result<(), ConfigError> {
         let args: Vec<String> = args.iter().map(|a| quote(a)).collect();
         self.put(name, None, &format!("{name} {}", args.join(" ")))
     }
 
-    /// Booléen racine : `xwayland #true`. En KDL 2, les booléens s'écrivent
-    /// `#true` et `#false`.
+    /// Root boolean: `xwayland #true`. In KDL 2, booleans are written
+    /// `#true` and `#false`.
     pub fn set_bool(&mut self, name: &str, value: bool) -> Result<(), ConfigError> {
         self.put(
             name,
@@ -348,8 +348,8 @@ impl ConfigEditor {
         )
     }
 
-    /// Placement des nouvelles fenêtres. Le `match` est exhaustif : si une
-    /// variante est ajoutée à `Placement`, le compilateur signale cet oubli.
+    /// Placement of new windows. The `match` is exhaustive: if a variant
+    /// is added to `Placement`, the compiler reports the omission.
     pub fn set_placement(&mut self, p: Placement) -> Result<(), ConfigError> {
         let v = match p {
             Placement::Smart => "smart",
@@ -359,15 +359,15 @@ impl ConfigEditor {
         self.set_strings("placement", &[v.to_owned()])
     }
 
-    /// Noms des bureaux (toujours écrits sous forme de noms, jamais de
-    /// simple nombre).
+    /// Workspace names (always written as names, never as a mere
+    /// count).
     pub fn set_workspaces(&mut self, names: &[String]) -> Result<(), ConfigError> {
         self.set_strings("workspaces", names)
     }
 
-    /// Bloc `keyboard` complet. Les champs vides (disposition, variante,
-    /// options) ne sont pas écrits : libxkbcommon choisit alors seul. Les
-    /// délais de répétition sont toujours écrits.
+    /// Complete `keyboard` block. Empty fields (layout, variant, options)
+    /// are not written: libxkbcommon then chooses on its own. The repeat
+    /// delays are always written.
     pub fn set_keyboard(&mut self, k: &Keyboard) -> Result<(), ConfigError> {
         let mut body = String::new();
         if !k.layout.is_empty() {
@@ -386,17 +386,17 @@ impl ConfigEditor {
         self.put("keyboard", None, &format!("keyboard {{\n{body}}}"))
     }
 
-    /// Réglages d'une sortie (remplace ceux qui existaient).
+    /// Settings of an output (replaces the existing ones).
     ///
-    /// Une sortie (output) est un écran branché ; elle est désignée par son
-    /// nom (`eDP-1`, `DP-2`…), d'où `first_arg = Some(&o.name)` pour ne
-    /// toucher que le bloc de cet écran. Sans aucun réglage, le bloc est
-    /// supprimé plutôt que laissé vide.
+    /// An output is a connected screen; it is designated by its name
+    /// (`eDP-1`, `DP-2`…), hence `first_arg = Some(&o.name)` so as to touch
+    /// only that screen's block. Without any setting, the block is removed
+    /// rather than left empty.
     pub fn set_output(&mut self, o: &OutputConfig) -> Result<(), ConfigError> {
-        // Corps du bloc : une ligne par réglage renseigné. `if let Some(m)`
-        // n'exécute la branche que si l'`Option` contient une valeur.
+        // Block body: one line per setting that is set. `if let Some(m)`
+        // only runs the branch if the `Option` holds a value.
         let mut body = String::new();
-        // Fréquence stockée en mHz (59950), écrite en Hz (`@59.95`).
+        // Refresh rate stored in mHz (59950), written in Hz (`@59.95`).
         if let Some(m) = o.mode {
             let refresh = if m.refresh_mhz > 0 {
                 format!("@{}", m.refresh_mhz as f64 / 1000.0)
@@ -405,8 +405,8 @@ impl ConfigEditor {
             };
             body += &format!("    mode \"{}x{}{refresh}\"\n", m.width, m.height);
         }
-        // `{s:?}` (format de débogage) écrit toujours une décimale pour un
-        // `f64` (`2.0` et non `2`) : la valeur reste un nombre décimal KDL.
+        // `{s:?}` (debug format) always writes a decimal part for an `f64`
+        // (`2.0` and not `2`): the value stays a KDL decimal number.
         if let Some(s) = o.scale {
             body += &format!("    scale {s:?}\n");
         }
@@ -427,7 +427,7 @@ impl ConfigEditor {
         )
     }
 
-    /// Langue de l'interface de Waystep.
+    /// Language of Waystep's user interface.
     pub fn set_language(&mut self, l: Language) -> Result<(), ConfigError> {
         let v = match l {
             Language::Auto => "auto",
@@ -441,12 +441,12 @@ impl ConfigEditor {
         self.set_strings("language", &[v.to_owned()])
     }
 
-    /// Locale des programmes lancés (LANG, LC_TIME…).
+    /// Locale of launched programs (LANG, LC_TIME…).
     ///
-    /// On parcourt les clés dans l'ordre fixe de `Locale::KEYS` et l'on
-    /// ne garde que celles qui ont une valeur (`filter_map`). `collect()`
-    /// vers une `String` concatène directement les lignes. Sans aucune
-    /// valeur, le bloc `locale` est retiré.
+    /// The keys are walked in the fixed order of `Locale::KEYS` and only
+    /// those that have a value are kept (`filter_map`). `collect()` into a
+    /// `String` concatenates the lines directly. Without any value, the
+    /// `locale` block is removed.
     pub fn set_locale(&mut self, locale: &Locale) -> Result<(), ConfigError> {
         let body: String = Locale::KEYS
             .iter()
@@ -459,11 +459,11 @@ impl ConfigEditor {
         self.put("locale", None, &format!("locale {{\n{body}}}"))
     }
 
-    /// Lanceurs et dock-apps du dock.
+    /// Launchers and dock-apps of the dock.
     ///
-    /// Remplace tout le bloc `dock`, commentaires d'en-tête conservés. Le
-    /// dock en usage est d'ordinaire celui de `state.kdl` (voir
-    /// `state.rs`) ; ce bloc ne sert que tant que l'état n'en a pas.
+    /// Replaces the whole `dock` block, header comments preserved. The dock
+    /// in use is normally the one from `state.kdl` (see `state.rs`); this
+    /// block only matters as long as the state has none.
     pub fn set_dock(
         &mut self,
         launchers: &[Launcher],
@@ -472,12 +472,11 @@ impl ConfigEditor {
         self.put("dock", None, &dock_node(launchers, dockapps))
     }
 
-    /// Vérifie puis écrit le fichier (remplacement atomique).
+    /// Checks, then writes the file (atomic replacement).
     ///
-    /// La vérification relit le texte comme le ferait Waystep au
-    /// démarrage : une erreur arrête l'enregistrement (par `?`) et le
-    /// fichier sur disque reste intact. On ajoute aussi un retour à la
-    /// ligne final s'il manque.
+    /// The check parses the text again as Waystep would at startup: an
+    /// error stops the save (through `?`) and the file on disk stays
+    /// intact. A final line break is also added if it is missing.
     pub fn save(&self) -> Result<(), ConfigError> {
         let mut text = self.text();
         Config::parse(&text)?;
@@ -488,36 +487,35 @@ impl ConfigEditor {
     }
 }
 
-/// Remplace `path` par `text` sans jamais laisser un fichier à moitié écrit :
-/// fichier temporaire propre au processus, `fsync`, puis renommage. Un lien
-/// symbolique (dotfiles) est suivi, sa cible remplacée ; les droits du
-/// fichier existant sont conservés.
+/// Replaces `path` with `text` without ever leaving a half-written file:
+/// a temporary file specific to the process, `fsync`, then a rename. A
+/// symbolic link (dotfiles) is followed and its target replaced; the
+/// permissions of the existing file are preserved.
 ///
-/// Pourquoi : si Waystep ou la machine s'arrête au milieu d'une écriture
-/// directe, le fichier serait tronqué. Un renommage, lui, est atomique sur
-/// un même système de fichiers : on voit soit l'ancien fichier, soit le
-/// nouveau, jamais un mélange. Le nom temporaire contient le numéro de
-/// processus, pour que deux programmes (compositeur et préférences)
-/// n'écrivent pas dans le même fichier temporaire.
+/// Why: if Waystep or the machine stops in the middle of a direct write,
+/// the file would be truncated. A rename, on the other hand, is atomic on
+/// a single file system: one sees either the old file or the new one,
+/// never a mix. The temporary name contains the process ID, so that two
+/// programs (compositor and preferences) do not write to the same
+/// temporary file.
 ///
-/// `pub(crate)` : utilisable par `state.rs`, mais pas exporté hors de la
-/// bibliothèque.
+/// `pub(crate)`: usable by `state.rs`, but not exported outside the
+/// library.
 pub(crate) fn write_atomic(path: &Path, text: &str) -> Result<(), ConfigError> {
-    // `use` placé dans la fonction : le trait `Write` (qui fournit
-    // `write_all`) n'est importé qu'ici. En Rust, une méthode de trait
-    // n'est appelable que si le trait est importé.
+    // `use` placed inside the function: the `Write` trait (which provides
+    // `write_all`) is imported only here. In Rust, a trait method can
+    // only be called if the trait is in scope.
     use std::io::Write;
-    // Étape 1 : résoudre un éventuel lien symbolique. `canonicalize`
-    // échoue si le fichier n'existe pas encore ; on garde alors le chemin
-    // tel quel.
+    // Step 1: resolve a possible symbolic link. `canonicalize` fails if
+    // the file does not exist yet; the path is then kept as is.
     let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
-    // Fermeture qui habille une erreur d'entrée-sortie avec le chemin
-    // concerné ; passée à `map_err` plus bas.
+    // Closure that wraps an I/O error with the path concerned; passed to
+    // `map_err` below.
     let io = |source| ConfigError::Io {
         path: target.clone(),
         source,
     };
-    // Étape 2 : créer le dossier (première configuration).
+    // Step 2: create the directory (first configuration).
     if let Some(dir) = target.parent() {
         std::fs::create_dir_all(dir).map_err(io)?;
     }
@@ -525,14 +523,14 @@ pub(crate) fn write_atomic(path: &Path, text: &str) -> Result<(), ConfigError> {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    // Étape 3 : écrire le fichier temporaire caché (`.waystep.kdl.1234.tmp`)
-    // à côté de la cible, avec les droits de l'ancien fichier, le forcer sur
-    // disque (`sync_all`), puis le renommer par-dessus la cible.
+    // Step 3: write the hidden temporary file (`.waystep.kdl.1234.tmp`)
+    // next to the target, with the old file's permissions, force it to
+    // disk (`sync_all`), then rename it over the target.
     //
-    // Les opérations sont regroupées dans une fermeture appelée aussitôt
-    // (`(|| { … })()`) : chaque `?` y quitte seulement la fermeture, ce qui
-    // permet de récupérer l'erreur dans `result` et de faire le ménage
-    // avant de la renvoyer.
+    // The operations are grouped in a closure that is called right away
+    // (`(|| { … })()`): each `?` in it only leaves the closure, which lets
+    // us collect the error in `result` and clean up before returning
+    // it.
     let tmp = target.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
     let result = (|| {
         let mut file = std::fs::File::create(&tmp)?;
@@ -543,19 +541,18 @@ pub(crate) fn write_atomic(path: &Path, text: &str) -> Result<(), ConfigError> {
         file.sync_all()?;
         std::fs::rename(&tmp, &target)
     })();
-    // Étape 4 : en cas d'échec, supprimer le fichier temporaire. `let _ =`
-    // ignore volontairement le résultat de ce nettoyage.
+    // Step 4: on failure, remove the temporary file. `let _ =`
+    // deliberately ignores the result of this cleanup.
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
     result.map_err(io)
 }
 
-/// Nœud `dock { launcher …; dockapp …; }` (configuration et state.kdl).
+/// `dock { launcher …; dockapp …; }` node (configuration and state.kdl).
 ///
-/// Les lanceurs d'abord, puis les dock-apps : c'est aussi l'ordre
-/// d'affichage dans le dock, les dock-apps occupant les tuiles sous les
-/// lanceurs.
+/// Launchers first, then dock-apps: that is also the display order in the
+/// dock, the dock-apps taking the tiles below the launchers.
 pub(crate) fn dock_node(launchers: &[Launcher], dockapps: &[Vec<String>]) -> String {
     let mut body = String::new();
     for l in launchers {
@@ -568,12 +565,12 @@ pub(crate) fn dock_node(launchers: &[Launcher], dockapps: &[Vec<String>]) -> Str
     format!("dock {{\n{body}}}")
 }
 
-/// `launcher …` ou `drawer "nom" { … }`, indenté par `indent`.
+/// `launcher …` or `drawer "name" { … }`, indented by `indent`.
 ///
-/// Fonction récursive : un tiroir écrit chacun de ses lanceurs en
-/// s'appelant elle-même avec quatre espaces d'indentation de plus. Les
-/// propriétés `icon=` et `app-id=` ne sont écrites que si elles sont
-/// renseignées. Inverse de `parse_launcher` et `parse_drawer` (`lib.rs`).
+/// Recursive function: a drawer writes each of its launchers by calling
+/// itself with four more spaces of indentation. The `icon=` and `app-id=`
+/// properties are only written when they are set. Inverse of
+/// `parse_launcher` and `parse_drawer` (`lib.rs`).
 pub(crate) fn launcher_line(l: &Launcher, indent: &str) -> String {
     let mut props = String::new();
     if let Some(i) = &l.icon {
@@ -596,17 +593,17 @@ pub(crate) fn launcher_line(l: &Launcher, indent: &str) -> String {
     format!("{indent}launcher {}{props}\n", args.join(" "))
 }
 
-// Tests de l'édition : préservation des commentaires, remplacement sur
-// place, ajout des nœuds absents, écriture atomique. Compilés seulement par
+// Editing tests: comment preservation, in-place replacement, adding
+// missing nodes, atomic write. Compiled only by
 // `cargo test`.
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::OutputMode;
 
-    /// Éditeur sur un texte en mémoire, sans fichier (le chemin n'est
-    /// jamais utilisé tant qu'on n'appelle pas `save`). Le module de test
-    /// étant à l'intérieur de `edit`, il peut remplir les champs privés.
+    /// Editor over an in-memory text, without a file (the path is never
+    /// used as long as `save` is not called). The test module being inside
+    /// `edit`, it can fill in the private fields.
     fn editor(text: &str) -> ConfigEditor {
         ConfigEditor {
             doc: text.parse().unwrap(),
@@ -614,8 +611,8 @@ mod tests {
         }
     }
 
-    /// Les commentaires au-dessus des nœuds remplacés restent collés à
-    /// leur nœud, et les nouvelles valeurs se relisent correctement.
+    /// The comments above replaced nodes stay attached to their node, and
+    /// the new values parse back correctly.
     #[test]
     fn keeps_comments_and_replaces_in_place() {
         let mut e = editor(
@@ -645,10 +642,10 @@ mod tests {
         assert_eq!(dp.mode.unwrap().refresh_mhz, 59_950);
     }
 
-    /// Cas des dotfiles : la configuration est un lien symbolique vers un
-    /// fichier en `0600`. Après écriture, le lien est toujours un lien, sa
-    /// cible a le nouveau contenu et les mêmes droits, et aucun fichier
-    /// temporaire ne traîne dans le dossier.
+    /// The dotfiles case: the configuration is a symbolic link to a file
+    /// with mode `0600`. After writing, the link is still a link, its
+    /// target has the new contents and the same permissions, and no
+    /// temporary file is left lying around in the directory.
     #[test]
     fn atomic_write_keeps_symlink_and_mode() {
         use std::os::unix::fs::PermissionsExt;
@@ -672,8 +669,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Création du bloc `hot-corners` à la volée, ajout et retrait d'un
-    /// coin, délai, entier racine.
+    /// Creating the `hot-corners` block on the fly, adding and removing a
+    /// corner, delay, root integer.
     #[test]
     fn hot_corners_and_ints() {
         let mut e = editor("terminal \"foot\"\n");
@@ -690,15 +687,15 @@ mod tests {
         assert_eq!(c.raise_delay, 250);
         e.set_hot_corner("top-left", None).unwrap();
         assert!(e.config().unwrap().hot_corners.actions[0].is_none());
-        // Retirer d'un bloc absent : rien à faire.
+        // Removing from a missing block: nothing to do.
         let mut e = editor("");
         e.set_hot_corner("top-left", None).unwrap();
         assert!(!e.text().contains("hot-corners"));
     }
 
-    /// `set_bind` remplace le raccourci de même combinaison, ajoute les
-    /// autres sur leur propre ligne avant l'accolade fermante, et crée le
-    /// bloc `binds` s'il manque.
+    /// `set_bind` replaces the shortcut with the same combination, adds
+    /// the others on their own line before the closing brace, and creates
+    /// the `binds` block if it is missing.
     #[test]
     fn binds_are_merged() {
         let mut e = editor("// mes raccourcis\nbinds {\n    \"Super+Q\" { close; }\n    \"Alt+1\" { workspace 3; }\n}\n");
@@ -725,8 +722,8 @@ mod tests {
         assert_eq!(e.config().unwrap().menu.title, "WM");
     }
 
-    /// Régression : un nœud remplacé garde sa fin de ligne, sinon il se
-    /// collerait au nœud suivant et le fichier deviendrait invalide.
+    /// Regression: a replaced node keeps its line ending, otherwise it
+    /// would be glued to the next node and the file would become invalid.
     #[test]
     fn adjacent_nodes_stay_separate() {
         let mut e = editor("xwayland #false\nedge-snapping #true\nterminal \"foot\"\n");
@@ -736,14 +733,14 @@ mod tests {
         assert!(c.xwayland);
         assert!(!c.edge_snapping);
         assert_eq!(c.terminal, ["foot"]);
-        // Nœuds en double : la lecture retient le dernier, l'édition aussi.
+        // Duplicate nodes: parsing keeps the last one, and so does editing.
         let mut e = editor("terminal \"a\"\nterminal \"b\"\n");
         e.set_strings("terminal", &["c".into()]).unwrap();
         assert_eq!(e.config().unwrap().terminal, ["c"]);
     }
 
-    /// Chaque méthode `set_…` sait ajouter son nœud quand il est absent ;
-    /// une sortie sans réglage voit son bloc supprimé.
+    /// Every `set_…` method knows how to add its node when it is missing;
+    /// an output without settings gets its block removed.
     #[test]
     fn adds_missing_nodes() {
         let mut e = editor("terminal \"foot\"\n");
@@ -786,7 +783,7 @@ mod tests {
         assert_eq!(c.placement, Placement::Center);
         assert_eq!(c.dock[0].command, ["firefox", "--new-window"]);
         assert_eq!(c.dockapps, [vec!["waystep-clock".to_owned()]]);
-        // Supprimer les réglages d'une sortie.
+        // Remove the settings of an output.
         e.set_output(&OutputConfig {
             name: "X".into(),
             scale: Some(2.0),
@@ -807,8 +804,8 @@ mod tests {
         assert!(e.config().unwrap().output("X").is_none());
     }
 
-    /// Guillemets et barres obliques inverses dans un argument : `quote`
-    /// les échappe et la relecture redonne la chaîne d'origine.
+    /// Quotes and backslashes in an argument: `quote` escapes them and
+    /// parsing back gives the original string.
     #[test]
     fn quoting_survives_special_characters() {
         let mut e = editor("");
@@ -820,15 +817,15 @@ mod tests {
         assert_eq!(e.config().unwrap().terminal[2], "echo \"a\\b\"");
     }
 
-    /// Première utilisation : fichier et dossier absents. L'éditeur part de
-    /// la configuration embarquée, crée le dossier et écrit un fichier que
-    /// `Config::load_from` relit.
+    /// First use: file and directory missing. The editor starts from the
+    /// embedded configuration, creates the directory and writes a file
+    /// that `Config::load_from` parses back.
     #[test]
     fn save_writes_valid_file() {
         let dir = std::env::temp_dir().join(format!("waystep-edit-{}", std::process::id()));
         let path = dir.join("sub/waystep.kdl");
         let mut e = ConfigEditor::open(&path).unwrap();
-        // Fichier absent : on part de la configuration par défaut.
+        // Missing file: start from the default configuration.
         assert_eq!(e.config().unwrap().workspaces.len(), 4);
         e.set_workspaces(&["A".into()]).unwrap();
         e.save().unwrap();

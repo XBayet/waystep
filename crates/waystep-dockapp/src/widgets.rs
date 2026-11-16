@@ -1,70 +1,79 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Éléments de dessin communs aux dock-apps : écran en creux, texte, jauges,
-//! graphes d'historique. Toutes les coordonnées sont en points (pt) dans la
-//! tuile (64×64 pt) ; le [`Painter`] les convertit en pixels physiques et les
-//! aligne sur la grille de pixels, pour un rendu net à tout scale.
+//! Drawing elements shared by dock-apps: recessed screen, text, gauges,
+//! history graphs. All coordinates are in points (pt) inside the tile
+//! (64×64 pt); the [`Painter`] converts them to physical pixels and snaps
+//! them to the pixel grid, for a crisp result at any scale.
 //!
-//! Ce module complète le SDK (`lib.rs`) : une dock-app reçoit dans
-//! [`DockApp::draw`](crate::DockApp::draw) un `Pixmap` et le facteur
-//! d'échelle, crée un [`Painter`] dessus, puis appelle ses méthodes
-//! (`screen`, `text`, `bar`, `graph`…) avec des coordonnées en points. Le
-//! *scale* est le rapport entre pixels physiques et points logiques (2.0
-//! sur un écran 4K typique) ; arrondir les bords au pixel évite les traits
-//! flous à 1,5×. Le texte est délégué au `TextRenderer` de
+//! This module complements the SDK (`lib.rs`): in
+//! [`DockApp::draw`](crate::DockApp::draw) a dock-app receives a `Pixmap`
+//! and the scale factor, creates a [`Painter`] on it, then calls its
+//! methods (`screen`, `text`, `bar`, `graph`…) with coordinates in points.
+//! The *scale* is the ratio between physical pixels and logical points
+//! (2.0 on a typical 4K screen); rounding edges to the pixel avoids blurry
+//! lines at 1.5×. Text is delegated to the `TextRenderer` of
 //! `waystep-render`.
 //!
-//! Notions Rust rencontrées : sous-module en ligne (`pub mod color { … }`),
-//! constantes (`const`), structure qui *emprunte* des données (`Painter<'a>`,
-//! avec durée de vie), `impl Trait` en argument et en retour, `VecDeque`
-//! (file à deux bouts), tests unitaires avec fermetures (`FnOnce`).
+//! Rust notions met here: inline submodule (`pub mod color { … }`),
+//! constants (`const`), a struct that *borrows* data (`Painter<'a>`, with
+//! a lifetime), `impl Trait` as argument and return type, `VecDeque`
+//! (double-ended queue), unit tests with closures (`FnOnce`).
 
 use std::collections::VecDeque;
 
 use tiny_skia::{FillRule, LineCap, Paint, PathBuilder, Pixmap, Rect, Stroke, Transform};
 use waystep_render::{theme::Rgba, Align, TextRenderer};
 
-/// Palette commune : un écran LCD sombre, à la manière des dock-apps d'origine.
+/// Shared palette: a dark LCD screen, in the manner of the original
+/// dock-apps.
 ///
-/// Module défini en ligne (entre accolades) plutôt que dans un fichier à
-/// part : les dock-apps écrivent `widgets::color::INK`.
+/// Module defined inline (between braces) rather than in a separate file:
+/// dock-apps write `widgets::color::INK`.
 pub mod color {
     use waystep_render::theme::Rgba;
 
+    /// Background of the recessed screen.
     pub const SCREEN: Rgba = Rgba::rgb(24, 28, 34);
+    /// Shadow side of the bevel (top and left).
     pub const BEZEL_DARK: Rgba = Rgba::rgb(60, 60, 60);
+    /// Lit side of the bevel (bottom and right).
     pub const BEZEL_LIGHT: Rgba = Rgba::rgb(235, 235, 235);
-    /// Valeur principale.
+    /// Main value.
     pub const INK: Rgba = Rgba::rgb(130, 220, 255);
-    /// Libellés et valeurs secondaires.
+    /// Labels and secondary values.
     pub const DIM: Rgba = Rgba::rgb(200, 204, 210);
-    /// Fond des jauges, graduations.
+    /// Gauge background, tick marks.
     pub const TRACK: Rgba = Rgba::rgb(46, 54, 64);
+    /// Alert levels, see [`level_color`](super::level_color).
     pub const GREEN: Rgba = Rgba::rgb(120, 230, 140);
     pub const AMBER: Rgba = Rgba::rgb(255, 190, 90);
     pub const RED: Rgba = Rgba::rgb(255, 110, 100);
 }
 
-/// Zone rectangulaire en pt.
+/// Rectangular area in pt.
 ///
-/// `Copy` permet de la passer par valeur sans la déplacer : elle reste
-/// utilisable après l'appel.
+/// `Copy` lets it be passed by value without moving it: it remains usable
+/// after the call.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Area {
+    /// Left edge.
     pub x: f32,
+    /// Top edge.
     pub y: f32,
+    /// Width.
     pub w: f32,
+    /// Height.
     pub h: f32,
 }
 
-/// Cadre de l'écran en creux et zone utile à l'intérieur, en pt.
+/// Frame of the recessed screen, in pt.
 pub const SCREEN: Area = Area {
     x: 4.0,
     y: 4.0,
     w: 56.0,
     h: 56.0,
 };
-/// Zone utile à l'intérieur de l'écran en creux, après le biseau et une
-/// petite marge : c'est là que la dock-app place son contenu.
+/// Usable area inside the recessed screen, after the bevel and a small
+/// margin: this is where the dock-app places its content.
 pub const INNER: Area = Area {
     x: 7.0,
     y: 6.0,
@@ -72,9 +81,9 @@ pub const INNER: Area = Area {
     h: 52.0,
 };
 
-/// Couleur d'alerte pour un taux d'occupation (0 à 1) : vert, ambre, rouge.
+/// Alert color for a usage ratio (0 to 1): green, amber, red.
 ///
-/// Seuils : rouge dès 90 %, ambre dès 70 %, vert en dessous.
+/// Thresholds: red from 90 %, amber from 70 %, green below.
 pub fn level_color(fraction: f32) -> Rgba {
     if fraction >= 0.9 {
         color::RED
@@ -85,11 +94,11 @@ pub fn level_color(fraction: f32) -> Rgba {
     }
 }
 
-/// Historique borné de valeurs normalisées (0 à 1), la plus récente en dernier.
+/// Bounded history of normalized values (0 to 1), most recent last.
 ///
-/// Sert aux graphes ([`Painter::graph`]) : une dock-app y pousse une mesure
-/// à chaque `tick`. Un `VecDeque` permet d'ajouter à la fin et de retirer
-/// au début à coût constant, ce qui convient à une fenêtre glissante.
+/// Used by graphs ([`Painter::graph`]): a dock-app pushes a measurement
+/// into it at each `tick`. A `VecDeque` allows appending at the end and
+/// removing at the front in constant time, which suits a sliding window.
 #[derive(Debug, Clone)]
 pub struct History {
     cap: usize,
@@ -97,7 +106,7 @@ pub struct History {
 }
 
 impl History {
-    /// Historique vide de capacité `cap` (au moins 1).
+    /// Empty history with capacity `cap` (at least 1).
     pub fn new(cap: usize) -> Self {
         History {
             cap: cap.max(1),
@@ -105,9 +114,9 @@ impl History {
         }
     }
 
-    /// Ajoute une valeur ; la plus ancienne est retirée si la capacité est
-    /// atteinte. Une valeur négative devient 0, une valeur non finie (NaN,
-    /// infini) aussi, pour ne pas fausser le dessin.
+    /// Adds a value; the oldest one is dropped when capacity is reached. A
+    /// negative value becomes 0, and so does a non-finite one (NaN,
+    /// infinity), so as not to distort the drawing.
     pub fn push(&mut self, v: f32) {
         if self.values.len() == self.cap {
             self.values.pop_front();
@@ -116,38 +125,40 @@ impl History {
             .push_back(if v.is_finite() { v.max(0.0) } else { 0.0 });
     }
 
+    /// Number of stored values (at most the capacity).
     pub fn len(&self) -> usize {
         self.values.len()
     }
 
+    /// True as long as no value has been pushed.
     pub fn is_empty(&self) -> bool {
         self.values.is_empty()
     }
 
-    /// Valeurs de la plus ancienne à la plus récente.
+    /// Values from oldest to most recent.
     ///
-    /// `impl DoubleEndedIterator<…> + '_` : on renvoie « un itérateur
-    /// parcourable dans les deux sens », sans nommer son type exact ; `'_`
-    /// indique qu'il emprunte l'historique. `copied()` donne des `f32` au
-    /// lieu de références.
+    /// `impl DoubleEndedIterator<…> + '_`: we return "an iterator that can
+    /// be walked in both directions" without naming its exact type; `'_`
+    /// says it borrows the history. `copied()` yields `f32`s instead of
+    /// references.
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = f32> + '_ {
         self.values.iter().copied()
     }
 
-    /// Plus grande valeur, ou 0 si l'historique est vide. Utile pour
-    /// mettre un graphe à l'échelle de son maximum.
+    /// Largest value, or 0 if the history is empty. Useful to scale a
+    /// graph to its maximum.
     pub fn max(&self) -> f32 {
         self.values.iter().copied().fold(0.0, f32::max)
     }
 }
 
-/// Dessine dans le pixmap d'une tuile, en pt.
+/// Draws into a tile's pixmap, in pt.
 ///
-/// Le `Painter` ne possède ni l'image ni le moteur de texte : il les
-/// *emprunte* en écriture (`&'a mut`). La durée de vie `'a` garantit qu'il
-/// ne survit pas à ce qu'il emprunte ; on le crée donc dans `draw` et il
-/// disparaît à la fin de l'appel. Pendant ce temps, personne d'autre ne
-/// peut modifier l'image (règle d'exclusivité de `&mut`).
+/// The `Painter` owns neither the image nor the text engine: it *borrows*
+/// them mutably (`&'a mut`). The `'a` lifetime guarantees it does not
+/// outlive what it borrows; so it is created in `draw` and disappears at
+/// the end of the call. Meanwhile, nobody else can modify the image (the
+/// exclusivity rule of `&mut`).
 pub struct Painter<'a> {
     canvas: &'a mut Pixmap,
     scale: f32,
@@ -155,7 +166,7 @@ pub struct Painter<'a> {
 }
 
 impl<'a> Painter<'a> {
-    /// Prépare le dessin sur `canvas` au facteur `scale` (celui reçu par
+    /// Prepares drawing on `canvas` at factor `scale` (the one received by
     /// `draw`).
     pub fn new(canvas: &'a mut Pixmap, scale: f64, text: &'a mut TextRenderer) -> Self {
         Painter {
@@ -165,25 +176,25 @@ impl<'a> Painter<'a> {
         }
     }
 
-    /// Bord physique (px) correspondant à une coordonnée en pt.
+    /// Physical edge (px) matching a coordinate in pt.
     fn px(&self, pt: f32) -> f32 {
         (pt * self.scale).round()
     }
 
-    /// Épaisseur d'un trait fin : 1 pt, jamais moins d'un pixel.
+    /// Thickness of a thin line: 1 pt, never less than one pixel.
     fn hairline(&self) -> f32 {
         self.scale.round().max(1.0)
     }
 
-    /// Rectangle plein, bords alignés sur les pixels.
+    /// Filled rectangle, edges snapped to pixels.
     pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, c: Rgba) {
         let (x0, y0) = (self.px(x), self.px(y));
         let (x1, y1) = (self.px(x + w), self.px(y + h));
         self.rect_px(x0, y0, x1 - x0, y1 - y0, c);
     }
 
-    /// Rectangle plein en pixels physiques, déjà arrondis. Un rectangle
-    /// de taille nulle ou négative est ignoré (`from_xywh` renvoie `None`).
+    /// Filled rectangle in physical pixels, already rounded. A rectangle of
+    /// zero or negative size is ignored (`from_xywh` returns `None`).
     fn rect_px(&mut self, x: f32, y: f32, w: f32, h: f32, c: Rgba) {
         if let Some(r) = Rect::from_xywh(x, y, w, h) {
             let mut paint = Paint::default();
@@ -193,11 +204,11 @@ impl<'a> Painter<'a> {
         }
     }
 
-    /// Écran LCD en creux occupant la tuile ; renvoie la zone utile.
+    /// Recessed LCD screen filling the tile; returns the usable area.
     ///
-    /// Le fond est rempli, puis le biseau est tracé avec un trait fin :
-    /// sombre en haut et à gauche, clair en bas et à droite, ce qui donne
-    /// l'effet d'un écran enfoncé (lumière venant d'en haut à gauche).
+    /// The background is filled, then the bevel is drawn with a thin line:
+    /// dark at the top and left, light at the bottom and right, which gives
+    /// the effect of a sunken screen (light coming from the top left).
     pub fn screen(&mut self) -> Area {
         let Area { x, y, w, h } = SCREEN;
         let t = self.hairline();
@@ -211,11 +222,11 @@ impl<'a> Painter<'a> {
         INNER
     }
 
-    /// Texte dans `[x, x+w]`, centré verticalement autour de `center_y`.
+    /// Text within `[x, x+w]`, vertically centered on `center_y`.
     ///
-    /// Toutes les grandeurs sont converties en pixels avant d'être confiées
-    /// au `TextRenderer`. L'attribut `#[allow(…)]` fait taire l'avertissement
-    /// de Clippy (l'analyseur de style) sur le nombre de paramètres.
+    /// All sizes are converted to pixels before being handed to the
+    /// `TextRenderer`. The `#[allow(…)]` attribute silences the warning of
+    /// Clippy (the style linter) about the number of parameters.
     #[allow(clippy::too_many_arguments)]
     pub fn text(
         &mut self,
@@ -241,15 +252,15 @@ impl<'a> Painter<'a> {
         );
     }
 
-    /// Le texte tient-il dans `w` pt sans être tronqué ?
+    /// Does the text fit in `w` pt without being truncated?
     pub fn fits(&mut self, s: &str, size: f32, bold: bool, w: f32) -> bool {
         self.text.measure(s, size * self.scale, bold) <= w * self.scale
     }
 
-    /// Plus grande taille de `sizes` (décroissantes) à laquelle `s` tient
-    /// dans `w` pt ; la dernière si aucune ne convient (le texte sera tronqué).
+    /// Largest size from `sizes` (in decreasing order) at which `s` fits in
+    /// `w` pt; the last one if none fits (the text will be truncated).
     ///
-    /// Si `sizes` est vide, 7 pt par défaut.
+    /// If `sizes` is empty, 7 pt by default.
     pub fn fitting_size(&mut self, s: &str, sizes: &[f32], bold: bool, w: f32) -> f32 {
         sizes
             .iter()
@@ -259,11 +270,11 @@ impl<'a> Painter<'a> {
             .unwrap_or(7.0)
     }
 
-    /// Jauge horizontale : piste sombre, remplissage proportionnel à `fraction`.
+    /// Horizontal gauge: dark track, fill proportional to `fraction`.
     ///
-    /// `fraction` est ramenée dans 0..=1 (une valeur non finie vaut 0). La
-    /// longueur remplie est calculée en pixels entiers à partir des bords
-    /// déjà arrondis de la piste, pour rester proportionnelle à tout scale.
+    /// `fraction` is clamped to 0..=1 (a non-finite value counts as 0). The
+    /// filled length is computed in whole pixels from the already rounded
+    /// edges of the track, so it stays proportional at any scale.
     pub fn bar(&mut self, x: f32, y: f32, w: f32, h: f32, fraction: f32, c: Rgba) {
         let f = if fraction.is_finite() {
             fraction.clamp(0.0, 1.0)
@@ -273,7 +284,7 @@ impl<'a> Painter<'a> {
         self.rect(x, y, w, h, color::TRACK);
         let (x0, x1) = (self.px(x), self.px(x + w));
         let mut fill = ((x1 - x0) * f).round();
-        // Une valeur non nulle se voit toujours.
+        // A non-zero value is always visible.
         if f > 0.0 {
             fill = fill.max(self.hairline());
         }
@@ -281,9 +292,9 @@ impl<'a> Painter<'a> {
         self.rect_px(x0, y0, fill, y1 - y0, c);
     }
 
-    /// Jauge verticale (remplissage depuis le bas).
+    /// Vertical gauge (filled from the bottom).
     ///
-    /// Même calcul que [`Painter::bar`], sur l'axe vertical.
+    /// Same computation as [`Painter::bar`], on the vertical axis.
     pub fn vbar(&mut self, x: f32, y: f32, w: f32, h: f32, fraction: f32, c: Rgba) {
         let f = if fraction.is_finite() {
             fraction.clamp(0.0, 1.0)
@@ -300,15 +311,14 @@ impl<'a> Painter<'a> {
         self.rect_px(x0, y1 - fill, x1 - x0, fill, c);
     }
 
-    /// Graphe d'historique en colonnes de 1 pt, la valeur la plus récente à
-    /// droite. `values` : de la plus ancienne à la plus récente, dans 0..=1.
+    /// History graph in 1 pt columns, most recent value on the right.
+    /// `values`: from oldest to most recent, in 0..=1.
     ///
-    /// `values` accepte tout itérateur parcourable à l'envers
-    /// (`impl DoubleEndedIterator`), par exemple [`History::iter`]. On le
-    /// parcourt depuis la fin (`rev`) pour placer la valeur la plus récente
-    /// contre le bord droit, et on s'arrête quand la zone est pleine
-    /// (`take`). Les valeurs nulles laissent la colonne vide ; les autres
-    /// font au moins un trait fin de haut.
+    /// `values` accepts any iterator that can be walked backwards
+    /// (`impl DoubleEndedIterator`), for example [`History::iter`]. It is
+    /// walked from the end (`rev`) to put the most recent value against the
+    /// right edge, and we stop when the area is full (`take`). Zero values
+    /// leave the column empty; the others are at least one thin line high.
     pub fn graph(
         &mut self,
         area: Area,
@@ -338,13 +348,12 @@ impl<'a> Painter<'a> {
         }
     }
 
-    /// Segment anticrénelé d'épaisseur `width` pt (aiguilles, graduations).
+    /// Anti-aliased segment of thickness `width` pt (needles, tick marks).
     ///
-    /// Contrairement aux rectangles, les formes obliques ne sont pas
-    /// alignées sur les pixels : l'anticrénelage adoucit leurs bords.
-    /// `Paint { anti_alias: true, ..Paint::default() }` construit la
-    /// structure en ne changeant qu'un champ par rapport aux valeurs par
-    /// défaut.
+    /// Unlike rectangles, slanted shapes are not snapped to pixels:
+    /// anti-aliasing softens their edges.
+    /// `Paint { anti_alias: true, ..Paint::default() }` builds the struct
+    /// changing only one field compared with the default values.
     pub fn line(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, c: Rgba) {
         let s = self.scale;
         let mut pb = PathBuilder::new();
@@ -367,10 +376,10 @@ impl<'a> Painter<'a> {
             .stroke_path(&path, &paint, &stroke, Transform::identity(), None);
     }
 
-    /// Polygone plein anticrénelé (flèches, éclair de charge…).
+    /// Anti-aliased filled polygon (arrows, charging bolt…).
     ///
-    /// `points` en pt ; le polygone est fermé automatiquement. Une liste
-    /// vide ne dessine rien (`split_first` renvoie `None`).
+    /// `points` in pt; the polygon is closed automatically. An empty list
+    /// draws nothing (`split_first` returns `None`).
     pub fn polygon(&mut self, points: &[(f32, f32)], c: Rgba) {
         let s = self.scale;
         let Some((first, rest)) = points.split_first() else {
@@ -399,7 +408,7 @@ impl<'a> Painter<'a> {
         );
     }
 
-    /// Disque plein anticrénelé.
+    /// Anti-aliased filled disc.
     pub fn disc(&mut self, cx: f32, cy: f32, r: f32, c: Rgba) {
         let s = self.scale;
         let Some(path) = PathBuilder::from_circle(cx * s, cy * s, (r * s).max(0.5)) else {
@@ -420,21 +429,21 @@ impl<'a> Painter<'a> {
     }
 }
 
-/// Tests de rendu : on dessine dans une tuile de 64 pt à un scale donné,
-/// puis on lit la couleur de pixels précis.
+/// Rendering tests: draw into a 64 pt tile at a given scale, then read the
+/// color of specific pixels.
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Couleur (sans alpha) du pixel `(x, y)`.
+    /// Color (without alpha) of pixel `(x, y)`.
     fn rgb(p: &Pixmap, x: u32, y: u32) -> (u8, u8, u8) {
         let c = p.pixel(x, y).unwrap();
         (c.red(), c.green(), c.blue())
     }
 
-    /// Crée une tuile au scale voulu, exécute le dessin `f` dessus et rend
-    /// l'image. `impl FnOnce(&mut Painter)` accepte n'importe quelle
-    /// fermeture appelée une seule fois avec le `Painter`.
+    /// Creates a tile at the wanted scale, runs the drawing `f` on it and
+    /// returns the image. `impl FnOnce(&mut Painter)` accepts any closure
+    /// called once with the `Painter`.
     fn painter_test(scale: f64, f: impl FnOnce(&mut Painter)) -> Pixmap {
         let px = (64.0 * scale).round() as u32;
         let mut pixmap = Pixmap::new(px, px).unwrap();
@@ -443,8 +452,8 @@ mod tests {
         pixmap
     }
 
-    /// La capacité est respectée (la plus ancienne valeur sort), l'ordre est
-    /// conservé et un NaN est enregistré comme 0.
+    /// Capacity is respected (the oldest value leaves), order is kept and a
+    /// NaN is recorded as 0.
     #[test]
     fn history_is_bounded_and_ordered() {
         let mut h = History::new(3);
@@ -456,15 +465,15 @@ mod tests {
         assert_eq!(h.max(), 0.4);
     }
 
-    /// À 1×, 1,5× et 2×, une jauge à 50 % remplit bien sa moitié gauche :
-    /// l'arrondi au pixel ne décale pas la proportion.
+    /// At 1×, 1.5× and 2×, a gauge at 50 % does fill its left half: pixel
+    /// rounding does not shift the proportion.
     #[test]
     fn bar_fill_is_proportional_at_every_scale() {
         for scale in [1.0, 1.5, 2.0] {
             let p = painter_test(scale, |g| g.bar(8.0, 20.0, 40.0, 4.0, 0.5, color::GREEN));
             let s = scale as f32;
             let y = (22.0 * s) as u32;
-            // La moitié gauche est remplie, la moitié droite ne l'est pas.
+            // The left half is filled, the right half is not.
             assert_eq!(
                 rgb(&p, (18.0 * s) as u32, y),
                 (120, 230, 140),
@@ -474,8 +483,8 @@ mod tests {
         }
     }
 
-    /// Une valeur minuscule mais non nulle remplit au moins un pixel ; une
-    /// valeur nulle n'en remplit aucun.
+    /// A tiny but non-zero value fills at least one pixel; a zero value
+    /// fills none.
     #[test]
     fn tiny_values_stay_visible() {
         let p = painter_test(1.0, |g| g.bar(8.0, 20.0, 40.0, 4.0, 0.001, color::RED));
@@ -484,7 +493,7 @@ mod tests {
         assert_eq!(rgb(&p, 8, 21), (46, 54, 64));
     }
 
-    /// Ordre des colonnes du graphe, à 2× (1 pt = 2 px).
+    /// Order of the graph's columns, at 2× (1 pt = 2 px).
     #[test]
     fn graph_puts_the_newest_value_on_the_right() {
         let area = Area {
@@ -496,16 +505,16 @@ mod tests {
         let p = painter_test(2.0, |g| {
             g.graph(area, [1.0, 0.0, 0.5].into_iter(), color::INK, true)
         });
-        // Dernière colonne (29..30 pt) : 0,5 → moitié basse seulement.
+        // Last column (29..30 pt): 0.5 → bottom half only.
         assert_eq!(rgb(&p, 59, 58), (130, 220, 255));
         assert_eq!(rgb(&p, 59, 22), (46, 54, 64));
-        // Avant-dernière (28..29 pt) : 0 → vide. Antépénultième : 1 → pleine.
+        // Second to last (28..29 pt): 0 → empty. Third to last: 1 → full.
         assert_eq!(rgb(&p, 57, 58), (46, 54, 64));
         assert_eq!(rgb(&p, 55, 22), (130, 220, 255));
     }
 
-    /// Fond de l'écran, biseau sombre à gauche et clair à droite, zone utile
-    /// incluse dans l'écran, et transparence autour.
+    /// Screen background, dark bevel on the left and light on the right,
+    /// usable area inside the screen, and transparency around it.
     #[test]
     fn screen_bezel_and_inner_area() {
         let p = painter_test(2.0, |g| {
@@ -515,11 +524,11 @@ mod tests {
         assert_eq!(rgb(&p, 64, 64), (24, 28, 34));
         assert_eq!(rgb(&p, 8, 60), (60, 60, 60));
         assert_eq!(rgb(&p, 119, 60), (235, 235, 235));
-        // Hors de l'écran : transparent, la tuile du dock reste visible.
+        // Outside the screen: transparent, the dock tile stays visible.
         assert_eq!(p.pixel(2, 2).unwrap().alpha(), 0);
     }
 
-    /// Un taux dans chacune des trois plages de couleur.
+    /// One ratio in each of the three color ranges.
     #[test]
     fn level_colors() {
         assert_eq!(level_color(0.2), color::GREEN);

@@ -1,38 +1,39 @@
-//! Grab de redimensionnement d'une fenêtre à la souris.
+//! Grab for resizing a window with the mouse.
 //!
-//! # Place dans l'ensemble
+//! # Place in the whole
 //!
-//! Lancé par `Waystep::start_resize` (`shell.rs` : clic sur la barre de
-//! redimensionnement de Waystep) ou par `resize_request`
-//! (`handlers/xdg_shell.rs` : bord dessiné par l'application).
+//! Started by `Waystep::start_resize` (`shell.rs`: click on Waystep's
+//! resize bar) or by `resize_request` (`handlers/xdg_shell.rs`: border
+//! drawn by the application).
 //!
-//! Le redimensionnement d'une fenêtre Wayland est asynchrone : le
-//! compositeur *propose* une taille par un `configure`, et le client
-//! dessine à cette taille (ou à une autre, s'il a des contraintes) puis
-//! valide par un commit. Quand on tire le bord gauche ou haut, la position
-//! de la fenêtre doit changer en même temps que sa taille ; on ne peut
-//! donc la déplacer qu'au commit, quand la taille réelle est connue. C'est
-//! le rôle de [`ResizeSurfaceState`], rangé dans la surface, et de
-//! [`handle_commit`], appelé par `handlers/compositor.rs`.
+//! Resizing a Wayland window is asynchronous: the compositor *proposes* a
+//! size with a `configure`, and the client draws at that size (or at
+//! another one, if it has constraints) then validates with a commit. When
+//! the left or top edge is dragged, the window's position must change
+//! together with its size; so it can only be moved at commit time, once the
+//! actual size is known. That is the role of [`ResizeSurfaceState`], stored
+//! in the surface, and of [`handle_commit`], called by
+//! `handlers/compositor.rs`.
 //!
-//! Les fenêtres X11 (via XWayland, le serveur X qui fait tourner les
-//! anciennes applications sous Wayland) prennent au contraire leur taille
-//! immédiatement : leur cas est traité directement dans `motion`.
+//! X11 windows (through XWayland, the X server that runs legacy
+//! applications under Wayland) on the contrary take their size
+//! immediately: their case is handled directly in `motion`.
 //!
-//! # Notions Rust rencontrées ici
+//! # Rust notions met here
 //!
-//! - Macro `bitflags!` (bibliothèque externe) : génère un type d'ensemble
-//!   de drapeaux binaires combinables par `|`, avec `intersects`, `bits`…
-//! - `impl From<A> for B` : conversion standard ; elle rend aussi
-//!   disponible `a.into()` là où un `B` est attendu.
-//! - `enum` à variantes porteuses de données (`Resizing { edges, … }`) :
-//!   chaque variante a ses propres champs, et `match` les extrait.
-//! - Générique avec contrainte `where F: FnOnce(&mut Self) -> T` : la
-//!   fonction accepte n'importe quelle fermeture appelée une seule fois avec
-//!   l'état, et renvoie ce que la fermeture renvoie.
-//! - `RefCell` : mutabilité intérieure, voir `move_grab.rs`.
-//! - `bool::then` / `then_some` : transformer une condition en `Option`
-//!   (`Some(valeur)` si vrai, `None` sinon).
+//! - The `bitflags!` macro (external library): generates a set type of
+//!   binary flags that can be combined with `|`, with `intersects`,
+//!   `bits`…
+//! - `impl From<A> for B`: the standard conversion; it also makes `a.into()`
+//!   available wherever a `B` is expected.
+//! - `enum` with data-carrying variants (`Resizing { edges, … }`): each
+//!   variant has its own fields, and `match` extracts them.
+//! - Generic with a bound `where F: FnOnce(&mut Self) -> T`: the function
+//!   accepts any closure called once with the state, and returns whatever
+//!   the closure returns.
+//! - `RefCell`: interior mutability, see `move_grab.rs`.
+//! - `bool::then` / `then_some`: turn a condition into an `Option`
+//!   (`Some(value)` if true, `None` otherwise).
 
 use crate::Waystep;
 use smithay::utils::IsAlive;
@@ -53,11 +54,11 @@ use smithay::{
 };
 use std::cell::RefCell;
 
-// Bords saisis. Les valeurs reprennent exactement celles de
-// `xdg_toplevel::ResizeEdge` (haut = 1, bas = 2, gauche = 4, droite = 8,
-// coins = sommes), ce qui permet la conversion directe plus bas.
+// Grabbed edges. The values match exactly those of
+// `xdg_toplevel::ResizeEdge` (top = 1, bottom = 2, left = 4, right = 8,
+// corners = sums), which allows the direct conversion below.
 bitflags::bitflags! {
-    /// Bord ou coin de la fenêtre tiré pendant un redimensionnement.
+    /// Edge or corner of the window dragged during a resize.
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
     pub struct ResizeEdge: u32 {
         const TOP          = 0b0001;
@@ -73,10 +74,10 @@ bitflags::bitflags! {
     }
 }
 
-/// Conversion depuis le bord du protocole `xdg_shell`.
+/// Conversion from the `xdg_shell` protocol's edge.
 ///
-/// Le `unwrap()` ne peut pas échouer pour les valeurs définies par le
-/// protocole, toutes composées des quatre bits ci-dessus.
+/// The `unwrap()` cannot fail for the values defined by the protocol, all
+/// made of the four bits above.
 impl From<xdg_toplevel::ResizeEdge> for ResizeEdge {
     #[inline]
     fn from(x: xdg_toplevel::ResizeEdge) -> Self {
@@ -84,25 +85,25 @@ impl From<xdg_toplevel::ResizeEdge> for ResizeEdge {
     }
 }
 
-/// Redimensionnement en cours d'une fenêtre.
+/// A window resize in progress.
 pub struct ResizeSurfaceGrab {
     start_data: PointerGrabStartData<Waystep>,
     window: Window,
 
-    /// Bord ou coin tiré.
+    /// Dragged edge or corner.
     edges: ResizeEdge,
 
-    /// Position et taille de la fenêtre au début du grab.
+    /// Position and size of the window at the start of the grab.
     initial_rect: Rectangle<i32, Logical>,
-    /// Dernière taille proposée au client, bornée par ses tailles minimale
-    /// et maximale.
+    /// Last size proposed to the client, clamped to its minimum and maximum
+    /// sizes.
     last_window_size: Size<i32, Logical>,
 }
 
 impl ResizeSurfaceGrab {
-    /// Prépare le grab et inscrit dans la surface (fenêtres Wayland
-    /// seulement) qu'un redimensionnement est en cours, pour que
-    /// [`handle_commit`] corrige la position aux commits suivants.
+    /// Prepares the grab and records in the surface (Wayland windows only)
+    /// that a resize is in progress, so that [`handle_commit`] corrects the
+    /// position on the following commits.
     pub fn start(
         start_data: PointerGrabStartData<Waystep>,
         window: Window,
@@ -130,12 +131,12 @@ impl ResizeSurfaceGrab {
     }
 }
 
-/// Comportement du grab pour chaque événement du pointeur. Comme pour le
-/// déplacement (`move_grab.rs`), seules `motion`, `button` et `unset` ont
-/// une logique propre ; les autres transmettent l'événement tel quel.
+/// Behavior of the grab for each pointer event. As for moving
+/// (`move_grab.rs`), only `motion`, `button` and `unset` have their own
+/// logic; the others forward the event unchanged.
 impl PointerGrab<Waystep> for ResizeSurfaceGrab {
-    /// Le pointeur bouge : on calcule la nouvelle taille et on la propose à
-    /// la fenêtre.
+    /// The pointer moves: we compute the new size and propose it to the
+    /// window.
     fn motion(
         &mut self,
         data: &mut Waystep,
@@ -145,15 +146,15 @@ impl PointerGrab<Waystep> for ResizeSurfaceGrab {
     ) {
         // While the grab is active, no client has pointer focus
         handle.motion(data, None, event);
-        // Fenêtre fermée ou retirée de l'écran pendant le redimensionnement.
+        // Window closed or removed from the screen during the resize.
         if !self.window.alive() || data.space.element_location(&self.window).is_none() {
             handle.unset_grab(self, data, event.serial, event.time, true);
             return;
         }
 
-        // Étape 1 : nouvelle taille brute d'après le déplacement du pointeur.
-        // Tirer le bord gauche (ou haut) vers la gauche (ou le haut) agrandit
-        // la fenêtre : le déplacement est alors pris en sens inverse.
+        // Step 1: raw new size from the pointer movement. Dragging the left
+        // (or top) edge to the left (or up) enlarges the window: the
+        // movement is then taken in the opposite direction.
         let mut delta = event.location - self.start_data.location;
 
         let mut new_window_width = self.initial_rect.size.w;
@@ -175,10 +176,10 @@ impl PointerGrab<Waystep> for ResizeSurfaceGrab {
             new_window_height = (self.initial_rect.size.h as f64 + delta.y) as i32;
         }
 
-        // Étape 2 : bornes imposées par l'application. Une fenêtre Wayland
-        // les déclare dans l'état de sa surface (`set_min_size`,
-        // `set_max_size`), une fenêtre X11 dans ses indications de taille.
-        // Une valeur nulle signifie « pas de limite ».
+        // Step 2: bounds imposed by the application. A Wayland window
+        // declares them in its surface state (`set_min_size`,
+        // `set_max_size`), an X11 window in its size hints. A zero value
+        // means "no limit".
         let (min_size, max_size) = match (self.window.toplevel(), self.window.x11_surface()) {
             (Some(t), _) => compositor::with_states(t.wl_surface(), |states| {
                 let mut guard = states.cached_state.get::<SurfaceCachedState>();
@@ -206,15 +207,15 @@ impl PointerGrab<Waystep> for ResizeSurfaceGrab {
             max_size.h
         };
 
-        // Étape 3 : taille finale, bornée.
+        // Step 3: final size, clamped.
         self.last_window_size = Size::from((
             new_window_width.max(min_width).min(max_width),
             new_window_height.max(min_height).min(max_height),
         ));
 
         if let Some(x) = self.window.x11_surface() {
-            // X11 : la fenêtre prend aussitôt sa nouvelle taille ; les bords
-            // gauche et haut déplacent son coin.
+            // X11: the window takes its new size at once; the left and top
+            // edges move its corner.
             let size = self.last_window_size;
             let mut loc = self.initial_rect.loc;
             if self.edges.intersects(ResizeEdge::LEFT) {
@@ -227,8 +228,9 @@ impl PointerGrab<Waystep> for ResizeSurfaceGrab {
             data.space.map_element(self.window.clone(), loc, true);
             return;
         }
-        // Étape 4 (Wayland) : proposer la taille par un `configure`. La
-        // position sera corrigée au commit du client (`handle_commit`).
+        // Step 4 (Wayland): propose the size with a `configure`. The
+        // position will be corrected on the client's commit
+        // (`handle_commit`).
         let Some(xdg) = self.window.toplevel() else {
             return;
         };
@@ -250,7 +252,7 @@ impl PointerGrab<Waystep> for ResizeSurfaceGrab {
         handle.relative_motion(data, focus, event);
     }
 
-    /// Bouton : le relâchement du bouton gauche termine le redimensionnement.
+    /// Button: releasing the left button ends the resize.
     fn button(
         &mut self,
         data: &mut Waystep,
@@ -264,7 +266,7 @@ impl PointerGrab<Waystep> for ResizeSurfaceGrab {
         const BTN_LEFT: u32 = 0x110;
 
         if !handle.current_pressed().contains(&BTN_LEFT) {
-            // No more buttons are pressed, release the grab (voir `unset`).
+            // No more buttons are pressed, release the grab (see `unset`).
             handle.unset_grab(self, data, event.serial, event.time, true);
         }
     }
@@ -358,12 +360,12 @@ impl PointerGrab<Waystep> for ResizeSurfaceGrab {
         &self.start_data
     }
 
-    /// Fin du redimensionnement, bouton relâché ou grab annulé (verrouillage,
-    /// autre grab) : l'état « Resizing » ne doit pas rester posé.
+    /// End of the resize, button released or grab cancelled (lock, another
+    /// grab): the "Resizing" state must not stay set.
     ///
-    /// La surface passe en « attente du dernier commit » : le client va
-    /// répondre à ce dernier configure, et c'est à ce commit que la position
-    /// est corrigée une dernière fois. Rien à faire pour une fenêtre X11.
+    /// The surface switches to "waiting for the last commit": the client
+    /// will answer this last configure, and it is on that commit that the
+    /// position is corrected one last time. Nothing to do for an X11 window.
     fn unset(&mut self, _data: &mut Waystep) {
         let Some(xdg) = self.window.toplevel() else {
             return;
@@ -390,16 +392,16 @@ impl PointerGrab<Waystep> for ResizeSurfaceGrab {
 /// It is stored inside of WlSurface,
 /// and can be accessed using [`ResizeSurfaceState::with`]
 ///
-/// Machine à trois états : `Idle` (rien en cours) → `Resizing` (pendant le
-/// grab) → `WaitingForLastCommit` (grab fini, dernier commit attendu) →
-/// `Idle`. Le ranger dans la surface plutôt que dans le grab permet de
-/// traiter les commits qui arrivent après la fin du grab.
+/// A three-state machine: `Idle` (nothing in progress) → `Resizing` (during
+/// the grab) → `WaitingForLastCommit` (grab over, last commit expected) →
+/// `Idle`. Storing it in the surface rather than in the grab makes it
+/// possible to handle commits that arrive after the grab has ended.
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Default)]
 enum ResizeSurfaceState {
-    /// Aucun redimensionnement en cours (valeur par défaut, `#[default]`).
+    /// No resize in progress (the default value, `#[default]`).
     #[default]
     Idle,
-    /// Grab en cours.
+    /// Grab in progress.
     Resizing {
         edges: ResizeEdge,
         /// The initial window size and location.
@@ -414,13 +416,12 @@ enum ResizeSurfaceState {
 }
 
 impl ResizeSurfaceState {
-    /// Donne accès en écriture à l'état rangé dans `surface`, en le créant
-    /// (à `Idle`) s'il n'existe pas encore.
+    /// Gives write access to the state stored in `surface`, creating it (as
+    /// `Idle`) if it does not exist yet.
     ///
-    /// Smithay attache à chaque surface une table de données typée
-    /// (`data_map`) : on y range un `RefCell<ResizeSurfaceState>`, que
-    /// `borrow_mut()` permet de modifier bien que la table ne soit accessible
-    /// qu'en lecture.
+    /// Smithay attaches a typed data table (`data_map`) to each surface: we
+    /// store a `RefCell<ResizeSurfaceState>` in it, which `borrow_mut()`
+    /// lets us modify even though the table is only accessible for reading.
     fn with<F, T>(surface: &WlSurface, cb: F) -> T
     where
         F: FnOnce(&mut Self) -> T,
@@ -433,9 +434,9 @@ impl ResizeSurfaceState {
         })
     }
 
-    /// Au commit : renvoie les bords tirés et le rectangle de départ si un
-    /// redimensionnement est en cours ou vient de finir (et repasse alors à
-    /// `Idle`) ; `None` sinon.
+    /// On commit: returns the dragged edges and the starting rectangle if a
+    /// resize is in progress or has just finished (and then goes back to
+    /// `Idle`); `None` otherwise.
     fn commit(&mut self) -> Option<(ResizeEdge, Rectangle<i32, Logical>)> {
         match *self {
             Self::Resizing {
@@ -458,15 +459,14 @@ impl ResizeSurfaceState {
 
 /// Should be called on `WlSurface::commit`
 ///
-/// Corrige la position d'une fenêtre Wayland redimensionnée par le bord
-/// gauche ou haut : le bord opposé (droit ou bas) doit rester en place,
-/// quelle que soit la taille que le client a finalement adoptée.
+/// Corrects the position of a Wayland window resized by its left or top
+/// edge: the opposite edge (right or bottom) must stay in place, whatever
+/// size the client finally adopted.
 ///
-/// Le type de retour `Option<()>` ne porte aucune valeur utile : il permet
-/// seulement d'utiliser `?` pour sortir tôt quand la surface n'est pas une
-/// fenêtre affichée.
+/// The return type `Option<()>` carries no useful value: it only allows
+/// using `?` to leave early when the surface is not a displayed window.
 pub fn handle_commit(space: &mut Space<Window>, surface: &WlSurface) -> Option<()> {
-    // Étape 1 : la fenêtre dont `surface` est la surface principale.
+    // Step 1: the window whose main surface is `surface`.
     let window = space
         .elements()
         .find(|w| w.toplevel().is_some_and(|t| t.wl_surface() == surface))
@@ -475,10 +475,10 @@ pub fn handle_commit(space: &mut Space<Window>, surface: &WlSurface) -> Option<(
     let mut window_loc = space.element_location(&window)?;
     let geometry = window.geometry();
 
-    // Étape 2 : nouvelle position, axe par axe. `None` sur un axe : rien à
-    // changer (bord droit ou bas tiré, ou pas de redimensionnement).
-    // Exemple : fenêtre de 400 de large en x = 100, tirée par la gauche
-    // jusqu'à 500 de large ; x devient 100 + (400 − 500) = 0.
+    // Step 2: new position, axis by axis. `None` on an axis: nothing to
+    // change (right or bottom edge dragged, or no resize).
+    // Example: a window 400 wide at x = 100, dragged by the left edge to
+    // 500 wide; x becomes 100 + (400 − 500) = 0.
     let new_loc: Point<Option<i32>, Logical> = ResizeSurfaceState::with(surface, |state| {
         state
             .commit()

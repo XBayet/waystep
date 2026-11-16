@@ -1,34 +1,32 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Liste des fenêtres pour les barres des tâches :
-//! `wlr-foreign-toplevel-management-unstable-v1` (waybar, sfwbar…), avec
-//! activation, fermeture, miniaturisation, maximisation et plein écran, et
-//! `ext-foreign-toplevel-list-v1` (lecture seule).
+//! Window list for taskbars:
+//! `wlr-foreign-toplevel-management-unstable-v1` (waybar, sfwbar…), with
+//! activate, close, miniaturize, maximize and fullscreen, and
+//! `ext-foreign-toplevel-list-v1` (read-only).
 //!
-//! # Place dans l'ensemble
+//! # Place in the whole
 //!
-//! Une barre des tâches est un client Wayland comme un autre : elle ne voit
-//! pas les fenêtres des autres applications. Ces deux protocoles lui
-//! donnent une « poignée » (handle) par fenêtre de premier niveau
-//! (**toplevel**), avec titre, identifiant d'application, états et écran ;
-//! le protocole wlr permet en plus d'agir sur la fenêtre.
+//! A taskbar is a Wayland client like any other: it cannot see the windows
+//! of other applications. These two protocols give it a "handle" per
+//! top-level window (**toplevel**), with title, application id, states and
+//! screen; the wlr protocol additionally allows acting on the window.
 //!
-//! La synchronisation se fait par comparaison : `main.rs` appelle
-//! [`Waystep::refresh_toplevels`] à chaque tour de boucle ; on y calcule un
-//! instantané ([`Snapshot`]) de chaque fenêtre, et on n'envoie aux barres
-//! que ce qui a changé depuis l'instantané précédent. Les actions demandées
-//! par les barres sont relayées aux fonctions habituelles (`focus.rs`,
-//! `layout.rs`, `shell.rs`…).
+//! Synchronization works by comparison: `main.rs` calls
+//! [`Waystep::refresh_toplevels`] on every loop iteration; it computes a
+//! snapshot ([`Snapshot`]) of each window, and only what changed since the
+//! previous snapshot is sent to the bars. Actions requested by the bars are
+//! forwarded to the usual functions (`focus.rs`, `layout.rs`, `shell.rs`…).
 //!
-//! # Notions rencontrées
+//! # Notions met here
 //!
-//! - **global / bind / poignée** : le client s'attache au global
-//!   (« gestionnaire ») ; le compositeur crée ensuite pour lui un objet par
-//!   fenêtre, et lui envoie des événements terminés par `done`.
-//! - **`IsAlive`** : trait de Smithay qui dit si un objet Wayland existe
-//!   encore (un client a pu le détruire entre-temps).
-//! - Rust : `#[derive(PartialEq)]` pour comparer deux instantanés,
-//!   `std::mem::take` pour travailler sur une liste sortie de `self`,
-//!   `match` avec garde (`Some(t) if …`), `bool::then`.
+//! - **global / bind / handle**: the client binds the global (the
+//!   "manager"); the compositor then creates one object per window for it,
+//!   and sends it events terminated by `done`.
+//! - **`IsAlive`**: a Smithay trait telling whether a Wayland object still
+//!   exists (a client may have destroyed it in the meantime).
+//! - Rust: `#[derive(PartialEq)]` to compare two snapshots, `std::mem::take`
+//!   to work on a list moved out of `self`, `match` with a guard
+//!   (`Some(t) if …`), `bool::then`.
 
 use smithay::{
     delegate_foreign_toplevel_list,
@@ -55,47 +53,47 @@ use crate::{
     Waystep,
 };
 
-/// Version du protocole wlr annoncée (la 3 ajoute la fenêtre parente).
+/// Advertised wlr protocol version (version 3 adds the parent window).
 const WLR_VERSION: u32 = 3;
 
-/// Ce que les barres des tâches savent d'une fenêtre.
+/// What taskbars know about a window.
 #[derive(Debug, Clone, PartialEq)]
 struct Snapshot {
     title: String,
     app_id: String,
-    /// États du protocole wlr (maximisée, miniaturisée, active, plein écran).
+    /// wlr protocol states (maximized, minimized, activated, fullscreen).
     states: Vec<u32>,
-    /// Écran où la fenêtre est affichée ; `None` si elle n'est pas visible
-    /// (autre bureau, miniaturisée, cachée).
+    /// Screen the window is shown on; `None` if it is not visible (other
+    /// workspace, miniaturized, hidden).
     output: Option<Output>,
 }
 
-/// Une fenêtre annoncée aux barres des tâches.
+/// A window announced to the taskbars.
 pub struct Tracked {
     window: Window,
-    /// Surface principale : c'est la donnée attachée aux poignées wlr, qui
-    /// permet de retrouver la fenêtre quand une barre agit.
+    /// Main surface: it is the data attached to the wlr handles, used to
+    /// find the window again when a bar acts on it.
     surface: WlSurface,
-    /// Dernier instantané envoyé.
+    /// Last snapshot sent.
     sent: Snapshot,
-    /// Poignées wlr, avec le gestionnaire qui les a reçues.
+    /// wlr handles, with the manager that received them.
     wlr: Vec<(ZwlrForeignToplevelManagerV1, ZwlrForeignToplevelHandleV1)>,
-    /// Poignée du protocole ext (gérée par Smithay pour tous les clients).
+    /// ext protocol handle (managed by Smithay for all clients).
     ext: ForeignToplevelHandle,
 }
 
-/// État des deux protocoles.
+/// State of both protocols.
 pub struct Toplevels {
     pub ext_state: ForeignToplevelListState,
-    /// Barres attachées au protocole wlr.
+    /// Bars bound to the wlr protocol.
     managers: Vec<ZwlrForeignToplevelManagerV1>,
-    /// Fenêtres annoncées.
+    /// Announced windows.
     tracked: Vec<Tracked>,
 }
 
 impl Toplevels {
-    /// Crée les deux globaux, visibles seulement des clients de confiance
-    /// (`crate::state::trusted` est passée comme fonction de filtre).
+    /// Creates both globals, visible only to trusted clients
+    /// (`crate::state::trusted` is passed as the filter function).
     pub fn new(dh: &DisplayHandle) -> Self {
         dh.create_global::<Waystep, ZwlrForeignToplevelManagerV1, _>(WLR_VERSION, ());
         Toplevels {
@@ -109,17 +107,17 @@ impl Toplevels {
     }
 }
 
-/// Le protocole transmet les états comme un tableau d'entiers 32 bits sous
-/// forme d'octets, dans l'ordre d'octets de la machine (`to_ne_bytes`).
+/// The protocol carries the states as an array of 32-bit integers in byte
+/// form, in the machine's byte order (`to_ne_bytes`).
 fn state_bytes(states: &[u32]) -> Vec<u8> {
     states.iter().flat_map(|s| s.to_ne_bytes()).collect()
 }
 
 impl Waystep {
-    /// Toutes les fenêtres affichables : bureau courant, autres bureaux,
-    /// miniaturisées (sans les menus et bulles X11, non gérés).
+    /// Every displayable window: current workspace, other workspaces,
+    /// miniaturized (without X11 menus and tooltips, which are unmanaged).
     ///
-    /// Les fenêtres cachées (`hidden`) sont incluses elles aussi.
+    /// Hidden windows (`hidden`) are included too.
     fn all_windows(&self) -> Vec<Window> {
         let mut all: Vec<Window> = self
             .space
@@ -135,18 +133,18 @@ impl Waystep {
         all
     }
 
-    /// Fenêtre d'une surface principale, où qu'elle soit.
+    /// Window of a main surface, wherever it is.
     pub fn any_window_for(&self, surface: &WlSurface) -> Option<Window> {
         self.all_windows()
             .into_iter()
             .find(|w| toplevel_surface(w).as_ref() == Some(surface))
     }
 
-    /// Instantané d'une fenêtre tel que les barres doivent le voir.
+    /// Snapshot of a window as the bars should see it.
     ///
-    /// `focused` est passé par l'appelant, calculé une fois pour toutes les
-    /// fenêtres. `State::Maximized as u32` convertit une variante
-    /// d'énumération en sa valeur numérique dans le protocole.
+    /// `focused` is passed by the caller, computed once for all windows.
+    /// `State::Maximized as u32` converts an enum variant into its numeric
+    /// value in the protocol.
     fn snapshot(&self, window: &Window, focused: Option<&Window>) -> Snapshot {
         use zwlr_foreign_toplevel_handle_v1::State;
         let (title, app_id) = title_and_app_id(window);
@@ -174,12 +172,11 @@ impl Waystep {
         }
     }
 
-    /// Crée une poignée wlr pour `manager` et y envoie l'état complet.
+    /// Creates a wlr handle for `manager` and sends the full state on it.
     ///
-    /// L'écran est envoyé sous la forme des objets `wl_output` que ce client
-    /// possède pour lui (`client_outputs`) : un client peut s'être attaché
-    /// plusieurs fois au même écran, ou pas du tout. `None` si le client a
-    /// disparu.
+    /// The screen is sent as the `wl_output` objects this client owns for it
+    /// (`client_outputs`): a client may have bound the same screen several
+    /// times, or not at all. `None` if the client is gone.
     fn announce(
         &self,
         manager: &ZwlrForeignToplevelManagerV1,
@@ -210,17 +207,17 @@ impl Waystep {
         Some(handle)
     }
 
-    /// Met les barres des tâches à jour (appelé à chaque tour de boucle) :
-    /// nouvelles fenêtres, changements, fermetures.
+    /// Updates the taskbars (called on every loop iteration): new windows,
+    /// changes, closures.
     pub fn refresh_toplevels(&mut self) {
         let focused = self.focused_window();
         let windows = self.all_windows();
 
-        // Fenêtres disparues.
-        // La liste suivie est sortie de `self` (`mem::take`) le temps du
-        // traitement, car on appelle des méthodes de `self` en la modifiant.
-        // Une fenêtre détruite ou retirée de toutes les listes reçoit
-        // `closed` sur toutes ses poignées.
+        // Vanished windows.
+        // The tracked list is moved out of `self` (`mem::take`) during the
+        // processing, because methods of `self` are called while it is being
+        // modified. A window destroyed or removed from every list receives
+        // `closed` on all its handles.
         let mut tracked = std::mem::take(&mut self.toplevels.tracked);
         tracked.retain(|t| {
             let alive = t.window.alive() && windows.contains(&t.window);
@@ -233,19 +230,19 @@ impl Waystep {
             alive
         });
 
-        // Fenêtres nouvelles ou modifiées.
+        // New or modified windows.
         for window in windows {
             let Some(surface) = toplevel_surface(&window) else {
                 continue;
             };
-            // Annoncée seulement une fois affichée (premier contenu reçu).
+            // Announced only once shown (first content received).
             if window.geometry().size.w <= 0 {
                 continue;
             }
             let snap = self.snapshot(&window, focused.as_ref());
             match tracked.iter_mut().find(|t| t.window == window) {
-                // Nouvelle fenêtre : une poignée wlr par barre attachée, et
-                // une poignée ext.
+                // New window: one wlr handle per bound bar, and one ext
+                // handle.
                 None => {
                     let wlr = self
                         .toplevels
@@ -266,10 +263,10 @@ impl Waystep {
                         ext,
                     });
                 }
-                // Fenêtre modifiée : seules les différences partent, suivies
-                // de `done`. Les poignées que le client a détruites sont
-                // d'abord retirées. Le protocole ext ne porte que le titre et
-                // l'identifiant d'application.
+                // Modified window: only the differences are sent, followed by
+                // `done`. Handles the client destroyed are removed first. The
+                // ext protocol only carries the title and the application
+                // id.
                 Some(t) if t.sent != snap => {
                     t.wlr.retain(|(_, h)| h.is_alive());
                     for (_, h) in &t.wlr {
@@ -305,7 +302,7 @@ impl Waystep {
                     }
                     t.sent = snap;
                 }
-                // Rien de changé.
+                // Nothing changed.
                 Some(_) => {}
             }
         }
@@ -313,8 +310,8 @@ impl Waystep {
         self.toplevels.ext_state.cleanup_closed_handles();
     }
 
-    /// Un client arrête l'écoute : plus aucun événement sur ses poignées
-    /// (certains clients libèrent tout dès `stop`).
+    /// A client stops listening: no more events on its handles (some clients
+    /// free everything as soon as they send `stop`).
     fn forget_manager(&mut self, manager: &ZwlrForeignToplevelManagerV1) {
         self.toplevels.managers.retain(|m| m != manager);
         for t in &mut self.toplevels.tracked {
@@ -322,12 +319,11 @@ impl Waystep {
         }
     }
 
-    /// Action demandée par une barre des tâches sur une fenêtre.
+    /// Action requested by a taskbar on a window.
     ///
-    /// La fenêtre est retrouvée par sa surface ; si elle n'existe plus, la
-    /// demande est ignorée. Miniaturiser n'a d'effet que sur une fenêtre
-    /// affichée sur le bureau courant ; restaurer, que sur une fenêtre
-    /// miniaturisée.
+    /// The window is found through its surface; if it no longer exists, the
+    /// request is ignored. Miniaturize only affects a window shown on the
+    /// current workspace; restore, only a miniaturized window.
     fn toplevel_request(
         &mut self,
         surface: &WlSurface,
@@ -363,9 +359,9 @@ impl Waystep {
     }
 }
 
-/// Attachement d'une barre au protocole wlr.
+/// A bar binds the wlr protocol.
 impl GlobalDispatch<ZwlrForeignToplevelManagerV1, (), Waystep> for Waystep {
-    /// Invisible aux applications isolées (voir [`crate::state::trusted`]).
+    /// Invisible to sandboxed applications (see [`crate::state::trusted`]).
     fn can_view(client: smithay::reexports::wayland_server::Client, _: &()) -> bool {
         crate::state::trusted(&client)
     }
@@ -379,10 +375,10 @@ impl GlobalDispatch<ZwlrForeignToplevelManagerV1, (), Waystep> for Waystep {
         data_init: &mut DataInit<'_, Waystep>,
     ) {
         let manager = data_init.init(resource, ());
-        // Les fenêtres existantes sont annoncées tout de suite.
-        // En deux temps : les poignées sont créées en lisant `state`, puis
-        // rangées dans `tracked` (modification), pour ne pas mélanger
-        // emprunt en lecture et en écriture.
+        // Existing windows are announced right away.
+        // In two passes: the handles are created while reading `state`, then
+        // stored in `tracked` (a modification), so as not to mix read and
+        // write borrows.
         let focused = state.focused_window();
         let mut handles = Vec::new();
         for (i, t) in state.toplevels.tracked.iter().enumerate() {
@@ -398,7 +394,7 @@ impl GlobalDispatch<ZwlrForeignToplevelManagerV1, (), Waystep> for Waystep {
     }
 }
 
-/// Requêtes sur le gestionnaire wlr : seule `stop` est utile.
+/// Requests on the wlr manager: only `stop` is useful.
 impl Dispatch<ZwlrForeignToplevelManagerV1, (), Waystep> for Waystep {
     fn request(
         state: &mut Waystep,
@@ -425,8 +421,8 @@ impl Dispatch<ZwlrForeignToplevelManagerV1, (), Waystep> for Waystep {
     }
 }
 
-/// Requêtes sur une poignée de fenêtre : relayées à `toplevel_request`,
-/// avec la surface attachée à la poignée.
+/// Requests on a window handle: forwarded to `toplevel_request`, with the
+/// surface attached to the handle.
 impl Dispatch<ZwlrForeignToplevelHandleV1, WlSurface, Waystep> for Waystep {
     fn request(
         state: &mut Waystep,
@@ -441,11 +437,11 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, WlSurface, Waystep> for Waystep {
     }
 }
 
-/// Protocole ext : Smithay fait tout ; il suffit de lui donner accès à son état.
+/// ext protocol: Smithay does everything; it only needs access to its state.
 impl ForeignToplevelListHandler for Waystep {
     fn foreign_toplevel_list_state(&mut self) -> &mut ForeignToplevelListState {
         &mut self.toplevels.ext_state
     }
 }
-// Branche les messages du protocole ext sur l'implémentation ci-dessus.
+// Routes the ext protocol messages to the implementation above.
 delegate_foreign_toplevel_list!(Waystep);

@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! `waystep-net` : débit réseau ; un clic passe à l'interface suivante.
+//! `waystep-net`: network throughput; a click moves to the next interface.
 //!
-//! Programme minimal construit sur `launch` ; le motif commun est expliqué
-//! dans `waystep-clock.rs`.
+//! Minimal program built on `launch`; the common pattern is explained
+//! in `waystep-clock.rs`.
 //!
-//! Construit un `Net` (module `monitors`) enveloppé dans un
-//! `NetApp`, qui mesure le temps entre deux relevés. Le premier argument
-//! éventuel est le nom de l'interface : `args.first()` renvoie une
-//! `Option<&String>` (rien si la liste est vide) et `cloned()` en fait une
-//! `Option<String>` possédée, que `Net` peut garder.
+//! Builds a `Net` (module `monitors`) wrapped in a
+//! `NetApp`, which measures the time between two samples. The optional
+//! first argument is the interface name: `args.first()` returns an
+//! `Option<&String>` (nothing if the list is empty) and `cloned()` turns it
+//! into an owned `Option<String>`, which `Net` can keep.
 
 use waystep_dockapps::{
     launch,

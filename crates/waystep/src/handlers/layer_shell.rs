@@ -1,39 +1,36 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! `wlr-layer-shell` : barres (waybar), fonds d'écran (swaybg), notifications
-//! (mako), lanceurs (fuzzel, wofi)…
+//! `wlr-layer-shell`: bars (waybar), wallpapers (swaybg), notifications
+//! (mako), launchers (fuzzel, wofi)…
 //!
-//! # Place dans l'ensemble
+//! # Place in the whole
 //!
-//! Une surface *layer-shell* n'est pas une fenêtre : elle est attachée à une
-//! sortie, sur l'un des quatre niveaux `Background`, `Bottom`, `Top`,
-//! `Overlay` (du plus bas au plus haut, les fenêtres se trouvant entre
-//! `Bottom` et `Top`). Elle s'ancre à des bords de l'écran et peut réserver
-//! une *zone exclusive* (la hauteur d'une barre) que les fenêtres
-//! maximisées ne recouvrent pas.
+//! A *layer-shell* surface is not a window: it is attached to an output, on
+//! one of the four levels `Background`, `Bottom`, `Top`, `Overlay` (from
+//! lowest to highest, windows sitting between `Bottom` and `Top`). It
+//! anchors to edges of the screen and can reserve an *exclusive zone* (the
+//! height of a bar) that maximized windows do not cover.
 //!
-//! Smithay calcule la disposition des surfaces de chaque sortie dans une
-//! *layer map* (`layer_map_for_output`). Ce fichier :
+//! Smithay computes the layout of each output's surfaces in a *layer map*
+//! (`layer_map_for_output`). This file:
 //!
-//! - implémente [`WlrLayerShellHandler`] (modèle de délégation décrit dans
-//!   `handlers/mod.rs`) pour accueillir et retirer les surfaces ;
-//! - fournit des fonctions de recherche utilisées par le rendu
-//!   (`render.rs`), la recherche de ce qui est sous le pointeur
-//!   (`shell.rs`), le placement des fenêtres (`layout.rs`, via
-//!   [`Waystep::non_exclusive_zone`]) et les menus des barres
-//!   (`xdg_shell.rs`) ;
-//! - gère le focus clavier des surfaces qui le réclament (lanceurs).
+//! - implements [`WlrLayerShellHandler`] (delegation model described in
+//!   `handlers/mod.rs`) to welcome and remove surfaces;
+//! - provides lookup functions used by rendering (`render.rs`), by the
+//!   search for what is under the pointer (`shell.rs`), by window placement
+//!   (`layout.rs`, through [`Waystep::non_exclusive_zone`]) and by the bars'
+//!   menus (`xdg_shell.rs`);
+//! - handles keyboard focus for surfaces that request it (launchers).
 //!
-//! # Notions Rust rencontrées ici
+//! # Rust notions met here
 //!
-//! - Itérateurs chaînés : `layers_on(…).rev().filter_map(…).collect()`
-//!   parcourt une collection paresseusement, chaque étape transformant ou
-//!   filtrant les éléments, et `collect()` construit le résultat final.
-//!   `find_map` s'arrête au premier élément qui donne `Some`.
-//! - `drop(map)` : libère une valeur avant la fin de son bloc. La layer map
-//!   est protégée par un verrou (*mutex*) ; tant qu'on la garde, un autre
-//!   appel à `layer_map_for_output` sur la même sortie attendrait
-//!   indéfiniment.
-//! - `Option` et `?` : voir `handlers/session.rs`.
+//! - Chained iterators: `layers_on(…).rev().filter_map(…).collect()` walks
+//!   a collection lazily, each step transforming or filtering the elements,
+//!   and `collect()` builds the final result. `find_map` stops at the first
+//!   element that yields `Some`.
+//! - `drop(map)`: releases a value before the end of its block. The layer
+//!   map is protected by a lock (*mutex*); as long as we hold it, another
+//!   call to `layer_map_for_output` on the same output would wait forever.
+//! - `Option` and `?`: see `handlers/session.rs`.
 
 use smithay::{
     delegate_layer_shell,
@@ -56,15 +53,15 @@ use smithay::{
 
 use crate::Waystep;
 
-/// Réactions de Waystep aux surfaces layer-shell.
+/// Waystep's reactions to layer-shell surfaces.
 impl WlrLayerShellHandler for Waystep {
     fn shell_state(&mut self) -> &mut WlrLayerShellState {
         &mut self.layer_shell_state
     }
 
-    /// Un client crée une surface layer-shell : on la range dans la layer map
-    /// de sa sortie. Son premier `configure` part plus tard, à son premier
-    /// commit (voir [`Waystep::layer_commit`]).
+    /// A client creates a layer-shell surface: we store it in the layer map
+    /// of its output. Its first `configure` goes out later, on its first
+    /// commit (see [`Waystep::layer_commit`]).
     fn new_layer_surface(
         &mut self,
         surface: WlrLayerSurface,
@@ -72,13 +69,13 @@ impl WlrLayerShellHandler for Waystep {
         _layer: Layer,
         namespace: String,
     ) {
-        // Sortie demandée, sinon celle du pointeur, sinon la première.
+        // Requested output, otherwise the pointer's, otherwise the first one.
         let output = output
             .as_ref()
             .and_then(Output::from_resource)
             .or_else(|| self.output_under_pointer())
             .or_else(|| self.space.outputs().next().cloned());
-        // Aucun écran : la surface ne peut aller nulle part, on la ferme.
+        // No screen: the surface cannot go anywhere, so we close it.
         let Some(output) = output else {
             surface.send_close();
             return;
@@ -91,19 +88,19 @@ impl WlrLayerShellHandler for Waystep {
         }
     }
 
-    /// Menu ouvert par une barre (clic sur une icône de waybar…) : on le
-    /// garde dans les limites de l'écran.
+    /// Menu opened by a bar (click on a waybar icon…): we keep it within the
+    /// bounds of the screen.
     fn new_popup(&mut self, _parent: WlrLayerSurface, popup: PopupSurface) {
         self.unconstrain_popup(&popup);
     }
 
-    /// Le client détruit sa surface : on la retire de la layer map qui la
-    /// contient, et on rend le clavier si elle l'avait.
+    /// The client destroys its surface: we remove it from the layer map
+    /// that holds it, and give the keyboard back if it had it.
     fn layer_destroyed(&mut self, surface: WlrLayerSurface) {
         let wl_surface = surface.wl_surface().clone();
-        // Liste des sorties copiée d'avance : on ne peut pas parcourir
-        // `self.space` tout en appelant ensuite une méthode qui modifie
-        // `self` (règle d'emprunt de Rust).
+        // List of outputs copied beforehand: we cannot walk `self.space`
+        // while then calling a method that modifies `self` (Rust's borrowing
+        // rule).
         let outputs: Vec<Output> = self.space.outputs().cloned().collect();
         for output in outputs {
             let mut map = layer_map_for_output(&output);
@@ -120,30 +117,29 @@ impl WlrLayerShellHandler for Waystep {
 }
 delegate_layer_shell!(Waystep);
 
-/// Une surface layer-shell et sa position globale.
+/// A layer-shell surface and its global position.
 ///
-/// La layer map de Smithay donne des positions relatives à la sortie ;
-/// `geometry` est déjà traduite dans l'espace global (toutes sorties mises
-/// bout à bout), celui du pointeur et des fenêtres.
+/// Smithay's layer map gives positions relative to the output; `geometry`
+/// is already translated into the global space (all outputs laid side by
+/// side), the one used by the pointer and the windows.
 #[derive(Debug, Clone)]
 pub struct PlacedLayer {
     pub layer: LayerSurface,
     pub geometry: Rectangle<i32, Logical>,
 }
 
-/// Recherche et gestion des surfaces layer-shell.
+/// Lookup and management of layer-shell surfaces.
 impl Waystep {
-    /// Sortie sous le pointeur (aucune s'il n'y a pas de pointeur ou pas
-    /// d'écran).
+    /// Output under the pointer (none if there is no pointer or no screen).
     pub fn output_under_pointer(&self) -> Option<Output> {
         let pos = self.seat.get_pointer()?.current_location();
         self.space.output_under(pos).next().cloned()
     }
 
-    /// Surfaces d'un niveau sur une sortie, de l'avant vers l'arrière.
+    /// Surfaces of one level on an output, from front to back.
     ///
-    /// Cet ordre sert la recherche sous le pointeur (la première trouvée est
-    /// celle du dessus) ; le rendu le suit aussi.
+    /// This order serves the search under the pointer (the first one found
+    /// is the topmost); rendering follows it too.
     pub fn layers_on(&self, output: &Output, level: Layer) -> Vec<PlacedLayer> {
         let Some(out_geo) = self.space.output_geometry(output) else {
             return Vec::new();
@@ -162,11 +158,11 @@ impl Waystep {
             .collect()
     }
 
-    /// Surface layer-shell d'un niveau sous `pos`, toutes sorties confondues.
+    /// Layer-shell surface of one level under `pos`, across all outputs.
     ///
-    /// Le test porte sur la surface réelle (et ses sous-surfaces ou menus),
-    /// pas seulement sur son rectangle : une zone transparente déclarée hors
-    /// de sa région d'entrée laisse passer le clic.
+    /// The test is on the actual surface (and its subsurfaces or menus), not
+    /// only its rectangle: a transparent area declared outside its input
+    /// region lets the click through.
     pub fn layer_at(&self, pos: Point<f64, Logical>, level: Layer) -> Option<PlacedLayer> {
         self.space.outputs().find_map(|output| {
             self.layers_on(output, level).into_iter().find(|p| {
@@ -177,7 +173,7 @@ impl Waystep {
         })
     }
 
-    /// Surface layer-shell dont `surface` est la surface principale.
+    /// Layer-shell surface whose main surface is `surface`.
     pub fn placed_layer_for(&self, surface: &WlSurface) -> Option<PlacedLayer> {
         self.space.outputs().find_map(|output| {
             let layer = layer_map_for_output(output)
@@ -190,17 +186,17 @@ impl Waystep {
         })
     }
 
-    /// Surface qui réclame le clavier pour elle seule (lanceur, écran de
-    /// verrouillage…) : niveau top ou overlay, interactivité « exclusive ».
+    /// Surface that claims the keyboard for itself alone (launcher, lock
+    /// screen…): top or overlay level, "exclusive" interactivity.
     ///
-    /// Overlay est examiné avant Top, et dans chaque niveau la surface du
-    /// dessus d'abord.
+    /// Overlay is examined before Top, and within each level the topmost
+    /// surface first.
     pub fn exclusive_keyboard_layer(&self) -> Option<WlSurface> {
         self.space.outputs().find_map(|output| {
             let map = layer_map_for_output(output);
-            // L'état « en cache » d'une surface est celui du dernier commit
-            // (`current()`), par opposition à l'état en cours de préparation
-            // par le client.
+            // The "cached" state of a surface is the one from the last
+            // commit (`current()`), as opposed to the state the client is
+            // still preparing.
             let found = map
                 .layers_on(Layer::Overlay)
                 .rev()
@@ -220,13 +216,13 @@ impl Waystep {
         })
     }
 
-    /// Au commit d'une surface layer-shell : la ranger, envoyer son premier
-    /// configure, et lui donner le clavier si elle le réclame.
+    /// On commit of a layer-shell surface: arrange it, send its first
+    /// configure, and give it the keyboard if it requests it.
     ///
-    /// Appelé par `handlers/compositor.rs` pour chaque commit ; ne fait rien
-    /// si `surface` n'est pas une surface layer-shell.
+    /// Called by `handlers/compositor.rs` for every commit; does nothing if
+    /// `surface` is not a layer-shell surface.
     pub fn layer_commit(&mut self, surface: &WlSurface) {
-        // Étape 1 : retrouver la sortie qui porte cette surface.
+        // Step 1: find the output that carries this surface.
         let Some(output) = self
             .space
             .outputs()
@@ -239,32 +235,32 @@ impl Waystep {
         else {
             return;
         };
-        // Étape 2 : savoir si le premier `configure` (taille attribuée) est
-        // déjà parti. L'information est rangée par Smithay dans les données
-        // de la surface, derrière un `Mutex` (d'où `lock().unwrap()`).
+        // Step 2: find out whether the first `configure` (assigned size) has
+        // already gone out. Smithay stores this information in the surface's
+        // data, behind a `Mutex` (hence `lock().unwrap()`).
         let initial_configure_sent = with_states(surface, |states| {
             states
                 .data_map
                 .get::<LayerSurfaceData>()
                 .is_some_and(|d| d.lock().unwrap().initial_configure_sent)
         });
-        // Étape 3 : recalculer la disposition de la sortie (ancrages, zones
-        // exclusives) avec le nouvel état de la surface.
+        // Step 3: recompute the output's layout (anchors, exclusive zones)
+        // with the new state of the surface.
         let mut map = layer_map_for_output(&output);
         map.arrange();
-        // Premier commit : le protocole veut que le client reçoive sa taille
-        // avant de pouvoir afficher quoi que ce soit ; le focus attendra.
+        // First commit: the protocol wants the client to receive its size
+        // before it can display anything; focus will wait.
         if !initial_configure_sent {
             if let Some(layer) = map.layer_for_surface(surface, WindowSurfaceType::TOPLEVEL) {
                 layer.layer_surface().send_configure();
             }
             return;
         }
-        // Verrou de la layer map relâché avant les appels suivants, qui la
-        // reprennent.
+        // Layer map lock released before the following calls, which take it
+        // again.
         drop(map);
-        // Étape 4 : focus clavier. Session verrouillée : seul l'écran de
-        // verrouillage peut l'avoir (voir `session.rs`).
+        // Step 4: keyboard focus. Locked session: only the lock screen may
+        // have it (see `session.rs`).
         if self.is_locked() {
             return;
         }
@@ -276,8 +272,8 @@ impl Waystep {
         }
     }
 
-    /// Une surface qui avait le clavier disparaît : il revient à la fenêtre
-    /// du dessus.
+    /// A surface that had the keyboard goes away: it returns to the topmost
+    /// window.
     pub fn restore_keyboard_after_layer(&mut self, surface: &WlSurface) {
         let had_focus = self
             .seat
@@ -290,11 +286,11 @@ impl Waystep {
         }
     }
 
-    /// Zone non exclusive d'une sortie (sortie moins les barres layer-shell),
-    /// en coordonnées globales.
+    /// Non-exclusive zone of an output (the output minus the layer-shell
+    /// bars), in global coordinates.
     ///
-    /// Si les barres occupent tout l'écran (zone vide), la sortie entière est
-    /// renvoyée, pour que les fenêtres aient toujours une place.
+    /// If the bars take up the whole screen (empty zone), the entire output
+    /// is returned, so that windows always have somewhere to go.
     pub fn non_exclusive_zone(&self, output: &Output) -> Option<Rectangle<i32, Logical>> {
         let out_geo = self.space.output_geometry(output)?;
         let mut zone = layer_map_for_output(output).non_exclusive_zone();
@@ -305,19 +301,19 @@ impl Waystep {
         Some(zone)
     }
 
-    /// Réarrange les surfaces de toutes les sorties (taille changée…).
+    /// Re-arranges the surfaces of every output (size changed…).
     pub fn arrange_layers(&mut self) {
         for output in self.space.outputs() {
             layer_map_for_output(output).arrange();
         }
     }
 
-    /// Popup dont la racine est une surface layer-shell : rectangle de la
-    /// sortie relatif à cette surface.
+    /// Popup whose root is a layer-shell surface: rectangle of the output
+    /// relative to that surface.
     ///
-    /// C'est la zone dans laquelle le menu doit tenir ; Smithay attend ce
-    /// rectangle dans le repère de la surface parente (voir
-    /// `xdg_shell.rs`, `unconstrain_popup`).
+    /// This is the area the menu must fit in; Smithay expects this rectangle
+    /// in the coordinate system of the parent surface (see `xdg_shell.rs`,
+    /// `unconstrain_popup`).
     pub fn layer_popup_target(&self, root: &WlSurface) -> Option<Rectangle<i32, Logical>> {
         let placed = self.placed_layer_for(root)?;
         let output = self

@@ -1,55 +1,54 @@
-//! État central du compositeur : la structure [`Waystep`].
+//! Central state of the compositor: the [`Waystep`] structure.
 //!
-//! # Rôle de ce fichier
+//! # Role of this file
 //!
-//! Waystep tourne dans une seule boucle d'événements calloop (voir
-//! `main.rs`). Chaque gestionnaire de cette boucle (requête d'un client,
-//! entrée clavier ou souris, vblank d'un écran, minuterie, canal de
-//! commande) reçoit un `&mut Waystep` : un accès exclusif et modifiable à
-//! toute la structure. Il n'y a donc ni variable globale ni verrou ; tout
-//! l'état du compositeur est ici.
+//! Waystep runs in a single calloop event loop (see `main.rs`). Every
+//! handler of that loop (client request, keyboard or mouse input, screen
+//! vblank, timer, command channel) receives a `&mut Waystep`: exclusive,
+//! mutable access to the whole structure. So there is no global variable and
+//! no lock; the whole compositor state lives here.
 //!
-//! Ce fichier définit la structure, son constructeur `Waystep::new` (création
-//! des *globaux* Wayland, du seat, de l'espace, du socket d'écoute) et les
-//! données attachées à chaque client (`ClientState`). Le reste du
-//! comportement est réparti dans les autres modules, qui ajoutent chacun des
-//! méthodes à `Waystep` par leur propre bloc `impl Waystep { … }` : Rust
-//! permet d'implémenter un même type en plusieurs endroits de la crate.
-//! Par exemple `shell.rs` (fenêtres et dock), `layout.rs` (placement),
-//! `workspace.rs` (bureaux), `input.rs` (entrées), `dock.rs`
-//! (`load_persisted_state`), `toplevels.rs` (`refresh_toplevels`).
+//! This file defines the structure, its constructor `Waystep::new` (creation
+//! of the Wayland *globals*, the seat, the space, the listening socket) and
+//! the data attached to each client (`ClientState`). The rest of the
+//! behaviour is spread over the other modules, each of which adds methods to
+//! `Waystep` through its own `impl Waystep { … }` block: Rust allows the same
+//! type to be implemented in several places of the crate. For example
+//! `shell.rs` (windows and dock), `layout.rs` (placement), `workspace.rs`
+//! (workspaces), `input.rs` (input), `dock.rs` (`load_persisted_state`),
+//! `toplevels.rs` (`refresh_toplevels`).
 //!
-//! # Contenu de la structure, en trois familles
+//! # Content of the structure, in three families
 //!
-//! - États des protocoles Smithay (`compositor_state`, `xdg_shell_state`,
-//!   `seat_state`…). Smithay implémente les protocoles ; il demande seulement
-//!   au compositeur de conserver ces objets et de les lui rendre par des
-//!   traits (`CompositorHandler`, `XdgShellHandler`… dans `handlers/`).
-//! - Le *space* (`space`) : plan à deux dimensions où sont posées les
-//!   fenêtres du bureau courant et les sorties (écrans).
-//! - L'état propre à Waystep : configuration, raccourcis, thème, dock, Clip,
-//!   appicons, menus, bureaux, backend TTY, XWayland…
+//! - Smithay protocol states (`compositor_state`, `xdg_shell_state`,
+//!   `seat_state`…). Smithay implements the protocols; it only asks the
+//!   compositor to keep these objects and hand them back through traits
+//!   (`CompositorHandler`, `XdgShellHandler`… in `handlers/`).
+//! - The *space* (`space`): the two-dimensional plane on which the windows
+//!   of the current workspace and the outputs (screens) are placed.
+//! - Waystep's own state: configuration, shortcuts, theme, dock, Clip,
+//!   appicons, menus, workspaces, TTY backend, XWayland…
 //!
-//! # Notions Wayland
+//! # Wayland notions
 //!
-//! - *Global* : objet qu'un compositeur annonce à tous les clients
-//!   (`wl_compositor`, `xdg_wm_base`, `wl_seat`…) ; un client s'y lie pour
-//!   utiliser le protocole correspondant. Créer un `…State::new::<Self>(&dh)`
-//!   crée le global.
-//! - *Seat* : groupe de périphériques d'entrée d'un même utilisateur
-//!   (clavier, pointeur, tactile), avec un focus clavier et un focus pointeur.
-//! - *Surface* (`WlSurface`) : rectangle d'image qu'un client remplit ; une
-//!   fenêtre est une surface munie d'un rôle (xdg_toplevel).
+//! - *Global*: an object a compositor advertises to all clients
+//!   (`wl_compositor`, `xdg_wm_base`, `wl_seat`…); a client binds to it to
+//!   use the matching protocol. Creating a `…State::new::<Self>(&dh)` creates
+//!   the global.
+//! - *Seat*: a group of input devices belonging to one user (keyboard,
+//!   pointer, touch), with a keyboard focus and a pointer focus.
+//! - *Surface* (`WlSurface`): an image rectangle that a client fills; a
+//!   window is a surface given a role (xdg_toplevel).
 //!
-//! # Notions Rust rencontrées ici
+//! # Rust notions met here
 //!
-//! - Génériques : `Space<Window>`, `Seat<Self>` sont des types paramétrés ;
-//!   `new::<Self>` précise le paramètre quand le compilateur ne peut pas le
-//!   déduire. `Self` désigne le type en cours d'implémentation (`Waystep`).
-//! - `Arc<T>` : pointeur partagé à compteur de références, utilisable entre
-//!   fils d'exécution ; Smithay l'exige pour les données de client.
-//! - `unsafe` : bloc où le programmeur garantit lui-même une règle que le
-//!   compilateur ne peut pas vérifier.
+//! - Generics: `Space<Window>`, `Seat<Self>` are parameterized types;
+//!   `new::<Self>` spells out the parameter when the compiler cannot infer
+//!   it. `Self` designates the type being implemented (`Waystep`).
+//! - `Arc<T>`: a reference-counted shared pointer, usable across threads;
+//!   Smithay requires it for client data.
+//! - `unsafe`: a block where the programmer guarantees a rule that the
+//!   compiler cannot check.
 
 use std::{collections::HashSet, ffi::OsString, sync::Arc};
 
@@ -87,24 +86,23 @@ use crate::{
     CalloopData,
 };
 
-/// L'état complet du compositeur, passé à chaque gestionnaire de la boucle.
+/// The complete compositor state, passed to every loop handler.
 ///
-/// Tous les champs sont `pub` : les nombreux modules qui étendent `Waystep`
-/// y accèdent directement. Les champs `Option<…>` valent `None` quand la
-/// chose n'existe pas (pas de menu ouvert, backend TTY absent en mode
-/// imbriqué…).
+/// All fields are `pub`: the many modules that extend `Waystep` access them
+/// directly. `Option<…>` fields are `None` when the thing does not exist (no
+/// open menu, no TTY backend in nested mode…).
 pub struct Waystep {
-    /// Instant de démarrage : origine des horodatages envoyés aux clients.
+    /// Startup instant: origin of the timestamps sent to clients.
     pub start_time: std::time::Instant,
-    /// Nom du socket Wayland (`wayland-1`…), exporté dans `WAYLAND_DISPLAY`.
+    /// Name of the Wayland socket (`wayland-1`…), exported in `WAYLAND_DISPLAY`.
     pub socket_name: OsString,
-    /// Poignée vers le serveur Wayland : créer des globaux, trouver le client
-    /// d'une surface, envoyer les événements en attente (`flush_clients`).
+    /// Handle to the Wayland server: create globals, find a surface's
+    /// client, send pending events (`flush_clients`).
     pub display_handle: DisplayHandle,
 
-    /// Fenêtres du bureau courant et sorties, avec positions et empilement.
+    /// Windows of the current workspace and outputs, with positions and stacking.
     pub space: Space<Window>,
-    /// Permet d'arrêter la boucle d'événements (action « Quitter »).
+    /// Allows stopping the event loop ("Quit" action).
     pub loop_signal: LoopSignal,
 
     // Smithay State
@@ -116,69 +114,69 @@ pub struct Waystep {
     pub data_device_state: DataDeviceState,
     pub popups: PopupManager,
 
-    /// L'unique seat (`seat0`) : un clavier et un pointeur.
+    /// The single seat (`seat0`): one keyboard and one pointer.
     pub seat: Seat<Self>,
 
     // Waystep
     pub config: Config,
-    /// Raccourcis de la configuration, déjà traduits en keysyms (`binds.rs`).
+    /// Shortcuts from the configuration, already translated into keysyms (`binds.rs`).
     pub binds: Vec<CompiledBind>,
-    /// Touches dont l'appui a été intercepté (raccourci, menu…) : leur
-    /// relâchement ne doit pas non plus atteindre le client.
+    /// Keys whose press was intercepted (shortcut, menu…): their release must
+    /// not reach the client either.
     pub suppressed_keys: HashSet<Keycode>,
-    /// Fenêtres créées qui recevront le focus à leur premier affichage.
+    /// Newly created windows that will receive focus when first shown.
     pub pending_focus: Vec<WlSurface>,
 
     pub theme: Theme,
     pub text: TextRenderer,
     pub icons: waystep_render::icon::IconFinder,
-    /// Tuiles du dock, dans l'ordre.
+    /// Dock tiles, in order.
     pub dock: Vec<DockTile>,
-    /// Fenêtres miniaturisées (leur icône en bas de l'écran).
+    /// Miniaturized windows (their icon at the bottom of the screen).
     pub miniaturized: Vec<Miniaturized>,
-    /// Dernier clic (instant et cible), pour reconnaître un double-clic.
+    /// Last click (instant and target), to recognize a double-click.
     pub last_click: Option<(std::time::Instant, ClickTarget)>,
-    /// Dock-apps connectées (protocole `waystep-dockapp-v1` ou XWayland).
+    /// Connected dock-apps (`waystep-dockapp-v1` protocol or XWayland).
     pub dockapps: Vec<crate::dockapp::DockApp>,
-    /// Commandes des dock-apps lancées au démarrage (state.kdl, sinon configuration).
+    /// Commands of the dock-apps launched at startup (state.kdl, otherwise configuration).
     pub dockapp_commands: Vec<Vec<String>>,
-    /// Changement de bureau en poussant une fenêtre au bord : direction, minuteur.
+    /// Workspace switch by pushing a window against the edge: direction, timer.
     pub edge_switch: Option<(isize, smithay::reexports::calloop::RegistrationToken)>,
-    /// Clip replié (icônes masquées).
+    /// Clip collapsed (icons hidden).
     pub clip_collapsed: bool,
-    /// Applications attirées par le Clip (bureau courant).
+    /// Applications attracted by the Clip (current workspace).
     pub clip_attracted: Vec<String>,
-    /// Tuile du dock dont le tiroir est ouvert.
+    /// Dock tile whose drawer is open.
     pub open_drawer: Option<usize>,
-    /// Icônes rendues des rangées (Clip, tiroirs).
+    /// Rendered icons of the rows (Clip, drawers).
     pub row_cache: crate::rows::RowCache,
-    /// Appicons des applications lancées sans tuile.
+    /// Appicons of applications launched without a tile.
     pub app_icons: Vec<crate::appicons::AppIcon>,
-    /// Fenêtres des applications cachées.
+    /// Windows of hidden applications.
     pub hidden: Vec<crate::appicons::HiddenWindow>,
-    /// Focus au survol, coins actifs, bulles.
+    /// Focus follows mouse, hot corners, balloons.
     pub hover: crate::hover::Hover,
-    /// Sélecteur de fenêtres (Alt-Tab) ouvert.
+    /// Open window switcher (Alt-Tab).
     pub switcher: Option<crate::switcher::Switcher>,
-    /// Tuile ou appicon qu'on fait glisser vers le dock.
+    /// Tile or appicon being dragged towards the dock.
     pub dock_drag: Option<crate::dock::DockDrag>,
-    /// `state.kdl` de la session (à côté de la configuration).
+    /// The session's `state.kdl` (next to the configuration).
     pub state_path: Option<std::path::PathBuf>,
-    /// PID des dock-apps lancées par Waystep → rang dans la configuration.
+    /// PID of the dock-apps launched by Waystep → index in the configuration.
     pub dockapp_slots: std::collections::HashMap<u32, usize>,
-    /// Image de curseur demandée par le client sous le pointeur.
+    /// Cursor image requested by the client under the pointer.
     pub cursor_status: smithay::input::pointer::CursorImageStatus,
-    /// Images de curseur déjà chargées (backend TTY, `cursor.rs`).
+    /// Cursor images already loaded (TTY backend, `cursor.rs`).
     pub cursors: crate::cursor::CursorCache,
-    /// Trames à redessiner en entier (backend imbriqué).
+    /// Frames to redraw entirely (nested backend).
     pub full_redraw: u8,
-    /// Changement de console virtuelle demandé au clavier (backend TTY).
+    /// Virtual console switch requested from the keyboard (TTY backend).
     pub pending_vt: Option<i32>,
-    /// Données du backend TTY (absent en mode imbriqué).
+    /// TTY backend data (absent in nested mode).
     pub udev: Option<crate::udev::UdevData>,
-    /// Protocole dmabuf : tampons en mémoire graphique (clients accélérés).
+    /// dmabuf protocol: buffers in graphics memory (accelerated clients).
     pub dmabuf_state: smithay::wayland::dmabuf::DmabufState,
-    /// Cache de la tuile vide servant de fond aux dock-apps.
+    /// Cache of the empty tile used as background for dock-apps.
     pub empty_tile: Option<crate::shell::Cached<f64>>,
 
     pub xdg_decoration_state: XdgDecorationState,
@@ -186,72 +184,72 @@ pub struct Waystep {
     pub viewporter_state: ViewporterState,
     pub layer_shell_state: smithay::wayland::shell::wlr_layer::WlrLayerShellState,
 
-    /// Menus ouverts, du menu de départ au sous-menu le plus profond.
+    /// Open menus, from the root menu to the deepest submenu.
     pub menus: Vec<crate::menu::OpenMenu>,
-    /// Aperçu de la zone d'ancrage pendant un déplacement de fenêtre.
+    /// Preview of the snap zone while a window is being moved.
     pub snap_preview: crate::layout::SnapPreview,
-    /// Boutons dont l'appui a été pris par un menu : leur relâchement aussi.
+    /// Buttons whose press was taken by a menu: their release too.
     pub menu_buttons: HashSet<u32>,
-    /// Menu en cours de défilement par une flèche : (profondeur, sens).
+    /// Menu being scrolled by an arrow: (depth, direction).
     pub menu_autoscroll: Option<(usize, i32)>,
-    /// Minuterie de défilement déjà enregistrée dans la boucle.
+    /// Scroll timer already registered in the loop.
     pub menu_autoscroll_timer: bool,
-    /// Position du clic qui a ouvert le menu (jusqu'au relâchement).
+    /// Position of the click that opened the menu (until release).
     pub menu_open_pos: Option<smithay::utils::Point<f64, smithay::utils::Logical>>,
-    /// Taille demandée pour la fenêtre hôte (backend winit).
+    /// Size requested for the host window (winit backend).
     pub winit_resize: Option<smithay::utils::Size<i32, smithay::utils::Physical>>,
-    /// Poignée de la boucle d'événements : permet d'y ajouter des sources
-    /// (minuteries surtout) depuis n'importe quel gestionnaire.
+    /// Handle to the event loop: allows adding sources to it (mostly
+    /// timers) from any handler.
     pub loop_handle: smithay::reexports::calloop::LoopHandle<'static, Waystep>,
 
-    /// Bureaux virtuels ; les fenêtres du bureau courant sont dans `space`.
+    /// Virtual workspaces; the windows of the current workspace are in `space`.
     pub workspaces: Vec<crate::workspace::Workspace>,
-    /// Rang du bureau affiché dans `workspaces`.
+    /// Index in `workspaces` of the displayed workspace.
     pub current_workspace: usize,
 
     // Session
     pub session_lock_state: smithay::wayland::session_lock::SessionLockManagerState,
-    /// Verrouillage de session en cours (ext-session-lock).
+    /// Session lock in progress (ext-session-lock).
     pub lock: crate::handlers::Lock,
     pub idle_notifier_state: smithay::wayland::idle_notify::IdleNotifierState<Waystep>,
     pub idle_inhibit_state: smithay::wayland::idle_inhibit::IdleInhibitManagerState,
-    /// Surfaces qui empêchent la mise en veille (idle-inhibit).
+    /// Surfaces that prevent going idle (idle-inhibit).
     pub idle_inhibitors: Vec<WlSurface>,
-    /// Captures d'écran à faire à la prochaine trame.
+    /// Screenshots to take at the next frame.
     pub screencopies: Vec<crate::screencopy::PendingCopy>,
-    /// Fenêtres annoncées aux barres des tâches.
+    /// Windows advertised to taskbars.
     pub toplevels: crate::toplevels::Toplevels,
-    /// Clients de réglage des écrans (wlr-randr, kanshi).
+    /// Screen settings clients (wlr-randr, kanshi).
     pub output_management: crate::output_management::OutputManagement,
 
     // XWayland
-    /// Gestionnaire de fenêtres X11 et connexion à XWayland, une fois prêts.
+    /// X11 window manager and connection to XWayland, once ready.
     pub xstate: crate::xwayland::XState,
     pub xwayland_shell_state: smithay::wayland::xwayland_shell::XWaylandShellState,
-    /// Fichier de configuration donné par `--config`.
+    /// Configuration file given by `--config`.
     pub config_file: Option<std::path::PathBuf>,
-    /// Socket du canal de commande (supprimé à la sortie).
+    /// Command channel socket (removed on exit).
     pub ipc_path: Option<std::path::PathBuf>,
-    /// Programmes de démarrage pas encore lancés (`Some(commande -c)`).
-    /// `None` une fois lancés ; `Some(None)` : terminal, autostart et
-    /// dock-apps ; `Some(Some(cmd))` : la seule commande `-c`.
+    /// Startup programs not launched yet (`Some(-c command)`). `None` once
+    /// launched; `Some(None)`: terminal, autostart and dock-apps;
+    /// `Some(Some(cmd))`: only the `-c` command.
     pub startup: Option<Option<String>>,
 }
 
 impl Waystep {
-    /// Lance le terminal (ou la commande `-c`), l'autostart et les dock-apps,
-    /// une seule fois.
+    /// Launches the terminal (or the `-c` command), the autostart and the
+    /// dock-apps, only once.
     ///
-    /// Appelée par `main.rs` (sans XWayland) ou par `xwayland.rs` (XWayland
-    /// prêt, en échec, ou délai de secours écoulé) : plusieurs appels sont
-    /// possibles, d'où le `take()` qui vide `startup` au premier. Les PID des
-    /// dock-apps sont notés pour retrouver leur rang dans la configuration
-    /// quand elles se connecteront.
+    /// Called by `main.rs` (without XWayland) or by `xwayland.rs` (XWayland
+    /// ready, failed, or fallback delay elapsed): several calls are possible,
+    /// hence the `take()` that empties `startup` on the first one. The
+    /// dock-apps' PIDs are recorded to find their index in the configuration
+    /// when they connect.
     ///
-    /// `&mut self` : la méthode emprunte l'état en écriture le temps de
-    /// l'appel. La liste `dockapp_commands` est clonée avant la boucle, car
-    /// on ne peut pas la lire par un emprunt de `self` tout en modifiant
-    /// `self.dockapp_slots` dans la même boucle.
+    /// `&mut self`: the method borrows the state for writing for the duration
+    /// of the call. The `dockapp_commands` list is cloned before the loop,
+    /// because it cannot be read through a borrow of `self` while
+    /// `self.dockapp_slots` is modified in the same loop.
     pub fn launch_startup_programs(&mut self) {
         let Some(command) = self.startup.take() else {
             return;
@@ -276,21 +274,21 @@ impl Waystep {
 }
 
 impl Waystep {
-    /// Construit l'état initial : globaux Wayland, seat (clavier et
-    /// pointeur), espace vide, socket d'écoute enregistré dans la boucle.
-    /// Les sorties (écrans) ne sont pas encore là : c'est le backend, appelé
-    /// ensuite par `main`, qui les crée.
+    /// Builds the initial state: Wayland globals, seat (keyboard and
+    /// pointer), empty space, listening socket registered in the loop. The
+    /// outputs (screens) are not there yet: the backend, called afterwards by
+    /// `main`, creates them.
     ///
-    /// `display` est passé *par valeur* : `new` en prend possession et le
-    /// remet à la boucle d'événements (`init_wayland_listener`).
+    /// `display` is passed *by value*: `new` takes ownership of it and hands
+    /// it over to the event loop (`init_wayland_listener`).
     pub fn new(
         event_loop: &mut EventLoop<'static, CalloopData>,
         display: Display<Self>,
         config: Config,
     ) -> Self {
-        // Étape 1 : un bureau par entrée de la configuration. `iter()` parcourt
-        // la liste, `cloned()` copie chaque élément, `map` construit un
-        // `Workspace`, `collect()` rassemble le tout dans un `Vec`.
+        // Step 1: one workspace per configuration entry. `iter()` walks the
+        // list, `cloned()` copies each element, `map` builds a `Workspace`,
+        // `collect()` gathers everything into a `Vec`.
         let start_time = std::time::Instant::now();
         let workspaces = config
             .workspaces
@@ -299,9 +297,9 @@ impl Waystep {
             .map(crate::workspace::Workspace::new)
             .collect();
 
-        // Étape 2 : création des globaux, un par protocole pris en charge.
-        // Les protocoles sensibles (layer-shell, verrouillage…) reçoivent le
-        // filtre `trusted` : un client isolé (Flatpak) ne les voit pas.
+        // Step 2: create the globals, one per supported protocol. Sensitive
+        // protocols (layer-shell, locking…) get the `trusted` filter: a
+        // sandboxed client (Flatpak) does not see them.
         let dh = display.handle();
 
         let compositor_state = CompositorState::new::<Self>(&dh);
@@ -320,7 +318,7 @@ impl Waystep {
             );
         let session_lock_state =
             smithay::wayland::session_lock::SessionLockManagerState::new::<Self, _>(&dh, trusted);
-        // Les applications isolées ne créent pas de contexte à leur tour.
+        // Sandboxed applications cannot create a context in turn.
         smithay::wayland::security_context::SecurityContextState::new::<Self, _>(&dh, trusted);
         let idle_notifier_state =
             smithay::wayland::idle_notify::IdleNotifierState::new(&dh, event_loop.handle());
@@ -337,8 +335,8 @@ impl Waystep {
         // A seat typically has a pointer and maintains a keyboard focus and a pointer focus.
         let mut seat: Seat<Self> = seat_state.new_wl_seat(&dh, "seat0");
 
-        // Clavier : disposition de la configuration ; si elle est invalide, on
-        // retombe sur celle de l'environnement plutôt que de refuser de démarrer.
+        // Keyboard: layout from the configuration; if it is invalid, we fall
+        // back to the environment's layout rather than refusing to start.
         let kb = &config.keyboard;
         let xkb = smithay::input::keyboard::XkbConfig {
             layout: &kb.layout,
@@ -368,17 +366,17 @@ impl Waystep {
         // Get the loop signal, used to stop the event loop
         let loop_signal = event_loop.get_signal();
 
-        // Étape 3 : état propre à Waystep, tiré de la configuration. Le thème
-        // inconnu retombe sur le thème par défaut (`unwrap_or_default`).
+        // Step 3: Waystep's own state, taken from the configuration. An
+        // unknown theme falls back to the default theme (`unwrap_or_default`).
         let dock = Waystep::build_dock(&config.dock);
         let dockapp_commands = config.dockapps.clone();
         let icons = waystep_render::icon::IconFinder::new(config.icon_theme.as_deref());
         let theme = Theme::built_in(&config.theme).unwrap_or_default();
 
-        // Étape 4 : assemblage. `start_time,` est un raccourci pour
-        // `start_time: start_time,`. `binds` est calculé avant que `config`
-        // ne soit *déplacé* dans la structure : après ce déplacement, la
-        // variable locale `config` n'est plus utilisable.
+        // Step 4: assembly. `start_time,` is shorthand for
+        // `start_time: start_time,`. `binds` is computed before `config` is
+        // *moved* into the structure: after that move, the local variable
+        // `config` can no longer be used.
         Self {
             start_time,
             display_handle: dh,
@@ -459,13 +457,12 @@ impl Waystep {
         }
     }
 
-    /// Crée le socket d'écoute Wayland et branche deux sources dans la
-    /// boucle : l'arrivée d'un nouveau client sur le socket, et l'arrivée de
-    /// requêtes des clients déjà connectés. Renvoie le nom du socket.
+    /// Creates the Wayland listening socket and plugs two sources into the
+    /// loop: a new client arriving on the socket, and requests arriving from
+    /// already connected clients. Returns the socket name.
     ///
-    /// Les deux fermetures reçoivent `state`, le `&mut Waystep` que la
-    /// boucle passe à chaque gestionnaire : elles n'ont donc pas besoin de
-    /// capturer l'état elles-mêmes.
+    /// Both closures receive `state`, the `&mut Waystep` that the loop passes
+    /// to every handler: so they do not need to capture the state themselves.
     fn init_wayland_listener(
         display: Display<Waystep>,
         event_loop: &mut EventLoop<CalloopData>,
@@ -484,7 +481,7 @@ impl Waystep {
                 // Inside the callback, you should insert the client into the display.
                 //
                 // You may also associate some data with the client when inserting the client.
-                // Client parti entre-temps (ou plus de descripteurs) : on l'ignore.
+                // Client gone in the meantime (or out of descriptors): ignore it.
                 if let Err(err) = state
                     .display_handle
                     .insert_client(client_stream, Arc::new(ClientState::default()))
@@ -494,25 +491,25 @@ impl Waystep {
             })
             .expect("Failed to init the wayland event source.");
 
-        // Seconde source : le descripteur du `Display`, surveillé en lecture
-        // (`Interest::READ`). `Mode::Level` : la source est rappelée tant que
-        // des données restent à lire. `dispatch_clients` lit les requêtes et
-        // appelle les traits `…Handler` implémentés dans `handlers/`.
+        // Second source: the `Display`'s file descriptor, watched for reading
+        // (`Interest::READ`). `Mode::Level`: the source is called again as
+        // long as data remains to be read. `dispatch_clients` reads the
+        // requests and calls the `…Handler` traits implemented in `handlers/`.
         // You also need to add the display itself to the event loop, so that client events will be processed by wayland-server.
         loop_handle
             .insert_source(
                 Generic::new(display, Interest::READ, Mode::Level),
                 |_, display, state| {
-                    // `get_mut` est marqué `unsafe` : la source surveille le
-                    // descripteur du `Display`, qui ne doit pas être détruit
-                    // tant qu'elle est enregistrée. On ne fait que l'utiliser.
+                    // `get_mut` is marked `unsafe`: the source watches the
+                    // `Display`'s descriptor, which must not be destroyed
+                    // while it is registered. We only use it.
                     // Safety: we don't drop the display
                     unsafe {
                         if let Err(err) = display.get_mut().dispatch_clients(state) {
                             tracing::warn!(%err, "lecture des requêtes des clients");
                         }
                     }
-                    // Une requête de client a pu changer l'affichage.
+                    // A client request may have changed the display.
                     crate::udev::wake(state);
                     Ok(PostAction::Continue)
                 },
@@ -523,31 +520,31 @@ impl Waystep {
     }
 }
 
-/// Données que Waystep attache à chaque client Wayland à sa connexion.
-/// Smithay les retrouve par `client.get_data::<ClientState>()`.
-/// `#[derive(Default)]` fournit `ClientState::default()` (tout à vide).
+/// Data that Waystep attaches to each Wayland client when it connects.
+/// Smithay finds it again through `client.get_data::<ClientState>()`.
+/// `#[derive(Default)]` provides `ClientState::default()` (everything empty).
 #[derive(Default)]
 pub struct ClientState {
-    /// État par client du protocole `wl_compositor`, exigé par Smithay.
+    /// Per-client state of the `wl_compositor` protocol, required by Smithay.
     pub compositor_state: CompositorClientState,
-    /// Contexte de sécurité (`wp-security-context-v1`) des applications
-    /// isolées (Flatpak…) : `None` pour un programme de l'utilisateur.
+    /// Security context (`wp-security-context-v1`) of sandboxed applications
+    /// (Flatpak…): `None` for a regular user program.
     pub security_context: Option<smithay::wayland::security_context::SecurityContext>,
 }
 
-/// Client de confiance : programme non isolé (ni Flatpak ni autre bac à
-/// sable déclaré par `wp-security-context-v1`). Seuls ces clients voient les
-/// protocoles sensibles : verrouillage, captures d'écran, réglage des écrans,
-/// barres layer-shell, barres des tâches, dock-apps.
+/// Trusted client: a non-sandboxed program (neither Flatpak nor another
+/// sandbox declared through `wp-security-context-v1`). Only these clients see
+/// the sensitive protocols: locking, screenshots, screen settings,
+/// layer-shell bars, taskbars, dock-apps.
 pub fn trusted(client: &smithay::reexports::wayland_server::Client) -> bool {
     client
         .get_data::<ClientState>()
         .is_none_or(|d| d.security_context.is_none())
 }
 
-/// `impl Trait for Type` : `ClientState` remplit le contrat `ClientData`
-/// de wayland-server, qui le prévient de la connexion et de la déconnexion
-/// du client. Waystep n'en fait rien : les deux méthodes sont vides.
+/// `impl Trait for Type`: `ClientState` fulfils the `ClientData` contract of
+/// wayland-server, which notifies it of the client's connection and
+/// disconnection. Waystep does nothing with it: both methods are empty.
 impl ClientData for ClientState {
     fn initialized(&self, _client_id: ClientId) {}
     fn disconnected(&self, _client_id: ClientId, _reason: DisconnectReason) {}

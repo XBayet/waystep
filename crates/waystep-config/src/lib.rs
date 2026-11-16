@@ -1,44 +1,44 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Configuration KDL de Waystep.
+//! Waystep's KDL configuration.
 //!
-//! Le fichier est lu depuis `$XDG_CONFIG_HOME/waystep/waystep.kdl`
-//! (`~/.config/waystep/waystep.kdl` à défaut). En son absence, la
-//! configuration embarquée [`DEFAULT_CONFIG`] s'applique.
+//! The file is read from `$XDG_CONFIG_HOME/waystep/waystep.kdl`
+//! (`~/.config/waystep/waystep.kdl` as a fallback). When it does not
+//! exist, the embedded configuration [`DEFAULT_CONFIG`] applies.
 //!
-//! Rôle dans l'ensemble : cette bibliothèque (crate `waystep-config`) est
-//! partagée par le compositeur (`crates/waystep`) et l'outil de
-//! préférences (`crates/waystep-prefs`). Elle ne dépend ni de Wayland ni
-//! de l'affichage : elle transforme un fichier texte en une structure
-//! [`Config`] typée, et inversement (module [`edit`]).
+//! Role in the whole: this library (crate `waystep-config`) is shared by
+//! the compositor (`crates/waystep`) and the preferences tool
+//! (`crates/waystep-prefs`). It depends neither on Wayland nor on
+//! rendering: it turns a text file into a typed [`Config`] structure, and
+//! back again (module [`edit`]).
 //!
-//! Organisation :
-//! - ce fichier (`lib.rs`) : les types de la configuration et leur lecture
-//!   depuis le KDL (`Config::parse` et les fonctions `parse_…`) ;
-//! - [`edit`] : modification du fichier en gardant les commentaires ;
-//! - [`state`] : `state.kdl`, ce que Waystep retient entre deux sessions
-//!   (dock, Clip, bureau courant) ;
-//! - [`plist`] et [`wmaker`] : import des réglages de Window Maker.
+//! Layout:
+//! - this file (`lib.rs`): the configuration types and how they are read
+//!   from KDL (`Config::parse` and the `parse_…` functions);
+//! - [`edit`]: editing the file while keeping its comments;
+//! - [`state`]: `state.kdl`, what Waystep remembers between two sessions
+//!   (dock, Clip, current workspace);
+//! - [`plist`] and [`wmaker`]: importing Window Maker's settings.
 //!
-//! KDL est un langage de configuration fait de nœuds : un nom, des
-//! arguments (`terminal "foot" "-e"`), des propriétés (`icon="firefox"`)
-//! et éventuellement un bloc d'enfants entre accolades. La bibliothèque
-//! `kdl` fait l'analyse syntaxique ; ce fichier vérifie le sens (noms de
-//! nœuds connus, types et bornes des valeurs) et produit des messages
-//! d'erreur en français qui nomment le nœud fautif.
+//! KDL is a configuration language made of nodes: a name, arguments
+//! (`terminal "foot" "-e"`), properties (`icon="firefox"`) and an optional
+//! block of children between braces. The `kdl` library does the syntax
+//! analysis; this file checks the meaning (known node names, value types
+//! and bounds) and produces error messages (in French, the base language)
+//! that name the offending node.
 //!
-//! Notions Rust rencontrées ici :
-//! - modules : `pub mod edit;` inclut le fichier `edit.rs` comme
-//!   sous-module public ; `pub use` réexporte un élément pour qu'on
-//!   l'écrive `waystep_config::State` au lieu de
-//!   `waystep_config::state::State` ;
-//! - `struct` et `enum`, `#[derive(…)]`, traits standard (`Default`,
-//!   `FromStr`) implémentés à la main quand le comportement automatique ne
-//!   convient pas ;
-//! - `Result` et l'opérateur `?` partout dans la lecture : la première
-//!   erreur rencontrée remonte jusqu'à l'appelant ;
-//! - `match` avec motifs de tranche (`[entry]`), gardes (`if …`) et
-//!   `let … else` ;
-//! - tests unitaires dans un module `#[cfg(test)]` en fin de fichier.
+//! Rust notions met here:
+//! - modules: `pub mod edit;` includes the file `edit.rs` as a public
+//!   submodule; `pub use` re-exports an item so that it can be written
+//!   `waystep_config::State` instead of
+//!   `waystep_config::state::State`;
+//! - `struct` and `enum`, `#[derive(…)]`, standard traits (`Default`,
+//!   `FromStr`) implemented by hand when the automatic behaviour does not
+//!   fit;
+//! - `Result` and the `?` operator everywhere in the parsing: the first
+//!   error encountered is propagated up to the caller;
+//! - `match` with slice patterns (`[entry]`), guards (`if …`) and
+//!   `let … else`;
+//! - unit tests in a `#[cfg(test)]` module at the end of the file.
 
 use std::path::{Path, PathBuf};
 
@@ -51,82 +51,82 @@ pub use state::State;
 
 use kdl::{KdlDocument, KdlNode, KdlValue};
 
-/// Configuration embarquée, utilisée quand aucun fichier n'existe.
+/// Embedded configuration, used when no file exists.
 ///
-/// `include_str!` est une macro évaluée à la compilation : le contenu de
-/// `default.kdl` est copié dans le programme sous forme de chaîne
-/// `&'static str` (valable pendant toute l'exécution). Aucun fichier
-/// n'est donc nécessaire à l'exécution.
+/// `include_str!` is a macro evaluated at compile time: the contents of
+/// `default.kdl` are copied into the program as a `&'static str` string
+/// (valid for the whole run). No file is therefore needed at
+/// run time.
 pub const DEFAULT_CONFIG: &str = include_str!("default.kdl");
 
-/// Configuration complète de Waystep.
+/// Waystep's complete configuration.
 ///
-/// Une valeur de ce type est produite par [`Config::parse`] et lue par
-/// tout le compositeur (raccourcis, dock, sorties, thème…). Chaque champ
-/// correspond à un nœud racine du fichier ; les valeurs par défaut des
-/// champs absents du fichier sont fixées dans `Config::parse`.
+/// A value of this type is produced by [`Config::parse`] and read by the
+/// whole compositor (shortcuts, dock, outputs, theme…). Each field
+/// matches a root node of the file; the default values of fields missing
+/// from the file are set in `Config::parse`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
-    /// Commande du terminal (programme puis arguments).
+    /// Terminal command (program, then arguments).
     pub terminal: Vec<String>,
-    /// Commandes lancées au démarrage.
+    /// Commands launched at startup.
     pub autostart: Vec<Vec<String>>,
-    /// Raccourcis clavier.
+    /// Keyboard shortcuts.
     pub binds: Vec<Bind>,
-    /// Lanceurs du dock, de haut en bas (après la tuile d'en-tête).
+    /// Dock launchers, top to bottom (after the header tile).
     pub dock: Vec<Launcher>,
-    /// Dock-apps lancées au démarrage ; chacune prend une tuile sous les lanceurs.
+    /// Dock-apps launched at startup; each one takes a tile below the launchers.
     pub dockapps: Vec<Vec<String>>,
-    /// Réglages par sortie (écran).
+    /// Per-output (per-screen) settings.
     pub outputs: Vec<OutputConfig>,
-    /// Disposition et répétition du clavier.
+    /// Keyboard layout and key repeat.
     pub keyboard: Keyboard,
-    /// Thème d'icônes à essayer en premier (sinon Adwaita, breeze, hicolor).
+    /// Icon theme to try first (otherwise Adwaita, breeze, hicolor).
     pub icon_theme: Option<String>,
-    /// Thème d'apparence intégré : `next` (défaut) ou `brushed-metal`.
+    /// Built-in appearance theme: `next` (default) or `brushed-metal`.
     pub theme: String,
-    /// Placement des nouvelles fenêtres.
+    /// Placement of new windows.
     pub placement: Placement,
-    /// Menu racine (clic droit sur le bureau).
+    /// Root menu (right click on the desktop).
     pub menu: Menu,
-    /// Noms des bureaux virtuels (au moins un).
+    /// Names of the virtual workspaces (at least one).
     pub workspaces: Vec<String>,
-    /// Lancer XWayland pour les applications X11 et les dock-apps wm*.
+    /// Start XWayland for X11 applications and wm* dock-apps.
     pub xwayland: bool,
-    /// Ancrage des fenêtres aux bords de l'écran pendant un déplacement.
+    /// Snap windows to the screen edges while moving them.
     pub edge_snapping: bool,
-    /// Focus au clic, ou au survol (« sloppy » de Window Maker).
+    /// Focus on click, or on hover (Window Maker's "sloppy").
     pub focus_mode: FocusMode,
-    /// Focus au survol : délai (ms) avant de passer la fenêtre au premier
-    /// plan ; 0 = elle reste où elle est.
+    /// Focus on hover: delay (ms) before raising the window;
+    /// 0 = it stays where it is.
     pub raise_delay: u32,
-    /// Distance (pt) à laquelle une fenêtre déplacée se colle aux bords de
-    /// la zone utile et des autres fenêtres ; 0 = jamais.
+    /// Distance (pt) at which a moved window sticks to the edges of the
+    /// usable area and of other windows; 0 = never.
     pub edge_resistance: u32,
-    /// Pousser une fenêtre (ou le pointeur) contre le bord gauche ou droit
-    /// change de bureau, après ce délai (ms) ; 0 = jamais.
+    /// Pushing a window (or the pointer) against the left or right edge
+    /// switches workspace after this delay (ms); 0 = never.
     pub edge_workspace_delay: u32,
-    /// Coins actifs : action quand le pointeur reste dans un coin.
+    /// Hot corners: action when the pointer stays in a corner.
     pub hot_corners: HotCorners,
-    /// Bulles d'aide (titres tronqués, tuiles du dock, appicons).
+    /// Help balloons (truncated titles, dock tiles, appicons).
     pub balloons: bool,
-    /// Le Clip attire les appicons des applications lancées sur son bureau.
+    /// The Clip attracts the appicons of applications launched on its workspace.
     pub clip_attract: bool,
-    /// Langue de l'interface de Waystep.
+    /// Language of Waystep's user interface.
     pub language: Language,
-    /// Locale transmise aux programmes lancés par Waystep.
+    /// Locale passed to the programs launched by Waystep.
     pub locale: Locale,
 }
 
-/// Langue de l'interface de Waystep.
+/// Language of Waystep's user interface.
 ///
-/// `Copy` (dans le `derive`) : la valeur est assez petite pour être copiée
-/// implicitement à chaque affectation, comme un entier, au lieu d'être
-/// déplacée. `#[default]` sur une variante indique celle que renvoie
+/// `Copy` (in the `derive`): the value is small enough to be copied
+/// implicitly on each assignment, like an integer, instead of being
+/// moved. `#[default]` on a variant marks the one returned by
 /// `Language::default()`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Language {
-    /// D'après la locale (`locale { lang }`, sinon LANG).
+    /// From the locale (`locale { lang }`, otherwise LANG).
     #[default]
     Auto,
     Fr,
@@ -137,11 +137,11 @@ pub enum Language {
     Pt,
 }
 
-/// Locale de session : variables LANG et LC_* des programmes lancés.
+/// Session locale: the LANG and LC_* variables of launched programs.
 ///
-/// Chaque champ vaut `None` quand il n'est pas réglé : la variable
-/// correspondante n'est alors pas exportée et le programme lancé garde
-/// celle héritée de la session.
+/// Each field is `None` when it is not set: the matching variable is then
+/// not exported and the launched program keeps the one inherited from the
+/// session.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Locale {
     pub lang: Option<String>,
@@ -153,13 +153,13 @@ pub struct Locale {
 }
 
 impl Locale {
-    /// Couples (variable, valeur) à exporter.
+    /// (variable, value) pairs to export.
     ///
-    /// On construit un tableau de couples (nom, champ), puis une chaîne
-    /// d'itérateurs ne garde que les champs renseignés : `filter_map`
-    /// combine filtrage et transformation, la fermeture renvoyant `None`
-    /// pour écarter un élément. Les noms sont des `&'static str`
-    /// (littéraux), les valeurs des emprunts de `self`.
+    /// We build an array of (name, field) pairs, then an iterator chain
+    /// keeps only the fields that are set: `filter_map` combines filtering
+    /// and mapping, the closure returning `None` to drop an element. The
+    /// names are `&'static str` (literals), the values are borrows of
+    /// `self`.
     pub fn variables(&self) -> Vec<(&'static str, &str)> {
         [
             ("LANG", &self.lang),
@@ -174,7 +174,7 @@ impl Locale {
         .collect()
     }
 
-    /// Nœuds KDL de la locale, dans l'ordre du fichier.
+    /// KDL nodes of the locale, in file order.
     pub const KEYS: [&'static str; 6] = [
         "lang",
         "time",
@@ -184,11 +184,11 @@ impl Locale {
         "measurement",
     ];
 
-    /// Valeur du réglage nommé `key` (un nom de [`Locale::KEYS`]).
+    /// Value of the setting named `key` (a name from [`Locale::KEYS`]).
     ///
-    /// Permet à l'éditeur et aux préférences de parcourir les réglages par
-    /// leur nom plutôt que champ par champ. `as_deref` transforme
-    /// `&Option<String>` en `Option<&str>`.
+    /// Lets the editor and the preferences walk the settings by name
+    /// rather than field by field. `as_deref` turns `&Option<String>`
+    /// into `Option<&str>`.
     pub fn get(&self, key: &str) -> Option<&str> {
         match key {
             "lang" => self.lang.as_deref(),
@@ -201,12 +201,12 @@ impl Locale {
         }
     }
 
-    /// Règle (ou efface, avec `None`) le réglage nommé `key` ; un nom
-    /// inconnu est ignoré.
+    /// Sets (or clears, with `None`) the setting named `key`; an unknown
+    /// name is ignored.
     ///
-    /// Le `match` choisit un emprunt mutable (`&mut`) vers le bon champ,
-    /// puis une seule affectation `*slot = value` écrit à travers lui
-    /// (`*` désigne la valeur pointée).
+    /// The `match` picks a mutable borrow (`&mut`) of the right field,
+    /// then a single assignment `*slot = value` writes through it (`*`
+    /// designates the value pointed to).
     pub fn set(&mut self, key: &str, value: Option<String>) {
         let slot = match key {
             "lang" => &mut self.lang,
@@ -221,53 +221,52 @@ impl Locale {
     }
 }
 
-/// Bureaux par défaut : quatre, nommés « Bureau 1 »…
+/// Default workspaces: four of them, named "Bureau 1"…
 ///
-/// Le nombre est passé en argument : 4 quand le fichier ne dit rien, ou
-/// celui de `workspaces 6`. `(1..=count)` est un intervalle inclusif ;
-/// `format!("Bureau {i}")` insère la variable `i` dans le texte.
+/// The count is passed as an argument: 4 when the file says nothing, or
+/// the one from `workspaces 6`. `(1..=count)` is an inclusive range;
+/// `format!("Bureau {i}")` inserts the variable `i` into the text.
 pub fn default_workspaces(count: usize) -> Vec<String> {
     (1..=count).map(|i| format!("Bureau {i}")).collect()
 }
 
-/// Menu racine de Window Maker : clic droit sur le bureau.
+/// Window Maker's root menu: right click on the desktop.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Menu {
-    /// Titre affiché dans la barre du menu.
+    /// Title shown in the menu's title bar.
     pub title: String,
-    /// Entrées, de haut en bas.
+    /// Entries, top to bottom.
     pub items: Vec<MenuItem>,
 }
 
-/// Entrée du menu racine.
+/// Root menu entry.
 ///
-/// Les variantes peuvent porter des champs nommés (`Action { label,
-/// action }`) comme une petite structure. `Submenu` contient lui-même des
-/// `MenuItem` : le type est récursif, ce que permet le `Vec` (sa taille ne
-/// dépend pas de son contenu). Les quatre dernières variantes sont des
-/// sous-menus dynamiques, remplis par le compositeur au moment de
-/// l'ouverture.
+/// Variants can carry named fields (`Action { label, action }`) like a
+/// small structure. `Submenu` itself contains `MenuItem`s: the type is
+/// recursive, which the `Vec` makes possible (its size does not depend on
+/// its contents). The last four variants are dynamic submenus, filled in
+/// by the compositor when they are opened.
 #[derive(Debug, Clone, PartialEq)]
 pub enum MenuItem {
-    /// Entrée qui déclenche une action (mêmes actions que les raccourcis).
+    /// Entry that triggers an action (same actions as the shortcuts).
     Action { label: String, action: Action },
-    /// Sous-menu.
+    /// Submenu.
     Submenu { label: String, items: Vec<MenuItem> },
-    /// Sous-menu « Applications » généré depuis les fichiers `.desktop`,
-    /// rangés par catégorie.
+    /// "Applications" submenu generated from the `.desktop` files,
+    /// sorted by category.
     Applications,
-    /// Sous-menu « Fenêtres » : la liste des fenêtres, miniaturisées comprises.
+    /// "Windows" submenu: the list of windows, miniaturized ones included.
     Windows,
-    /// Sous-menu « Bureaux » : passer à un autre bureau.
+    /// "Workspaces" submenu: switch to another workspace.
     Workspaces,
-    /// Sous-menu « Thèmes » : le thème choisi s'applique aussitôt.
+    /// "Themes" submenu: the chosen theme applies at once.
     Themes,
 }
 
-/// Thèmes intégrés : nom dans la configuration, libellé.
+/// Built-in themes: name in the configuration, label.
 ///
-/// Tableau de taille fixe (`[T; 8]`) connu à la compilation. Sert à la
-/// fois à valider le nœud `theme` et à remplir le sous-menu « Thèmes ».
+/// Fixed-size array (`[T; 8]`) known at compile time. Used both to
+/// validate the `theme` node and to fill the "Themes" submenu.
 pub const THEMES: [(&str, &str); 8] = [
     ("next", "NeXT"),
     ("brushed-metal", "Métal brossé (Enlightenment)"),
@@ -279,10 +278,10 @@ pub const THEMES: [(&str, &str); 8] = [
     ("arch", "Arch Linux"),
 ];
 
-// Menu par défaut, utilisé quand le fichier n'a pas de nœud `menu`.
-// `impl Default for Menu` implémente à la main le trait `Default` (au lieu
-// de `#[derive(Default)]`, qui donnerait un menu vide). La configuration
-// embarquée décrit le même menu (vérifié par le test `root_menu`).
+// Default menu, used when the file has no `menu` node.
+// `impl Default for Menu` implements the `Default` trait by hand (instead
+// of `#[derive(Default)]`, which would give an empty menu). The embedded
+// configuration describes the same menu (checked by the `root_menu` test).
 impl Default for Menu {
     fn default() -> Self {
         Menu {
@@ -317,40 +316,40 @@ impl Default for Menu {
     }
 }
 
-/// Politique de placement des nouvelles fenêtres (comme `WindowPlacement`
-/// de Window Maker).
+/// Placement policy for new windows (like Window Maker's
+/// `WindowPlacement`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Placement {
-    /// Première place libre dans la zone utile, en cascade si l'écran est plein.
+    /// First free spot in the usable area, cascading if the screen is full.
     #[default]
     Smart,
-    /// En cascade depuis le coin supérieur gauche.
+    /// Cascading from the top left corner.
     Cascade,
-    /// Centrée dans la zone utile.
+    /// Centered in the usable area.
     Center,
 }
 
-/// Réglages du clavier. Les champs vides laissent libxkbcommon décider
-/// (variables `XKB_DEFAULT_*`, puis disposition « us »).
+/// Keyboard settings. Empty fields let libxkbcommon decide
+/// (`XKB_DEFAULT_*` variables, then the "us" layout).
 ///
-/// libxkbcommon est la bibliothèque qui traduit les codes des touches
-/// physiques en symboles selon la disposition (azerty, qwerty…).
+/// libxkbcommon is the library that translates physical key codes into
+/// symbols according to the layout (azerty, qwerty…).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Keyboard {
-    /// Disposition XKB (`fr`, `us`, `de`…) ; vide : non imposée.
+    /// XKB layout (`fr`, `us`, `de`…); empty: not imposed.
     pub layout: String,
-    /// Variante de la disposition (`oss`, `bepo`…) ; vide : aucune.
+    /// Layout variant (`oss`, `bepo`…); empty: none.
     pub variant: String,
-    /// Options XKB (`compose:ralt`, `ctrl:nocaps`…).
+    /// XKB options (`compose:ralt`, `ctrl:nocaps`…).
     pub options: Option<String>,
-    /// Délai avant répétition (ms).
+    /// Delay before key repeat starts (ms).
     pub repeat_delay: i32,
-    /// Répétitions par seconde.
+    /// Repeats per second.
     pub repeat_rate: i32,
 }
 
-// Valeurs par défaut explicites : un `derive(Default)` donnerait 0 pour
-// les délais de répétition, ce qui n'a pas de sens pour un clavier.
+// Explicit default values: a `derive(Default)` would give 0 for the
+// repeat delays, which makes no sense for a keyboard.
 impl Default for Keyboard {
     fn default() -> Self {
         Keyboard {
@@ -363,43 +362,43 @@ impl Default for Keyboard {
     }
 }
 
-/// Lanceur du dock (ou tiroir : `drawer` rempli, commande vide).
+/// Dock launcher (or drawer: `drawer` filled in, empty command).
 ///
-/// Le même type sert au dock, aux tiroirs et au Clip, dans la
-/// configuration comme dans `state.kdl`. Plutôt que deux types distincts,
-/// un tiroir est un lanceur sans commande dont le champ `drawer` est
-/// rempli : cela garde une seule liste ordonnée de tuiles.
+/// The same type serves the dock, the drawers and the Clip, in the
+/// configuration as well as in `state.kdl`. Rather than two distinct
+/// types, a drawer is a launcher without a command whose `drawer` field is
+/// filled in: this keeps a single ordered list of tiles.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Launcher {
-    /// Commande (programme puis arguments).
+    /// Command (program, then arguments).
     pub command: Vec<String>,
-    /// Nom d'icône freedesktop ou chemin de fichier ; à défaut, le nom du programme.
+    /// freedesktop icon name or file path; otherwise, the program name.
     pub icon: Option<String>,
-    /// Identifiant des fenêtres de l'application (app_id Wayland, classe
-    /// X11), pour le témoin « lancée » ; à défaut, le nom du programme.
+    /// Identifier of the application's windows (Wayland app_id, X11
+    /// class), for the "running" indicator; otherwise, the program name.
     pub app_id: Option<String>,
-    /// Tiroir (Window Maker 0.95 : « drawer ») : une tuile qui ouvre une
-    /// rangée de lanceurs.
+    /// Drawer (Window Maker 0.95: "drawer"): a tile that opens a row of
+    /// launchers.
     pub drawer: Option<Drawer>,
 }
 
-/// Contenu d'un tiroir du dock.
+/// Contents of a dock drawer.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Drawer {
-    /// Nom du tiroir (bulle d'aide).
+    /// Drawer name (help balloon).
     pub name: String,
-    /// Lanceurs du tiroir, dans l'ordre d'affichage.
+    /// Launchers of the drawer, in display order.
     pub items: Vec<Launcher>,
 }
 
 impl Launcher {
-    /// Identifiant des fenêtres attendu pour ce lanceur.
+    /// Window identifier expected for this launcher.
     ///
-    /// Sert à relier une fenêtre ouverte à son lanceur (témoin « lancée »).
-    /// Wayland fournit l'app_id de la fenêtre, X11 sa classe ; à défaut de
-    /// réglage explicite, on suppose qu'il vaut le nom du programme sans
-    /// son chemin (`/usr/bin/foot` → `foot`). `unwrap_or_else` n'exécute la
-    /// fermeture que si `app_id` est `None`.
+    /// Used to link an open window to its launcher ("running" indicator).
+    /// Wayland provides the window's app_id, X11 its class; without an
+    /// explicit setting, we assume it equals the program name without its
+    /// path (`/usr/bin/foot` → `foot`). `unwrap_or_else` only runs the
+    /// closure if `app_id` is `None`.
     pub fn window_id(&self) -> String {
         self.app_id.clone().unwrap_or_else(|| {
             let program = self.command.first().map(String::as_str).unwrap_or_default();
@@ -408,54 +407,54 @@ impl Launcher {
     }
 }
 
-/// Réglages d'une sortie, identifiée par son nom (`eDP-1`, `DP-2`, `winit`…).
+/// Settings of an output, identified by its name (`eDP-1`, `DP-2`, `winit`…).
 ///
-/// Une sortie (output) est un écran tel que le voit le compositeur. Le
-/// nom vient du noyau (connecteur DRM : `eDP-1` pour l'écran d'un
-/// portable, `DP-2`, `HDMI-A-1`…) ou vaut `winit` quand Waystep tourne
-/// dans une fenêtre d'une autre session. Chaque réglage est facultatif :
-/// `None` laisse le compositeur choisir.
+/// An output is a screen as the compositor sees it. The name comes from
+/// the kernel (DRM connector: `eDP-1` for a laptop's built-in screen,
+/// `DP-2`, `HDMI-A-1`…) or is `winit` when Waystep runs inside a window
+/// of another session. Every setting is optional: `None` lets the
+/// compositor choose.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OutputConfig {
-    /// Nom du connecteur.
+    /// Connector name.
     pub name: String,
-    /// Facteur d'échelle, entier ou fractionnaire (1.0 à 4.0).
+    /// Scale factor, integer or fractional (1.0 to 4.0).
     pub scale: Option<f64>,
-    /// Résolution voulue (`mode "2560x1440"` ou `"2560x1440@59.95"`).
+    /// Requested resolution (`mode "2560x1440"` or `"2560x1440@59.95"`).
     pub mode: Option<OutputMode>,
-    /// Rotation (sens des protocoles Wayland : antihoraire).
+    /// Rotation (in the Wayland protocols' sense: counter-clockwise).
     pub transform: Option<OutputTransform>,
-    /// Position du coin haut gauche dans l'espace global (points).
+    /// Position of the top left corner in the global space (points).
     pub position: Option<(i32, i32)>,
 }
 
-/// Résolution d'une sortie, en pixels ; fréquence en mHz (0 : la meilleure).
+/// Resolution of an output, in pixels; refresh rate in mHz (0: the best one).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OutputMode {
     pub width: i32,
     pub height: i32,
-    /// Fréquence en millihertz (59 950 pour 59,95 Hz), l'unité de Wayland
-    /// et de DRM ; un entier évite les comparaisons de nombres flottants.
+    /// Refresh rate in millihertz (59,950 for 59.95 Hz), the unit used by
+    /// Wayland and DRM; an integer avoids comparing floating-point numbers.
     pub refresh_mhz: i32,
 }
 
-// `FromStr` est le trait standard de conversion depuis du texte : une fois
-// implémenté, `"2560x1440@59.95".parse::<OutputMode>()` fonctionne.
-// `type Err = String` est un type associé : chaque implémentation choisit
-// son type d'erreur ; ici un message, que l'appelant enveloppe dans
-// `ConfigError` avec le nom du nœud.
+// `FromStr` is the standard trait for converting from text: once it is
+// implemented, `"2560x1440@59.95".parse::<OutputMode>()` works.
+// `type Err = String` is an associated type: each implementation picks
+// its own error type; here a message, which the caller wraps in a
+// `ConfigError` together with the node name.
 impl std::str::FromStr for OutputMode {
     type Err = String;
-    /// Lit `LARGEURxHAUTEUR` ou `LARGEURxHAUTEUR@Hz`.
+    /// Reads `WIDTHxHEIGHT` or `WIDTHxHEIGHT@Hz`.
     fn from_str(s: &str) -> Result<Self, String> {
-        // Étape 1 : séparer la taille de la fréquence facultative.
+        // Step 1: split the size from the optional refresh rate.
         let (size, refresh) = match s.split_once('@') {
             Some((size, r)) => (size, Some(r)),
             None => (s, None),
         };
-        // Étape 2 : largeur et hauteur, entiers strictement positifs. Le
-        // `let (Some(width), Some(height)) = … else` exige les deux à la
-        // fois en une seule instruction.
+        // Step 2: width and height, strictly positive integers. The
+        // `let (Some(width), Some(height)) = … else` requires both at
+        // once in a single statement.
         let (w, h) = size
             .split_once('x')
             .ok_or_else(|| format!("`{s}` : LARGEURxHAUTEUR[@Hz] attendu"))?;
@@ -463,8 +462,8 @@ impl std::str::FromStr for OutputMode {
         let (Some(width), Some(height)) = (parse(w), parse(h)) else {
             return Err(format!("`{s}` : dimensions invalides"));
         };
-        // Étape 3 : fréquence en Hz (décimale permise), convertie en mHz ;
-        // 0 si absente (le compositeur prendra la meilleure).
+        // Step 3: refresh rate in Hz (decimals allowed), converted to mHz;
+        // 0 if absent (the compositor will pick the best one).
         let refresh_mhz = match refresh {
             None => 0,
             Some(r) => match r.trim().parse::<f64>() {
@@ -480,12 +479,12 @@ impl std::str::FromStr for OutputMode {
     }
 }
 
-/// Rotation d'une sortie (valeurs de `wl_output.transform`).
+/// Rotation of an output (values of `wl_output.transform`).
 ///
-/// `wl_output` est l'objet du protocole Wayland qui décrit un écran aux
-/// clients ; sa transformation indique comment l'image est tournée ou
-/// retournée (miroir) avant affichage, par exemple pour un écran posé en
-/// portrait.
+/// `wl_output` is the Wayland protocol object that describes a screen to
+/// clients; its transform tells how the image is rotated or flipped
+/// (mirrored) before display, for instance for a screen standing in
+/// portrait orientation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputTransform {
     Normal,
@@ -498,8 +497,8 @@ pub enum OutputTransform {
     Flipped270,
 }
 
-// Noms acceptés dans `transform "…"` ; l'écriture inverse est dans
-// `edit.rs` (`transform_name`).
+// Names accepted in `transform "…"`; the reverse direction (writing) is
+// in `edit.rs` (`transform_name`).
 impl std::str::FromStr for OutputTransform {
     type Err = String;
     fn from_str(s: &str) -> Result<Self, String> {
@@ -521,116 +520,116 @@ impl std::str::FromStr for OutputTransform {
     }
 }
 
-// Accès pratiques aux réglages des sorties. Un type peut avoir plusieurs
-// blocs `impl` ; celui-ci regroupe les requêtes, un autre plus bas le
-// chargement.
+// Convenient access to the output settings. A type may have several
+// `impl` blocks; this one groups the queries, another one further down
+// the loading.
 impl Config {
-    /// Réglages d'une sortie, s'il y en a.
+    /// Settings of an output, if any.
     ///
-    /// Appelée par le compositeur quand un écran apparaît. Si le fichier
-    /// contient deux blocs pour le même écran, le dernier gagne (la lecture
-    /// ne garde qu'un réglage par nom, celui que les préférences modifient).
+    /// Called by the compositor when a screen appears. If the file contains
+    /// two blocks for the same screen, the last one wins (parsing keeps
+    /// only one setting per name, the one the preferences edit).
     pub fn output(&self, name: &str) -> Option<&OutputConfig> {
         self.outputs.iter().find(|o| o.name == name)
     }
 
-    /// Scale configuré pour une sortie, s'il y en a un.
+    /// Scale configured for an output, if there is one.
     pub fn output_scale(&self, name: &str) -> Option<f64> {
         self.output(name).and_then(|o| o.scale)
     }
 }
 
-/// Modificateurs d'un raccourci.
+/// Modifiers of a shortcut.
 ///
-/// `Hash` (dans le `derive`) rend la valeur utilisable comme clé d'une
-/// table de hachage (`HashMap`, `HashSet`).
+/// `Hash` (in the `derive`) makes the value usable as a key of a hash
+/// table (`HashMap`, `HashSet`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Modifiers {
-    /// Touche « logo » (Super, Windows, Mod4).
+    /// "Logo" key (Super, Windows, Mod4).
     pub logo: bool,
     pub ctrl: bool,
     pub alt: bool,
     pub shift: bool,
 }
 
-/// Un raccourci : modificateurs + touche → action.
+/// A shortcut: modifiers + key → action.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Bind {
     pub mods: Modifiers,
-    /// Nom de keysym XKB tel qu'écrit dans la configuration (ex. `Return`, `Q`).
+    /// XKB keysym name as written in the configuration (e.g. `Return`, `Q`).
     pub key: String,
     pub action: Action,
 }
 
-/// Action déclenchée par un raccourci.
+/// Action triggered by a shortcut.
 ///
-/// Également utilisée par les entrées du menu racine et les coins actifs :
-/// un seul vocabulaire d'actions, lu par une seule fonction
-/// (`parse_action`). Certaines variantes portent une donnée entre
-/// parenthèses (`Spawn(Vec<String>)`, `Workspace(usize)`).
+/// Also used by the root menu entries and the hot corners: a single
+/// vocabulary of actions, read by a single function (`parse_action`).
+/// Some variants carry data between parentheses (`Spawn(Vec<String>)`,
+/// `Workspace(usize)`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
-    /// Lance le terminal configuré.
+    /// Launches the configured terminal.
     Terminal,
-    /// Lance une commande (programme puis arguments).
+    /// Launches a command (program, then arguments).
     Spawn(Vec<String>),
-    /// Ferme la fenêtre qui a le focus.
+    /// Closes the focused window.
     Close,
-    /// Quitte Waystep.
+    /// Quits Waystep.
     Quit,
-    /// Maximise la fenêtre qui a le focus, ou la restaure.
+    /// Maximizes the focused window, or restores it.
     Maximize,
-    /// Passe la fenêtre qui a le focus en plein écran, ou l'en sort.
+    /// Puts the focused window in fullscreen, or takes it out.
     Fullscreen,
-    /// Miniaturise la fenêtre qui a le focus.
+    /// Miniaturizes the focused window.
     Miniaturize,
-    /// Passe au bureau d'indice donné (0 = le premier).
+    /// Switches to the workspace at the given index (0 = the first one).
     Workspace(usize),
-    /// Envoie la fenêtre qui a le focus sur le bureau d'indice donné.
+    /// Sends the focused window to the workspace at the given index.
     MoveToWorkspace(usize),
-    /// Bureau suivant (après le dernier : le premier).
+    /// Next workspace (after the last one: the first one).
     WorkspaceNext,
-    /// Bureau précédent.
+    /// Previous workspace.
     WorkspacePrevious,
-    /// Ancre la fenêtre qui a le focus sur une moitié ou un quart de l'écran.
+    /// Snaps the focused window to a half or a quarter of the screen.
     Snap(SnapZone),
-    /// Sélecteur de fenêtres (Alt-Tab) : fenêtre suivante.
+    /// Window switcher (Alt-Tab): next window.
     FocusNext,
-    /// Sélecteur de fenêtres : fenêtre précédente.
+    /// Window switcher: previous window.
     FocusPrevious,
-    /// Fenêtre qui a le focus toujours au-dessus (ou à nouveau normale).
+    /// Focused window always on top (or back to normal).
     KeepOnTop,
-    /// Fenêtre qui a le focus toujours en dessous (ou à nouveau normale).
+    /// Focused window always at the bottom (or back to normal).
     KeepAtBottom,
-    /// Fenêtre qui a le focus sur tous les bureaux (ou seulement le courant).
+    /// Focused window on every workspace (or only the current one).
     Omnipresent,
-    /// Rend sa géométrie libre à la fenêtre qui a le focus (maximisée ou ancrée).
+    /// Gives the focused window back its free geometry (maximized or snapped).
     Restore,
 }
 
-/// Politique de focus.
+/// Focus policy.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum FocusMode {
-    /// Le focus suit le clic (Window Maker : « Manual »).
+    /// Focus follows clicks (Window Maker: "Manual").
     #[default]
     Click,
-    /// Le focus suit le pointeur, et reste sur la dernière fenêtre survolée
-    /// quand le pointeur passe sur le bureau (Window Maker : « Sloppy »).
+    /// Focus follows the pointer, and stays on the last hovered window
+    /// when the pointer moves over the desktop (Window Maker: "Sloppy").
     Sloppy,
 }
 
-/// Coins actifs de l'écran.
+/// Hot corners of the screen.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HotCorners {
-    /// Temps (ms) que le pointeur doit rester dans le coin.
+    /// Time (ms) the pointer must stay in the corner.
     pub delay: u32,
-    /// Action par coin, dans l'ordre de [`HotCorners::NAMES`].
+    /// Action per corner, in the order of [`HotCorners::NAMES`].
     ///
-    /// Tableau fixe de quatre cases, `None` pour un coin inactif.
+    /// Fixed array of four slots, `None` for an inactive corner.
     pub actions: [Option<Action>; 4],
 }
 
-// Par défaut : aucun coin actif, délai de 250 ms prêt à servir.
+// Default: no active corner, a 250 ms delay ready for use.
 impl Default for HotCorners {
     fn default() -> Self {
         HotCorners {
@@ -641,20 +640,20 @@ impl Default for HotCorners {
 }
 
 impl HotCorners {
-    /// Noms des coins dans le fichier ; l'indice dans ce tableau est
-    /// l'indice dans `actions`. Constante associée au type : on l'écrit
+    /// Corner names in the file; the index in this array is the index in
+    /// `actions`. Associated constant of the type: it is written
     /// `HotCorners::NAMES`.
     pub const NAMES: [&'static str; 4] = ["top-left", "top-right", "bottom-left", "bottom-right"];
 
-    /// Au moins un coin actif ? (Permet au compositeur de ne pas surveiller
-    /// les coins quand aucun n'est réglé.) `Option::is_some` est passé
-    /// directement comme fonction, sans écrire de fermeture.
+    /// At least one active corner? (Lets the compositor skip watching the
+    /// corners when none is set.) `Option::is_some` is passed directly as
+    /// a function, without writing a closure.
     pub fn any(&self) -> bool {
         self.actions.iter().any(Option::is_some)
     }
 }
 
-/// Zone d'ancrage d'une fenêtre dans la zone utile de son écran.
+/// Snap zone of a window within the usable area of its screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SnapZone {
     Left,
@@ -668,7 +667,7 @@ pub enum SnapZone {
 }
 
 impl SnapZone {
-    /// Toutes les zones, pour les parcourir (voir `from_str` plus bas).
+    /// All zones, to iterate over them (see `from_str` below).
     pub const ALL: [SnapZone; 8] = [
         SnapZone::Left,
         SnapZone::Right,
@@ -680,8 +679,8 @@ impl SnapZone {
         SnapZone::BottomRight,
     ];
 
-    /// Nom dans la configuration (`snap "top-left"`). Prend `self` par
-    /// valeur et non `&self` : le type est `Copy`, la copie ne coûte rien.
+    /// Name in the configuration (`snap "top-left"`). Takes `self` by
+    /// value rather than `&self`: the type is `Copy`, copying costs nothing.
     pub fn name(self) -> &'static str {
         match self {
             SnapZone::Left => "left",
@@ -695,13 +694,13 @@ impl SnapZone {
         }
     }
 
-    /// Bords de la zone utile touchés : (gauche, droite, haut, bas).
+    /// Edges of the usable area that are touched: (left, right, top, bottom).
     ///
-    /// La zone utile est l'écran moins ce qu'occupent le dock et les
-    /// panneaux. Une moitié gauche touche les bords gauche, haut et bas ; un
-    /// quart supérieur gauche, seulement gauche et haut. Le compositeur en
-    /// déduit la géométrie de la fenêtre ancrée. `use SnapZone::*` permet
-    /// d'écrire `Left` au lieu de `SnapZone::Left` dans cette fonction.
+    /// The usable area is the screen minus what the dock and the panels
+    /// take up. A left half touches the left, top and bottom edges; a top
+    /// left quarter, only the left and top ones. The compositor derives the
+    /// snapped window's geometry from this. `use SnapZone::*` allows
+    /// writing `Left` instead of `SnapZone::Left` within this function.
     pub fn edges(self) -> (bool, bool, bool, bool) {
         use SnapZone::*;
         (
@@ -713,9 +712,9 @@ impl SnapZone {
     }
 }
 
-// Lecture d'un nom de zone : on cherche dans `ALL` la zone dont le nom
-// correspond, plutôt que de répéter la liste des noms. `ok_or_else`
-// transforme le `None` de `find` en erreur.
+// Parsing a zone name: we look in `ALL` for the zone whose name matches,
+// rather than repeating the list of names. `ok_or_else` turns the `None`
+// of `find` into an error.
 impl std::str::FromStr for SnapZone {
     type Err = String;
 
@@ -729,38 +728,38 @@ impl std::str::FromStr for SnapZone {
     }
 }
 
-/// Erreur de chargement ou d'interprétation de la configuration.
+/// Error while loading or interpreting the configuration.
 ///
-/// `thiserror::Error` est une macro `derive` fournie par la bibliothèque
-/// `thiserror` : elle écrit les implémentations de `Display` et de `Error`
-/// à partir des attributs `#[error("…")]`, qui donnent le message de chaque
-/// variante (`{path}`, `{0}` renvoient aux champs). `#[from]` génère en
-/// plus une conversion automatique : c'est elle qui permet d'écrire
-/// `text.parse()?` sur du KDL, l'erreur `KdlError` devenant
-/// `ConfigError::Syntax` au passage du `?`.
+/// `thiserror::Error` is a `derive` macro provided by the `thiserror`
+/// library: it writes the `Display` and `Error` implementations from the
+/// `#[error("…")]` attributes, which give each variant's message
+/// (`{path}`, `{0}` refer to the fields). `#[from]` additionally
+/// generates an automatic conversion: that is what allows writing
+/// `text.parse()?` on KDL, the `KdlError` becoming
+/// `ConfigError::Syntax` as it goes through the `?`.
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
-    /// Fichier illisible (droits, disque…), avec son chemin.
+    /// Unreadable file (permissions, disk…), with its path.
     #[error("lecture de {path} impossible : {source}")]
     Io {
         path: PathBuf,
         source: std::io::Error,
     },
-    /// Texte qui n'est pas du KDL valide (accolade manquante…).
+    /// Text that is not valid KDL (missing brace…).
     #[error("syntaxe KDL invalide : {0}")]
     Syntax(#[from] kdl::KdlError),
-    /// KDL valide mais sens incorrect : nœud inconnu, mauvais type, valeur
-    /// hors bornes. `node` nomme le nœud en cause.
+    /// Valid KDL but wrong meaning: unknown node, wrong type, value out
+    /// of bounds. `node` names the offending node.
     #[error("nœud `{node}` : {message}")]
     Invalid { node: String, message: String },
 }
 
-/// Raccourci pour fabriquer un [`ConfigError::Invalid`].
+/// Shorthand to build a [`ConfigError::Invalid`].
 ///
-/// `impl Into<String>` accepte un `&str` comme une `String` (convertis
-/// par `into()`), ce qui évite des `.to_owned()` chez les appelants.
-/// `pub(crate)` : partagé avec `state.rs` et `edit.rs`, invisible hors de
-/// la bibliothèque.
+/// `impl Into<String>` accepts a `&str` as well as a `String` (converted
+/// by `into()`), which saves `.to_owned()` calls at the call sites.
+/// `pub(crate)`: shared with `state.rs` and `edit.rs`, invisible outside
+/// the library.
 pub(crate) fn invalid(node: &str, message: impl Into<String>) -> ConfigError {
     ConfigError::Invalid {
         node: node.to_owned(),
@@ -768,25 +767,25 @@ pub(crate) fn invalid(node: &str, message: impl Into<String>) -> ConfigError {
     }
 }
 
-// La configuration par défaut est la configuration embarquée, lue comme
-// n'importe quel fichier : il n'y a qu'une seule source de vérité.
-// `expect` arrête le programme (panique) avec ce message si la lecture
-// échoue ; c'est acceptable car le texte est fixé à la compilation, et le
-// test `default_config_parses` garantit qu'il est valide.
+// The default configuration is the embedded configuration, parsed like
+// any other file: there is a single source of truth.
+// `expect` stops the program (panics) with this message if parsing
+// fails; that is acceptable because the text is fixed at compile time,
+// and the `default_config_parses` test guarantees that it is valid.
 impl Default for Config {
     fn default() -> Self {
         Config::parse(DEFAULT_CONFIG).expect("la configuration embarquée doit être valide")
     }
 }
 
-// Chargement et lecture de la configuration.
+// Loading and parsing the configuration.
 impl Config {
-    /// Chemin attendu du fichier utilisateur, s'il peut être déterminé.
+    /// Expected path of the user file, if it can be determined.
     ///
-    /// Suit la spécification XDG : `$XDG_CONFIG_HOME` s'il est défini et
-    /// absolu (la spécification demande d'ignorer un chemin relatif), sinon
-    /// `$HOME/.config`. `None` si aucune des deux variables n'est
-    /// utilisable. Le `?` final sort de la fonction avec `None` dans ce cas.
+    /// Follows the XDG specification: `$XDG_CONFIG_HOME` if it is set and
+    /// absolute (the specification says to ignore a relative path),
+    /// otherwise `$HOME/.config`. `None` if neither variable is usable.
+    /// The final `?` returns from the function with `None` in that case.
     pub fn user_path() -> Option<PathBuf> {
         let base = std::env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)
@@ -795,11 +794,11 @@ impl Config {
         Some(base.join("waystep").join("waystep.kdl"))
     }
 
-    /// Charge le fichier utilisateur ; renvoie la configuration par défaut s'il n'existe pas.
+    /// Loads the user file; returns the default configuration if it does not exist.
     ///
-    /// Appelée au démarrage du compositeur. Un fichier présent mais
-    /// invalide donne une erreur : on ne retombe pas en silence sur la
-    /// configuration par défaut.
+    /// Called when the compositor starts. A file that exists but is invalid
+    /// gives an error: we do not silently fall back to the default
+    /// configuration.
     pub fn load() -> Result<Config, ConfigError> {
         match Self::user_path() {
             Some(path) if path.exists() => Self::load_from(&path),
@@ -807,10 +806,10 @@ impl Config {
         }
     }
 
-    /// Charge un fichier précis.
+    /// Loads a specific file.
     ///
-    /// `map_err` convertit l'erreur d'entrée-sortie en `ConfigError::Io`
-    /// en y joignant le chemin, avant que `?` ne la propage.
+    /// `map_err` turns the I/O error into `ConfigError::Io`, attaching the
+    /// path, before `?` propagates it.
     pub fn load_from(path: &Path) -> Result<Config, ConfigError> {
         let text = std::fs::read_to_string(path).map_err(|source| ConfigError::Io {
             path: path.to_owned(),
@@ -819,23 +818,23 @@ impl Config {
         Config::parse(&text)
     }
 
-    /// Interprète un texte KDL.
+    /// Interprets a KDL text.
     ///
-    /// Fonction centrale du module, utilisée pour le fichier utilisateur,
-    /// la configuration embarquée, la vérification avant enregistrement
-    /// (`ConfigEditor::save`) et les tests.
+    /// Central function of the module, used for the user file, the
+    /// embedded configuration, the check before saving
+    /// (`ConfigEditor::save`) and the tests.
     ///
-    /// Règles : un nœud inconnu est une erreur (une faute de frappe ne
-    /// passe pas inaperçue) ; un nœud répété remplace le précédent, sauf
-    /// ceux qui s'accumulent (`autostart`, `output`, le contenu de `binds`
-    /// et de `dock`) ; un nœud absent garde la valeur par défaut.
+    /// Rules: an unknown node is an error (a typo does not go unnoticed);
+    /// a repeated node replaces the previous one, except those that
+    /// accumulate (`autostart`, `output`, the contents of `binds` and of
+    /// `dock`); a missing node keeps its default value.
     pub fn parse(text: &str) -> Result<Config, ConfigError> {
-        // Étape 1 : analyse syntaxique KDL. Une erreur de syntaxe devient
-        // `ConfigError::Syntax` grâce au `#[from]` de `ConfigError`.
+        // Step 1: KDL syntax analysis. A syntax error becomes
+        // `ConfigError::Syntax` thanks to the `#[from]` of `ConfigError`.
         let doc: KdlDocument = text.parse()?;
-        // Étape 2 : valeurs par défaut de chaque champ, écrites ici
-        // explicitement. Ne pas confondre avec `Config::default()`, qui lit
-        // la configuration embarquée (et appelle cette fonction).
+        // Step 2: default value of each field, written out explicitly here.
+        // Not to be confused with `Config::default()`, which parses the
+        // embedded configuration (and calls this function).
         let mut config = Config {
             terminal: vec!["foot".to_owned()],
             autostart: Vec::new(),
@@ -862,25 +861,25 @@ impl Config {
             locale: Locale::default(),
         };
 
-        // Étape 3 : chaque nœud racine, dans l'ordre du fichier, met à jour
-        // son champ. Les nœuds simples sont lus par les petites fonctions
-        // `single_string`, `single_bool`, `single_int` ; les blocs par une
-        // fonction `parse_…` dédiée. Toute erreur interrompt la lecture.
+        // Step 3: each root node, in file order, updates its field. Simple
+        // nodes are read by the small functions `single_string`,
+        // `single_bool`, `single_int`; blocks by a dedicated `parse_…`
+        // function. Any error stops the parsing.
         for node in doc.nodes() {
             let name = node.name().value();
             match name {
                 "terminal" => config.terminal = command_args(node)?,
                 "autostart" => config.autostart.push(command_args(node)?),
-                // Blocs à enfants : `children()` renvoie `None` pour un nœud
-                // sans accolades, d'où le `if let Some(…)`.
+                // Blocks with children: `children()` returns `None` for a
+                // node without braces, hence the `if let Some(…)`.
                 "binds" => {
                     if let Some(children) = node.children() {
                         for bind in children.nodes() {
                             let bind = parse_bind(bind)?;
-                            // Une combinaison déjà vue est remplacée : en
-                            // cas de blocs `binds` en double, le dernier
-                            // gagne — même règle que l'édition par les
-                            // préférences, qui modifie le dernier bloc.
+                            // A combination already seen is replaced: with
+                            // duplicate `binds` blocks, the last one wins —
+                            // the same rule as editing from the
+                            // preferences, which edits the last block.
                             config
                                 .binds
                                 .retain(|b| b.mods != bind.mods || b.key != bind.key);
@@ -889,10 +888,10 @@ impl Config {
                     }
                 }
                 "dock" => {
-                    // Un second bloc `dock` remplace le premier (dernier
-                    // gagne) : sinon les préférences, qui réécrivent le
-                    // dernier bloc, sembleraient sans effet face au
-                    // premier, encore lu.
+                    // A second `dock` block replaces the first one (last
+                    // wins): otherwise the preferences, which rewrite the
+                    // last block, would seem to have no effect against the
+                    // first one, still parsed.
                     config.dock.clear();
                     config.dockapps.clear();
                     if let Some(children) = node.children() {
@@ -906,18 +905,18 @@ impl Config {
                     }
                 }
                 "output" => {
-                    // Deux blocs pour le même écran : le dernier gagne
-                    // (l'édition par les préférences remplace aussi le
-                    // dernier). Un seul réglage par écran reste donc en
-                    // mémoire, lu et écrit au même endroit.
+                    // Two blocks for the same screen: the last one wins
+                    // (editing from the preferences also replaces the last
+                    // one). Only one setting per screen is thus kept in
+                    // memory, read and written in the same place.
                     let o = parse_output(node)?;
                     config.outputs.retain(|x| x.name != o.name);
                     config.outputs.push(o);
                 }
                 "keyboard" => config.keyboard = parse_keyboard(node)?,
                 "icon-theme" => config.icon_theme = Some(single_string(node)?),
-                // Thème : le nom doit figurer dans `THEMES` ; le message
-                // d'erreur liste les noms permis.
+                // Theme: the name must appear in `THEMES`; the error
+                // message lists the allowed names.
                 "theme" => {
                     let s = single_string(node)?;
                     match s.as_str() {
@@ -949,10 +948,10 @@ impl Config {
                         }
                     }
                 }
-                // Locale : un enfant par variable. `map(|c| c.nodes())
-                // .unwrap_or_default()` donne la liste des enfants, ou une
-                // liste vide s'il n'y a pas de bloc (idiome répété dans tout
-                // le fichier).
+                // Locale: one child per variable. `map(|c| c.nodes())
+                // .unwrap_or_default()` gives the list of children, or an
+                // empty list if there is no block (an idiom repeated
+                // throughout the file).
                 "locale" => {
                     for child in node.children().map(|c| c.nodes()).unwrap_or_default() {
                         let key = child.name().value();
@@ -979,10 +978,10 @@ impl Config {
                         }
                     }
                 }
-                // Délais et distances : bornés par `single_int`, puis
-                // convertis par `as` en entier non signé (sans risque, la
-                // borne basse étant 0). `10_000` : le `_` sépare les
-                // milliers pour la lisibilité.
+                // Delays and distances: bounded by `single_int`, then
+                // converted by `as` to an unsigned integer (safe, since the
+                // lower bound is 0). `10_000`: the `_` separates the
+                // thousands for readability.
                 "raise-delay" => config.raise_delay = single_int(node, 0, 10_000)? as u32,
                 "edge-resistance" => config.edge_resistance = single_int(node, 0, 64)? as u32,
                 "edge-workspace-delay" => {
@@ -991,8 +990,8 @@ impl Config {
                 "balloons" => config.balloons = single_bool(node)?,
                 "clip-attract" => config.clip_attract = single_bool(node)?,
                 "hot-corners" => config.hot_corners = parse_hot_corners(node)?,
-                // `menu "Titre" { … }` : le titre en argument, les entrées
-                // en enfants (lus récursivement).
+                // `menu "Title" { … }`: the title as argument, the entries
+                // as children (read recursively).
                 "menu" => {
                     config.menu = Menu {
                         title: single_string(node)?,
@@ -1019,19 +1018,18 @@ impl Config {
     }
 }
 
-// --- Lecture des nœuds -------------------------------------------------------
+// --- Reading nodes -----------------------------------------------------------
 //
-// Petites fonctions de lecture, chacune pour une forme de nœud. Elles
-// prennent le nœud par emprunt (`&KdlNode`) : elles le lisent sans en
-// devenir propriétaires, et copient (`clone`) seulement les chaînes
-// qu'elles gardent.
+// Small reading functions, one per node shape. They take the node by
+// borrow (`&KdlNode`): they read it without becoming its owner, and copy
+// (`clone`) only the strings they keep.
 
-/// Arguments positionnels chaînes d'un nœud, au moins un.
+/// Positional string arguments of a node, at least one.
 ///
-/// Forme des commandes : `terminal "foot" "-e" "fish"`, `autostart …`,
-/// `spawn …`, `dockapp …`. Le caractère nul est refusé car il ne peut pas
-/// figurer dans un argument de programme Unix (chaînes C). Le premier
-/// argument (le programme) ne doit pas être vide.
+/// Shape of commands: `terminal "foot" "-e" "fish"`, `autostart …`,
+/// `spawn …`, `dockapp …`. The NUL character is rejected because it
+/// cannot appear in a Unix program argument (C strings). The first
+/// argument (the program) must not be empty.
 pub(crate) fn command_args(node: &KdlNode) -> Result<Vec<String>, ConfigError> {
     let name = node.name().value();
     let mut args = Vec::new();
@@ -1056,11 +1054,11 @@ pub(crate) fn command_args(node: &KdlNode) -> Result<Vec<String>, ConfigError> {
     Ok(args)
 }
 
-/// Unique argument chaîne d'un nœud.
+/// Single string argument of a node.
 ///
-/// Le motif de tranche `[entry]` ne correspond qu'à une liste d'exactement
-/// un élément ; la garde `if entry.name().is_none()` exclut une propriété
-/// (`clé=valeur`). Tout autre cas tombe dans la branche `_`.
+/// The slice pattern `[entry]` only matches a list of exactly one
+/// element; the guard `if entry.name().is_none()` excludes a property
+/// (`key=value`). Any other case falls into the `_` arm.
 fn single_string(node: &KdlNode) -> Result<String, ConfigError> {
     let name = node.name().value();
     match node.entries() {
@@ -1073,11 +1071,11 @@ fn single_string(node: &KdlNode) -> Result<String, ConfigError> {
     }
 }
 
-/// Unique argument entier d'un nœud, borné.
+/// Single integer argument of a node, bounded.
 ///
-/// La bibliothèque `kdl` représente les entiers en `i128` : on compare
-/// dans ce type avant de convertir en `i32`, pour qu'une valeur énorme
-/// soit refusée au lieu d'être tronquée par la conversion.
+/// The `kdl` library represents integers as `i128`: we compare in that
+/// type before converting to `i32`, so that a huge value is rejected
+/// instead of being truncated by the conversion.
 fn single_int(node: &KdlNode, min: i32, max: i32) -> Result<i32, ConfigError> {
     let name = node.name().value();
     match node.entries() {
@@ -1092,8 +1090,8 @@ fn single_int(node: &KdlNode, min: i32, max: i32) -> Result<i32, ConfigError> {
     }
 }
 
-/// `keyboard { layout "fr"; repeat-delay 300; … }` : on part des valeurs
-/// par défaut et chaque enfant présent en remplace une.
+/// `keyboard { layout "fr"; repeat-delay 300; … }`: we start from the
+/// default values and each child present replaces one of them.
 fn parse_keyboard(node: &KdlNode) -> Result<Keyboard, ConfigError> {
     let mut kb = Keyboard::default();
     for child in node.children().map(|c| c.nodes()).unwrap_or_default() {
@@ -1111,14 +1109,14 @@ fn parse_keyboard(node: &KdlNode) -> Result<Keyboard, ConfigError> {
 
 /// `drawer "Internet" icon="folder" { launcher "firefox"; … }`
 ///
-/// Un tiroir ne contient que des lanceurs (pas de tiroir dans un tiroir,
-/// pas de dock-app). Le résultat est un [`Launcher`] sans commande, dont
-/// le champ `drawer` est rempli.
+/// A drawer only contains launchers (no drawer inside a drawer, no
+/// dock-app). The result is a [`Launcher`] without a command, whose
+/// `drawer` field is filled in.
 fn parse_drawer(node: &KdlNode) -> Result<Launcher, ConfigError> {
-    // Étape 1 : arguments du nœud. On examine chaque entrée sous forme de
-    // couple (nom de propriété éventuel, valeur) : `(None, chaîne)` est
-    // un argument positionnel (le nom, accepté une seule fois),
-    // `(Some("icon"), chaîne)` la propriété `icon=`.
+    // Step 1: the node's arguments. Each entry is examined as a pair
+    // (optional property name, value): `(None, string)` is a positional
+    // argument (the name, accepted only once), `(Some("icon"), string)`
+    // the `icon=` property.
     let mut name = None;
     let mut icon = None;
     for entry in node.entries() {
@@ -1133,7 +1131,7 @@ fn parse_drawer(node: &KdlNode) -> Result<Launcher, ConfigError> {
             }
         }
     }
-    // Étape 2 : le nom est obligatoire, puis les lanceurs du bloc.
+    // Step 2: the name is mandatory, then the launchers of the block.
     let name = name.ok_or_else(|| invalid("drawer", "un nom est attendu"))?;
     let mut items = Vec::new();
     for item in node.children().map(|c| c.nodes()).unwrap_or_default() {
@@ -1152,12 +1150,12 @@ fn parse_drawer(node: &KdlNode) -> Result<Launcher, ConfigError> {
     })
 }
 
-/// Un élément du dock ou du Clip : `launcher "prog" "arg" icon="…"
-/// app-id="…"`, ou un tiroir (délégué à `parse_drawer`).
+/// An item of the dock or of the Clip: `launcher "prog" "arg" icon="…"
+/// app-id="…"`, or a drawer (delegated to `parse_drawer`).
 ///
-/// Partagée avec `state.rs`, qui relit le dock et le Clip de `state.kdl`
-/// avec la même syntaxe. Les `dockapp` sont triés par l'appelant avant
-/// d'arriver ici.
+/// Shared with `state.rs`, which reads the dock and the Clip back from
+/// `state.kdl` with the same syntax. `dockapp` nodes are sorted out by
+/// the caller before reaching this point.
 pub(crate) fn parse_launcher(node: &KdlNode) -> Result<Launcher, ConfigError> {
     let name = node.name().value();
     if name == "drawer" {
@@ -1169,10 +1167,10 @@ pub(crate) fn parse_launcher(node: &KdlNode) -> Result<Launcher, ConfigError> {
             "seuls `launcher`, `drawer` et `dockapp` sont permis dans `dock`",
         ));
     }
-    // Même principe que pour les tiroirs : arguments positionnels pour la
-    // commande, propriétés `icon` et `app-id`. Les branches sont essayées
-    // dans l'ordre : la première refuse le caractère nul quelle que soit
-    // l'entrée (`_` accepte tout nom).
+    // Same principle as for drawers: positional arguments for the command,
+    // `icon` and `app-id` properties. The arms are tried in order: the
+    // first one rejects the NUL character whatever the entry (`_` accepts
+    // any name).
     let mut command = Vec::new();
     let mut icon = None;
     let mut app_id = None;
@@ -1205,13 +1203,13 @@ pub(crate) fn parse_launcher(node: &KdlNode) -> Result<Launcher, ConfigError> {
 /// `output "DP-1" { scale 2; mode "2560x1440@59.95"; transform "90";
 /// position x=0 y=0; }`
 ///
-/// Le facteur d'échelle (scale) agrandit tout l'affichage pour les écrans
-/// à haute densité (HiDPI) ; il est limité à 1.0–4.0 et peut être écrit
-/// en entier (`2`) ou en décimal (`1.5`). La position place l'écran dans
-/// l'espace commun à tous les écrans, en points (pixels divisés par le
-/// facteur d'échelle).
+/// The scale factor enlarges the whole display for high-density (HiDPI)
+/// screens; it is limited to 1.0–4.0 and can be written as an integer
+/// (`2`) or a decimal (`1.5`). The position places the screen in the
+/// space shared by all screens, in points (pixels divided by the scale
+/// factor).
 fn parse_output(node: &KdlNode) -> Result<OutputConfig, ConfigError> {
-    // Étape 1 : le nom de la sortie, unique argument obligatoire.
+    // Step 1: the output name, the single mandatory argument.
     let [entry] = node.entries() else {
         return Err(invalid(
             "output",
@@ -1228,7 +1226,7 @@ fn parse_output(node: &KdlNode) -> Result<OutputConfig, ConfigError> {
         transform: None,
         position: None,
     };
-    // Étape 2 : les réglages, un enfant chacun.
+    // Step 2: the settings, one child each.
     for child in node.children().map(|c| c.nodes()).unwrap_or_default() {
         match child.name().value() {
             "scale" => {
@@ -1242,9 +1240,9 @@ fn parse_output(node: &KdlNode) -> Result<OutputConfig, ConfigError> {
                 }
                 out.scale = Some(scale);
             }
-            // `.parse()` appelle l'implémentation de `FromStr` (le type
-            // visé est déduit du champ) ; `map_err` place son message
-            // dans un `ConfigError` qui nomme le nœud.
+            // `.parse()` calls the `FromStr` implementation (the target
+            // type is inferred from the field); `map_err` puts its message
+            // into a `ConfigError` that names the node.
             "mode" => {
                 out.mode = Some(
                     single_string(child)?
@@ -1259,10 +1257,9 @@ fn parse_output(node: &KdlNode) -> Result<OutputConfig, ConfigError> {
                         .map_err(|e| invalid("transform", e))?,
                 )
             }
-            // `position x=… y=…` : deux propriétés entières, dans
-            // n'importe quel ordre. `i32::try_from` échoue (→ `None`) pour
-            // une valeur hors de l'intervalle d'un `i32`. Les autres
-            // entrées sont ignorées.
+            // `position x=… y=…`: two integer properties, in any order.
+            // `i32::try_from` fails (→ `None`) for a value outside the
+            // range of an `i32`. Other entries are ignored.
             "position" => {
                 let mut x = None;
                 let mut y = None;
@@ -1288,11 +1285,11 @@ fn parse_output(node: &KdlNode) -> Result<OutputConfig, ConfigError> {
     Ok(out)
 }
 
-/// Un raccourci du bloc `binds` : `"Super+Q" { close; }`.
+/// A shortcut of the `binds` block: `"Super+Q" { close; }`.
 ///
-/// Le nom du nœud est la combinaison de touches ; son unique enfant est
-/// l'action. `let [action] = actions else { … }` vérifie qu'il y a
-/// exactement un enfant et le nomme en une seule instruction.
+/// The node name is the key combination; its single child is the
+/// action. `let [action] = actions else { … }` checks that there is
+/// exactly one child and names it in a single statement.
 fn parse_bind(node: &KdlNode) -> Result<Bind, ConfigError> {
     let combo = node.name().value();
     let (mods, key) = parse_combo(combo)?;
@@ -1309,9 +1306,9 @@ fn parse_bind(node: &KdlNode) -> Result<Bind, ConfigError> {
 
 /// `hot-corners { delay 250; top-left { workspace-previous; } … }`
 ///
-/// `delay` est traité à part (puis `continue` passe à l'enfant suivant) ;
-/// tout autre enfant doit être un nom de coin, dont la position dans
-/// `HotCorners::NAMES` donne la case du tableau `actions`.
+/// `delay` is handled separately (then `continue` moves on to the next
+/// child); any other child must be a corner name, whose position in
+/// `HotCorners::NAMES` gives the slot in the `actions` array.
 fn parse_hot_corners(node: &KdlNode) -> Result<HotCorners, ConfigError> {
     let mut hc = HotCorners::default();
     for child in node.children().map(|c| c.nodes()).unwrap_or_default() {
@@ -1335,7 +1332,7 @@ fn parse_hot_corners(node: &KdlNode) -> Result<HotCorners, ConfigError> {
     Ok(hc)
 }
 
-/// Unique argument booléen d'un nœud : `#true` ou `#false` (syntaxe KDL 2).
+/// Single boolean argument of a node: `#true` or `#false` (KDL 2 syntax).
 fn single_bool(node: &KdlNode) -> Result<bool, ConfigError> {
     match node.entries() {
         [e] if e.name().is_none() => match e.value() {
@@ -1346,14 +1343,14 @@ fn single_bool(node: &KdlNode) -> Result<bool, ConfigError> {
     }
 }
 
-/// Action décrite par un nœud (`terminal`, `spawn "cmd"`…) ; `context`
-/// nomme le nœud parent dans les messages d'erreur.
+/// Action described by a node (`terminal`, `spawn "cmd"`…); `context`
+/// names the parent node in error messages.
 ///
-/// Partagée par les raccourcis, le menu et les coins actifs. Les numéros
-/// de bureau sont écrits à partir de 1 dans le fichier (plus naturel pour
-/// l'utilisateur) et stockés à partir de 0 (indice de tableau), d'où le
-/// `- 1`. Le `match` entier est enveloppé dans `Ok(…)` ; la branche
-/// d'erreur en sort plus tôt par `return`.
+/// Shared by the shortcuts, the menu and the hot corners. Workspace
+/// numbers are written starting from 1 in the file (more natural for the
+/// user) and stored starting from 0 (array index), hence the `- 1`. The
+/// whole `match` is wrapped in `Ok(…)`; the error arm leaves early
+/// through `return`.
 fn parse_action(action: &KdlNode, context: &str) -> Result<Action, ConfigError> {
     Ok(match action.name().value() {
         "terminal" => Action::Terminal,
@@ -1372,8 +1369,8 @@ fn parse_action(action: &KdlNode, context: &str) -> Result<Action, ConfigError> 
         "omnipresent" => Action::Omnipresent,
         "focus-previous" => Action::FocusPrevious,
         "workspace-previous" => Action::WorkspacePrevious,
-        // L'annotation `|e: String|` précise le type de l'erreur de
-        // `parse`, que le compilateur ne peut pas deviner seul ici.
+        // The `|e: String|` annotation states the error type of `parse`,
+        // which the compiler cannot infer on its own here.
         "snap" => {
             let zone = single_string(action)?;
             Action::Snap(zone.parse().map_err(|e: String| invalid(context, e))?)
@@ -1383,11 +1380,11 @@ fn parse_action(action: &KdlNode, context: &str) -> Result<Action, ConfigError> 
     })
 }
 
-/// `workspaces 4` (nombre) ou `workspaces "Principal" "Web" …` (noms).
+/// `workspaces 4` (a count) or `workspaces "Main" "Web" …` (names).
 ///
-/// La forme est reconnue au type du premier argument : un entier seul
-/// donne des noms par défaut, sinon on attend des chaînes (lues comme une
-/// commande, au moins une). Dans les deux cas, 32 bureaux au plus.
+/// The form is recognised from the type of the first argument: a single
+/// integer gives default names, otherwise strings are expected (read like
+/// a command, at least one). In both cases, at most 32 workspaces.
 fn parse_workspaces(node: &KdlNode) -> Result<Vec<String>, ConfigError> {
     let name = node.name().value();
     if let [entry] = node.entries() {
@@ -1402,10 +1399,10 @@ fn parse_workspaces(node: &KdlNode) -> Result<Vec<String>, ConfigError> {
     Ok(names)
 }
 
-/// Entrées d'un menu ou sous-menu.
+/// Entries of a menu or submenu.
 ///
-/// Récursive : un `submenu` relit ses propres enfants par un nouvel appel.
-/// Pour `item`, le libellé sert de contexte aux erreurs de l'action.
+/// Recursive: a `submenu` reads its own children through a new call.
+/// For `item`, the label serves as context for the action's errors.
 fn parse_menu_items(node: &KdlNode) -> Result<Vec<MenuItem>, ConfigError> {
     let mut items = Vec::new();
     for child in node.children().map(|c| c.nodes()).unwrap_or_default() {
@@ -1417,9 +1414,9 @@ fn parse_menu_items(node: &KdlNode) -> Result<Vec<MenuItem>, ConfigError> {
                 let [action] = actions else {
                     return Err(invalid(&label, "exactement une action est attendue"));
                 };
-                // `action` est lu avant que `label` ne soit déplacé dans la
-                // structure : l'ordre des champs dans l'expression compte,
-                // car `parse_action` emprunte encore `label`.
+                // `action` is read before `label` is moved into the
+                // structure: the order of the fields in the expression
+                // matters, because `parse_action` still borrows `label`.
                 MenuItem::Action {
                     action: parse_action(action, &label)?,
                     label,
@@ -1442,13 +1439,12 @@ fn parse_menu_items(node: &KdlNode) -> Result<Vec<MenuItem>, ConfigError> {
     Ok(items)
 }
 
-/// Découpe `Super+Shift+E` en modificateurs et touche.
+/// Splits `Super+Shift+E` into modifiers and key.
 ///
-/// La touche est le dernier élément ; les précédents sont des
-/// modificateurs, reconnus sans tenir compte de la casse et sous leurs
-/// noms courants ou X11 (`Mod4` = Super, `Mod1` = Alt). La touche est
-/// gardée telle quelle : c'est un nom de keysym XKB, résolu plus tard par
-/// le compositeur.
+/// The key is the last element; the previous ones are modifiers,
+/// recognised case-insensitively and under their common or X11 names
+/// (`Mod4` = Super, `Mod1` = Alt). The key is kept as is: it is an XKB
+/// keysym name, resolved later by the compositor.
 pub fn parse_combo(combo: &str) -> Result<(Modifiers, String), ConfigError> {
     let mut parts: Vec<&str> = combo.split('+').map(str::trim).collect();
     let key = parts.pop().filter(|k| !k.is_empty());
@@ -1469,18 +1465,17 @@ pub fn parse_combo(combo: &str) -> Result<(Modifiers, String), ConfigError> {
     Ok((mods, key.to_owned()))
 }
 
-// Tests de lecture de la configuration. `#[cfg(test)]` : module compilé
-// seulement par `cargo test`. Chaque fonction `#[test]` est exécutée
-// isolément ; `unwrap()` y fait échouer le test si la lecture échoue, et
-// `is_err()` vérifie au contraire qu'une configuration fautive est
-// refusée. Les textes KDL sont des chaînes brutes `r#"…"#`, où les
-// guillemets n'ont pas à être échappés.
+// Configuration parsing tests. `#[cfg(test)]`: module compiled only by
+// `cargo test`. Each `#[test]` function runs in isolation; `unwrap()`
+// there makes the test fail if parsing fails, and `is_err()` conversely
+// checks that a faulty configuration is rejected. The KDL texts are raw
+// strings `r#"…"#`, in which quotes need no escaping.
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// La configuration embarquée se lit sans erreur (sinon
-    /// `Config::default()` paniquerait au démarrage) et permet de quitter.
+    /// The embedded configuration parses without error (otherwise
+    /// `Config::default()` would panic at startup) and allows quitting.
     #[test]
     fn default_config_parses() {
         let c = Config::default();
@@ -1517,9 +1512,9 @@ mod tests {
         assert!(c.binds[0].mods.ctrl && c.binds[0].mods.alt);
     }
 
-    /// Dock (lanceurs et dock-apps séparés), puis sorties : échelle
-    /// entière ou décimale, mode avec ou sans fréquence, rotation,
-    /// position, et refus des valeurs mal formées.
+    /// Dock (launchers and dock-apps kept apart), then outputs: integer
+    /// or decimal scale, mode with or without refresh rate, rotation,
+    /// position, and rejection of malformed values.
     #[test]
     fn dock_and_outputs() {
         let c = Config::parse(
@@ -1568,9 +1563,9 @@ mod tests {
         assert!(Config::parse(r#"dock { launcher icon="x"; }"#).is_err());
     }
 
-    /// Blocs racine en double (`output`, `dock`, `binds`) : le dernier
-    /// gagne, comme le bloc que les préférences modifient — sinon un
-    /// réglage appliqué semblerait sans effet.
+    /// Duplicate root blocks (`output`, `dock`, `binds`): the last one
+    /// wins, like the block the preferences edit — otherwise an applied
+    /// setting would seem to have no effect.
     #[test]
     fn duplicate_blocks_last_one_wins() {
         let c = Config::parse(
@@ -1594,15 +1589,15 @@ mod tests {
             "#,
         )
         .unwrap();
-        // Un seul réglage par écran, et c'est le dernier.
+        // A single setting per screen, and it is the last one.
         assert_eq!(c.outputs.len(), 1);
         assert_eq!(c.output_scale("DP-1"), Some(2.0));
-        // Le second bloc `dock` a remplacé le premier.
+        // The second `dock` block replaced the first one.
         assert_eq!(c.dock.len(), 1);
         assert_eq!(c.dock[0].command, vec!["firefox"]);
         assert_eq!(c.dockapps, vec![vec!["waystep-clock".to_owned()]]);
-        // La combinaison en double n'apparaît qu'une fois, avec l'action
-        // du dernier bloc ; l'autre combinaison est gardée.
+        // The duplicated combination appears only once, with the action
+        // of the last block; the other combination is kept.
         assert_eq!(c.binds.len(), 2);
         let q = c.binds.iter().find(|b| b.key == "Q").unwrap();
         assert_eq!(q.action, Action::Spawn(vec!["foot".into()]));
@@ -1628,7 +1623,7 @@ mod tests {
         assert_eq!(c.keyboard.options.as_deref(), Some("compose:ralt"));
         assert_eq!((c.keyboard.repeat_delay, c.keyboard.repeat_rate), (300, 40));
         assert_eq!(c.icon_theme.as_deref(), Some("Papirus"));
-        // Valeurs par défaut : libxkbcommon décide de la disposition.
+        // Default values: libxkbcommon decides the layout.
         assert_eq!(Config::parse("").unwrap().keyboard, Keyboard::default());
         assert!(Config::parse("keyboard { repeat-rate 0; }").is_err());
         assert!(Config::parse("keyboard { layout 3; }").is_err());
@@ -1663,14 +1658,14 @@ mod tests {
         assert!(Config::parse(r#"binds { "Super+H" { snap "middle"; }; }"#).is_err());
     }
 
-    /// Le menu par défaut écrit en Rust (`Menu::default`) et celui de la
-    /// configuration embarquée doivent rester identiques. Vérifie aussi un
-    /// menu personnalisé avec sous-menu, et les refus (entrée sans action,
-    /// nœud inconnu, menu sans titre).
+    /// The default menu written in Rust (`Menu::default`) and the one in
+    /// the embedded configuration must stay identical. Also checks a
+    /// custom menu with a submenu, and the rejections (entry without an
+    /// action, unknown node, menu without a title).
     #[test]
     fn root_menu() {
         assert_eq!(Config::parse("").unwrap().menu, Menu::default());
-        // La configuration embarquée décrit le menu par défaut.
+        // The embedded configuration describes the default menu.
         assert_eq!(Config::default().menu, Menu::default());
         let c = Config::parse(
             r#"
@@ -1711,9 +1706,9 @@ mod tests {
         assert!(Config::parse(r#"menu { windows; }"#).is_err());
     }
 
-    /// Bureaux (nombre ou noms, numéros 1 → indice 0 dans les actions),
-    /// puis, dans le même test, les réglages booléens et numériques de
-    /// comportement et les coins actifs.
+    /// Workspaces (count or names, number 1 → index 0 in the actions),
+    /// then, in the same test, the boolean and numeric behaviour settings
+    /// and the hot corners.
     #[test]
     fn workspaces() {
         assert_eq!(Config::parse("").unwrap().workspaces.len(), 4);
@@ -1821,9 +1816,9 @@ mod tests {
         assert!(Config::parse(r#"locale { couleur "x"; }"#).is_err());
     }
 
-    /// Chaque sorte d'erreur arrive dans la bonne variante de
-    /// `ConfigError`. `matches!(…, Err(ConfigError::Invalid { .. }))`
-    /// teste la variante sans regarder ses champs (`..`).
+    /// Each kind of error lands in the right `ConfigError` variant.
+    /// `matches!(…, Err(ConfigError::Invalid { .. }))` tests the variant
+    /// without looking at its fields (`..`).
     #[test]
     fn errors_are_reported() {
         assert!(matches!(

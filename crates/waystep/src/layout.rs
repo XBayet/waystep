@@ -1,48 +1,48 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Géométrie de l'espace de travail : zone utile (écran moins les barres
-//! layer-shell et le dock),
-//! placement des nouvelles fenêtres, maximisation et plein écran.
+//! Geometry of the work area: usable area (screen minus the layer-shell bars
+//! and the dock),
+//! placement of new windows, maximization and fullscreen.
 //!
-//! # Place dans l'ensemble
+//! # Place in the whole
 //!
-//! Ce module répond à « où va cette fenêtre, et quelle taille lui impose-t-on ? ».
-//! Il est en deux parties :
+//! This module answers "where does this window go, and what size do we
+//! impose on it?". It comes in two parts:
 //!
-//! - des fonctions libres, de pur calcul (`dock_columns`, `smart_place`,
-//!   `snap_rect`, `drop_zone`, `cascade`), testées par le module `tests` en
-//!   bas du fichier ;
-//! - des méthodes de `Waystep` qui appliquent ces calculs aux fenêtres :
-//!   placement au premier affichage (appelé par `handlers/compositor.rs` et
-//!   `xwayland.rs`), maximisation, plein écran, ancrage sur une moitié ou un
-//!   quart d'écran (appelés par les menus, les raccourcis, les requêtes des
-//!   clients et le grab de déplacement `grabs/move_grab.rs`).
+//! - free functions, pure computation (`dock_columns`, `smart_place`,
+//!   `snap_rect`, `drop_zone`, `cascade`), tested by the `tests` module at
+//!   the bottom of the file;
+//! - `Waystep` methods that apply these computations to windows: placement
+//!   when first shown (called by `handlers/compositor.rs` and
+//!   `xwayland.rs`), maximization, fullscreen, snapping to a half or a
+//!   quarter of the screen (called by the menus, the shortcuts, client
+//!   requests and the move grab `grabs/move_grab.rs`).
 //!
-//! L'état de chaque fenêtre (maximisée, ancrée, plein écran, géométrie à
-//! restaurer) est rangé dans son `WindowData` (`shell.rs`).
+//! The state of each window (maximized, snapped, fullscreen, geometry to
+//! restore) is stored in its `WindowData` (`shell.rs`).
 //!
-//! # Notions Wayland
+//! # Wayland notions
 //!
-//! - *Zone exclusive* : bande qu'une barre layer-shell (waybar…) réserve au
-//!   bord d'un écran ; les fenêtres ne doivent pas la recouvrir.
-//! - *État en attente* (`with_pending_state`) puis `send_pending_configure` :
-//!   Smithay accumule les changements (taille, états `Maximized`,
-//!   `Fullscreen`, `Tiled…`) et les envoie au client en un seul *configure*.
-//!   Le client choisit ensuite sa taille réelle ; on ne peut que la
-//!   proposer. Avant le tout premier configure (`is_initial_configure_sent`),
-//!   rien n'est envoyé : Smithay s'en charge au premier commit.
-//! - Une fenêtre X11 reçoit au contraire sa géométrie directement
-//!   (`x.configure(rect)`), avec position absolue.
+//! - *Exclusive zone*: a strip that a layer-shell bar (waybar…) reserves at
+//!   the edge of a screen; windows must not cover it.
+//! - *Pending state* (`with_pending_state`) then `send_pending_configure`:
+//!   Smithay accumulates the changes (size, `Maximized`, `Fullscreen`,
+//!   `Tiled…` states) and sends them to the client in a single *configure*.
+//!   The client then chooses its actual size; we can only propose it. Before
+//!   the very first configure (`is_initial_configure_sent`), nothing is
+//!   sent: Smithay takes care of it at the first commit.
+//! - An X11 window, on the contrary, receives its geometry directly
+//!   (`x.configure(rect)`), with an absolute position.
 //!
-//! # Notions Rust rencontrées ici
+//! # Rust notions met here
 //!
-//! - `impl Fn(Point) -> bool` en paramètre : « n'importe quelle fonction ou
-//!   fermeture de cette signature ». Cela permet de tester `drop_zone` avec
-//!   des fermetures simples au lieu d'un vrai `Space`.
-//! - Itérateurs chaînés (`once(…).chain(…).collect()`,
-//!   `skip_while(…).skip(1)`) : chaque étape transforme la suite précédente,
-//!   rien n'est calculé avant `collect()`.
-//! - `drop(data)` rend explicitement un emprunt de `RefCell` avant la fin du
-//!   bloc, pour pouvoir réemprunter ensuite.
+//! - `impl Fn(Point) -> bool` as a parameter: "any function or closure with
+//!   this signature". This allows testing `drop_zone` with simple closures
+//!   instead of a real `Space`.
+//! - Chained iterators (`once(…).chain(…).collect()`,
+//!   `skip_while(…).skip(1)`): each step transforms the previous sequence,
+//!   nothing is computed before `collect()`.
+//! - `drop(data)` explicitly releases a `RefCell` borrow before the end of
+//!   the block, so that it can be borrowed again afterwards.
 
 use smithay::{
     backend::renderer::element::solid::SolidColorBuffer,
@@ -61,8 +61,8 @@ use crate::{
     Waystep,
 };
 
-/// Nombre de colonnes occupées par `tiles` tuiles de `tile` points sur une
-/// sortie haute de `out_h` points (voir [`crate::shell::dock_slot`]).
+/// Number of columns taken by `tiles` tiles of `tile` points on an output
+/// `out_h` points tall (see [`crate::shell::dock_slot`]).
 pub fn dock_columns(tiles: usize, tile: i32, out_h: i32) -> i32 {
     if tiles == 0 {
         return 0;
@@ -71,13 +71,13 @@ pub fn dock_columns(tiles: usize, tile: i32, out_h: i32) -> i32 {
     tiles.div_ceil(per_column) as i32
 }
 
-/// Placement « intelligent » de Window Maker : première position, de haut en
-/// bas puis de gauche à droite, où un cadre de taille `size` tient dans `area`
-/// sans chevaucher `others`. Les positions candidates sont les bords de la
-/// zone et les bords droit/bas des fenêtres existantes.
+/// Window Maker's "smart" placement: the first position, top to bottom then
+/// left to right, where a frame of size `size` fits in `area` without
+/// overlapping `others`. Candidate positions are the edges of the area and
+/// the right/bottom edges of existing windows.
 ///
-/// `None` si la fenêtre est plus grande que la zone ou qu'aucune case libre
-/// ne convient : l'appelant passe alors en cascade.
+/// `None` if the window is larger than the area or no free slot fits: the
+/// caller then falls back to cascading.
 pub fn smart_place(
     area: Rectangle<i32, Logical>,
     size: Size<i32, Logical>,
@@ -86,8 +86,8 @@ pub fn smart_place(
     if size.w > area.size.w || size.h > area.size.h {
         return None;
     }
-    // Abscisses et ordonnées candidates, triées et sans doublon (`dedup`
-    // retire les doublons voisins, d'où le tri préalable).
+    // Candidate x and y coordinates, sorted and deduplicated (`dedup`
+    // removes adjacent duplicates, hence the sort beforehand).
     let mut xs: Vec<i32> = std::iter::once(area.loc.x)
         .chain(others.iter().map(|r| r.loc.x + r.size.w))
         .collect();
@@ -98,9 +98,9 @@ pub fn smart_place(
     xs.dedup();
     ys.sort_unstable();
     ys.dedup();
-    // Parcours ligne par ligne : la première case qui tient dans la zone et
-    // ne touche aucune fenêtre l'emporte. `for &y in &ys` emprunte la liste
-    // et copie chaque entier dans `y`.
+    // Row-by-row scan: the first slot that fits in the area and touches no
+    // window wins. `for &y in &ys` borrows the list and copies each integer
+    // into `y`.
     for &y in &ys {
         for &x in &xs {
             let candidate = Rectangle::new((x, y).into(), size);
@@ -112,8 +112,8 @@ pub fn smart_place(
     None
 }
 
-/// États xdg que l'on retire d'un coup quand une fenêtre reprend sa taille
-/// libre. Tableau de taille fixe (`[T; 5]`), connu à la compilation.
+/// xdg states removed all at once when a window gets its free size back.
+/// Fixed-size array (`[T; 5]`), known at compile time.
 const TILED_OR_MAXIMIZED: [xdg_toplevel::State; 5] = [
     xdg_toplevel::State::Maximized,
     xdg_toplevel::State::TiledLeft,
@@ -122,11 +122,11 @@ const TILED_OR_MAXIMIZED: [xdg_toplevel::State; 5] = [
     xdg_toplevel::State::TiledBottom,
 ];
 
-/// Rectangle d'une zone d'ancrage dans la zone utile `area`.
+/// Rectangle of a snap zone inside the usable area `area`.
 ///
-/// Chaque axe est traité à part : moitié de début, moitié de fin, ou toute
-/// la longueur. Pour une dimension impaire, la moitié de fin reçoit le
-/// point en plus, si bien que les deux moitiés couvrent toute la zone.
+/// Each axis is handled separately: start half, end half, or the full
+/// length. For an odd dimension, the end half gets the extra point, so that
+/// the two halves cover the whole area.
 pub fn snap_rect(area: Rectangle<i32, Logical>, zone: SnapZone) -> Rectangle<i32, Logical> {
     let (left, right, top, bottom) = zone.edges();
     let half_w = area.size.w / 2;
@@ -144,40 +144,40 @@ pub fn snap_rect(area: Rectangle<i32, Logical>, zone: SnapZone) -> Rectangle<i32
     Rectangle::new((x, y).into(), (w, h).into())
 }
 
-/// Ce que devient une fenêtre lâchée contre un bord de l'écran.
+/// What happens to a window dropped against a screen edge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DropZone {
-    /// Bord haut : la fenêtre est maximisée.
+    /// Top edge: the window is maximized.
     Maximize,
-    /// Bord gauche ou droit (et coins) : la fenêtre est ancrée.
+    /// Left or right edge (and corners): the window is snapped.
     Snap(SnapZone),
 }
 
-/// Distance (points) au bord de l'écran qui déclenche l'ancrage.
+/// Distance (points) from the screen edge that triggers snapping.
 const EDGE: f64 = 4.0;
 
-/// Zone d'ancrage désignée par le pointeur `pos` sur une sortie de
-/// géométrie `out` ; `outer(p)` dit si `p` est hors de toute sortie (les
-/// bords partagés entre deux écrans n'ancrent pas : le pointeur les franchit).
+/// Snap zone designated by pointer `pos` on an output with geometry `out`;
+/// `outer(p)` tells whether `p` lies outside every output (edges shared
+/// between two screens do not snap: the pointer crosses them).
 pub fn drop_zone(
     out: Rectangle<i32, Logical>,
     pos: Point<f64, Logical>,
     outer: impl Fn(Point<i32, Logical>) -> bool,
 ) -> Option<DropZone> {
-    // Bords touchés : le pointeur est à moins de `EDGE` points du bord, et
-    // le point juste au-delà n'appartient à aucune sortie.
+    // Edges touched: the pointer is less than `EDGE` points from the edge,
+    // and the point just beyond belongs to no output.
     let (x0, y0) = (out.loc.x as f64, out.loc.y as f64);
     let (x1, y1) = (x0 + out.size.w as f64, y0 + out.size.h as f64);
     let (px, py) = (pos.x as i32, pos.y as i32);
     let left = pos.x - x0 < EDGE && outer((out.loc.x - 1, py).into());
     let right = x1 - pos.x <= EDGE && outer((out.loc.x + out.size.w, py).into());
     let top = pos.y - y0 < EDGE && outer((px, out.loc.y - 1).into());
-    // Coins : le long d'un bord latéral, près du haut ou du bas.
+    // Corners: along a side edge, near the top or the bottom.
     let corner = (out.size.h as f64 / 8.0).max(48.0);
     let near_top = pos.y - y0 < corner;
     let near_bottom = y1 - pos.y <= corner;
-    // Bord latéral d'abord (moitié ou quart selon la hauteur), puis bord haut.
-    // `_ => return None` sort de la fonction depuis l'intérieur du `match`.
+    // Side edge first (half or quarter depending on the height), then top edge.
+    // `_ => return None` leaves the function from inside the `match`.
     Some(match (left, right) {
         (true, _) if near_top => DropZone::Snap(SnapZone::TopLeft),
         (true, _) if near_bottom => DropZone::Snap(SnapZone::BottomLeft),
@@ -190,26 +190,26 @@ pub fn drop_zone(
     })
 }
 
-/// Aperçu de la zone d'ancrage pendant un déplacement : un voile et un
-/// liseré aux couleurs d'accent.
+/// Preview of the snap zone during a move: a veil and a border in the
+/// accent colours.
 #[derive(Debug, Default)]
 pub struct SnapPreview {
-    /// Zone affichée ; `None` : pas d'aperçu.
+    /// Displayed zone; `None`: no preview.
     pub rect: Option<Rectangle<i32, Logical>>,
-    /// Voile, puis les liserés haut, bas, gauche et droit.
+    /// Veil, then the top, bottom, left and right borders.
     pub buffers: [SolidColorBuffer; 5],
 }
 
 impl SnapPreview {
-    /// Épaisseur du liseré, en points.
+    /// Border thickness, in points.
     const BORDER: i32 = 2;
-    /// Couleurs prémultipliées (accent bleu, voile à 25 %, liseré à 80 %).
+    /// Premultiplied colours (blue accent, veil at 25 %, border at 80 %).
     const FILL: [f32; 4] = [0.052, 0.13, 0.224, 0.25];
     const LINE: [f32; 4] = [0.166, 0.414, 0.715, 0.8];
 
-    /// Change la zone affichée, appelée par le grab de déplacement à chaque
-    /// mouvement. Les tampons de couleur unie ne sont redimensionnés que
-    /// s'il y a une zone ; `let … else { return }` sort sinon.
+    /// Changes the displayed zone; called by the move grab on every motion.
+    /// The solid-colour buffers are resized only if there is a zone;
+    /// `let … else { return }` leaves otherwise.
     pub fn set(&mut self, rect: Option<Rectangle<i32, Logical>>) {
         self.rect = rect;
         let Some(r) = rect else { return };
@@ -221,9 +221,9 @@ impl SnapPreview {
         self.buffers[4].update((b, r.size.h), Self::LINE);
     }
 
-    /// Position (logique) de chaque tampon, pour `render.rs` : les liserés
-    /// d'abord, le voile en dernier (la liste va de l'avant vers l'arrière).
-    /// `vec![…]` est une macro qui construit un `Vec` à partir d'une liste.
+    /// (Logical) position of each buffer, for `render.rs`: the borders
+    /// first, the veil last (the list goes from front to back). `vec![…]` is
+    /// a macro that builds a `Vec` from a list.
     pub fn parts(&self) -> Vec<(&SolidColorBuffer, Point<i32, Logical>)> {
         let Some(r) = self.rect else {
             return Vec::new();
@@ -240,10 +240,10 @@ impl SnapPreview {
     }
 }
 
-/// Position en cascade de la `n`-ième fenêtre (coin du cadre).
+/// Cascade position of the `n`-th window (corner of the frame).
 ///
-/// Décalage de 32 points par fenêtre, sur un cycle de 10, borné pour que le
-/// cadre reste dans la zone (collé au bord s'il est trop grand).
+/// Offset of 32 points per window, on a cycle of 10, clamped so that the
+/// frame stays inside the area (stuck to the edge if it is too large).
 fn cascade(area: Rectangle<i32, Logical>, n: i32, size: Size<i32, Logical>) -> Point<i32, Logical> {
     let step = 32;
     let offset = 48 + step * (n % 10);
@@ -252,10 +252,10 @@ fn cascade(area: Rectangle<i32, Logical>, n: i32, size: Size<i32, Logical>) -> P
     (x, y).into()
 }
 
-// Méthodes de `Waystep` liées à la géométrie des fenêtres.
+// `Waystep` methods related to window geometry.
 impl Waystep {
-    /// Hauteurs de la barre de titre et de la barre de redimensionnement d'une
-    /// fenêtre (nulles sans décorations, ou en plein écran).
+    /// Heights of a window's titlebar and resizebar (zero without
+    /// decorations, or in fullscreen).
     pub fn decoration_heights(&self, window: &Window) -> (i32, i32) {
         if self.decorated(window) {
             (
@@ -267,20 +267,20 @@ impl Waystep {
         }
     }
 
-    /// Waystep dessine-t-il le cadre de cette fenêtre ?
+    /// Does Waystep draw this window's frame?
     pub fn decorated(&self, window: &Window) -> bool {
         has_ssd(window) && window_data(window).borrow().fullscreen.is_none()
     }
 
-    /// Comme [`Self::decorated`], mais d'après l'état qui sera envoyé au
-    /// client (la fenêtre peut ne pas avoir encore accepté ses décorations).
+    /// Like [`Self::decorated`], but based on the state that will be sent to
+    /// the client (the window may not have accepted its decorations yet).
     fn will_be_decorated(&self, window: &Window) -> bool {
         window.toplevel().is_some_and(|t| {
             t.with_pending_state(|s| s.decoration_mode) == Some(DecorationMode::ServerSide)
         }) && window_data(window).borrow().fullscreen.is_none()
     }
 
-    /// Rectangle d'une fenêtre cadre compris (barre de titre seule si enroulée).
+    /// Rectangle of a window including its frame (titlebar only if shaded).
     pub fn framed_rect(&self, window: &Window) -> Option<Rectangle<i32, Logical>> {
         let loc = self.space.element_location(window)?;
         let size = window.geometry().size;
@@ -296,8 +296,8 @@ impl Waystep {
         ))
     }
 
-    /// Sortie qui contient le centre de la fenêtre, à défaut la première.
-    /// C'est sur cette sortie qu'elle se maximise ou s'ancre.
+    /// Output containing the window's centre, otherwise the first one. This
+    /// is the output on which it maximizes or snaps.
     pub fn output_of(&self, window: &Window) -> Option<Output> {
         let center = self.space.element_location(window).map(|loc| {
             let size = window.geometry().size;
@@ -313,13 +313,13 @@ impl Waystep {
             .or_else(|| self.space.outputs().next().cloned())
     }
 
-    /// Zone utile d'une sortie : la sortie moins les zones exclusives des
-    /// barres layer-shell et, sur la sortie principale, les colonnes du dock.
-    /// Les fenêtres s'y placent et s'y maximisent.
+    /// Usable area of an output: the output minus the exclusive zones of the
+    /// layer-shell bars and, on the primary output, the dock columns.
+    /// Windows are placed and maximized within it.
     ///
-    /// La « sortie principale » est la première de l'espace : c'est elle qui
-    /// porte le dock. Les dock-apps occupent des tuiles du dock et comptent
-    /// donc dans le nombre de colonnes.
+    /// The "primary output" is the first one of the space: it carries the
+    /// dock. Dock-apps occupy dock tiles and therefore count in the number of
+    /// columns.
     pub fn usable_area(&self, output: &Output) -> Option<Rectangle<i32, Logical>> {
         let mut area = self.non_exclusive_zone(output)?;
         if self.space.outputs().next() == Some(output) {
@@ -330,15 +330,15 @@ impl Waystep {
         Some(area)
     }
 
-    /// Place une nouvelle fenêtre à son premier affichage, selon la politique
-    /// configurée.
+    /// Places a new window when it is first shown, according to the
+    /// configured policy.
     ///
-    /// Les calculs portent sur le cadre complet (barre de titre et barre de
-    /// redimensionnement comprises) ; la position finale est celle du
-    /// contenu, donc décalée de la hauteur du titre. Les fenêtres déjà
-    /// maximisées, plein écran ou non gérées gardent leur position.
+    /// Computations are done on the full frame (titlebar and resizebar
+    /// included); the final position is the content's, hence shifted by the
+    /// title height. Windows that are already maximized, fullscreen or
+    /// unmanaged keep their position.
     pub fn place_new_window(&mut self, window: &Window) {
-        // Étape 1 : cas exclus. Le bloc limite la durée de l'emprunt `data`.
+        // Step 1: excluded cases. The block limits the lifetime of the `data` borrow.
         {
             let data = window_data(window).borrow();
             if data.maximized || data.fullscreen.is_some() || data.unmanaged {
@@ -348,7 +348,7 @@ impl Waystep {
         let Some(area) = self.output_of(window).and_then(|o| self.usable_area(&o)) else {
             return;
         };
-        // Étape 2 : taille du cadre et rectangles des autres fenêtres.
+        // Step 2: frame size and rectangles of the other windows.
         let (th, rh) = self.decoration_heights(window);
         let size = window.geometry().size;
         let framed: Size<i32, Logical> = (size.w, size.h + th + rh).into();
@@ -358,8 +358,8 @@ impl Waystep {
             .filter(|w| *w != window)
             .filter_map(|w| self.framed_rect(w))
             .collect();
-        // Étape 3 : politique configurée ; si elle ne trouve rien (ou vaut
-        // `Cascade`), repli sur la cascade.
+        // Step 3: configured policy; if it finds nothing (or is `Cascade`),
+        // fall back to cascading.
         let corner = match self.config.placement {
             Placement::Smart => smart_place(area, framed, &others),
             Placement::Center => Some(
@@ -375,11 +375,11 @@ impl Waystep {
         self.relocate(window, (corner.x, corner.y + th).into());
     }
 
-    /// Déplace une fenêtre sans changer l'ordre d'empilement.
+    /// Moves a window without changing the stacking order.
     ///
-    /// `Space::map_element` remet la fenêtre en haut de la pile : on note
-    /// d'abord les fenêtres situées au-dessus d'elle, puis on les remonte
-    /// une à une pour rétablir l'ordre.
+    /// `Space::map_element` puts the window back on top of the stack: we
+    /// first record the windows above it, then raise them one by one to
+    /// restore the order.
     pub fn relocate(&mut self, window: &Window, location: Point<i32, Logical>) {
         if self.space.element_location(window) == Some(location) {
             return;
@@ -398,8 +398,8 @@ impl Waystep {
         self.sync_x11_geometry(window);
     }
 
-    /// Une fenêtre X11 doit connaître sa position et sa taille réelles
-    /// (ses menus sont placés en coordonnées absolues).
+    /// An X11 window must know its actual position and size (its menus are
+    /// placed in absolute coordinates).
     pub fn sync_x11_geometry(&self, window: &Window) {
         if let (Some(x), Some(loc)) = (window.x11_surface(), self.space.element_location(window)) {
             let rect = Rectangle::new(loc, x.geometry().size);
@@ -409,11 +409,11 @@ impl Waystep {
         }
     }
 
-    /// Géométrie imposée du contenu (maximisée ou plein écran), s'il y en a une.
+    /// Imposed content geometry (maximized or fullscreen), if any.
     ///
-    /// Plein écran : toute la sortie. Maximisée : la zone utile. Ancrée : la
-    /// zone d'ancrage dans la zone utile. Dans ces deux derniers cas, la
-    /// place du cadre est retirée en haut et en bas.
+    /// Fullscreen: the whole output. Maximized: the usable area. Snapped: the
+    /// snap zone within the usable area. In these last two cases, the room
+    /// for the frame is removed at the top and bottom.
     fn imposed_geometry(&self, window: &Window) -> Option<Rectangle<i32, Logical>> {
         let (fullscreen, maximized) = {
             let data = window_data(window).borrow();
@@ -447,12 +447,13 @@ impl Waystep {
         ))
     }
 
-    /// Envoie au client la taille et les états imposés, et place la fenêtre.
+    /// Sends the imposed size and states to the client, and places the
+    /// window.
     ///
-    /// Point de passage commun de la maximisation, du plein écran, de
-    /// l'ancrage et de `refit_windows`.
+    /// Common path for maximization, fullscreen, snapping and
+    /// `refit_windows`.
     fn apply_geometry(&mut self, window: &Window) {
-        // Cas X11 : états et géométrie sont appliqués directement.
+        // X11 case: states and geometry are applied directly.
         if let Some(x) = window.x11_surface().cloned() {
             let (fullscreen, maximized) = {
                 let data = window_data(window).borrow();
@@ -468,8 +469,8 @@ impl Waystep {
             }
             return;
         }
-        // Cas Wayland : les états xdg sont posés dans l'état en attente, avec
-        // la taille imposée, puis envoyés dans un seul configure.
+        // Wayland case: the xdg states are put in the pending state, along
+        // with the imposed size, then sent in a single configure.
         let Some(toplevel) = window.toplevel().cloned() else {
             return;
         };
@@ -478,8 +479,8 @@ impl Waystep {
             (data.fullscreen.is_some(), data.maximized)
         };
         let imposed = self.imposed_geometry(window);
-        // Fenêtre ancrée : les bords collés à l'écran sont « tuilés » (le
-        // client y retire ombres et coins arrondis).
+        // Snapped window: the edges stuck to the screen are "tiled" (the
+        // client removes shadows and rounded corners there).
         let (tl, tr, tt, tb) = window_data(window)
             .borrow()
             .snap
@@ -512,9 +513,9 @@ impl Waystep {
         }
     }
 
-    /// Mémorise la géométrie « normale » avant de la quitter. Rien n'est noté
-    /// si la fenêtre est déjà maximisée, ancrée ou plein écran : on garde la
-    /// géométrie libre mémorisée la première fois.
+    /// Remembers the "normal" geometry before leaving it. Nothing is recorded
+    /// if the window is already maximized, snapped or fullscreen: we keep the
+    /// free geometry remembered the first time.
     fn save_restore_geometry(&self, window: &Window) {
         let mut data = window_data(window).borrow_mut();
         if data.maximized || data.fullscreen.is_some() || data.snap.is_some() {
@@ -526,8 +527,8 @@ impl Waystep {
             .map(|loc| Rectangle::new(loc, window.geometry().size));
     }
 
-    /// Revient à la géométrie mémorisée (taille laissée au client si inconnue).
-    /// Pour une fenêtre Wayland, `s.size = None` laisse le client choisir.
+    /// Goes back to the remembered geometry (size left to the client if
+    /// unknown). For a Wayland window, `s.size = None` lets the client choose.
     fn restore_geometry(&mut self, window: &Window) {
         let restore = window_data(window).borrow_mut().restore.take();
         if let Some(x) = window.x11_surface().cloned() {
@@ -550,10 +551,10 @@ impl Waystep {
         }
     }
 
-    /// Maximise (`on`) ou rend sa taille libre à une fenêtre.
+    /// Maximizes (`on`) a window or gives it back its free size.
     ///
-    /// Si la fenêtre est aussi en plein écran, le plein écran reste
-    /// prioritaire : on réapplique la géométrie imposée au lieu de restaurer.
+    /// If the window is also fullscreen, fullscreen keeps priority: the
+    /// imposed geometry is reapplied instead of restoring.
     pub fn set_maximized(&mut self, window: &Window, on: bool) {
         if window_data(window).borrow().maximized == on {
             return;
@@ -564,8 +565,8 @@ impl Waystep {
             data.maximized = on;
             if on {
                 data.shaded = false;
-                // Maximiser une fenêtre ancrée : la restaurer ensuite rend sa
-                // géométrie libre, pas l'ancrage.
+                // Maximizing a snapped window: restoring it afterwards gives
+                // back its free geometry, not the snap.
                 data.snap = None;
             }
         }
@@ -577,11 +578,11 @@ impl Waystep {
         self.refresh_pointer_focus();
     }
 
-    /// Met une fenêtre en plein écran ou l'en sort.
+    /// Puts a window in fullscreen or takes it out.
     ///
-    /// `output` : sortie demandée par le client, sinon celle de la fenêtre.
-    /// En sortant du plein écran, une fenêtre encore maximisée ou ancrée
-    /// retrouve cet état ; sinon elle reprend sa géométrie libre.
+    /// `output`: output requested by the client, otherwise the window's.
+    /// When leaving fullscreen, a window still maximized or snapped gets that
+    /// state back; otherwise it returns to its free geometry.
     pub fn set_fullscreen(&mut self, window: &Window, on: bool, output: Option<Output>) {
         if window_data(window).borrow().fullscreen.is_some() == on {
             return;
@@ -606,11 +607,11 @@ impl Waystep {
         self.refresh_pointer_focus();
     }
 
-    /// Ancre la fenêtre sur une zone de l'écran (`None` : la libère, elle
-    /// reprend sa géométrie d'avant).
+    /// Snaps the window to a zone of the screen (`None`: releases it, it goes
+    /// back to its previous geometry).
     ///
-    /// Sans effet en plein écran. Ancrer une fenêtre maximisée lui retire la
-    /// maximisation.
+    /// No effect in fullscreen. Snapping a maximized window removes its
+    /// maximization.
     pub fn set_snap(&mut self, window: &Window, zone: Option<SnapZone>) {
         let current = {
             let data = window_data(window).borrow();
@@ -648,7 +649,7 @@ impl Waystep {
         self.refresh_pointer_focus();
     }
 
-    /// Rend sa géométrie libre à une fenêtre maximisée ou ancrée.
+    /// Gives a maximized or snapped window its free geometry back.
     pub fn restore_window(&mut self, window: &Window) {
         if window_data(window).borrow().maximized {
             self.set_maximized(window, false);
@@ -657,12 +658,12 @@ impl Waystep {
         }
     }
 
-    /// Zone d'ancrage sous le pointeur pendant un déplacement, avec le
-    /// rectangle que la fenêtre (cadre compris) occuperait.
+    /// Snap zone under the pointer during a move, with the rectangle the
+    /// window (frame included) would occupy.
     ///
-    /// Appelée par le grab de déplacement à chaque mouvement, pour l'aperçu
-    /// et pour l'ancrage au relâchement. Désactivée par l'option
-    /// `edge_snapping` de la configuration.
+    /// Called by the move grab on every motion, for the preview and for
+    /// snapping on release. Disabled by the `edge_snapping` configuration
+    /// option.
     pub fn drop_zone_at(
         &self,
         pos: Point<f64, Logical>,
@@ -689,17 +690,17 @@ impl Waystep {
         ))
     }
 
-    /// Fenêtre lâchée sur une zone d'ancrage (`rect` : la zone, sur la
-    /// sortie visée). `origin` : position d'avant le déplacement, où la
-    /// fenêtre revient quand on la restaure.
+    /// Window dropped on a snap zone (`rect`: the zone, on the target
+    /// output). `origin`: position before the move, where the window returns
+    /// when it is restored.
     pub fn drop_window(
         &mut self,
         window: &Window,
         (zone, rect): (DropZone, Rectangle<i32, Logical>),
         origin: Rectangle<i32, Logical>,
     ) {
-        // La fenêtre est d'abord centrée sur la zone visée : maximisation et
-        // ancrage suivent la sortie qui contient son centre.
+        // The window is first centred on the target zone: maximization and
+        // snapping follow the output containing its centre.
         let size = window.geometry().size;
         self.relocate(
             window,
@@ -716,16 +717,16 @@ impl Waystep {
         window_data(window).borrow_mut().restore = Some(origin);
     }
 
-    /// Fenêtre maximisée ou ancrée qu'on commence à déplacer : elle reprend
-    /// sa taille libre, sous le pointeur (`grab` : point saisi, gardé à la
-    /// même proportion de la largeur). Renvoie sa nouvelle position et sa
-    /// géométrie libre (position d'avant l'ancrage, taille rendue).
+    /// Maximized or snapped window that starts being moved: it gets its free
+    /// size back, under the pointer (`grab`: the grabbed point, kept at the
+    /// same proportion of the width). Returns its new position and its free
+    /// geometry (position before snapping, restored size).
     pub fn detach_for_move(
         &mut self,
         window: &Window,
         grab: Point<f64, Logical>,
     ) -> Option<(Point<i32, Logical>, Rectangle<i32, Logical>)> {
-        // Étape 1 : l'état imposé est oublié, la géométrie libre récupérée.
+        // Step 1: the imposed state is forgotten, the free geometry retrieved.
         let loc = self.space.element_location(window)?;
         let size = window.geometry().size;
         let restore = {
@@ -734,12 +735,12 @@ impl Waystep {
             data.snap = None;
             data.restore.take()
         };
-        // Taille libre inconnue (maximisée dès l'ouverture) : le client la
-        // choisit ; en attendant, la moitié de la taille actuelle sert de repère.
+        // Unknown free size (maximized from the start): the client chooses
+        // it; meanwhile, half of the current size serves as a reference.
         let known = restore.map(|r| r.size).filter(|s| s.w > 0 && s.h > 0);
         let free = known.unwrap_or((size.w / 2, size.h / 2).into());
-        // Étape 2 : nouvelle position, pour que le point saisi reste sous le
-        // pointeur à la même proportion de la largeur.
+        // Step 2: new position, so that the grabbed point stays under the
+        // pointer at the same proportion of the width.
         let ratio = if size.w > 0 {
             ((grab.x - loc.x as f64) / size.w as f64).clamp(0.0, 1.0)
         } else {
@@ -747,8 +748,8 @@ impl Waystep {
         };
         let new_loc: Point<i32, Logical> =
             ((grab.x - ratio * free.w as f64).round() as i32, loc.y).into();
-        // Étape 3 : le client est prévenu (X11 : géométrie directe ; Wayland :
-        // états retirés et taille libre proposée, ou laissée à son choix).
+        // Step 3: the client is notified (X11: direct geometry; Wayland:
+        // states removed and free size proposed, or left to its choice).
         if let Some(x) = window.x11_surface() {
             let _ = x.set_maximized(false);
             let _ = x.configure(Rectangle::new(new_loc, free));
@@ -771,8 +772,8 @@ impl Waystep {
         ))
     }
 
-    /// Quitte l'état maximisé ou ancré quand l'utilisateur redimensionne la
-    /// fenêtre : elle garde sa taille courante.
+    /// Leaves the maximized or snapped state when the user resizes the
+    /// window: it keeps its current size.
     pub fn drop_imposed(&mut self, window: &Window) {
         let mut data = window_data(window).borrow_mut();
         if !data.maximized && data.snap.is_none() {
@@ -797,14 +798,14 @@ impl Waystep {
         }
     }
 
-    /// Réajuste les fenêtres maximisées ou plein écran quand la zone utile
-    /// change (écran redimensionné, dock-app ajoutée ou retirée, décorations
-    /// acceptées par le client…). Ne fait rien si tout est déjà en place.
+    /// Readjusts maximized or fullscreen windows when the usable area changes
+    /// (screen resized, dock-app added or removed, decorations accepted by
+    /// the client…). Does nothing if everything is already in place.
     ///
-    /// Les surfaces layer-shell et les dock-apps X11 sont replacées d'abord,
-    /// car elles déterminent la zone utile. La liste des fenêtres est copiée
-    /// (`cloned().collect()`) avant la boucle : `apply_geometry` modifie
-    /// l'espace, qu'on ne peut pas parcourir en même temps.
+    /// Layer-shell surfaces and X11 dock-apps are repositioned first, since
+    /// they determine the usable area. The window list is copied
+    /// (`cloned().collect()`) before the loop: `apply_geometry` modifies the
+    /// space, which cannot be iterated at the same time.
     pub fn refit_windows(&mut self) {
         self.arrange_layers();
         self.place_x11_dockapps();
@@ -818,7 +819,7 @@ impl Waystep {
             .cloned()
             .collect();
         for window in windows {
-            // Sortie de plein écran disparue : la fenêtre suit la sortie qui la contient.
+            // Fullscreen output gone: the window follows the output containing it.
             let gone = window_data(&window)
                 .borrow()
                 .fullscreen
@@ -832,10 +833,10 @@ impl Waystep {
         }
     }
 
-    /// Nombre de fenêtres, depuis le haut de la pile, dessinées au-dessus du
-    /// dock : jusqu'à la plus haute fenêtre plein écran incluse.
-    /// Sert à `render.rs` et à `target_at` (`shell.rs`) pour garder le même
-    /// ordre à l'affichage et au clic.
+    /// Number of windows, from the top of the stack, drawn above the dock: up
+    /// to and including the highest fullscreen window. Used by `render.rs`
+    /// and `target_at` (`shell.rs`) to keep the same order for display and
+    /// clicks.
     pub fn windows_above_dock(&self) -> usize {
         self.space
             .elements()
@@ -845,19 +846,20 @@ impl Waystep {
     }
 }
 
-// Tests des fonctions de calcul pur : pas besoin de compositeur, seulement
-// des rectangles. `use super::*` importe tout le module parent.
+// Tests of the pure computation functions: no compositor needed, only
+// rectangles. `use super::*` imports the whole parent module.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Shorthand to build a logical rectangle from its four coordinates.
     fn rect(x: i32, y: i32, w: i32, h: i32) -> Rectangle<i32, Logical> {
         Rectangle::new((x, y).into(), (w, h).into())
     }
 
-    /// Le nombre de colonnes du dock suit le remplissage (12 tuiles de 64
-    /// tiennent sur 800 points), et un écran trop bas donne une colonne par
-    /// tuile.
+    /// The number of dock columns follows the filling (12 tiles of 64 fit in
+    /// 800 points), and a screen that is too short gives one column per
+    /// tile.
     #[test]
     fn dock_columns_count() {
         assert_eq!(dock_columns(0, 64, 800), 0);
@@ -866,28 +868,30 @@ mod tests {
         assert_eq!(dock_columns(3, 64, 40), 3);
     }
 
+    /// Smart placement fills the free space row by row, then gives up when
+    /// nothing fits.
     #[test]
     fn smart_place_fills_free_space() {
         let area = rect(0, 0, 1216, 800);
         let size = (500, 400).into();
         assert_eq!(smart_place(area, size, &[]), Some((0, 0).into()));
-        // À droite de la première fenêtre.
+        // To the right of the first window.
         let first = rect(0, 0, 500, 400);
         assert_eq!(smart_place(area, size, &[first]), Some((500, 0).into()));
-        // Plus de place sur la première rangée : sous la première fenêtre.
+        // No more room on the first row: below the first window.
         let second = rect(500, 0, 500, 400);
         assert_eq!(
             smart_place(area, size, &[first, second]),
             Some((0, 400).into())
         );
-        // Écran plein ou fenêtre trop grande : pas de place.
+        // Full screen or window too large: no room.
         let third = rect(0, 400, 1216, 400);
         assert_eq!(smart_place(area, size, &[first, second, third]), None);
         assert_eq!(smart_place(area, (2000, 10).into(), &[]), None);
     }
 
-    /// Dimensions impaires : la moitié de fin prend le point en trop, sans
-    /// trou ni chevauchement entre les deux moitiés.
+    /// Odd dimensions: the end half takes the extra point, with no gap or
+    /// overlap between the two halves.
     #[test]
     fn snap_rects_split_area() {
         let area = rect(10, 20, 1001, 801);
@@ -901,8 +905,8 @@ mod tests {
         assert_eq!(snap_rect(area, SnapZone::TopLeft), rect(10, 20, 500, 400));
     }
 
-    /// Seuls les bords extérieurs de l'ensemble des écrans ancrent ; le
-    /// bas de l'écran n'ancre jamais.
+    /// Only the outer edges of the set of screens snap; the bottom of the
+    /// screen never snaps.
     #[test]
     fn drop_zones_on_outer_edges_only() {
         let out = rect(0, 0, 1280, 800);
@@ -930,7 +934,7 @@ mod tests {
         );
         assert_eq!(drop_zone(out, at(600.0, 400.0), single), None);
         assert_eq!(drop_zone(out, at(600.0, 799.0), single), None);
-        // Un second écran à droite : le bord commun n'ancre pas.
+        // A second screen on the right: the shared edge does not snap.
         let right = rect(1280, 0, 1280, 800);
         let dual = |p: Point<i32, Logical>| !out.contains(p) && !right.contains(p);
         assert_eq!(drop_zone(out, at(1279.0, 400.0), dual), None);
@@ -941,12 +945,14 @@ mod tests {
         );
     }
 
+    /// Cascading shifts each new window and keeps large windows inside the
+    /// area.
     #[test]
     fn cascade_stays_in_area() {
         let area = rect(0, 0, 1216, 800);
         assert_eq!(cascade(area, 0, (500, 400).into()), (48, 48).into());
         assert_eq!(cascade(area, 1, (500, 400).into()), (80, 80).into());
-        // Grande fenêtre : collée au bord pour rester visible.
+        // Large window: stuck to the edge to stay visible.
         assert_eq!(cascade(area, 3, (1200, 790).into()), (16, 10).into());
     }
 }

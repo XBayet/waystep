@@ -1,92 +1,90 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Imprimantes, via les commandes de CUPS : liste et état (`lpstat`),
-//! imprimante par défaut de l'utilisateur (`lpoptions -d`). Ajouter ou
-//! configurer une imprimante relève de l'outil du système.
+//! Printers, through the CUPS commands: list and state (`lpstat`), the
+//! user's default printer (`lpoptions -d`). Adding or configuring a
+//! printer is left to the system tool.
 //!
-//! CUPS est le service d'impression standard sous Linux. Plutôt que de lier
-//! une bibliothèque, ce module lance ses commandes et lit leur sortie
-//! texte, forcée en anglais (`LC_ALL=C`) pour que l'analyse ne dépende pas
-//! de la langue de l'utilisateur. Il sert la page « Imprimantes » de
-//! `gui.rs` et la commande `printers` de `cli.rs`.
+//! CUPS is the standard printing service on Linux. Rather than linking a
+//! library, this module runs its commands and reads their text output,
+//! forced to English (`LC_ALL=C`) so the parsing does not depend on the
+//! user's language. It serves the "Printers" page of `gui.rs` and the
+//! `printers` command of `cli.rs`.
 //!
-//! Notions Rust rencontrées : `#[derive]`, `Option` et `?`, `then` (de
-//! `bool` à `Option`), itérateurs chaînés, tranches (`&[&str]`) et la durée
-//! de vie `'static`.
+//! Rust notions met here: `#[derive]`, `Option` and `?`, `then` (from
+//! `bool` to `Option`), chained iterators, slices (`&[&str]`) and the
+//! `'static` lifetime.
 
 use std::process::Command;
 
-/// Une imprimante connue de CUPS, telle qu'affichée à l'utilisateur.
+/// A printer known to CUPS, as shown to the user.
 ///
-/// `#[derive(…)]` demande au compilateur d'écrire automatiquement des
-/// implémentations de traits : `Debug` (affichage de mise au point),
-/// `Clone` (copie explicite), `PartialEq`/`Eq` (comparaison avec `==`,
-/// utile dans les tests).
+/// `#[derive(…)]` asks the compiler to write trait implementations
+/// automatically: `Debug` (debug printing), `Clone` (explicit copy),
+/// `PartialEq`/`Eq` (comparison with `==`, handy in tests).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Printer {
-    /// Nom de file d'attente CUPS (celui qu'on passe à `lpoptions -d`).
+    /// CUPS queue name (the one passed to `lpoptions -d`).
     pub name: String,
-    /// État tel que donné par CUPS (« inactive », « en cours »…).
-    /// En pratique, [`parse`] le traduit en « prête », « désactivée »,
-    /// « en cours d'impression » ou « état inconnu ».
+    /// State as given by CUPS ("idle", "printing"…).
+    /// In practice, [`parse`] translates it into « prête », « désactivée »,
+    /// « en cours d'impression » or « état inconnu ».
     pub status: String,
-    /// Vrai pour l'imprimante par défaut.
+    /// True for the default printer.
     pub default: bool,
 }
 
-/// Lance une commande en anglais et renvoie sa sortie standard si elle a
-/// réussi ; `None` si elle est introuvable ou a échoué.
+/// Runs a command in English and returns its standard output if it
+/// succeeded; `None` if it cannot be found or failed.
 ///
-/// `&[&str]` est une tranche : une vue empruntée sur une suite de chaînes,
-/// quelle que soit la façon dont elle est stockée (tableau, `Vec`…).
+/// `&[&str]` is a slice: a borrowed view over a sequence of strings,
+/// whatever way it is stored (array, `Vec`…).
 fn run(cmd: &str, args: &[&str]) -> Option<String> {
-    // `.ok()?` : l'erreur de lancement devient `None` et fait sortir.
+    // `.ok()?`: a launch error becomes `None` and returns early.
     let out = Command::new(cmd)
         .args(args)
         .env("LC_ALL", "C")
         .output()
         .ok()?;
-    // `bool::then` produit `Some(…)` si le booléen est vrai, `None` sinon ;
-    // la fermeture n'est évaluée que dans le premier cas.
+    // `bool::then` yields `Some(…)` if the boolean is true, `None`
+    // otherwise; the closure is only evaluated in the first case.
     out.status
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// CUPS est-il installé et joignable ?
+/// Is CUPS installed and reachable?
 ///
-/// `lpstat -r` répond « scheduler is running » quand le démon tourne.
+/// `lpstat -r` answers "scheduler is running" when the daemon is up.
 pub fn available() -> bool {
     run("lpstat", &["-r"]).is_some_and(|s| s.contains("is running"))
 }
 
-/// Imprimantes connues de CUPS.
+/// Printers known to CUPS.
 ///
-/// Combine deux appels : `lpstat -p` (une ligne par imprimante, avec son
-/// état) et `lpstat -d` (destination par défaut). Une commande en échec
-/// compte comme une sortie vide.
+/// Combines two calls: `lpstat -p` (one line per printer, with its state)
+/// and `lpstat -d` (default destination). A failing command counts as
+/// empty output.
 pub fn list() -> Vec<Printer> {
     let status = run("lpstat", &["-p"]).unwrap_or_default();
     let default = run("lpstat", &["-d"]).unwrap_or_default();
     parse(&status, &default)
 }
 
-/// Lignes `printer NOM is idle.  enabled since …` et
-/// `system default destination: NOM`.
+/// Lines `printer NAME is idle.  enabled since …` and
+/// `system default destination: NAME`.
 ///
-/// Séparée de [`list`] pour être testée sans CUPS. Les lignes qui ne
-/// commencent pas par `printer ` (lignes de motif d'indisponibilité, par
-/// exemple) sont ignorées. L'état anglais est traduit en un libellé
-/// français court.
+/// Kept separate from [`list`] so it can be tested without CUPS. Lines
+/// that do not start with `printer ` (e.g. "reason unavailable" lines) are
+/// ignored. The English state is translated into a short French label.
 pub fn parse(status: &str, default: &str) -> Vec<Printer> {
-    // Nom de l'imprimante par défaut : le texte après `destination:`.
-    // `find_map` renvoie le premier résultat `Some` ; s'il n'y a pas de
-    // défaut (« no system default destination »), le résultat est `None`.
+    // Default printer name: the text after `destination:`. `find_map`
+    // returns the first `Some` result; if there is no default ("no system
+    // default destination"), the result is `None`.
     let default_name = default.lines().find_map(|l| {
         l.split_once("destination:")
             .map(|(_, n)| n.trim().to_owned())
     });
-    // Une `Printer` par ligne `printer NOM …` : le nom est le premier mot,
-    // l'état se déduit de la suite de la ligne.
+    // One `Printer` per `printer NAME …` line: the name is the first word,
+    // the state is deduced from the rest of the line.
     status
         .lines()
         .filter_map(|l| l.strip_prefix("printer "))
@@ -104,19 +102,18 @@ pub fn parse(status: &str, default: &str) -> Vec<Printer> {
             Some(Printer {
                 name: name.to_owned(),
                 status: state.to_owned(),
-                // `as_deref` voit l'`Option<String>` comme `Option<&str>`
-                // pour la comparer au `&str` sans copie.
+                // `as_deref` views the `Option<String>` as an
+                // `Option<&str>` to compare it with the `&str` without a copy.
                 default: default_name.as_deref() == Some(name),
             })
         })
         .collect()
 }
 
-/// Imprimante par défaut de l'utilisateur (sans droits administrateur).
+/// User's default printer (no administrator rights needed).
 ///
-/// `lpoptions -d` écrit le choix dans `~/.cups/lpoptions`, propre à
-/// l'utilisateur. En cas d'échec, le message d'erreur de la commande est
-/// renvoyé tel quel.
+/// `lpoptions -d` writes the choice to `~/.cups/lpoptions`, which belongs
+/// to the user. On failure, the command's error message is returned as is.
 pub fn set_default(name: &str) -> Result<(), String> {
     let out = Command::new("lpoptions")
         .args(["-d", name])
@@ -129,17 +126,18 @@ pub fn set_default(name: &str) -> Result<(), String> {
     }
 }
 
-/// Ouvre l'outil du système pour ajouter ou régler les imprimantes :
-/// system-config-printer s'il est installé, sinon l'interface web de CUPS.
+/// Opens the system tool to add or configure printers:
+/// system-config-printer if installed, otherwise the CUPS web interface.
 ///
-/// Renvoie le nom de la commande lancée. Le type `&'static str` désigne une
-/// chaîne qui vit toute la durée du programme (ici, un littéral du code),
-/// ce qui permet de la renvoyer sans copie. La commande est lancée sans
-/// attendre sa fin (`spawn`) ; seul l'échec du lancement est détecté.
+/// Returns the name of the command started. The `&'static str` type means
+/// a string that lives for the whole program (here, a literal in the
+/// code), which lets us return it without a copy. The command is started
+/// without waiting for it to finish (`spawn`); only a launch failure is
+/// detected.
 pub fn open_manager() -> Result<&'static str, String> {
-    // Candidats essayés dans l'ordre. `&[][..]` et `&[…][..]` convertissent
-    // des tableaux de tailles différentes en tranches de même type, pour
-    // qu'ils tiennent dans un même tableau de couples.
+    // Candidates tried in order. `&[][..]` and `&[…][..]` turn arrays of
+    // different sizes into slices of the same type, so they fit in a single
+    // array of pairs.
     for (cmd, args) in [
         ("system-config-printer", &[][..]),
         ("xdg-open", &["http://localhost:631/printers/"][..]),
@@ -151,14 +149,14 @@ pub fn open_manager() -> Result<&'static str, String> {
     Err("ni system-config-printer ni xdg-open ne sont disponibles".into())
 }
 
-/// Tests de l'analyse de `lpstat`, sur des sorties écrites à la main.
+/// Tests of the `lpstat` parsing, on hand-written outputs.
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Couvre les trois états reconnus, l'ignorance d'une ligne de motif
-    /// (`\treason unknown`), le repérage de l'imprimante par défaut, et le
-    /// cas sans aucune imprimante.
+    /// Covers the three recognized states, ignoring a reason line
+    /// (`\treason unknown`), spotting the default printer, and the case
+    /// with no printer at all.
     #[test]
     fn parses_lpstat() {
         let status = "printer Bureau is idle.  enabled since Mon 01 Jan\n\

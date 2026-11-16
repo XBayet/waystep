@@ -2,6 +2,28 @@
 //! World clocks, inspired by wmtz: several fixed-offset time zones. A
 //! `--zone "Tokyo=9"` argument adds a zone (offset in hours, which may be
 //! fractional); without arguments, three default zones are used.
+//!
+//! ## Place in the whole
+//!
+//! The binary `src/bin/waystep-tz.rs` passes its command-line arguments to
+//! [`zones_from_args`] and calls [`crate::launch`] with a [`Tz`]. The
+//! `waystep_dockapp` SDK handles the Wayland side, calls [`DockApp::tick`]
+//! every 30 seconds and redraws only when `tick` returns `true`.
+//!
+//! Offsets are fixed: there is no time-zone database, so daylight saving
+//! time is not followed (New York is always UTC−5). That keeps the app
+//! free of a tz dependency, at the cost of being wrong half of the year for
+//! zones with DST.
+//!
+//! ## Rust notions met here
+//!
+//! - `?` on `Option`: returns `None` early from the function when a step
+//!   fails (`split_once`, `parse(...).ok()`).
+//! - `bool::then(|| …)`: turns a condition into `Some(value)` or `None`.
+//! - Iterator chains (`iter().take(4).map(...).collect()`), evaluated
+//!   lazily and gathered into a collection at the end.
+//! - `as_deref()`: views an `Option<String>` as an `Option<&str>`, so it
+//!   can be compared with a borrowed string without copying.
 
 use std::time::Duration;
 
@@ -21,7 +43,9 @@ pub fn default_zones() -> Vec<(String, f64)> {
     ]
 }
 
-/// “Tokyo=9”, “Kolkata=5.5”: name and offset in hours.
+/// “Tokyo=9”, “Kolkata=5.5”: name and offset in hours. Rejects an empty
+/// name, a missing or unparsable offset, and offsets beyond ±14 h (the
+/// widest real ones).
 pub fn parse_zone(s: &str) -> Option<(String, f64)> {
     let (name, offset) = s.split_once('=')?;
     let offset: f64 = offset.trim().parse().ok()?;
@@ -31,6 +55,8 @@ pub fn parse_zone(s: &str) -> Option<(String, f64)> {
 
 /// Get zones from the (repeatable) `--zone` arguments, or use the defaults.
 pub fn zones_from_args(args: &[String]) -> Vec<(String, f64)> {
+    // Each `--zone` takes the next argument as its value; invalid values
+    // are skipped silently.
     let mut zones = Vec::new();
     for (i, a) in args.iter().enumerate() {
         if a != "--zone" {
@@ -47,7 +73,8 @@ pub fn zones_from_args(args: &[String]) -> Vec<(String, f64)> {
     }
 }
 
-/// Local time in a zone: UTC + offset.
+/// Local time in a zone: UTC + offset. The offset is rounded to the
+/// second, so fractional zones such as +5.5 h or +5.75 h work.
 pub fn shifted(now: NaiveDateTime, offset_hours: f64) -> NaiveDateTime {
     now + TimeDelta::seconds((offset_hours * 3600.0).round() as i64)
 }
@@ -57,12 +84,17 @@ const INK: Rgba = Rgba::rgb(130, 220, 255);
 
 /// Displays the time in up to four time zones.
 pub struct Tz {
+    /// Text rasterizer required by `Painter`.
     text: TextRenderer,
+    /// Zones as (label, offset in hours); only the first four are shown.
     zones: Vec<(String, f64)>,
+    /// Times shown at the last tick, joined in one string, to detect
+    /// a change of minute.
     shown: Option<String>,
 }
 
 impl Tz {
+    /// Clock for the given zones.
     pub fn new(zones: Vec<(String, f64)>) -> Self {
         Tz {
             text: TextRenderer::new(),
@@ -75,6 +107,8 @@ impl Tz {
     pub fn draw_at(&mut self, canvas: &mut Pixmap, scale: f64, now: NaiveDateTime) {
         let mut g = Painter::new(canvas, scale, &mut self.text);
         g.screen();
+        // The 50 pt of usable height is shared evenly between the rows;
+        // each row has the name on the left and the time on the right.
         let rows = self.zones.len().clamp(1, 4);
         let step = 50.0 / rows as f32;
         for (i, (name, offset)) in self.zones.iter().take(4).enumerate() {
@@ -95,6 +129,8 @@ impl Tz {
     }
 }
 
+/// The SDK contract: identity, 30-second period, change detection,
+/// drawing.
 impl DockApp for Tz {
     fn app_id(&self) -> String {
         "waystep-tz".into()
@@ -104,6 +140,8 @@ impl DockApp for Tz {
         Some(Duration::from_secs(30))
     }
 
+    /// Recomputes the shown times and reports whether any changed, so the
+    /// tile is redrawn once a minute rather than every 30 s.
     fn tick(&mut self) -> bool {
         let now = chrono::Local::now().naive_local();
         let shown = self
@@ -124,6 +162,7 @@ impl DockApp for Tz {
     }
 }
 
+// Unit tests, compiled only by `cargo test`.
 #[cfg(test)]
 mod tests {
     use super::*;

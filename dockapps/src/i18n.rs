@@ -1,36 +1,36 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Libellés des dock-apps, dans la langue de la locale (français, anglais,
-//! allemand, italien, espagnol, portugais).
+//! Dock-app labels, in the language of the locale (French, English,
+//! German, Italian, Spanish, Portuguese).
 //!
-//! # Rôle
+//! # Role
 //!
-//! Toutes les dock-apps qui affichent du texte (date, batterie, disques…)
-//! passent par [`Lang`] plutôt que d'écrire des chaînes en dur. La langue est
-//! déterminée une fois au lancement par [`Lang::from_env`] (appelée dans
-//! `launch`, voir `lib.rs`) puis transmise aux constructeurs des dock-apps.
-//! Il n'y a pas de fichier de traduction externe : les tables sont compilées
-//! dans le programme, ce qui suffit pour quelques dizaines de libellés courts
-//! et évite toute dépendance.
+//! Every dock-app that displays text (date, battery, disks…) goes through
+//! [`Lang`] instead of hard-coding strings. The language is determined once
+//! at startup by [`Lang::from_env`] (called in `launch`, see `lib.rs`) and
+//! then passed to the dock-app constructors.
+//! There is no external translation file: the tables are compiled into the
+//! program, which is enough for a few dozen short labels and avoids any
+//! dependency.
 //!
-//! # Notions Rust rencontrées ici
+//! # Rust notions met here
 //!
-//! - `enum` : type qui prend une valeur parmi une liste fermée de variantes.
-//!   Combiné à `match`, le compilateur vérifie que chaque fonction traite
-//!   toutes les langues : ajouter une variante sans compléter un `match`
-//!   empêche la compilation.
-//! - `#[derive(...)]` : génère automatiquement des implémentations de traits
-//!   standards (affichage de débogage, copie, comparaison).
-//! - `&'static str` : chaîne dont la durée de vie est celle du programme
-//!   (littéral stocké dans le binaire) ; on peut la renvoyer sans copie ni
-//!   souci de propriété.
-//! - `const` : tableau constant évalué à la compilation.
+//! - `enum`: a type that takes one value out of a closed list of variants.
+//!   Combined with `match`, the compiler checks that every function handles
+//!   all languages: adding a variant without completing a `match`
+//!   breaks the build.
+//! - `#[derive(...)]`: automatically generates implementations of standard
+//!   traits (debug printing, copy, comparison).
+//! - `&'static str`: a string whose lifetime is that of the program
+//!   (a literal stored in the binary); it can be returned with no copy and no
+//!   ownership concern.
+//! - `const`: a constant array evaluated at compile time.
 
-/// Langue des libellés.
+/// Language of the labels.
 ///
-/// `Copy` permet de passer un `Lang` par valeur partout (c'est un simple
-/// entier en mémoire) sans se soucier d'emprunt ni de propriété ; les méthodes
-/// prennent d'ailleurs `self` et non `&self`. `PartialEq`/`Eq` autorisent la
-/// comparaison avec `==`, utilisée par les tests.
+/// `Copy` lets a `Lang` be passed by value everywhere (it is a plain integer
+/// in memory) without worrying about borrowing or ownership; that is why the
+/// methods take `self` rather than `&self`. `PartialEq`/`Eq` allow
+/// comparison with `==`, used by the tests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lang {
     Fr,
@@ -42,31 +42,31 @@ pub enum Lang {
 }
 
 impl Lang {
-    /// Langue d'après `LC_ALL`, `LC_TIME`, `LC_MESSAGES` puis `LANG`.
+    /// Language from `LC_ALL`, `LC_TIME`, `LC_MESSAGES`, then `LANG`.
     ///
-    /// L'ordre suit la priorité des variables de locale POSIX : la première
-    /// variable définie et non vide l'emporte. `LC_TIME` passe avant
-    /// `LC_MESSAGES` parce que l'essentiel du texte affiché est des dates.
-    /// Sans aucune variable, on obtient l'anglais (via [`Lang::from_locale`]).
+    /// The order follows the priority of POSIX locale variables: the first
+    /// variable that is set and non-empty wins. `LC_TIME` comes before
+    /// `LC_MESSAGES` because most of the displayed text is dates.
+    /// With no variable at all, English is used (via [`Lang::from_locale`]).
     pub fn from_env() -> Self {
         let locale = ["LC_ALL", "LC_TIME", "LC_MESSAGES", "LANG"]
             .iter()
             .find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()));
-        // `locale` est une `Option<String>` : `Some(valeur)` ou `None` si
-        // aucune variable n'a convenu. `find_map` parcourt les noms et
-        // s'arrête au premier pour lequel la fermeture renvoie `Some`.
-        // `as_deref()` transforme `Option<String>` en `Option<&str>` (un
-        // emprunt) et `unwrap_or("")` fournit la valeur de repli.
+        // `locale` is an `Option<String>`: `Some(value)`, or `None` if no
+        // variable qualified. `find_map` walks the names and stops at the
+        // first one for which the closure returns `Some`.
+        // `as_deref()` turns `Option<String>` into `Option<&str>` (a
+        // borrow) and `unwrap_or("")` supplies the fallback value.
         Self::from_locale(locale.as_deref().unwrap_or(""))
     }
 
-    /// Langue d'après une chaîne de locale (`fr_FR.UTF-8`, `de`, `pt_BR`…).
+    /// Language from a locale string (`fr_FR.UTF-8`, `de`, `pt_BR`…).
     ///
-    /// Seules les deux premières lettres comptent, sans tenir compte de la
-    /// casse ; tout code inconnu, ou une chaîne trop courte, donne l'anglais.
-    /// `get(..2)` renvoie `None` plutôt que de planter si la chaîne a moins de
-    /// deux octets (ou si la coupure tomberait au milieu d'un caractère
-    /// multi-octet).
+    /// Only the first two letters count, case-insensitively; any unknown
+    /// code, or a string that is too short, gives English.
+    /// `get(..2)` returns `None` instead of panicking if the string is shorter
+    /// than two bytes (or if the cut would fall in the middle of a multi-byte
+    /// character).
     pub fn from_locale(locale: &str) -> Self {
         let prefix = locale
             .trim()
@@ -83,11 +83,11 @@ impl Lang {
         }
     }
 
-    /// Jour de la semaine abrégé, lundi = 0.
+    /// Abbreviated weekday, Monday = 0.
     ///
-    /// Les tables sont en majuscules, style afficheur des dock-apps
-    /// d'origine. L'index est pris modulo 7 : une valeur hors bornes ne
-    /// provoque jamais de panique (accès hors tableau), elle « reboucle ».
+    /// The tables are upper-case, in the display style of the original
+    /// dock-apps. The index is taken modulo 7: an out-of-range value never
+    /// causes a panic (out-of-bounds access), it "wraps around".
     pub fn weekday_short(self, monday0: usize) -> &'static str {
         const FR: [&str; 7] = ["LUN", "MAR", "MER", "JEU", "VEN", "SAM", "DIM"];
         const EN: [&str; 7] = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"];
@@ -105,7 +105,7 @@ impl Lang {
         }
     }
 
-    /// Jour de la semaine complet, lundi = 0 (modulo 7 comme ci-dessus).
+    /// Full weekday name, Monday = 0 (modulo 7 as above).
     pub fn weekday_long(self, monday0: usize) -> &'static str {
         const FR: [&str; 7] = [
             "LUNDI", "MARDI", "MERCREDI", "JEUDI", "VENDREDI", "SAMEDI", "DIMANCHE",
@@ -159,7 +159,7 @@ impl Lang {
         }
     }
 
-    /// Mois abrégé, janvier = 0 (index pris modulo 12).
+    /// Abbreviated month, January = 0 (index taken modulo 12).
     pub fn month_short(self, month0: usize) -> &'static str {
         const FR: [&str; 12] = [
             "JAN", "FÉV", "MAR", "AVR", "MAI", "JUN", "JUL", "AOÛ", "SEP", "OCT", "NOV", "DÉC",
@@ -189,7 +189,7 @@ impl Lang {
         }
     }
 
-    /// Mois complet, janvier = 0 (index pris modulo 12).
+    /// Full month name, January = 0 (index taken modulo 12).
     pub fn month_long(self, month0: usize) -> &'static str {
         const FR: [&str; 12] = [
             "JANVIER",
@@ -285,7 +285,7 @@ impl Lang {
         }
     }
 
-    /// Abréviation du jour pour les durées (« 2 j », « 2 d », « 2 T »…).
+    /// Abbreviation of "day" for durations ("2 j", "2 d", "2 T"…).
     pub fn days_short(self) -> &'static str {
         match self {
             Lang::Fr => "j",
@@ -297,7 +297,7 @@ impl Lang {
         }
     }
 
-    /// Initiales des jours pour la grille du mois, lundi en premier.
+    /// Weekday initials for the month grid, Monday first.
     pub fn weekday_initials(self) -> [&'static str; 7] {
         match self {
             Lang::Fr => ["L", "M", "M", "J", "V", "S", "D"],
@@ -309,10 +309,10 @@ impl Lang {
         }
     }
 
-    // Libellés courts des moniteurs (disques, batterie, température, réseau,
-    // messagerie) ; chacun n'est utilisé que par une ou deux dock-apps.
+    // Short labels of the monitors (disks, battery, temperature, network,
+    // mail); each one is used by only one or two dock-apps.
 
-    /// Espace libre d'un disque (« 12 G libres »).
+    /// Free space on a disk ("12 G libres").
     pub fn free(self) -> &'static str {
         match self {
             Lang::Fr => "libres",
@@ -324,7 +324,7 @@ impl Lang {
         }
     }
 
-    /// État de la batterie : en cours de charge.
+    /// Battery state: charging.
     pub fn charging(self) -> &'static str {
         match self {
             Lang::Fr => "en charge",
@@ -336,7 +336,7 @@ impl Lang {
         }
     }
 
-    /// État de la batterie : l'ordinateur fonctionne sur batterie.
+    /// Battery state: the computer is running on battery.
     pub fn discharging(self) -> &'static str {
         match self {
             Lang::Fr => "sur batterie",
@@ -348,7 +348,7 @@ impl Lang {
         }
     }
 
-    /// État de la batterie : chargée.
+    /// Battery state: fully charged.
     pub fn full(self) -> &'static str {
         match self {
             Lang::Fr => "pleine",
@@ -360,8 +360,8 @@ impl Lang {
         }
     }
 
-    /// État de la batterie : branchée sans charger (ni pleine ni en
-    /// décharge).
+    /// Battery state: plugged in but not charging (neither full nor
+    /// discharging).
     pub fn plugged(self) -> &'static str {
         match self {
             Lang::Fr => "branchée",
@@ -373,7 +373,7 @@ impl Lang {
         }
     }
 
-    /// Machine sans batterie, alimentée sur secteur.
+    /// Machine without a battery, running on mains power.
     pub fn mains(self) -> &'static str {
         match self {
             Lang::Fr => "secteur",
@@ -385,7 +385,7 @@ impl Lang {
         }
     }
 
-    /// Aucune sonde trouvée (température, fréquence processeur).
+    /// No sensor found (temperature, CPU frequency).
     pub fn no_sensor(self) -> &'static str {
         match self {
             Lang::Fr => "pas de sonde",
@@ -397,7 +397,7 @@ impl Lang {
         }
     }
 
-    /// Aucune interface réseau trouvée.
+    /// No network interface found.
     pub fn no_network(self) -> &'static str {
         match self {
             Lang::Fr => "pas de réseau",
@@ -409,8 +409,7 @@ impl Lang {
         }
     }
 
-    /// Aucune boîte aux lettres trouvée ou lisible.
-    /// Pas de système de son (mixeur).
+    /// No sound system (mixer).
     pub fn no_audio(self) -> &'static str {
         match self {
             Lang::Fr => "pas de son",
@@ -422,6 +421,7 @@ impl Lang {
         }
     }
 
+    /// No mailbox found, or none readable.
     pub fn no_mailbox(self) -> &'static str {
         match self {
             Lang::Fr => "pas de boîte",
@@ -433,6 +433,7 @@ impl Lang {
         }
     }
 
+    /// No quote available (fortune dock-app).
     pub fn no_fortune(self) -> &'static str {
         match self {
             Lang::Fr => "pas de fortune",
@@ -444,6 +445,8 @@ impl Lang {
         }
     }
 
+    /// Generic error label (e.g. the calculator display after an invalid
+    /// operation).
     pub fn error(self) -> &'static str {
         match self {
             Lang::Fr => "erreur",
@@ -456,9 +459,9 @@ impl Lang {
     }
 }
 
-// Tests : détection de la langue sur des locales réelles (avec ou sans
-// région, encodage, casse) et quelques libellés pris dans chaque table pour
-// vérifier que les index commencent bien à lundi = 0 et janvier = 0.
+// Tests: language detection on real locales (with or without region,
+// encoding, case) and a few labels taken from each table to check that the
+// indexes really start at Monday = 0 and January = 0.
 #[cfg(test)]
 mod tests {
     use super::*;

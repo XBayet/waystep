@@ -1,43 +1,41 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Phase de la Lune, d'après wmMoonClock. Le calcul est astronomique (cycle
-//! synodique moyen depuis la nouvelle lune de référence du 6 janvier 2000) ;
-//! un clic bascule entre l'éclairement et l'âge de la lunaison.
+//! Phase of the Moon, after wmMoonClock. The computation is astronomical
+//! (mean synodic cycle since the reference new moon of 6 January 2000); a
+//! click switches between the illumination and the age of the lunation.
 //!
-//! ## Le calcul, en termes simples
+//! ## The computation, in simple terms
 //!
-//! La Lune repasse par la même phase à intervalle presque régulier : c'est
-//! le mois synodique, d'environ 29,53 jours (de nouvelle lune à nouvelle
-//! lune). Il suffit donc de connaître une nouvelle lune datée avec précision
-//! et de compter le temps écoulé depuis : le reste de la division par la
-//! durée du cycle donne l'« âge » de la Lune dans la lunaison en cours
-//! (0 = nouvelle lune, environ 14,8 = pleine lune).
+//! The Moon goes back to the same phase at an almost regular interval: the
+//! synodic month, about 29.53 days (from new moon to new moon). So it is
+//! enough to know one precisely dated new moon and count the time elapsed
+//! since: the remainder of the division by the cycle length gives the "age"
+//! of the Moon in the current lunation (0 = new moon, about 14.8 = full
+//! moon).
 //!
-//! Pour compter des jours sans se soucier des mois et des années
-//! bissextiles, on passe par le jour julien : un compteur continu de jours
-//! (avec décimales pour l'heure) utilisé par les astronomes.
+//! To count days without worrying about months and leap years, we go
+//! through the Julian day: a continuous day counter (with decimals for the
+//! time of day) used by astronomers.
 //!
-//! La part éclairée du disque se déduit de la position dans le cycle :
-//! nulle au départ, totale à mi-cycle, nulle à nouveau à la fin, selon une
-//! courbe en cosinus. C'est une moyenne : l'orbite réelle n'étant pas un
-//! cercle parfait, les phases vraies peuvent s'écarter de quelques heures
-//! de ce calendrier, ce qui reste invisible sur une tuile de 64 pt.
+//! The lit part of the disc follows from the position in the cycle: none at
+//! the start, all of it at mid-cycle, none again at the end, along a cosine
+//! curve. This is an average: since the real orbit is not a perfect circle,
+//! true phases can drift a few hours from this calendar, which stays
+//! invisible on a 64 pt tile.
 //!
-//! ## Place dans l'ensemble
+//! ## Place in the whole
 //!
-//! Le binaire `src/bin/waystep-moon.rs` lance un [`MoonApp`] via
-//! [`crate::launch`]. [`phase`] est une fonction pure (testée sur des dates
-//! de phases connues) ; `draw_moon`, appelée par `draw_at` et par les
-//! tests, est `pub(crate)` : visible dans le crate, hors de l'interface
-//! publique.
+//! The binary `src/bin/waystep-moon.rs` launches a [`MoonApp`] through
+//! [`crate::launch`]. [`phase`] is a pure function (tested on dates of known
+//! phases); `draw_moon`, called by `draw_at` and by the tests, is
+//! `pub(crate)`: visible within the crate, outside the public interface.
 //!
-//! ## Notions Rust rencontrées
+//! ## Rust notions met here
 //!
-//! - Constantes `const` avec séparateurs `_` dans les nombres (lisibilité
-//!   uniquement).
-//! - Visibilité `pub(crate)` : accessible dans tout ce crate, invisible
-//!   au-dehors.
-//! - Plusieurs blocs `impl MoonApp` : Rust permet de répartir les méthodes
-//!   d'un type en plusieurs blocs, ici de part et d'autre de l'`impl DockApp`.
+//! - `const` constants with `_` separators in numbers (readability only).
+//! - `pub(crate)` visibility: accessible throughout this crate, invisible
+//!   outside it.
+//! - Several `impl MoonApp` blocks: Rust lets a type's methods be spread
+//!   over several blocks, here on either side of the `impl DockApp`.
 
 use std::time::Duration;
 
@@ -48,23 +46,22 @@ use waystep_dockapp::{
     DockApp, Rgba,
 };
 
-/// Durée moyenne du cycle lunaire, en jours.
+/// Mean length of the lunar cycle, in days.
 const SYNODIC: f64 = 29.530_588_853;
-/// Jour julien de la nouvelle lune de référence : 6 janvier 2000, 18 h 14 UTC.
+/// Julian day of the reference new moon: 6 January 2000, 18:14 UTC.
 const NEW_MOON_JD: f64 = 2_451_550.1;
 
-/// Jour julien d'un instant (heure locale traitée comme UTC, suffisant pour
-/// une phase à la demi-journée près).
+/// Julian day of an instant (local time treated as UTC, good enough for a
+/// phase accurate to half a day).
 ///
-/// Le jour julien compte les jours depuis le 1er janvier 4713 av. J.-C. à
-/// midi. On part du nombre de secondes depuis l'époque Unix (1er janvier
-/// 1970, 0 h UTC), converti en jours, auquel on ajoute le jour julien de
-/// cette époque.
+/// The Julian day counts the days since 1 January 4713 BC at noon. We start
+/// from the number of seconds since the Unix epoch (1 January 1970, 00:00
+/// UTC), converted to days, and add the Julian day of that epoch.
 fn julian_day(t: NaiveDateTime) -> f64 {
     t.and_utc().timestamp() as f64 / 86_400.0 + 2_440_587.5
 }
 
-/// Phase lunaire : âge (jours), fraction du cycle et fraction éclairée.
+/// Lunar phase: age (days), fraction of the cycle and illuminated fraction.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Phase {
     pub age: f64,
@@ -72,12 +69,12 @@ pub struct Phase {
     pub illuminated: f64,
 }
 
-/// Calcule la phase à l'instant `t`.
+/// Computes the phase at instant `t`.
 ///
-/// Étapes : temps écoulé depuis la nouvelle lune de référence, réduit à un
-/// seul cycle (le reste `%` peut être négatif pour une date antérieure à
-/// 2000, d'où la correction) ; position dans le cycle entre 0 et 1 ; part
-/// éclairée selon la courbe en cosinus décrite en tête de fichier.
+/// Steps: time elapsed since the reference new moon, reduced to a single
+/// cycle (the remainder `%` can be negative for a date before 2000, hence
+/// the correction); position in the cycle between 0 and 1; lit part along
+/// the cosine curve described at the top of the file.
 pub fn phase(t: NaiveDateTime) -> Phase {
     let mut age = (julian_day(t) - NEW_MOON_JD) % SYNODIC;
     if age < 0.0 {
@@ -92,15 +89,15 @@ pub fn phase(t: NaiveDateTime) -> Phase {
     }
 }
 
-/// Couleurs du ciel et de la surface lunaire.
+/// Colours of the sky and of the lunar surface.
 const SKY: Rgba = Rgba::rgb(10, 12, 22);
 const LIGHT: Rgba = Rgba::rgb(222, 222, 210);
 const CRATER: Rgba = Rgba::rgb(150, 150, 140);
 
-/// Affiche la phase de la Lune ; un clic bascule l'information affichée.
+/// Shows the phase of the Moon; a click switches the information shown.
 ///
-/// `shown_illumination` choisit le libellé sous la Lune : pourcentage
-/// éclairé (`true`, valeur initiale) ou âge en jours.
+/// `shown_illumination` picks the label under the Moon: illuminated
+/// percentage (`true`, initial value) or age in days.
 pub struct MoonApp {
     text: waystep_dockapp::TextRenderer,
     shown_illumination: bool,
@@ -114,44 +111,43 @@ impl MoonApp {
         }
     }
 
-    /// Dessine la lune de la phase donnée dans une zone déjà écran.
+    /// Draws the moon of the given phase in an area already painted as a
+    /// screen.
     ///
-    /// Principe : on part d'un disque de ciel sombre, puis on peint la partie
-    /// éclairée comme un seul polygone. Celui-ci suit d'abord le bord du
-    /// disque sur une moitié (droite pendant la lune croissante, gauche
-    /// pendant la décroissante, comme on la voit depuis l'hémisphère nord),
-    /// puis revient par la ligne de terminaison, la frontière jour/nuit.
-    /// Vue de la Terre, cette frontière est une demi-ellipse dont la largeur
-    /// varie avec la phase : confondue avec le bord à la nouvelle lune (rien
-    /// d'éclairé), droite au quartier (moitié éclairée), puis bombée de
-    /// l'autre côté jusqu'à rejoindre le bord opposé à la pleine lune.
-    /// `Painter` est passé par `&mut` : la fonction dessine sans en prendre
-    /// possession.
+    /// Principle: start from a disc of dark sky, then paint the lit part as
+    /// a single polygon. It first follows the edge of the disc over one half
+    /// (right while waxing, left while waning, as seen from the northern
+    /// hemisphere), then comes back along the terminator, the day/night
+    /// boundary. Seen from Earth, that boundary is a half-ellipse whose
+    /// width varies with the phase: merged with the edge at new moon
+    /// (nothing lit), straight at the quarter (half lit), then bulging the
+    /// other way until it meets the opposite edge at full moon. `Painter` is
+    /// passed by `&mut`: the function draws without taking ownership of it.
     pub(crate) fn draw_moon(g: &mut Painter, phase: Phase) {
         let (cx, cy, r) = (32.0, 24.0, 17.0);
         g.disc(cx, cy, r, SKY);
-        // Face éclairée : demi-disque côté éclairé, borné par la ligne de
-        // terminaison (demi-ellipse de demi-largeur r·cos(2π·fraction),
-        // négative en phase gibbeuse).
+        // Lit face: half-disc on the lit side, bounded by the terminator
+        // (half-ellipse of half-width r·cos(2π·fraction), negative in the
+        // gibbous phase).
         let lit_right = phase.fraction < 0.5;
         let side = if lit_right { 1.0 } else { -1.0 };
         let k = (2.0 * std::f64::consts::PI * phase.fraction).cos() as f32;
-        // Étape 1 : demi-cercle du bord éclairé, de haut en bas, en 17 points.
+        // Step 1: half-circle of the lit edge, top to bottom, in 17 points.
         let mut points: Vec<(f32, f32)> = Vec::with_capacity(34);
         for i in 0..=16 {
             let a = -std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * i as f32 / 16.0;
             let (sy, cyr) = (a.sin(), a.cos());
             points.push((cx + side * r * cyr, cy + r * sy));
         }
-        // Étape 2 : retour de bas en haut par la ligne de terminaison ;
-        // c'est le même demi-cercle aplati horizontalement par `k`.
+        // Step 2: back from bottom to top along the terminator; it is the
+        // same half-circle squashed horizontally by `k`.
         for i in 0..=16 {
             let a = std::f32::consts::FRAC_PI_2 - std::f32::consts::PI * i as f32 / 16.0;
             let (sy, cyr) = (a.sin(), a.cos());
             points.push((cx + side * k * r * cyr, cy + r * sy));
         }
         g.polygon(&points, LIGHT);
-        // Cratères, discrets sur la partie éclairée.
+        // Craters, subtle on the lit part.
         for (dx, dy, cr) in [
             (-5.0, -4.0, 3.2),
             (4.0, 2.0, 2.4),
@@ -163,15 +159,15 @@ impl MoonApp {
     }
 }
 
-/// Valeur par défaut (trait `Default`) : identique à [`MoonApp::new`].
+/// Default value (`Default` trait): same as [`MoonApp::new`].
 impl Default for MoonApp {
     fn default() -> Self {
         Self::new()
     }
 }
 
-/// Contrat avec le SDK : redessin horaire (`tick` renvoie toujours `true`),
-/// bascule du libellé au clic. L'instant est lu à chaque dessin.
+/// Contract with the SDK: hourly redraw (`tick` always returns `true`),
+/// label toggle on click. The instant is read at each draw.
 impl DockApp for MoonApp {
     fn app_id(&self) -> String {
         "waystep-moon".into()
@@ -182,8 +178,8 @@ impl DockApp for MoonApp {
     }
 
     fn tick(&mut self) -> bool {
-        // La phase ne change visiblement qu'au bout d'heures ; le redessin
-        // horaire suffit.
+        // The phase only changes visibly after hours; an hourly redraw is
+        // enough.
         true
     }
 
@@ -199,12 +195,12 @@ impl DockApp for MoonApp {
 }
 
 impl MoonApp {
-    /// Dessin à un instant donné (tests, galerie).
+    /// Draws at a given instant (tests, gallery).
     ///
-    /// Le libellé est préparé avant de créer le `Painter`, car celui-ci
-    /// emprunte `self.text` en mutable jusqu'à la fin de la fonction :
-    /// `text_day_unit` (qui emprunte `self`) ne pourrait plus être appelée
-    /// ensuite.
+    /// The label is prepared before creating the `Painter`, because the
+    /// painter borrows `self.text` mutably until the end of the function:
+    /// `text_day_unit` (which borrows `self`) could no longer be called
+    /// afterwards.
     pub fn draw_at(&mut self, canvas: &mut Pixmap, scale: f64, t: NaiveDateTime) {
         let phase = phase(t);
         let unit = self.text_day_unit();
@@ -228,17 +224,14 @@ impl MoonApp {
         );
     }
 
-    /// Abréviation du jour pour l'âge lunaire (« j », « d »).
+    /// Abbreviation of "day" for the lunar age ("j", "d").
     fn text_day_unit(&self) -> &'static str {
         crate::i18n::Lang::from_env().days_short()
     }
 }
 
-/// Instant de test : la pleine lune du 15 novembre 2024, 21 h 28 UTC.
-///
-/// Tests : phases calculées à des dates de phases connues, bornes et
-/// périodicité, couleurs dessinées pour les phases remarquables, bascule
-/// du libellé.
+/// Tests: phases computed at dates of known phases, bounds and periodicity,
+/// colours drawn for the notable phases, label toggle.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -252,24 +245,24 @@ mod tests {
             .unwrap()
     }
 
-    /// Les dates de référence (novembre 2024) sont des phases réelles ; les
-    /// tolérances absorbent l'écart entre cycle moyen et cycle vrai.
+    /// The reference dates (November 2024) are real phases; the tolerances
+    /// absorb the gap between the mean cycle and the true cycle.
     #[test]
     fn known_phases() {
-        // Nouvelle lune : 1er novembre 2024, 12 h 47 UTC.
+        // New moon: 1 November 2024, 12:47 UTC.
         let p = phase(at(2024, 11, 1, 12, 47));
         assert!(p.illuminated < 0.03, "{:?}", p);
-        // Pleine lune : 15 novembre 2024, 21 h 28 UTC.
+        // Full moon: 15 November 2024, 21:28 UTC.
         let p = phase(at(2024, 11, 15, 21, 28));
         assert!(p.illuminated > 0.97, "{:?}", p);
-        // Premier quartier : 9 novembre 2024, 5 h 56 UTC.
+        // First quarter: 9 November 2024, 05:56 UTC.
         let p = phase(at(2024, 11, 9, 5, 56));
         assert!((p.illuminated - 0.5).abs() < 0.06, "{:?}", p);
         assert!((p.fraction - 0.25).abs() < 0.03, "{:?}", p);
     }
 
-    /// Garantit que l'âge reste dans un seul cycle et que les fractions
-    /// restent entre 0 et 1.
+    /// Ensures that the age stays within a single cycle and that the
+    /// fractions stay between 0 and 1.
     #[test]
     fn phase_is_periodic_and_bounded() {
         let a = phase(at(2026, 11, 5, 12, 0));
@@ -279,8 +272,8 @@ mod tests {
         assert!((0.0..=1.0).contains(&a.illuminated));
     }
 
-    /// Dessine seulement la Lune d'une phase donnée par sa position dans le
-    /// cycle, sans passer par la date.
+    /// Draws only the Moon for a phase given by its position in the cycle,
+    /// without going through a date.
     fn moon_pixmap(fraction: f64, scale: f64) -> Pixmap {
         let px = (64.0 * scale).round() as u32;
         let mut p = Pixmap::new(px, px).unwrap();
@@ -298,8 +291,8 @@ mod tests {
         p
     }
 
-    /// Vérifie le centre du disque à la pleine et à la nouvelle lune, et les
-    /// deux moitiés au premier quartier, aux trois scales.
+    /// Checks the centre of the disc at full and new moon, and both halves
+    /// at the first quarter, at the three scales.
     #[test]
     fn full_moon_is_lit_and_new_moon_is_dark() {
         for scale in SCALES {
@@ -316,7 +309,7 @@ mod tests {
                 rgb_of(SKY),
                 "nouvelle lune, scale {scale}"
             );
-            // Premier quartier : moitié droite éclairée, moitié gauche sombre.
+            // First quarter: right half lit, left half dark.
             let quarter = moon_pixmap(0.25, scale);
             assert_eq!(
                 rgb(&quarter, (44.0 * s) as u32, (24.0 * s) as u32),

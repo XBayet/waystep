@@ -1,43 +1,43 @@
-//! Entrées clavier et souris : raccourcis, menus de Waystep, puis
-//! transmission aux clients.
+//! Keyboard and mouse input: shortcuts, Waystep's menus, then forwarding to
+//! clients.
 //!
-//! # Place dans l'ensemble
+//! # Place in the whole
 //!
-//! Les backends (`udev.rs` avec libinput sur une console, `winit.rs` en mode
-//! imbriqué) lisent les périphériques et passent chaque événement brut à
-//! [`Waystep::process_input_event`]. Celui-ci décide, dans l'ordre :
+//! The backends (`udev.rs` with libinput on a console, `winit.rs` in nested
+//! mode) read the devices and pass each raw event to
+//! [`Waystep::process_input_event`]. That function decides, in order:
 //!
-//! - si l'événement est pour Waystep lui-même (raccourci clavier, menu du
-//!   bureau ou d'une tuile, sélecteur de fenêtres, clic sur un cadre ou le
-//!   dock, voir `shell.rs`, `menu.rs`, `switcher.rs`) ;
-//! - sinon, il le confie au *seat* de Smithay (`keyboard.input`,
-//!   `pointer.motion`, `pointer.button`…), qui l'envoie au client qui a le
-//!   focus, ou au *grab* en cours (déplacement de fenêtre, menu
-//!   d'application…).
+//! - whether the event is for Waystep itself (keyboard shortcut, desktop or
+//!   tile menu, window switcher, click on a frame or on the dock, see
+//!   `shell.rs`, `menu.rs`, `switcher.rs`);
+//! - otherwise, it hands it to Smithay's *seat* (`keyboard.input`,
+//!   `pointer.motion`, `pointer.button`…), which sends it to the client that
+//!   has focus, or to the current *grab* (window move, application
+//!   menu…).
 //!
-//! Le *sérial* (`SERIAL_COUNTER.next_serial()`) est un numéro croissant
-//! attaché à chaque événement transmis ; les clients le renvoient dans
-//! leurs requêtes (déplacer la fenêtre, ouvrir un menu) pour prouver
-//! qu'elles répondent à une action récente de l'utilisateur.
+//! The *serial* (`SERIAL_COUNTER.next_serial()`) is an increasing number
+//! attached to every forwarded event; clients send it back in their
+//! requests (move the window, open a menu) to prove that they answer a
+//! recent user action.
 //!
-//! Session verrouillée (`handlers/session.rs`) : aucun raccourci ni menu,
-//! tout va à l'écran de verrouillage.
+//! Locked session (`handlers/session.rs`): no shortcut and no menu,
+//! everything goes to the lock screen.
 //!
-//! # Notions Rust rencontrées ici
+//! # Rust notions met here
 //!
-//! - Générique `process_input_event<I: InputBackend>` : la même fonction
-//!   sert aux deux backends ; `I` est le type de backend, contraint par le
-//!   trait `InputBackend`.
-//! - `match` avec motifs avancés : plusieurs variantes réunies par `|`,
-//!   gardes `if`, liaison `a @ (…)` qui nomme la valeur reconnue, plages
+//! - Generic `process_input_event<I: InputBackend>`: the same function
+//!   serves both backends; `I` is the backend type, constrained by the
+//!   `InputBackend` trait.
+//! - `match` with advanced patterns: several variants joined with `|`,
+//!   `if` guards, binding `a @ (…)` that names the matched value, ranges
 //!   (`KEY_XF86Switch_VT_1..=KEY_XF86Switch_VT_12`).
-//! - `matches!(valeur, motif)` : vrai si la valeur correspond au motif.
-//! - Fermeture passée à `keyboard.input` : Smithay l'appelle au milieu du
-//!   traitement de la touche, avec l'état et les modificateurs, et elle
-//!   renvoie s'il faut intercepter la touche ou la transmettre.
-//! - `Option<Option<T>>` : le résultat de `keyboard.input` est `None` si la
-//!   touche a été transmise, `Some(x)` si elle a été interceptée, et `x`
-//!   est lui-même une `Option` (interceptée avec ou sans action).
+//! - `matches!(value, pattern)`: true if the value matches the pattern.
+//! - Closure passed to `keyboard.input`: Smithay calls it in the middle of
+//!   processing the key, with the state and the modifiers, and it returns
+//!   whether to intercept the key or forward it.
+//! - `Option<Option<T>>`: the result of `keyboard.input` is `None` if the
+//!   key was forwarded, `Some(x)` if it was intercepted, and `x` is itself
+//!   an `Option` (intercepted with or without an action).
 
 use smithay::{
     backend::input::{
@@ -54,36 +54,35 @@ use waystep_config::Action;
 
 use crate::{binds, shell::Target, state::Waystep};
 
-/// Codes evdev des boutons.
+/// evdev button codes.
 ///
-/// evdev est l'interface du noyau Linux pour les périphériques d'entrée ;
-/// ces valeurs viennent de `linux/input-event-codes.h`.
+/// evdev is the Linux kernel's interface for input devices; these values
+/// come from `linux/input-event-codes.h`.
 const BTN_LEFT: u32 = 0x110;
 const BTN_RIGHT: u32 = 0x111;
 const BTN_MIDDLE: u32 = 0x112;
 
-/// Ce que le filtre clavier a intercepté.
+/// What the keyboard filter intercepted.
 ///
-/// Le filtre de `keyboard.input` ne fait que décider ; l'action est
-/// exécutée ensuite, une fois le clavier relâché par Smithay (voir
+/// The filter of `keyboard.input` only decides; the action is run
+/// afterwards, once Smithay has released the keyboard (see
 /// `process_input_event`).
 enum KeyOutcome {
     Action(Action, waystep_config::Modifiers),
-    /// Sélecteur de fenêtres : valider, annuler, ou avancer.
+    /// Window switcher: commit, cancel, or advance.
     SwitcherCommit,
     SwitcherCancel,
-    /// Touche destinée au menu ouvert (keysym).
+    /// Key intended for the open menu (keysym).
     Menu(u32),
 }
 
-/// Traitement des entrées.
+/// Input processing.
 impl Waystep {
-    /// Ramène une position dans l'union des sorties (le pointeur ne sort pas de l'écran).
+    /// Brings a position back inside the union of the outputs (the pointer does not leave the screen).
     ///
-    /// Les écrans pouvant être de tailles différentes, l'union n'est pas un
-    /// rectangle : on cherche le point le plus proche dans chaque sortie et
-    /// on garde le plus proche de tous. Sans aucune sortie, la position est
-    /// laissée telle quelle.
+    /// Since screens may have different sizes, the union is not a rectangle:
+    /// we look for the closest point in each output and keep the closest of
+    /// all. Without any output, the position is left unchanged.
     pub fn clamp_to_outputs(&self, pos: Point<f64, Logical>) -> Point<f64, Logical> {
         let rects: Vec<_> = self
             .space
@@ -93,7 +92,7 @@ impl Waystep {
         if rects.iter().any(|r| r.to_f64().contains(pos)) || rects.is_empty() {
             return pos;
         }
-        // Point le plus proche dans la sortie la plus proche.
+        // Closest point in the closest output.
         rects
             .iter()
             .map(|r| {
@@ -102,8 +101,8 @@ impl Waystep {
                 let y = pos.y.clamp(r.loc.y, r.loc.y + r.size.h - 1.0);
                 Point::from((x, y))
             })
-            // `total_cmp` compare deux flottants de façon totale (les `f64`
-            // n'ont pas d'ordre total à cause de NaN, d'où ce détour).
+            // `total_cmp` compares two floats with a total order (`f64`
+            // values have no total order because of NaN, hence this detour).
             .min_by(|a, b| {
                 let da = (a.x - pos.x).powi(2) + (a.y - pos.y).powi(2);
                 let db = (b.x - pos.x).powi(2) + (b.y - pos.y).powi(2);
@@ -112,13 +111,13 @@ impl Waystep {
             .unwrap_or(pos)
     }
 
-    /// Exécute une action de raccourci.
+    /// Runs a shortcut action.
     ///
-    /// Appelée pour les raccourcis clavier, mais aussi par les menus
-    /// (`menu.rs`) et les coins actifs (`hover.rs`). Les actions sur « la fenêtre »
-    /// visent celle qui a le focus et ne font rien s'il n'y en a pas. Le
-    /// `match` doit couvrir toutes les variantes de `Action` : en ajouter une
-    /// dans `waystep-config` sans la traiter ici empêche la compilation.
+    /// Called for keyboard shortcuts, but also by the menus (`menu.rs`) and
+    /// the hot corners (`hover.rs`). Actions on "the window" target the one
+    /// that has focus and do nothing if there is none. The `match` must
+    /// cover every variant of `Action`: adding one in `waystep-config`
+    /// without handling it here breaks the build.
     pub fn run_action(&mut self, action: Action) {
         match action {
             Action::Terminal => {
@@ -160,12 +159,12 @@ impl Waystep {
             Action::WorkspacePrevious => self.switch_workspace_relative(-1),
             Action::Snap(zone) => {
                 if let Some(w) = self.focused_window() {
-                    // La même zone une seconde fois : la fenêtre est libérée.
+                    // The same zone a second time: the window is released.
                     let again = crate::shell::window_data(&w).borrow().snap == Some(zone);
                     self.set_snap(&w, (!again).then_some(zone));
                 }
             }
-            // Sans modificateur (IPC, coin actif) : choix immédiat.
+            // Without a modifier (IPC, hot corner): immediate choice.
             Action::FocusNext => self.switch_window(true, Default::default()),
             Action::KeepOnTop | Action::KeepAtBottom | Action::Omnipresent => {
                 if let Some(w) = self.focused_window() {
@@ -185,27 +184,28 @@ impl Waystep {
         }
     }
 
-    /// Boutons et menus de Waystep. Renvoie `true` si le bouton est consommé.
+    /// Waystep's buttons and menus. Returns `true` if the button is
+    /// consumed.
     ///
-    /// Trois situations : relâchement d'un bouton qui avait ouvert ou servi
-    /// un menu (choix de l'entrée sous le pointeur) ; appui alors qu'un menu
-    /// est ouvert (le menu le traite) ; appui droit ou milieu sur un élément
-    /// qui a un menu (bureau, tuile, appicon, cadre de fenêtre), qui ouvre
-    /// ce menu. `menu_buttons` retient les boutons consommés, pour que leur
-    /// relâchement le soit aussi.
+    /// Three situations: release of a button that opened or operated a menu
+    /// (choice of the entry under the pointer); press while a menu is open
+    /// (the menu handles it); right or middle press on an element that has a
+    /// menu (desktop, tile, appicon, window frame), which opens that menu.
+    /// `menu_buttons` remembers the consumed buttons, so that their release
+    /// is consumed too.
     fn menu_button(&mut self, button: u32, state: ButtonState) -> bool {
         let Some(pos) = self.seat.get_pointer().map(|p| p.current_location()) else {
             return false;
         };
-        // Cas 1 : relâchement.
+        // Case 1: release.
         if state == ButtonState::Released {
             if !self.menu_buttons.remove(&button) {
                 return false;
             }
             if self.menu_open() {
-                // Relâcher le bouton qui a ouvert le menu sans avoir bougé ne
-                // choisit rien : le menu, recadré dans l'écran, peut s'être
-                // ouvert avec une entrée sous le pointeur.
+                // Releasing the button that opened the menu without having
+                // moved chooses nothing: the menu, fitted into the screen,
+                // may have opened with an entry under the pointer.
                 let still = self
                     .menu_open_pos
                     .take()
@@ -216,20 +216,20 @@ impl Waystep {
             }
             return true;
         }
-        // Cas 2 : appui, menu déjà ouvert.
+        // Case 2: press, menu already open.
         if self.menu_open() {
             self.menu_open_pos = None;
             self.menu_press(pos);
             self.menu_buttons.insert(button);
             return true;
         }
-        // Cas 3 : appui ailleurs. Le menu dépend du bouton et de l'élément
-        // sous le pointeur (`target_at`, `shell.rs`) ; `_ => return false`
-        // laisse passer tous les autres clics.
+        // Case 3: press elsewhere. The menu depends on the button and on the
+        // element under the pointer (`target_at`, `shell.rs`);
+        // `_ => return false` lets every other click through.
         let menu = match (button, self.target_at(pos)) {
             (BTN_RIGHT, Target::Background) => self.root_menu(),
             (BTN_MIDDLE, Target::Background) => self.window_list_menu(),
-            // Un fond d'écran layer-shell se comporte comme le bureau.
+            // A layer-shell wallpaper behaves like the desktop.
             (BTN_RIGHT | BTN_MIDDLE, Target::Layer(placed))
                 if placed.layer.layer()
                     == smithay::wayland::shell::wlr_layer::Layer::Background =>
@@ -266,14 +266,14 @@ impl Waystep {
         true
     }
 
-    /// Point d'entrée de tous les événements d'entrée, appelé par les
-    /// backends pour chaque événement lu.
+    /// Entry point of every input event, called by the backends for each
+    /// event read.
     ///
-    /// Les événements non traités ici (tactile, tablette, gestes, ajout de
-    /// périphérique…) sont ignorés (`_ => {}`).
+    /// Events not handled here (touch, tablet, gestures, device added…) are
+    /// ignored (`_ => {}`).
     pub fn process_input_event<I: InputBackend>(&mut self, event: InputEvent<I>) {
-        // Toute action de l'utilisateur repousse la mise en veille
-        // (`ext-idle-notify`, voir `handlers/session.rs`).
+        // Any user action postpones going idle (`ext-idle-notify`, see
+        // `handlers/session.rs`).
         if matches!(
             event,
             InputEvent::Keyboard { .. }
@@ -285,13 +285,13 @@ impl Waystep {
             self.notify_activity();
         }
         match event {
-            // --- Clavier ---------------------------------------------------
-            // Smithay met à jour l'état du clavier (modificateurs, disposition
-            // xkb), puis appelle la fermeture-filtre. Elle renvoie
-            // `Intercept(x)` pour garder la touche (le client ne la voit pas)
-            // ou `Forward` pour la transmettre au client qui a le focus.
-            // Une touche interceptée à l'appui est notée dans
-            // `suppressed_keys`, pour intercepter aussi son relâchement.
+            // --- Keyboard --------------------------------------------------
+            // Smithay updates the keyboard state (modifiers, xkb layout),
+            // then calls the filter closure. It returns `Intercept(x)` to
+            // keep the key (the client does not see it) or `Forward` to pass
+            // it to the client that has focus. A key intercepted on press is
+            // recorded in `suppressed_keys`, so that its release is
+            // intercepted too.
             InputEvent::Keyboard { event, .. } => {
                 let serial = SERIAL_COUNTER.next_serial();
                 let time = Event::time_msec(&event);
@@ -308,9 +308,9 @@ impl Waystep {
                     serial,
                     time,
                     |state, mods, handle| {
-                        // Étape 1 : relâchement d'une touche.
+                        // Step 1: key release.
                         if key_state == KeyState::Released {
-                            // Sélecteur ouvert : relâcher ses modificateurs valide le choix.
+                            // Switcher open: releasing its modifiers commits the choice.
                             let commit = state.switcher.as_ref().is_some_and(|s| {
                                 !((s.mods.alt && mods.alt)
                                     || (s.mods.ctrl && mods.ctrl)
@@ -320,30 +320,30 @@ impl Waystep {
                                 state.suppressed_keys.remove(&keycode);
                                 return FilterResult::Intercept(Some(KeyOutcome::SwitcherCommit));
                             }
-                            // Le relâchement d'une touche interceptée ne doit pas atteindre le client.
+                            // The release of an intercepted key must not reach the client.
                             if state.suppressed_keys.remove(&keycode) {
                                 return FilterResult::Intercept(None);
                             }
                             return FilterResult::Forward;
                         }
-                        // Étape 2 : appui. `sym` est le *keysym*, le symbole
-                        // produit par la touche selon la disposition et les
-                        // modificateurs (par opposition au code physique).
-                        // Ctrl+Alt+F1…F12 : changement de console virtuelle (backend TTY).
+                        // Step 2: press. `sym` is the *keysym*, the symbol
+                        // produced by the key according to the layout and the
+                        // modifiers (as opposed to the physical code).
+                        // Ctrl+Alt+F1…F12: switch virtual console (TTY backend).
                         let sym = handle.modified_sym().raw();
-                        // Session verrouillée : aucun raccourci, tout va à
-                        // la surface de verrouillage.
+                        // Locked session: no shortcut, everything goes to the
+                        // lock surface.
                         if state.is_locked() {
                             return FilterResult::Forward;
                         }
-                        // Un menu ouvert prend toutes les touches.
+                        // An open menu takes every key.
                         if state.menu_open() {
                             state.suppressed_keys.insert(keycode);
                             return FilterResult::Intercept(Some(KeyOutcome::Menu(sym)));
                         }
-                        // La disposition xkb traduit Ctrl+Alt+Fn en keysym
-                        // `XF86Switch_VT_n` ; le changement lui-même est fait
-                        // par le backend TTY (`pending_vt`).
+                        // The xkb layout translates Ctrl+Alt+Fn into the
+                        // keysym `XF86Switch_VT_n`; the switch itself is done
+                        // by the TTY backend (`pending_vt`).
                         if (keysyms::KEY_XF86Switch_VT_1..=keysyms::KEY_XF86Switch_VT_12)
                             .contains(&sym)
                         {
@@ -352,24 +352,23 @@ impl Waystep {
                             state.suppressed_keys.insert(keycode);
                             return FilterResult::Intercept(None);
                         }
-                        // Raccourci configuré ? La recherche se fait sur le
-                        // symbole latin de la touche, pour qu'un raccourci
-                        // comme Logo+T marche aussi avec une disposition
-                        // non latine (voir `binds.rs`).
+                        // A configured shortcut? The lookup uses the key's
+                        // Latin symbol, so that a shortcut such as Logo+T also
+                        // works with a non-Latin layout (see `binds.rs`).
                         let found = binds::find(
                             &state.binds,
                             mods,
                             handle.raw_latin_sym_or_raw_current_sym(),
                         );
-                        // Modificateurs tenus, transmis au sélecteur de
-                        // fenêtres : il se valide quand ils sont relâchés.
+                        // Held modifiers, passed on to the window switcher:
+                        // it commits when they are released.
                         let held = waystep_config::Modifiers {
                             logo: mods.logo,
                             ctrl: mods.ctrl,
                             alt: mods.alt,
                             shift: false,
                         };
-                        // Sélecteur ouvert : il prend toutes les touches.
+                        // Switcher open: it takes every key.
                         if state.switcher.is_some() {
                             state.suppressed_keys.insert(keycode);
                             let outcome = match (found, sym) {
@@ -384,8 +383,8 @@ impl Waystep {
                             };
                             return FilterResult::Intercept(Some(outcome));
                         }
-                        // Cas général : un raccourci est intercepté, toute
-                        // autre touche va au client.
+                        // General case: a shortcut is intercepted, any other
+                        // key goes to the client.
                         match found {
                             Some(action) => {
                                 state.suppressed_keys.insert(keycode);
@@ -395,10 +394,10 @@ impl Waystep {
                         }
                     },
                 );
-                // Étape 3 : exécuter ce que le filtre a décidé, maintenant
-                // que Smithay a fini de traiter la touche. Changer de fenêtre
-                // (et donc de focus clavier) à l'intérieur du filtre
-                // perturberait ce traitement.
+                // Step 3: run what the filter decided, now that Smithay has
+                // finished processing the key. Switching windows (and hence
+                // keyboard focus) inside the filter would disturb that
+                // processing.
                 match action {
                     Some(Some(KeyOutcome::Action(Action::FocusNext, mods))) => {
                         self.switch_window(true, mods)
@@ -413,12 +412,12 @@ impl Waystep {
                     _ => {}
                 }
             }
-            // --- Mouvement relatif (souris, pavé tactile) -----------------
-            // Le périphérique donne un déplacement ; on calcule la nouvelle
-            // position, bornée aux écrans, puis la surface qui s'y trouve.
-            // Smithay envoie au client le mouvement absolu (`motion`) et le
-            // mouvement relatif brut (`relative_motion`, utile aux jeux),
-            // puis `frame` clôt le groupe d'événements.
+            // --- Relative motion (mouse, touchpad) -------------------------
+            // The device gives a displacement; we compute the new position,
+            // clamped to the screens, then the surface found there. Smithay
+            // sends the client the absolute motion (`motion`) and the raw
+            // relative motion (`relative_motion`, useful for games), then
+            // `frame` closes the group of events.
             InputEvent::PointerMotion { event, .. } => {
                 let Some(pointer) = self.seat.get_pointer() else {
                     return;
@@ -446,17 +445,17 @@ impl Waystep {
                     },
                 );
                 pointer.frame(self);
-                // Côté Waystep : survol des menus, puis focus au survol,
-                // coins actifs et bulles d'aide (`hover.rs`).
+                // Waystep side: menu hover, then focus on hover, hot corners
+                // and help balloons (`hover.rs`).
                 if self.menu_open() {
                     self.menu_hover(pos);
                 }
                 self.pointer_moved(pos);
             }
-            // --- Position absolue (fenêtre hôte en mode imbriqué, tablette) -
-            // Le périphérique est rapporté à la première sortie.
+            // --- Absolute position (host window in nested mode, tablet) ----
+            // The device is mapped to the first output.
             InputEvent::PointerMotionAbsolute { event, .. } => {
-                // Sans écran (tous débranchés), il n'y a rien à pointer.
+                // Without a screen (all unplugged), there is nothing to point at.
                 let (Some(output), Some(pointer)) = (
                     self.space.outputs().next().cloned(),
                     self.seat.get_pointer(),
@@ -466,8 +465,8 @@ impl Waystep {
                 let Some(mode) = output.current_mode() else {
                     return;
                 };
-                // Pixel du périphérique (sortie non tournée) → espace global,
-                // rotation de la sortie comprise.
+                // Device pixel (unrotated output) → global space, including
+                // the output's rotation.
                 let px = event.position_transformed((mode.size.w, mode.size.h).into());
                 let Some(pos) = self.absolute_to_global(&output, (px.x, px.y).into()) else {
                     return;
@@ -492,20 +491,21 @@ impl Waystep {
                 }
                 self.pointer_moved(pos);
             }
-            // --- Boutons ---------------------------------------------------
-            // Ordre de priorité : verrouillage, menus de Waystep, clics sur
-            // les éléments de Waystep (cadres, dock, appicons), puis
-            // transmission au client.
+            // --- Buttons ---------------------------------------------------
+            // Order of priority: lock, Waystep's menus, clicks on Waystep's
+            // elements (frames, dock, appicons), then forwarding to the
+            // client.
             InputEvent::PointerButton { event, .. } => {
-                // Un clic efface la bulle d'aide (elle reviendra au survol).
+                // A click clears the help balloon (it will come back on hover).
                 self.hide_balloon();
                 let (Some(pointer), Some(keyboard)) =
                     (self.seat.get_pointer(), self.seat.get_keyboard())
                 else {
                     return;
                 };
-                // Un menu ouvert (grab) intercepte le clic ; s'il le ferme, le
-                // clic est ensuite traité comme un clic ordinaire (plus bas).
+                // An open menu (grab) intercepts the click; if it closes the
+                // menu, the click is then handled as an ordinary click
+                // (below).
                 let grabbed_before = pointer.is_grabbed();
 
                 let serial = SERIAL_COUNTER.next_serial();
@@ -514,7 +514,7 @@ impl Waystep {
 
                 let button_state = event.state();
 
-                // Session verrouillée : le clic va tel quel à la surface de verrouillage.
+                // Locked session: the click goes as is to the lock surface.
                 if self.is_locked() {
                     pointer.button(
                         self,
@@ -529,22 +529,22 @@ impl Waystep {
                     return;
                 }
 
-                // Menus de Waystep : ni l'appui ni le relâchement n'atteignent les clients.
+                // Waystep's menus: neither the press nor the release reaches the clients.
                 if !pointer.is_grabbed() && self.menu_button(button, button_state) {
                     pointer.frame(self);
                     self.refresh_pointer_focus();
                     return;
                 }
 
-                // Appui hors grab : Waystep réagit d'abord (focus, début de
-                // déplacement, clic sur le dock…). Le clic est ensuite
-                // transmis au client dans tous les cas ; si Waystep a lancé
-                // un grab, c'est ce grab qui le reçoit.
+                // Press outside a grab: Waystep reacts first (focus, start of
+                // a move, click on the dock…). The click is then forwarded to
+                // the client in every case; if Waystep started a grab, that
+                // grab receives it.
                 if ButtonState::Pressed == button_state && !pointer.is_grabbed() {
                     let pos = pointer.current_location();
                     let alt = keyboard.modifier_state().alt;
                     match self.target_at(pos) {
-                        // Alt + clic gauche n'importe où sur une fenêtre : la déplacer.
+                        // Alt + left click anywhere on a window: move it.
                         Target::Window(window, _) if button == BTN_LEFT && alt => {
                             self.focus_window(Some(&window), serial);
                             self.start_move(window, pos, button, serial);
@@ -566,8 +566,8 @@ impl Waystep {
                         time: event.time_msec(),
                     },
                 );
-                // Le clic vient de fermer un menu en sortant de son application :
-                // la fenêtre cliquée prend le focus, comme pour un clic ordinaire.
+                // The click has just closed a menu by leaving its application:
+                // the clicked window takes focus, as for an ordinary click.
                 if grabbed_before && !pointer.is_grabbed() && button_state == ButtonState::Pressed {
                     if let Target::Window(window, _) = self.target_at(pointer.current_location()) {
                         self.focus_window(Some(&window), serial);
@@ -575,17 +575,16 @@ impl Waystep {
                 }
                 pointer.frame(self);
             }
-            // --- Molette et défilement ------------------------------------
-            // Un événement de défilement porte une valeur continue (en
-            // points) et, pour une molette à crans, une valeur discrète en
-            // « v120 » (120 par cran). Les deux sont transmises au client
-            // dans un `AxisFrame`, en déduisant l'une de l'autre si besoin
-            // (un cran = 15 points).
+            // --- Wheel and scrolling ---------------------------------------
+            // A scroll event carries a continuous value (in points) and, for
+            // a notched wheel, a discrete value in "v120" (120 per notch).
+            // Both are forwarded to the client in an `AxisFrame`, deriving
+            // one from the other when needed (one notch = 15 points).
             InputEvent::PointerAxis { event, .. } => {
                 let source = event.source();
-                // Molette sur un menu de Waystep : il défile.
+                // Wheel over a Waystep menu: it scrolls.
                 if self.menu_open() {
-                    // Un cran de molette (120 en v120) = une entrée.
+                    // One wheel notch (120 in v120) = one entry.
                     let amount = event
                         .amount_v120(Axis::Vertical)
                         .map(|v| v / 120.0 * 15.0)
@@ -621,9 +620,9 @@ impl Waystep {
                     }
                 }
 
-                // Pavé tactile : une valeur nulle signale que les doigts se
-                // sont levés ; le client en est prévenu (`stop`) pour
-                // lancer, s'il le souhaite, un défilement inertiel.
+                // Touchpad: a zero value signals that the fingers have been
+                // lifted; the client is told (`stop`) so that it can start
+                // kinetic scrolling if it wishes.
                 if source == AxisSource::Finger {
                     if event.amount(Axis::Horizontal) == Some(0.0) {
                         frame = frame.stop(Axis::Horizontal);

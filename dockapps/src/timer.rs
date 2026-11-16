@@ -1,28 +1,28 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Chronomètre et compte à rebours, d'après wmtimer. Sans argument, c'est un
-//! chronomètre ; avec `--minutes` ou `--seconds`, un compte à rebours. Clic
-//! gauche pour démarrer ou mettre en pause, clic droit pour remettre à zéro.
+//! Stopwatch and countdown, after wmtimer. Without an argument, it is a
+//! stopwatch; with `--minutes` or `--seconds`, a countdown. Left click to
+//! start or pause, right click to reset.
 //!
-//! ## Place dans l'ensemble
+//! ## Place in the whole
 //!
-//! Le binaire `src/bin/waystep-timer.rs` lit la durée avec
-//! [`limit_from_args`] puis lance un [`Timer`] via [`crate::launch`].
+//! The binary `src/bin/waystep-timer.rs` reads the duration with
+//! [`limit_from_args`], then launches a [`Timer`] through [`crate::launch`].
 //!
-//! La mesure repose sur `std::time::Instant`, une horloge monotone : elle
-//! ne recule jamais, même si l'heure du système est corrigée (NTP,
-//! changement manuel). Le temps mesuré est la somme d'une durée accumulée
-//! (`elapsed`, figée à chaque pause) et du temps écoulé depuis le dernier
-//! démarrage (`base`). Le SDK appelle `tick` chaque seconde ; le redessin
-//! n'a lieu que si la seconde affichée change.
+//! Measurement relies on `std::time::Instant`, a monotonic clock: it never
+//! goes backwards, even if the system time is corrected (NTP, manual
+//! change). The measured time is the sum of an accumulated duration
+//! (`elapsed`, frozen at each pause) and the time elapsed since the last
+//! start (`base`). The SDK calls `tick` every second; a redraw only happens
+//! if the displayed second changes.
 //!
-//! ## Notions Rust rencontrées
+//! ## Rust notions met here
 //!
-//! - `let … else` pour sauter un argument qui n'est pas suivi d'un nombre.
-//! - `bool::then_some` : transforme une condition en `Option`.
-//! - Syntaxe de mise à jour de structure `..Timer::new()` : on précise
-//!   quelques champs, les autres viennent d'une valeur existante.
-//! - Opérations saturantes (`saturating_sub`) : une soustraction de durées
-//!   qui s'arrête à zéro au lieu de paniquer.
+//! - `let … else` to skip an argument that is not followed by a number.
+//! - `bool::then_some`: turns a condition into an `Option`.
+//! - Struct update syntax `..Timer::new()`: you specify a few fields, the
+//!   others come from an existing value.
+//! - Saturating operations (`saturating_sub`): a subtraction of durations
+//!   that stops at zero instead of panicking.
 
 use std::time::{Duration, Instant};
 
@@ -32,9 +32,9 @@ use waystep_dockapp::{
     Align, DockApp, Rgba, TextRenderer,
 };
 
-/// Affichage « MM:SS », ou « H:MM:SS » au-delà d'une heure.
+/// "MM:SS" display, or "H:MM:SS" beyond one hour.
 ///
-/// `{:02}` complète par un zéro à gauche sur deux chiffres.
+/// `{:02}` pads on the left with a zero to two digits.
 pub fn label(elapsed: Duration) -> String {
     let s = elapsed.as_secs();
     if s >= 3600 {
@@ -44,11 +44,11 @@ pub fn label(elapsed: Duration) -> String {
     }
 }
 
-/// Limite de compte à rebours d'après les arguments (`--minutes`, `--seconds`).
+/// Countdown limit from the arguments (`--minutes`, `--seconds`).
 ///
-/// Les deux options s'additionnent (`--minutes 1 --seconds 30` donne
-/// 90 s). Renvoie `None` si aucune option valide n'est trouvée : le
-/// binaire lance alors un chronomètre.
+/// Both options add up (`--minutes 1 --seconds 30` gives 90 s). Returns
+/// `None` if no valid option is found: the binary then launches a
+/// stopwatch.
 pub fn limit_from_args(args: &[String]) -> Option<Duration> {
     let mut limit = Duration::ZERO;
     let mut found = false;
@@ -67,17 +67,17 @@ pub fn limit_from_args(args: &[String]) -> Option<Duration> {
     found.then_some(limit)
 }
 
-/// Couleurs de l'affichage.
+/// Display colours.
 const INK_RUNNING: Rgba = Rgba::rgb(130, 220, 255);
 const FINISHED: Rgba = Rgba::rgb(255, 110, 100);
 
-/// Chronomètre ou compte à rebours.
+/// Stopwatch or countdown.
 ///
-/// Champs : `limit` est la durée du compte à rebours (`None` pour le
-/// chronomètre) ; `running` indique si la mesure avance ; `base` est
-/// l'instant du dernier démarrage, `None` à l'arrêt ; `elapsed` cumule les
-/// courses précédentes ; `shown` retient la seconde affichée au dernier
-/// `tick`, pour ne redessiner qu'au changement.
+/// Fields: `limit` is the countdown duration (`None` for the stopwatch);
+/// `running` tells whether the measurement is advancing; `base` is the
+/// instant of the last start, `None` when stopped; `elapsed` accumulates
+/// the previous runs; `shown` remembers the second displayed at the last
+/// `tick`, to redraw only when it changes.
 pub struct Timer {
     text: TextRenderer,
     pub mode: Mode,
@@ -88,7 +88,7 @@ pub struct Timer {
     shown: Option<u64>,
 }
 
-/// Mode de mesure.
+/// Measurement mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Chrono,
@@ -96,7 +96,7 @@ pub enum Mode {
 }
 
 impl Timer {
-    /// Chronomètre arrêté à zéro.
+    /// Stopwatch stopped at zero.
     pub fn new() -> Self {
         Timer {
             text: TextRenderer::new(),
@@ -109,7 +109,7 @@ impl Timer {
         }
     }
 
-    /// Compte à rebours de la durée donnée.
+    /// Countdown of the given duration.
     pub fn countdown(limit: Duration) -> Self {
         Timer {
             mode: Mode::Countdown,
@@ -122,25 +122,25 @@ impl Timer {
         self.running
     }
 
-    /// Durée mesurée à cet instant (accumulée + course en cours).
+    /// Duration measured at this instant (accumulated + current run).
     ///
-    /// `map_or` traite le cas à l'arrêt (`base` vaut `None`, rien à ajouter)
-    /// sans `if` explicite.
+    /// `map_or` handles the stopped case (`base` is `None`, nothing to add)
+    /// without an explicit `if`.
     pub fn measured(&self) -> Duration {
         self.elapsed + self.base.map_or(Duration::ZERO, |b| b.elapsed())
     }
 
-    /// Temps restant d'un compte à rebours ; `None` en mode chronomètre.
+    /// Remaining time of a countdown; `None` in stopwatch mode.
     pub fn remaining(&self) -> Option<Duration> {
         self.limit.map(|l| l.saturating_sub(self.measured()))
     }
 
-    /// Dessin à une mesure donnée (tests, galerie).
+    /// Draws for a given measurement (tests, gallery).
     ///
-    /// Affiche le temps écoulé (chronomètre) ou restant (compte à rebours).
-    /// Couleur : rouge quand le compte à rebours est terminé, vive en
-    /// marche, atténuée en pause. En compte à rebours, une barre montre la
-    /// part du temps déjà consommée.
+    /// Shows the elapsed time (stopwatch) or the remaining time (countdown).
+    /// Colour: red when the countdown is over, bright while running, dimmed
+    /// when paused. In countdown mode, a bar shows the share of time already
+    /// used up.
     pub fn draw_at(&mut self, canvas: &mut Pixmap, scale: f64, measured: Duration) {
         let limit = self.limit.unwrap_or(Duration::MAX);
         let finished = self.mode == Mode::Countdown && measured >= limit;
@@ -181,8 +181,8 @@ impl Default for Timer {
     }
 }
 
-/// Contrat avec le SDK : `tick` chaque seconde (sans effet à l'arrêt), clic
-/// pour piloter la mesure.
+/// Contract with the SDK: `tick` every second (no effect when stopped),
+/// clicks to control the measurement.
 impl DockApp for Timer {
     fn app_id(&self) -> String {
         "waystep-timer".into()
@@ -193,20 +193,20 @@ impl DockApp for Timer {
     }
 
     fn tick(&mut self) -> bool {
-        // À l'arrêt, rien ne bouge : pas de redessin.
+        // When stopped, nothing moves: no redraw.
         if !self.running {
             return false;
         }
         let measured = self.measured();
-        // Compte à rebours atteint : on fige la mesure exactement sur la
-        // limite et on s'arrête, avec un dernier redessin (affichage rouge).
+        // Countdown reached: freeze the measurement exactly on the limit and
+        // stop, with one last redraw (red display).
         if self.mode == Mode::Countdown && measured >= self.limit.unwrap_or(Duration::ZERO) {
             self.elapsed = self.limit.unwrap_or(Duration::ZERO);
             self.base = None;
             self.running = false;
             return true;
         }
-        // Sinon, redessin seulement quand la seconde affichée change.
+        // Otherwise, redraw only when the displayed second changes.
         let s = measured.as_secs();
         let changed = self.shown != Some(s);
         self.shown = Some(s);
@@ -214,9 +214,9 @@ impl DockApp for Timer {
     }
 
     fn on_click(&mut self, _x: f64, _y: f64, button: u32) -> bool {
-        // Codes de boutons du noyau Linux : 0x110 (gauche) démarre ou met
-        // en pause ; 0x112 (bouton du milieu dans evdev) remet à zéro. À la
-        // pause, le temps couru est ajouté à `elapsed` et `base` est effacé.
+        // Linux kernel (evdev) button codes: 0x110 (left) starts or pauses;
+        // 0x111 (right) resets. On pause, the time run so far is added to
+        // `elapsed` and `base` is cleared.
         match button {
             0x110 => {
                 if self.running {
@@ -246,8 +246,8 @@ impl DockApp for Timer {
     }
 }
 
-/// Tests : mise en forme, lecture des arguments, cycle démarrage / pause /
-/// remise à zéro, arrêt du compte à rebours et couleurs.
+/// Tests: formatting, argument parsing, start / pause / reset cycle,
+/// countdown stop and colours.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -279,8 +279,8 @@ mod tests {
         assert_eq!(limit_from_args(&["--minutes".into(), "abc".into()]), None);
     }
 
-    /// Le démarrage est antidaté de 5 s en modifiant `base` directement,
-    /// pour tester sans attendre.
+    /// The start is backdated by 5 s by modifying `base` directly, to test
+    /// without waiting.
     #[test]
     fn clicks_start_pause_and_reset() {
         let mut t = Timer::new();
@@ -296,8 +296,8 @@ mod tests {
         assert_eq!(t.measured(), Duration::ZERO, "remise à zéro au clic droit");
     }
 
-    /// Garantit qu'un compte à rebours dépassé s'arrête pile sur la limite,
-    /// et ne réclame plus de redessin ensuite.
+    /// Ensures that an overrun countdown stops exactly on the limit, and no
+    /// longer asks for a redraw afterwards.
     #[test]
     fn countdown_stops_at_the_limit() {
         let mut t = Timer::countdown(Duration::from_secs(90));
@@ -329,8 +329,8 @@ mod tests {
         }
     }
 
-    /// La barre prend la couleur vive en marche, rouge une fois la limite
-    /// dépassée.
+    /// The bar takes the bright colour while running, red once the limit is
+    /// passed.
     #[test]
     fn finished_countdown_is_red() {
         let mut running = Timer::countdown(Duration::from_secs(60));

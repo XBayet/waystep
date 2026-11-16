@@ -1,5 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! `waystep-tz` : heures du monde.
+//! `waystep-tz`: world clock.
+//!
+//! Minimal program built on `launch`; the common pattern is explained
+//! in `waystep-clock.rs`.
+//!
+//! Builds a `Tz` (module `tz`). Parsing of the repeatable
+//! `--zone "Name=offset"` option is delegated to `tz::zones_from_args`,
+//! which supplies default zones when none is given; the language is
+//! ignored.
 
 use waystep_dockapps::{
     launch,

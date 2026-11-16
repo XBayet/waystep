@@ -1,36 +1,35 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! `globals` : liste les globales visibles ; `sandbox` : relance `globals`
-//! derrière un contexte `wp-security-context-v1`, comme un bac à sable
-//! (Flatpak), pour vérifier ce qu'une application isolée voit.
+//! `globals`: lists the visible globals; `sandbox`: relaunches `globals`
+//! behind a `wp-security-context-v1` context, like a sandbox (Flatpak), to
+//! check what an isolated application can see.
 //!
-//! ## Rôle dans les tests
+//! ## Role in the tests
 //!
-//! La section « Applications isolées » de `scripts/features.sh` compare les
-//! deux listes : un client ordinaire doit voir les protocoles sensibles
-//! (verrouillage, capture d'écran, layer-shell, gestion des fenêtres…), un
-//! client isolé ne doit en voir aucun. Waystep filtre en effet les globales
-//! annoncées selon le contexte de sécurité de la connexion.
+//! The "Isolated applications" section of `scripts/features.sh` compares the
+//! two lists: an ordinary client must see the sensitive protocols (lock,
+//! screen capture, layer-shell, window management…), an isolated client
+//! must see none of them. Waystep indeed filters the advertised globals
+//! according to the connection's security context.
 //!
-//! ## Le protocole wp-security-context-v1
+//! ## The wp-security-context-v1 protocol
 //!
-//! Un gestionnaire de bac à sable (Flatpak) ouvre lui-même un **socket
-//! d'écoute** et le confie au compositeur avec des métadonnées (moteur de bac
-//! à sable, identifiant d'application). Toute connexion arrivant par ce
-//! socket est marquée « isolée ». Un second descripteur (`close_fd`) sert de
-//! signal de fin : quand le gestionnaire le ferme, le compositeur cesse
-//! d'écouter.
+//! A sandbox manager (Flatpak) opens a **listening socket** itself and hands
+//! it to the compositor together with metadata (sandbox engine, application
+//! identifier). Every connection arriving through that socket is marked as
+//! "sandboxed". A second descriptor (`close_fd`) acts as an end signal: when
+//! the manager closes it, the compositor stops listening.
 //!
-//! ## wayland-client sans SCTK
+//! ## wayland-client without SCTK
 //!
-//! Contrairement à `main.rs`, ce module utilise `wayland-client` seul : il
-//! faut donc implémenter soi-même le trait `Dispatch<Interface, DonnéesUtilisateur>`
-//! pour chaque type d'objet dont on peut recevoir des événements. Ici aucun
-//! événement n'est utile, d'où des corps vides ; ces implémentations sont
-//! néanmoins exigées à la compilation, car `wayland-client` doit savoir où
-//! livrer tout événement.
+//! Unlike `main.rs`, this module uses `wayland-client` alone: so the
+//! `Dispatch<Interface, UserData>` trait must be implemented by hand for
+//! every object type that can receive events. No event is useful here,
+//! hence the empty bodies; these implementations are still required at
+//! compile time, because `wayland-client` must know where to deliver every
+//! event.
 
-// `AsFd` : trait qui donne accès au descripteur de fichier d'un socket,
-// pour le transmettre au compositeur dans une requête.
+// `AsFd`: trait giving access to a socket's file descriptor, so it can be
+// passed to the compositor in a request.
 use std::os::fd::AsFd;
 
 use wayland_client::{
@@ -43,18 +42,18 @@ use wayland_protocols::wp::security_context::v1::client::{
     wp_security_context_v1::WpSecurityContextV1,
 };
 
-/// État de l'application : vide, mais `wayland-client` exige un type qui
-/// reçoive les événements. Une structure sans champ ne coûte rien.
+/// Application state: empty, but `wayland-client` requires a type that
+/// receives the events. A struct with no field costs nothing.
 struct State;
 
-/// Événements du registre. `registry_queue_init` gère lui-même la liste des
-/// globales (`GlobalListContents`, les données associées au registre) ; les
-/// annonces ultérieures sont ignorées.
+/// Registry events. `registry_queue_init` manages the list of globals itself
+/// (`GlobalListContents`, the data attached to the registry); later
+/// announcements are ignored.
 ///
-/// `Dispatch<I, U>` est un trait générique : `I` est l'interface de l'objet
-/// Wayland, `U` le type des données utilisateur attachées à cet objet à sa
-/// création. On peut donc implémenter `Dispatch` plusieurs fois pour le même
-/// `State`, une fois par interface.
+/// `Dispatch<I, U>` is a generic trait: `I` is the Wayland object's
+/// interface, `U` the type of the user data attached to that object when it
+/// was created. `Dispatch` can therefore be implemented several times for
+/// the same `State`, once per interface.
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
     fn event(
         _: &mut Self,
@@ -67,9 +66,9 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
     }
 }
 
-/// Le gestionnaire de contextes de sécurité n'envoie aucun événement ;
-/// l'implémentation est exigée par le type. `<X as Proxy>::Event` désigne le
-/// type associé `Event` du trait `Proxy` pour l'interface `X`.
+/// The security context manager sends no event; the implementation is
+/// required by the type. `<X as Proxy>::Event` names the associated type
+/// `Event` of the `Proxy` trait for interface `X`.
 impl Dispatch<WpSecurityContextManagerV1, ()> for State {
     fn event(
         _: &mut Self,
@@ -82,7 +81,7 @@ impl Dispatch<WpSecurityContextManagerV1, ()> for State {
     }
 }
 
-/// Idem pour le contexte lui-même, qui n'a pas d'événement non plus.
+/// Same for the context itself, which has no event either.
 impl Dispatch<WpSecurityContextV1, ()> for State {
     fn event(
         _: &mut Self,
@@ -95,12 +94,12 @@ impl Dispatch<WpSecurityContextV1, ()> for State {
     }
 }
 
-/// Une ligne `global <interface>` par globale annoncée.
+/// One `global <interface>` line per advertised global.
 ///
-/// La connexion suit `WAYLAND_DISPLAY` : le socket ordinaire de Waystep pour
-/// la sous-commande `globals`, le socket du bac à sable quand c'est
-/// `run_sandboxed` qui relance ce programme. `::<State>` (« turbofish »)
-/// précise le paramètre générique que le compilateur ne peut pas déduire.
+/// The connection follows `WAYLAND_DISPLAY`: Waystep's ordinary socket for
+/// the `globals` subcommand, the sandbox socket when `run_sandboxed`
+/// relaunches this program. `::<State>` ("turbofish") spells out the
+/// generic parameter that the compiler cannot infer.
 pub fn print_globals() {
     let conn = Connection::connect_to_env().expect("connexion Wayland");
     let (globals, _queue) = registry_queue_init::<State>(&conn).expect("registre");
@@ -109,14 +108,15 @@ pub fn print_globals() {
     }
 }
 
-/// Crée un contexte de sécurité, relance `globals` à travers lui, et rend le
-/// code de sortie de ce client isolé.
+/// Creates a security context, relaunches `globals` through it, and returns
+/// the exit code of that isolated client.
 ///
-/// `pub` rend la fonction visible depuis `main.rs` ; sans lui, elle serait
-/// privée au module.
+/// `pub` makes the function visible from `main.rs`; without it, it would be
+/// private to the module.
 pub fn run_sandboxed() {
-    // Étape 1 : connexion ordinaire et liaison du gestionnaire de contextes
-    // (version 1 exactement). Absent : le compositeur ne gère pas le protocole.
+    // Step 1: ordinary connection and binding of the context manager
+    // (exactly version 1). Missing: the compositor does not support the
+    // protocol.
     let conn = Connection::connect_to_env().expect("connexion Wayland");
     let (globals, mut queue) = registry_queue_init::<State>(&conn).expect("registre");
     let qh = queue.handle();
@@ -124,16 +124,17 @@ pub fn run_sandboxed() {
         println!("error no-security-context");
         std::process::exit(3);
     };
-    // Étape 2 : socket d'écoute du bac à sable, propre à ce processus (pid
-    // dans le nom), dans `XDG_RUNTIME_DIR` comme le socket de Waystep.
+    // Step 2: the sandbox's listening socket, unique to this process (pid in
+    // the name), in `XDG_RUNTIME_DIR` like Waystep's own socket.
     let dir = std::env::var("XDG_RUNTIME_DIR").expect("XDG_RUNTIME_DIR");
     let path = format!("{dir}/waystep-sandbox-{}.sock", std::process::id());
     let _ = std::fs::remove_file(&path);
     let listener = std::os::unix::net::UnixListener::bind(&path).expect("socket du bac à sable");
-    // Étape 3 : confier le socket au compositeur avec ses métadonnées, puis
-    // `commit` pour activer le contexte. L'aller-retour (`roundtrip`) attend
-    // que le compositeur ait traité ces requêtes avant de lancer le client.
-    // Fermer `close_write` (à la fin du client isolé) ferme le contexte.
+    // Step 3: hand the socket to the compositor with its metadata, then
+    // `commit` to activate the context. The `roundtrip` waits until the
+    // compositor has processed these requests before launching the client.
+    // Closing `close_write` (once the isolated client is done) closes the
+    // context.
     let (close_read, close_write) =
         std::os::unix::net::UnixStream::pair().expect("paire de sockets");
     let context = manager.create_listener(listener.as_fd(), close_read.as_fd(), &qh, ());
@@ -141,18 +142,18 @@ pub fn run_sandboxed() {
     context.set_app_id("org.waystep.Sandboxed".into());
     context.commit();
     queue.roundtrip(&mut State).expect("aller-retour");
-    // Étape 4 : relancer ce même exécutable en `globals`, connecté au socket
-    // du bac à sable (un chemin absolu est accepté dans `WAYLAND_DISPLAY`).
-    // `status()` attend la fin du processus enfant.
+    // Step 4: relaunch this same executable as `globals`, connected to the
+    // sandbox socket (an absolute path is accepted in `WAYLAND_DISPLAY`).
+    // `status()` waits for the child process to finish.
     let exe = std::env::current_exe().expect("exécutable");
     let status = std::process::Command::new(exe)
         .arg("globals")
         .env("WAYLAND_DISPLAY", &path)
         .status()
         .expect("client isolé");
-    // Étape 5 : nettoyage. `drop` libère la valeur tout de suite (ici, ferme
-    // le descripteur) au lieu d'attendre la fin de la portée ;
-    // `process::exit` n'exécuterait pas les destructeurs restants.
+    // Step 5: cleanup. `drop` releases the value right away (here, it closes
+    // the descriptor) instead of waiting for the end of the scope;
+    // `process::exit` would not run the remaining destructors.
     drop(close_write);
     let _ = std::fs::remove_file(&path);
     std::process::exit(status.code().unwrap_or(1));

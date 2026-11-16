@@ -1,31 +1,31 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Météo du jour, d'après wmforecast. Source : l'API ouverte open-meteo.com,
-//! interrogée via `curl` (pas de dépendance HTTP) ; analyse JSON minimale des
-//! champs utiles. Clic : rafraîchir tout de suite.
+//! Today's weather, after wmforecast. Source: the open API of open-meteo.com,
+//! queried through `curl` (no HTTP dependency); minimal JSON parsing of the
+//! useful fields. Click: refresh right away.
 //!
-//! ## Place dans l'ensemble
+//! ## Place in the whole
 //!
-//! Le binaire `src/bin/waystep-weather.rs` lit la position avec
-//! [`config_from_args`] puis lance un [`Weather`] via [`crate::launch`].
-//! Le SDK appelle `tick` chaque minute ; la requête réseau n'est faite que
-//! si le dernier relevé date de plus de trente minutes.
+//! The binary `src/bin/waystep-weather.rs` reads the location with
+//! [`config_from_args`], then launches a [`Weather`] through
+//! [`crate::launch`]. The SDK calls `tick` every minute; the network request
+//! is only made if the last report is more than thirty minutes old.
 //!
-//! Plutôt qu'un analyseur JSON complet, [`json_number`] cherche les quelques
-//! nombres utiles directement dans le texte : la réponse d'open-meteo a une
-//! forme fixe et plate, ce qui suffit ici. Les codes météo suivent la
-//! norme WMO (Organisation météorologique mondiale) : un nombre par
-//! situation (0 ciel clair, 61 pluie faible, 95 orage…).
+//! Rather than a full JSON parser, [`json_number`] looks for the few useful
+//! numbers directly in the text: open-meteo's response has a fixed, flat
+//! shape, which is enough here. Weather codes follow the WMO (World
+//! Meteorological Organization) standard: one number per situation (0 clear
+//! sky, 61 light rain, 95 thunderstorm…).
 //!
-//! ## Notions Rust rencontrées
+//! ## Rust notions met here
 //!
-//! - `match` avec motifs multiples (`1 | 2`) et plages (`45..=48`).
-//! - Tranches de chaîne (`&text[start..]`) : une vue empruntée sur une
-//!   partie du texte, sans copie. Les indices sont en octets.
-//! - L'opérateur `?` dans une fonction qui renvoie `Option` : chaque étape
-//!   qui échoue fait sortir la fonction avec `None`.
-//! - `while let` : boucle tant qu'une recherche trouve une occurrence.
-//! - Chaînes brutes `r#"…"#` dans les tests, pour écrire du JSON sans
-//!   échapper les guillemets.
+//! - `match` with multiple patterns (`1 | 2`) and ranges (`45..=48`).
+//! - String slices (`&text[start..]`): a borrowed view on part of the text,
+//!   without copying. Indices are in bytes.
+//! - The `?` operator in a function returning `Option`: each failing step
+//!   makes the function return `None`.
+//! - `while let`: loops as long as a search finds an occurrence.
+//! - Raw strings `r#"…"#` in the tests, to write JSON without escaping the
+//!   quotes.
 
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -36,9 +36,9 @@ use waystep_dockapp::{
     Align, DockApp, Rgba, TextRenderer,
 };
 
+/// Conditions rendered as vector icons, from open-meteo's WMO codes.
 ///
-/// Chaque variante correspond à une icône dessinée par `draw_sky`.
-/// Conditions rendues en vectoriel, d'après les codes WMO d'open-meteo.
+/// Each variant corresponds to an icon drawn by `draw_sky`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sky {
     Clear,
@@ -50,15 +50,15 @@ pub enum Sky {
     Storm,
 }
 
-/// Associe un code WMO à l'une des icônes. Les codes inconnus donnent un
-/// ciel couvert. `match` vérifie à la compilation que chaque valeur
-/// possible est couverte, d'où la branche `_` finale.
+/// Maps a WMO code to one of the icons. Unknown codes give an overcast sky.
+/// `match` checks at compile time that every possible value is covered,
+/// hence the final `_` branch.
 pub fn sky_from_code(code: u32) -> Sky {
     match code {
         0 => Sky::Clear,
         1 | 2 => Sky::Partly,
         3 => Sky::Cloudy,
-        // Brouillard et givre (codes WMO 45 à 48).
+        // Fog and rime fog (WMO codes 45 to 48).
         45..=48 => Sky::Fog,
         51..=67 | 80..=82 => Sky::Rain,
         71..=77 | 85 | 86 => Sky::Snow,
@@ -67,7 +67,7 @@ pub fn sky_from_code(code: u32) -> Sky {
     }
 }
 
-/// Relevé courant : température, code WMO, extrêmes du jour.
+/// Current report: temperature, WMO code, today's extremes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Report {
     pub temp: f64,
@@ -76,23 +76,24 @@ pub struct Report {
     pub min: f64,
 }
 
-/// Valeur numérique de `key` dans l'objet JSON `section` (`"current"`,
-/// `"daily"`), première occurrence. La section est cherchée d'abord : la
-/// réponse contient aussi `current_units`, `daily_units`… où les mêmes clés
-/// ont pour valeur une unité (`"°C"`), dans un ordre que l'API ne garantit pas.
+/// Numeric value of `key` in the JSON object `section` (`"current"`,
+/// `"daily"`), first occurrence. The section is looked up first: the
+/// response also contains `current_units`, `daily_units`… where the same
+/// keys have a unit as their value (`"°C"`), in an order the API does not
+/// guarantee.
 pub fn json_number(text: &str, section: &str, key: &str) -> Option<f64> {
-    // Étape 1 : on se place sur l'objet de la section (après `"current":`),
-    // dont on ne garde que le contenu entre accolades.
+    // Step 1: move to the section's object (after `"current":`), keeping
+    // only the content between the braces.
     let start = find_key(text, section)?;
     let body = &text[start..];
     let body = body.trim_start().strip_prefix('{')?;
-    // Fin de l'objet de la section (sans objet imbriqué chez open-meteo).
+    // End of the section's object (no nested object at open-meteo).
     let body = &body[..body.find('}')?];
-    // Étape 2 : on cherche la clé dans cette section, puis on découpe le
-    // nombre qui suit (chiffres, signe, point, exposant).
+    // Step 2: look for the key in that section, then cut out the number
+    // that follows (digits, sign, point, exponent).
     let i = find_key(body, key)?;
     let rest = body[i..].trim_start();
-    // open-meteo renvoie les extrêmes du jour dans des tableaux.
+    // open-meteo returns the day's extremes in arrays.
     let rest = rest.trim_start_matches('[').trim_start();
     let end = rest
         .find(|c: char| !(c.is_ascii_digit() || matches!(c, '-' | '+' | '.' | 'e' | 'E')))
@@ -100,12 +101,11 @@ pub fn json_number(text: &str, section: &str, key: &str) -> Option<f64> {
     rest[..end].parse::<f64>().ok()
 }
 
-/// Position juste après `"key":` dans `text`.
+/// Position right after `"key":` in `text`.
 ///
-/// Cherche `"key"` entre guillemets (pour ne pas confondre `temperature_2m`
-/// et `temperature_2m_max`), puis vérifie qu'un `:` suit. Une occurrence
-/// non suivie de `:` est une valeur, pas une clé : on continue la
-/// recherche au-delà.
+/// Looks for `"key"` in quotes (so as not to confuse `temperature_2m` with
+/// `temperature_2m_max`), then checks that a `:` follows. An occurrence not
+/// followed by `:` is a value, not a key: the search carries on past it.
 fn find_key(text: &str, key: &str) -> Option<usize> {
     let needle = format!("\"{key}\"");
     let mut from = 0;
@@ -119,9 +119,9 @@ fn find_key(text: &str, key: &str) -> Option<usize> {
     None
 }
 
-/// Extrait le relevé complet d'une réponse open-meteo, ou `None` si l'un
-/// des quatre nombres manque. `?` sur chaque champ évite quatre tests
-/// explicites.
+/// Extracts the full report from an open-meteo response, or `None` if one
+/// of the four numbers is missing. `?` on each field avoids four explicit
+/// checks.
 pub fn parse_report(text: &str) -> Option<Report> {
     Some(Report {
         temp: json_number(text, "current", "temperature_2m")?,
@@ -131,11 +131,11 @@ pub fn parse_report(text: &str) -> Option<Report> {
     })
 }
 
-/// Météo du lieu ; les extrêmes et le relevé sont mis à jour au plus toutes
-/// les trente minutes, et sur clic.
+/// Weather at the location; the extremes and the report are updated at
+/// most every thirty minutes, and on click.
 ///
-/// `city` est le titre affiché en haut de la tuile ; `fetched` est
-/// l'instant de la dernière requête, réussie ou non.
+/// `city` is the title shown at the top of the tile; `fetched` is the
+/// instant of the last request, successful or not.
 pub struct Weather {
     text: TextRenderer,
     pub lat: f64,
@@ -145,12 +145,12 @@ pub struct Weather {
     fetched: Option<Instant>,
 }
 
-/// Intervalle minimal entre deux requêtes automatiques.
+/// Minimum interval between two automatic requests.
 const REFRESH: Duration = Duration::from_secs(30 * 60);
 
 impl Weather {
-    /// Crée la dock-app ; sans nom de ville, le titre est « Météo ».
-    /// `unwrap_or_else` ne construit ce titre par défaut que s'il sert.
+    /// Creates the dock-app; without a city name, the title is "Météo".
+    /// `unwrap_or_else` only builds that default title if it is needed.
     pub fn new(lat: f64, lon: f64, city: Option<String>) -> Self {
         Weather {
             text: TextRenderer::new(),
@@ -162,7 +162,7 @@ impl Weather {
         }
     }
 
-    /// État figé (galerie, tests) : pas de réseau.
+    /// Frozen state (gallery, tests): no network.
     pub fn preset(report: Report, city: &str) -> Self {
         Weather {
             text: TextRenderer::new(),
@@ -174,9 +174,10 @@ impl Weather {
         }
     }
 
-    /// Adresse de la requête : température et code météo actuels, extrêmes
-    /// du jour, dans le fuseau du lieu (`timezone=auto`). Les `\` en fin de
-    /// ligne continuent la chaîne sans y insérer de saut de ligne.
+    /// Request URL: current temperature and weather code, today's
+    /// extremes, in the location's time zone (`timezone=auto`). The `\` at
+    /// the end of a line continues the string without inserting a line
+    /// break.
     fn url(&self) -> String {
         format!(
             "https://api.open-meteo.com/v1/forecast?latitude={:.4}&longitude={:.4}\
@@ -186,15 +187,14 @@ impl Weather {
         )
     }
 
-    /// Interroge open-meteo et met à jour le relevé ; renvoie `true` si
-    /// l'affichage change.
+    /// Queries open-meteo and updates the report; returns `true` if the
+    /// display changes.
     ///
-    /// `curl -fsS` échoue sur une erreur HTTP et n'affiche que les
-    /// erreurs ; `--max-time 8` borne l'attente. L'appel est bloquant :
-    /// la dock-app ne répond pas pendant la requête. En cas d'échec, le
-    /// relevé repasse à `None` et la date de requête est quand même mise à
-    /// jour, donc la prochaine tentative automatique a lieu trente minutes
-    /// plus tard.
+    /// `curl -fsS` fails on an HTTP error and only prints errors;
+    /// `--max-time 8` caps the wait. The call is blocking: the dock-app does
+    /// not respond during the request. On failure, the last report is kept
+    /// and the request time is still updated, so the next automatic attempt
+    /// happens thirty minutes later.
     pub fn fetch(&mut self) -> bool {
         let out = Command::new("curl")
             .args(["-fsS", "--max-time", "8", &self.url()])
@@ -205,8 +205,8 @@ impl Weather {
         self.fetched = Some(Instant::now());
         let report = out.as_deref().and_then(parse_report);
         match report {
-            // Un échec de relevé (réseau coupé…) garde la dernière météo
-            // affichée : elle reviendra au prochain succès.
+            // A failed report (network down…) keeps the last weather shown:
+            // it will be refreshed at the next success.
             Some(report) => {
                 let changed = Some(report) != self.report;
                 self.report = Some(report);
@@ -216,19 +216,19 @@ impl Weather {
         }
     }
 
-    /// Vrai si aucune requête n'a encore eu lieu, ou si la dernière date
-    /// d'au moins [`REFRESH`].
+    /// True if no request has happened yet, or if the last one is at least
+    /// [`REFRESH`] old.
     fn due(&self) -> bool {
         self.fetched.is_none_or(|t| t.elapsed() >= REFRESH)
     }
 
-    /// Icône du temps, en vectoriel, centrée en (cx, cy).
+    /// Weather icon, as vector graphics, centred on (cx, cy).
     pub(crate) fn draw_sky(g: &mut Painter, sky: Sky, cx: f32, cy: f32) {
-        // Deux fermetures de dessin réutilisées par plusieurs icônes : un
-        // soleil (disque et huit rayons) et un nuage (trois disques posés
-        // sur un rectangle), à l'échelle `s`. Elles reçoivent le `Painter`
-        // en paramètre au lieu de le capturer, pour que chaque branche du
-        // `match` puisse encore s'en servir.
+        // Two drawing closures reused by several icons: a sun (disc and
+        // eight rays) and a cloud (three discs resting on a rectangle), at
+        // scale `s`. They take the `Painter` as a parameter instead of
+        // capturing it, so that every branch of the `match` can still use
+        // it.
         let sun = |g: &mut Painter, x: f32, y: f32, r: f32| {
             for i in 0..8 {
                 let a = std::f32::consts::TAU * i as f32 / 8.0;
@@ -294,8 +294,8 @@ impl Weather {
     }
 }
 
-/// Contrat avec le SDK : vérification chaque minute, requête au plus toutes
-/// les trente minutes ; un clic force une requête.
+/// Contract with the SDK: check every minute, request at most every thirty
+/// minutes; a click forces a request.
 impl DockApp for Weather {
     fn app_id(&self) -> String {
         "waystep-weather".into()
@@ -317,8 +317,8 @@ impl DockApp for Weather {
         self.fetch()
     }
 
-    /// Dessine le nom de la ville, puis l'icône, la température actuelle et
-    /// les extrêmes du jour ; « … » tant qu'aucun relevé n'est disponible.
+    /// Draws the city name, then the icon, the current temperature and
+    /// today's extremes; "…" as long as no report is available.
     fn draw(&mut self, canvas: &mut Pixmap, scale: f64) {
         let mut g = Painter::new(canvas, scale, &mut self.text);
         g.screen();
@@ -372,11 +372,12 @@ impl DockApp for Weather {
     }
 }
 
-/// Position et nom de ville d'après `--lat <v> --lon <v> [--city <nom>]`.
+/// Location and city name from `--lat <v> --lon <v> [--city <name>]`.
 ///
-/// Même principe que `place_from_args` du module `sun` : valeur absente ou
-/// illisible remplacée par Paris, latitude bornée loin des pôles. Le nom
-/// de ville est copié (`cloned`) car `value` renvoie un emprunt sur `args`.
+/// Same principle as `place_from_args` in the `sun` module: a missing or
+/// unreadable value is replaced by Paris, latitude bounded away from the
+/// poles. The city name is copied (`cloned`) because `value` returns a
+/// borrow into `args`.
 pub fn config_from_args(args: &[String]) -> (f64, f64, Option<String>) {
     let value = |key: &str| {
         args.iter()
@@ -394,8 +395,8 @@ pub fn config_from_args(args: &[String]) -> (f64, f64, Option<String>) {
     (lat, lon, value("--city").cloned())
 }
 
-/// Tests : extraction des valeurs d'une réponse open-meteo (y compris les
-/// sections d'unités placées avant), JSON incomplet, codes WMO, arguments.
+/// Tests: extraction of values from an open-meteo response (including the
+/// unit sections placed before), incomplete JSON, WMO codes, arguments.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -412,7 +413,7 @@ mod tests {
         assert_eq!(sky_from_code(r.code), Sky::Rain);
     }
 
-    /// Réponse réelle d'open-meteo : les unités viennent avant les valeurs.
+    /// Real open-meteo response: the units come before the values.
     #[test]
     fn units_sections_are_skipped() {
         let text = r#"{"latitude":-22.25,"longitude":166.5,"current_units":{"time":"iso8601","interval":"seconds","temperature_2m":"°C","weather_code":"wmo code"},"current":{"time":"2026-11-13T15:00","interval":900,"temperature_2m":27.1,"weather_code":2},"daily_units":{"time":"iso8601","temperature_2m_max":"°C","temperature_2m_min":"°C"},"daily":{"time":["2026-11-13"],"temperature_2m_max":[28.4],"temperature_2m_min":[21.0]}}"#;
@@ -420,8 +421,8 @@ mod tests {
         assert_eq!((r.temp, r.code, r.max, r.min), (27.1, 2, 28.4, 21.0));
     }
 
-    /// Garantit qu'une section vide, un texte vide ou une valeur non
-    /// numérique donnent `None` plutôt qu'une panique.
+    /// Ensures that an empty section, an empty text or a non-numeric value
+    /// give `None` rather than a panic.
     #[test]
     fn malformed_json_gives_nothing() {
         assert_eq!(parse_report("{\"current\":{}}"), None);

@@ -1,41 +1,39 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Dessin des barres de titre, barres de redimensionnement et tuiles.
+//! Drawing of title bars, resize bars and tiles.
 //!
-//! # Rôle dans l'ensemble
+//! # Role in the whole
 //!
-//! Chaque fonction publique de ce module produit un [`Pixmap`] neuf (une
-//! image RGBA en mémoire) à partir d'un [`Theme`], d'une taille logique et
-//! du facteur d'échelle de la sortie. Le compositeur (crate `waystep`,
-//! module `render`) téléverse ensuite ces images en textures et les place
-//! autour des fenêtres des clients ou dans le dock et le Clip. Ce module ne
-//! connaît ni Wayland ni les fenêtres : il ne fait que dessiner.
+//! Each public function of this module produces a fresh [`Pixmap`] (an
+//! in-memory RGBA image) from a [`Theme`], a logical size and the output's
+//! scale factor. The compositor (crate `waystep`, module `render`) then
+//! uploads these images as textures and places them around client windows
+//! or in the dock and the Clip. This module knows nothing about Wayland or
+//! windows: it only draws.
 //!
-//! Les petites primitives (`fill`, `bevel`, `brush`, `line`, `new_pixmap`)
-//! sont aussi utilisées par `menu` et `panel` : elles sont déclarées
-//! `pub(crate)`, c'est-à-dire visibles dans tout le crate mais pas depuis
-//! l'extérieur.
+//! The small primitives (`fill`, `bevel`, `brush`, `line`, `new_pixmap`) are
+//! also used by `menu` and `panel`: they are declared `pub(crate)`, that is
+//! visible throughout the crate but not from the outside.
 //!
-//! Tout le dessin se fait en pixels physiques ; les positions logiques
-//! (celles de [`Theme::titlebar_layout`], par exemple) sont converties en
-//! multipliant par `scale` et en arrondissant, pour que les traits tombent
-//! sur des pixels entiers et restent nets.
+//! All drawing happens in physical pixels; logical positions (those of
+//! [`Theme::titlebar_layout`], for example) are converted by multiplying by
+//! `scale` and rounding, so that strokes land on whole pixels and stay
+//! sharp.
 //!
-//! # Notions Rust rencontrées ici
+//! # Rust notions met here
 //!
-//! - **Durée de vie `'a`** : `TileContent<'a>` contient des références
-//!   (`&'a Pixmap`, `&'a str`) vers des données possédées par l'appelant.
-//!   Le paramètre `'a` dit au compilateur que la tuile ne peut pas survivre à
-//!   ces données ; il vérifie qu'aucune référence ne pointe vers une valeur
-//!   déjà libérée.
-//! - **`enum` avec données** : chaque variante de [`TileContent`] peut
-//!   porter ses propres champs (`Icon(&Pixmap)`, `Clip { number, name }`).
-//!   Un `match` les déstructure pour récupérer ces champs.
-//! - **`if let` et `let ... else`** : raccourcis de `match` quand un seul
-//!   cas intéresse. `if let Some(r) = ...` n'exécute le bloc que si la valeur
-//!   est présente ; `let Some(x) = ... else { return; }` sort de la fonction
-//!   sinon.
-//! - **`vec!`** : macro qui crée un vecteur (tableau dynamique) à partir
-//!   d'une liste de valeurs.
+//! - **Lifetime `'a`**: `TileContent<'a>` holds references (`&'a Pixmap`,
+//!   `&'a str`) to data owned by the caller. The `'a` parameter tells the
+//!   compiler that the tile cannot outlive that data; it checks that no
+//!   reference points to a value that has already been freed.
+//! - **`enum` with data**: each variant of [`TileContent`] can carry its own
+//!   fields (`Icon(&Pixmap)`, `Clip { number, name }`). A `match`
+//!   destructures them to get those fields back.
+//! - **`if let` and `let ... else`**: shortcuts for `match` when only one
+//!   case matters. `if let Some(r) = ...` runs the block only if the value
+//!   is present; `let Some(x) = ... else { return; }` leaves the function
+//!   otherwise.
+//! - **`vec!`**: macro that creates a vector (dynamic array) from a list of
+//!   values.
 
 use resvg::tiny_skia::{
     Color, GradientStop, LinearGradient, Paint, PathBuilder, Pixmap, PixmapPaint, Point,
@@ -47,41 +45,42 @@ use crate::{
     to_physical, Rect, TextRenderer,
 };
 
-/// État visuel d'une barre de titre.
+/// Visual state of a title bar.
 ///
-/// Une structure plutôt qu'un simple booléen : on peut y ajouter d'autres
-/// états sans changer la signature de [`titlebar`]. `Default` donne
+/// A struct rather than a plain boolean: other states can be added without
+/// changing the signature of [`titlebar`]. `Default` gives
 /// `focused: false`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct TitlebarState {
     pub focused: bool,
 }
 
-/// Contenu d'une tuile (dock, appicon).
+/// Content of a tile (dock, appicon).
 ///
-/// Le fond (dégradé en relief) est commun à toutes les tuiles ; seul ce qui
-/// est dessiné par-dessus change selon la variante.
+/// The background (raised gradient) is shared by all tiles; only what is
+/// drawn on top of it changes with the variant.
 #[derive(Debug, Clone)]
 pub enum TileContent<'a> {
     Empty,
-    /// Icône déjà rendue à la bonne taille physique.
+    /// Icon already rendered at the right physical size.
     Icon(&'a Pixmap),
-    /// Texte de repli (initiales d'une application sans icône).
+    /// Fallback text (initials of an application without an icon).
     Label(&'a str),
-    /// Logo de Waystep (tuile d'en-tête du dock).
+    /// Waystep logo (header tile of the dock).
     Logo,
-    /// Clip : numéro et nom du bureau courant, flèches vers les bureaux
-    /// voisins (suivant en haut à droite, précédent en bas à gauche).
+    /// Clip: number and name of the current workspace, arrows towards the
+    /// neighbouring workspaces (next at the top right, previous at the
+    /// bottom left).
     Clip {
         number: usize,
         name: &'a str,
     },
 }
 
-/// Partie du Clip sous le pointeur.
+/// Part of the Clip under the pointer.
 ///
-/// `Next` et `Previous` sont les flèches de changement de bureau ; `Body`
-/// est le reste de la tuile.
+/// `Next` and `Previous` are the workspace switching arrows; `Body` is the
+/// rest of the tile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClipPart {
     Next,
@@ -89,21 +88,21 @@ pub enum ClipPart {
     Body,
 }
 
-/// Fraction du côté occupée par chaque flèche du Clip.
+/// Fraction of the side taken by each Clip arrow.
 const CLIP_ARROW: f64 = 0.3;
 
-/// Partie du Clip en (`x`, `y`), relatifs à son coin, pour un côté `size`
-/// (mêmes unités).
+/// Part of the Clip at (`x`, `y`), relative to its corner, for a side `size`
+/// (same units).
 ///
-/// Utilisée par le compositeur pour savoir sur quelle flèche porte un clic.
-/// Elle partage la constante `CLIP_ARROW` avec le dessin de [`tile`], pour
-/// que la zone cliquable corresponde exactement au triangle affiché.
+/// Used by the compositor to know which arrow a click lands on. It shares
+/// the `CLIP_ARROW` constant with the drawing in [`tile`], so that the
+/// clickable area matches the displayed triangle exactly.
 pub fn clip_part(x: f64, y: f64, size: f64) -> ClipPart {
     let a = size * CLIP_ARROW;
-    // Triangles rectangles dans les coins. Un point est dans le triangle
-    // du coin haut droit si sa distance au bord droit plus sa distance au
-    // bord haut ne dépasse pas le côté `a` du triangle ; même raisonnement
-    // pour le coin bas gauche.
+    // Right triangles in the corners. A point is in the top-right triangle
+    // if its distance to the right edge plus its distance to the top edge
+    // does not exceed the triangle side `a`; same reasoning for the
+    // bottom-left corner.
     if (size - x) + y <= a {
         ClipPart::Next
     } else if x + (size - y) <= a {
@@ -113,34 +112,33 @@ pub fn clip_part(x: f64, y: f64, size: f64) -> ClipPart {
     }
 }
 
-/// Crée un pixmap transparent de `w` × `h` pixels physiques, en bornant la
-/// taille entre 1 et 16384.
+/// Creates a transparent pixmap of `w` × `h` physical pixels, clamping the
+/// size between 1 and 16384.
 ///
-/// `Pixmap::new` renvoie une `Option` (`None` pour une taille nulle ou trop
-/// grande). Ici le bornage garantit `Some`, d'où `expect`, qui extrait la
-/// valeur et arrêterait le programme (« panique ») avec ce message dans le
-/// cas contraire.
+/// `Pixmap::new` returns an `Option` (`None` for a zero or too large size).
+/// Here the clamping guarantees `Some`, hence `expect`, which extracts the
+/// value and would otherwise stop the program ("panic") with this message.
 pub(crate) fn new_pixmap(w: u32, h: u32) -> Pixmap {
-    // Les tailles viennent en partie des clients (largeur d'une fenêtre) :
-    // bornées pour qu'un client ne puisse ni faire paniquer tiny-skia ni
-    // réclamer des gigaoctets (16384 : taille de texture usuelle maximale).
+    // Sizes partly come from clients (a window's width): they are clamped so
+    // that a client can neither make tiny-skia panic nor claim gigabytes
+    // (16384: the usual maximum texture size).
     const MAX: u32 = 16384;
     Pixmap::new(w.clamp(1, MAX), h.clamp(1, MAX)).expect("taille de pixmap valide")
 }
 
-/// Épaisseur d'un trait de 1 pt en pixels physiques.
+/// Thickness of a 1 pt stroke in physical pixels.
 ///
-/// Arrondie à un entier (au moins 1) : un trait de 1,5 pixel serait flou,
-/// car il couvrirait partiellement deux rangées de pixels.
+/// Rounded to an integer (at least 1): a 1.5-pixel stroke would be blurry,
+/// since it would partially cover two rows of pixels.
 pub(crate) fn line(scale: f64) -> f32 {
     (scale.round().max(1.0)) as f32
 }
 
-/// Remplit un rectangle (coordonnées physiques) d'une couleur unie.
+/// Fills a rectangle (physical coordinates) with a solid color.
 ///
-/// `SkRect::from_xywh` renvoie `None` pour un rectangle invalide (largeur
-/// négative ou nulle, par exemple) ; dans ce cas, on ne dessine rien, ce
-/// qui évite de traiter ces cas à chaque appel.
+/// `SkRect::from_xywh` returns `None` for an invalid rectangle (negative or
+/// zero width, for example); nothing is drawn then, which saves handling
+/// those cases at every call.
 pub(crate) fn fill(p: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, c: Rgba) {
     if let Some(r) = SkRect::from_xywh(x, y, w, h) {
         let mut paint = Paint::default();
@@ -149,12 +147,13 @@ pub(crate) fn fill(p: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, c: Rgba) {
     }
 }
 
-/// Relief « à la NeXT » : clair en haut et à gauche, sombre puis noir en bas et à droite.
+/// NeXT-style bevel: light at the top and left, dark then black at the
+/// bottom and right.
 ///
-/// Dessine seulement le cadre, d'épaisseur `t`, autour du rectangle : le
-/// fond est peint avant par l'appelant. Le liseré sombre (`widget_dark`)
-/// est placé juste à l'intérieur du liseré noir, ce qui donne l'effet de
-/// bouton en saillie.
+/// Only draws the frame, of thickness `t`, around the rectangle: the
+/// background is painted beforehand by the caller. The dark edge
+/// (`widget_dark`) sits just inside the black edge, which gives the raised
+/// button effect.
 pub(crate) fn bevel(p: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, t: f32, theme: &Theme) {
     fill(p, x, y, w, t, theme.widget_light);
     fill(p, x, y, t, h, theme.widget_light);
@@ -164,22 +163,22 @@ pub(crate) fn bevel(p: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, t: f32, them
     fill(p, x + w - 2.0 * t, y + t, t, h - 2.0 * t, theme.widget_dark);
 }
 
-/// Texture « métal brossé » : lignes horizontales d'un pixel, claires ou
-/// sombres, d'intensité pseudo-aléatoire mais déterministe (une même barre
-/// ne scintille pas d'une trame à l'autre).
+/// "Brushed metal" texture: one-pixel horizontal lines, light or dark, of
+/// pseudo-random but deterministic intensity (a given bar does not flicker
+/// from one frame to the next).
 pub(crate) fn brush(p: &mut Pixmap, x: f32, y: f32, w: f32, h: f32) {
     let (x0, y0) = (x.round() as i32, y.round() as i32);
     let (x1, y1) = ((x + w).round() as i32, (y + h).round() as i32);
-    // Générateur congruentiel linéaire : chaque ligne tire un nouveau nombre
-    // de la suite, toujours la même puisque la graine est fixe. Les
-    // `wrapping_*` font un calcul modulo 2^32 sans déclencher l'erreur de
-    // dépassement qu'un `*` ou `+` ordinaire provoquerait en mode debug.
+    // Linear congruential generator: each row draws a new number from the
+    // sequence, always the same one since the seed is fixed. The
+    // `wrapping_*` methods compute modulo 2^32 without triggering the
+    // overflow error that a plain `*` or `+` would raise in debug mode.
     let mut seed: u32 = 0x9e37_79b9;
     for row in y0..y1.max(y0) {
         seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        // Opacité faible (0 à 15 sur 255) et teinte claire ou sombre tirées
-        // de bits différents de la graine ; une opacité nulle laisse la
-        // ligne intacte.
+        // Low opacity (0 to 15 out of 255) and light or dark tint, taken
+        // from different bits of the seed; a zero opacity leaves the row
+        // untouched.
         let alpha = ((seed >> 24) & 0x0f) as u8;
         if alpha == 0 {
             continue;
@@ -193,15 +192,15 @@ pub(crate) fn brush(p: &mut Pixmap, x: f32, y: f32, w: f32, h: f32) {
     }
 }
 
-/// Bouton carré en relief, coordonnées physiques.
+/// Raised square button, physical coordinates.
 fn button(p: &mut Pixmap, x: f32, y: f32, s: f32, t: f32, theme: &Theme) {
     fill(p, x, y, s, s, theme.widget);
     bevel(p, x, y, s, s, t, theme);
 }
 
-/// Convertit un rectangle logique en (x, y, largeur, hauteur) physiques
-/// arrondis. Renvoie un tuple : un groupe de valeurs sans nom, que l'appelant
-/// décompose avec `let (x, y, w, h) = ...` (`_` ignore un élément).
+/// Converts a logical rectangle into rounded physical (x, y, width, height).
+/// Returns a tuple: a group of unnamed values, which the caller unpacks with
+/// `let (x, y, w, h) = ...` (`_` ignores an element).
 fn px_rect(r: Rect, scale: f64) -> (f32, f32, f32, f32) {
     (
         (r.x * scale).round() as f32,
@@ -211,13 +210,13 @@ fn px_rect(r: Rect, scale: f64) -> (f32, f32, f32, f32) {
     )
 }
 
-/// Barre de titre d'une fenêtre de largeur logique `width`.
+/// Title bar of a window of logical width `width`.
 ///
-/// Appelée par le compositeur à chaque fois que le titre, l'état de focus,
-/// la largeur ou l'échelle d'une fenêtre change. Les paramètres `&Theme` et
-/// `&mut TextRenderer` sont des emprunts : la fonction lit le thème et
-/// utilise le moteur de texte sans en prendre possession. Le `Pixmap`
-/// renvoyé, lui, appartient à l'appelant.
+/// Called by the compositor whenever a window's title, focus state, width or
+/// scale changes. The `&Theme` and `&mut TextRenderer` parameters are
+/// borrows: the function reads the theme and uses the text engine without
+/// taking ownership of them. The returned `Pixmap`, on the other hand,
+/// belongs to the caller.
 pub fn titlebar(
     theme: &Theme,
     text: &mut TextRenderer,
@@ -226,27 +225,27 @@ pub fn titlebar(
     title: &str,
     state: TitlebarState,
 ) -> Pixmap {
-    // Étape 1 : taille physique, épaisseur de trait et position des zones
-    // (calculée en logique, puis convertie avec `px_rect`).
+    // Step 1: physical size, stroke thickness and position of the areas
+    // (computed in logical units, then converted with `px_rect`).
     let w = to_physical(width, scale);
     let h = to_physical(theme.title_height, scale);
     let mut p = new_pixmap(w, h);
     let t = line(scale);
     let layout = theme.titlebar_layout(width);
 
-    // Étape 2 : fond selon le focus. `if` est une expression en Rust : il
-    // renvoie ici un couple (fond, texte).
+    // Step 2: background according to focus. `if` is an expression in Rust:
+    // here it returns a pair (background, text).
     let (bg, fg) = if state.focused {
         (theme.title_focused, theme.title_focused_text)
     } else {
         (theme.title_unfocused, theme.title_unfocused_text)
     };
     fill(&mut p, 0.0, 0.0, w as f32, h as f32, bg);
-    // Liseré noir autour de la barre.
+    // Black edge around the bar.
     fill(&mut p, 0.0, 0.0, w as f32, t, theme.widget_black);
     fill(&mut p, 0.0, h as f32 - t, w as f32, t, theme.widget_black);
 
-    // Bouton miniaturiser : un petit rectangle évidé.
+    // Miniaturize button: a small hollow rectangle.
     let (mx, my, ms, _) = px_rect(layout.miniaturize, scale);
     button(&mut p, mx, my, ms, t, theme);
     let g = ms * 0.3;
@@ -256,8 +255,8 @@ pub fn titlebar(
     fill(&mut p, mx + g, my + g, t, gw, theme.glyph);
     fill(&mut p, mx + ms - g - t, my + g, t, gw, theme.glyph);
 
-    // Bouton fermer : une croix, tracée en deux segments lissés
-    // (`anti_alias`) car une diagonale en pixels entiers serait crénelée.
+    // Close button: a cross, drawn as two smoothed segments (`anti_alias`)
+    // since a diagonal on whole pixels would be jagged.
     let (cx, cy, cs, _) = px_rect(layout.close, scale);
     button(&mut p, cx, cy, cs, t, theme);
     let m = cs * 0.3;
@@ -276,13 +275,13 @@ pub fn titlebar(
         };
         p.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
     }
-    // Texture brossée par-dessus fond et boutons, mais avant le texte pour
-    // ne pas le salir.
+    // Brushed texture over the background and buttons, but before the text
+    // so as not to smear it.
     if theme.brushed {
         brush(&mut p, 0.0, 0.0, w as f32, h as f32);
     }
 
-    // Titre centré entre les boutons.
+    // Title centered between the buttons.
     let (tx, _, tw, _) = px_rect(layout.title, scale);
     let pad = (6.0 * scale) as f32;
     text.draw_centered(
@@ -298,10 +297,10 @@ pub fn titlebar(
     p
 }
 
-/// Barre de redimensionnement sous une fenêtre de largeur logique `width`.
+/// Resize bar under a window of logical width `width`.
 ///
-/// Une bande en relief, coupée par deux rainures qui délimitent les
-/// poignées d'angle (redimensionnement en diagonale) de la partie centrale.
+/// A raised strip, cut by two grooves that separate the corner handles
+/// (diagonal resizing) from the middle part.
 pub fn resizebar(theme: &Theme, width: f64, scale: f64) -> Pixmap {
     let w = to_physical(width, scale);
     let h = to_physical(theme.resizebar_height, scale);
@@ -313,8 +312,8 @@ pub fn resizebar(theme: &Theme, width: f64, scale: f64) -> Pixmap {
         brush(&mut p, 0.0, 0.0, w as f32, h as f32);
     }
 
-    // Rainures séparant les poignées d'angle : un trait sombre suivi d'un
-    // trait clair, ce qui donne l'impression d'un sillon creusé.
+    // Grooves separating the corner handles: a dark stroke followed by a
+    // light one, which gives the look of a carved furrow.
     let layout = theme.resizebar_layout(width);
     for x in [layout.middle.x, layout.right.x] {
         let xp = (x * scale).round() as f32;
@@ -324,19 +323,18 @@ pub fn resizebar(theme: &Theme, width: f64, scale: f64) -> Pixmap {
     p
 }
 
-/// Tuile carrée du dock (taille logique `theme.tile_size`).
+/// Square dock tile (logical size `theme.tile_size`).
 ///
-/// Sert aussi aux appicons (fenêtres miniaturisées), au Clip et aux tuiles
-/// vides. Le compositeur y ajoute ensuite, si besoin, [`running_mark`] ou
-/// [`dim`].
+/// Also used for appicons (miniaturized windows), the Clip and empty tiles.
+/// The compositor then adds [`running_mark`] or [`dim`] on top if needed.
 pub fn tile(theme: &Theme, text: &mut TextRenderer, scale: f64, content: TileContent) -> Pixmap {
     let s = to_physical(theme.tile_size, scale);
     let mut p = new_pixmap(s, s);
     let t = line(scale);
     let sf = s as f32;
 
-    // Étape 1 : fond en dégradé vertical. `LinearGradient::new` renvoie une
-    // `Option` ; en cas d'échec, `unwrap_or` fournit un gris uni de repli.
+    // Step 1: vertical gradient background. `LinearGradient::new` returns an
+    // `Option`; on failure, `unwrap_or` supplies a plain gray fallback.
     let shader = LinearGradient::new(
         Point::from_xy(0.0, 0.0),
         Point::from_xy(0.0, sf),
@@ -355,21 +353,21 @@ pub fn tile(theme: &Theme, text: &mut TextRenderer, scale: f64, content: TileCon
         };
         p.fill_rect(r, &paint, Transform::identity(), None);
     }
-    // Étape 2 : relief et texture éventuelle.
+    // Step 2: bevel and optional texture.
     bevel(&mut p, 0.0, 0.0, sf, sf, t, theme);
     if theme.brushed {
         brush(&mut p, 0.0, 0.0, sf, sf);
     }
 
-    // Étape 3 : contenu propre à chaque variante. Le `match` déstructure la
-    // variante et lie ses champs (`icon`, `number`, `name`, `label`) à des
-    // variables locales.
+    // Step 3: content specific to each variant. The `match` destructures the
+    // variant and binds its fields (`icon`, `number`, `name`, `label`) to
+    // local variables.
     match content {
         TileContent::Empty => {}
         TileContent::Icon(icon) => {
-            // Icône centrée. Calcul en `i32` (entiers signés) car la
-            // différence serait négative pour une icône plus grande que la
-            // tuile ; `max(0)` la cale alors dans le coin.
+            // Centered icon. Computed in `i32` (signed integers) because the
+            // difference would be negative for an icon larger than the tile;
+            // `max(0)` then pins it to the corner.
             let x = ((s as i32 - icon.width() as i32) / 2).max(0);
             let y = ((s as i32 - icon.height() as i32) / 2).max(0);
             p.draw_pixmap(
@@ -383,9 +381,9 @@ pub fn tile(theme: &Theme, text: &mut TextRenderer, scale: f64, content: TileCon
         }
         TileContent::Logo => logo(&mut p, sf, theme),
         TileContent::Clip { number, name } => {
-            // Numéro du bureau en grand, nom en petit dessous, puis les deux
-            // flèches triangulaires (haut droite : bureau suivant ; bas
-            // gauche : bureau précédent), aux dimensions de `CLIP_ARROW`.
+            // Workspace number in large type, name in small type below it,
+            // then the two triangular arrows (top right: next workspace;
+            // bottom left: previous workspace), sized by `CLIP_ARROW`.
             text.draw_centered(
                 &mut p,
                 &number.to_string(),
@@ -406,9 +404,9 @@ pub fn tile(theme: &Theme, text: &mut TextRenderer, scale: f64, content: TileCon
                 sf * (1.0 - 2.0 * CLIP_ARROW as f32),
                 sf * 0.8,
             );
-            // Chaque élément du tableau décrit un triangle : le sommet de
-            // l'angle droit (`x0`, `y0`) et les longueurs signées de ses deux
-            // côtés (`dx`, `dy`).
+            // Each array element describes a triangle: the right-angle
+            // vertex (`x0`, `y0`) and the signed lengths of its two sides
+            // (`dx`, `dy`).
             let a = sf * CLIP_ARROW as f32 - t;
             for (x0, y0, dx, dy) in [(sf - t, t, -a, a), (t, sf - t, a, -a)] {
                 let mut pb = PathBuilder::new();
@@ -418,8 +416,8 @@ pub fn tile(theme: &Theme, text: &mut TextRenderer, scale: f64, content: TileCon
                 pb.close();
                 if let Some(path) = pb.finish() {
                     let mut paint = Paint::default();
-                    // La couleur suit le thème (noir NeXT, gris anthracite
-                    // du métal brossé) au lieu d'une valeur codée en dur.
+                    // The color follows the theme (NeXT black, charcoal gray
+                    // for brushed metal) instead of a hard-coded value.
                     paint.set_color(theme.widget_black.skia());
                     paint.anti_alias = true;
                     p.fill_path(
@@ -448,11 +446,11 @@ pub fn tile(theme: &Theme, text: &mut TextRenderer, scale: f64, content: TileCon
     p
 }
 
-/// Logo original : trois marches montantes en relief, dans un carré de côté `s`.
+/// Original logo: three raised rising steps, in a square of side `s`.
 ///
-/// Le carré est découpé en huitièmes (`unit`) ; chaque marche est plus haute
-/// et plus à droite que la précédente, avec un reflet clair en haut et sur
-/// le côté gauche. Utilisé quand aucun logo de distribution n'est trouvé.
+/// The square is divided into eighths (`unit`); each step is taller and
+/// further right than the previous one, with a light highlight on the top
+/// and left side. Used when no distribution logo is found.
 fn logo(p: &mut Pixmap, s: f32, theme: &Theme) {
     let unit = s / 8.0;
     let t = (s / 64.0).round().max(1.0);
@@ -466,7 +464,7 @@ fn logo(p: &mut Pixmap, s: f32, theme: &Theme) {
         fill(p, x, y, w, t, theme.widget_light);
         fill(p, x, y, t, h, Rgba::rgb(120, 120, 130));
     }
-    // Sol.
+    // Ground.
     fill(
         p,
         unit * 1.0,
@@ -477,20 +475,20 @@ fn logo(p: &mut Pixmap, s: f32, theme: &Theme) {
     );
 }
 
-/// Voile sur une tuile : application cachée (Window Maker l'affiche estompée).
+/// Veil over a tile: hidden application (Window Maker shows it dimmed).
 ///
-/// Modifie le pixmap reçu en place (`&mut Pixmap`) au lieu d'en créer un
-/// nouveau : un gris semi-transparent est composé par-dessus.
+/// Modifies the given pixmap in place (`&mut Pixmap`) instead of creating a
+/// new one: a semi-transparent gray is composited on top.
 pub fn dim(p: &mut Pixmap) {
     let (w, h) = (p.width() as f32, p.height() as f32);
     fill(p, 0.0, 0.0, w, h, Rgba(60, 60, 60, 130));
 }
 
-/// Témoin « application lancée » : un point en bas à gauche de la tuile.
+/// "Application running" indicator: a dot at the bottom left of the tile.
 ///
-/// Un disque sombre entouré d'un halo blanc d'un point, pour rester visible
-/// quelle que soit la couleur de l'icône en dessous. Comme [`dim`], modifie
-/// le pixmap en place.
+/// A dark disc surrounded by a one-point white halo, so that it stays
+/// visible whatever the color of the icon underneath. Like [`dim`], it
+/// modifies the pixmap in place.
 pub fn running_mark(p: &mut Pixmap, scale: f64) {
     let r = (2.5 * scale) as f32;
     let m = (6.0 * scale) as f32;
@@ -522,23 +520,23 @@ pub fn running_mark(p: &mut Pixmap, scale: f64) {
     );
 }
 
-// Tests du dessin : ils vérifient les tailles physiques produites et
-// quelques pixels témoins (fond, flèches du Clip, présence de texte). Le
-// module n'est compilé que pour `cargo test` (`#[cfg(test)]`).
+// Drawing tests: they check the physical sizes produced and a few sample
+// pixels (background, Clip arrows, presence of text). The module is only
+// compiled for `cargo test` (`#[cfg(test)]`).
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Couleur (sans alpha) d'un pixel ; `unwrap` fait échouer le test si
-    /// les coordonnées sortent de l'image.
+    /// Color (without alpha) of a pixel; `unwrap` fails the test if the
+    /// coordinates fall outside the image.
     fn pixel(p: &Pixmap, x: u32, y: u32) -> (u8, u8, u8) {
         let c = p.pixel(x, y).unwrap();
         (c.red(), c.green(), c.blue())
     }
 
-    /// Les zones cliquables du Clip et les flèches dessinées coïncident :
-    /// les points testés comme `Next` / `Previous` sont bien peints de la
-    /// couleur des flèches.
+    /// The clickable areas of the Clip and the drawn arrows coincide: the
+    /// points classified as `Next` / `Previous` are indeed painted in the
+    /// arrow color.
     #[test]
     fn clip_corners() {
         assert_eq!(clip_part(60.0, 4.0, 64.0), ClipPart::Next);
@@ -561,8 +559,8 @@ mod tests {
         assert_eq!(pixel(&p, 4, 60), (w.0, w.1, w.2));
     }
 
-    /// La taille physique de la barre de titre suit exactement
-    /// `to_physical`, y compris aux échelles fractionnaires.
+    /// The physical size of the title bar follows `to_physical` exactly,
+    /// fractional scales included.
     #[test]
     fn titlebar_sizes_follow_scale() {
         let theme = Theme::default();
@@ -593,7 +591,7 @@ mod tests {
             "",
             TitlebarState { focused: true },
         );
-        // Milieu de la zone de titre, sans texte : fond noir.
+        // Middle of the title area, without text: black background.
         assert_eq!(pixel(&p, 400, 22), (0, 0, 0));
         let p = titlebar(
             &theme,
@@ -606,10 +604,9 @@ mod tests {
         assert_eq!(pixel(&p, 400, 22), (170, 170, 170));
     }
 
-    /// Le titre est réellement peint : des pixels clairs apparaissent au
-    /// milieu d'une barre active, dont le fond est noir. Détecte une
-    /// régression du rendu de texte (police introuvable, mauvaise
-    /// position…).
+    /// The title is actually painted: light pixels appear in the middle of
+    /// an active bar, whose background is black. Catches a regression in
+    /// text rendering (font not found, wrong position…).
     #[test]
     fn title_text_is_drawn() {
         let theme = Theme::default();

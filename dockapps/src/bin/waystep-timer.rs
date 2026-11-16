@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! `waystep-timer` : chronomètre ou compte à rebours.
+//! `waystep-timer`: stopwatch or countdown.
 //!
-//! Programme minimal construit sur `launch` ; le motif commun est expliqué
-//! dans `waystep-clock.rs`.
+//! Minimal program built on `launch`; the common pattern is explained
+//! in `waystep-clock.rs`.
 //!
-//! Construit un `Timer` (module `timer`). La fermeture choisit
-//! entre deux constructeurs avec un `match` sur l'`Option` renvoyée par
-//! `timer::limit_from_args` : `Some(limit)` (une durée a été donnée) donne un
-//! compte à rebours, `None` un chronomètre. Les deux branches renvoient le
-//! même type `Timer`, comme l'exige `launch`.
+//! Builds a `Timer` (module `timer`). The closure picks
+//! one of two constructors with a `match` on the `Option` returned by
+//! `timer::limit_from_args`: `Some(limit)` (a duration was given) gives a
+//! countdown, `None` a stopwatch. Both arms return the
+//! same `Timer` type, as `launch` requires.
 
 use waystep_dockapps::{
     launch,

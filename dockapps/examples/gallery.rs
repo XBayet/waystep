@@ -1,33 +1,32 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Planche de toutes les dock-apps sur des données factices :
-//! `cargo run -p waystep-dockapps --example gallery -- <dossier>` écrit
-//! `dockapps-1x.png` et `dockapps-2x.png`.
+//! Contact sheet of every dock-app on fake data:
+//! `cargo run -p waystep-dockapps --example gallery -- <directory>` writes
+//! `dockapps-1x.png` and `dockapps-2x.png`.
 //!
-//! # Rôle
+//! # Role
 //!
-//! Un *exemple* Cargo (dossier `examples/`) est un petit programme compilé à
-//! la demande, hors de la bibliothèque et des binaires installés. Celui-ci
-//! sert à vérifier d'un coup d'œil le rendu de toutes les dock-apps, à 1× et
-//! à 2×, sans compositeur Wayland : on appelle directement leurs méthodes
-//! `draw` (ou `draw_at`, qui prend un instant fixé) dans des images en
-//! mémoire, puis on assemble les tuiles en une planche PNG.
+//! A Cargo *example* (`examples/` directory) is a small program compiled on
+//! demand, outside the library and the installed binaries. This one is used
+//! to check at a glance the rendering of every dock-app, at 1× and at 2×,
+//! without a Wayland compositor: their `draw` methods (or `draw_at`, which
+//! takes a fixed instant) are called directly on in-memory images, then the
+//! tiles are assembled into a PNG contact sheet.
 //!
-//! Pour obtenir des graphes remplis et des valeurs stables, le programme
-//! fabrique un faux `/proc` et un faux `/sys` dans un dossier temporaire
-//! (même principe que les tests, voir `Sys::at`), puis simule une minute de
-//! relevés en réécrivant les fichiers entre deux `tick`. Les dock-apps qui
-//! dépendent du réseau ou du matériel audio (météo, volume, messagerie,
-//! fréquence) sont créées avec un constructeur `preset` qui fixe leurs
-//! valeurs.
+//! To get filled graphs and stable values, the program builds a fake
+//! `/proc` and a fake `/sys` in a temporary directory (same principle as
+//! the tests, see `Sys::at`), then simulates one minute of samples by
+//! rewriting the files between two `tick`s. The dock-apps that depend on the
+//! network or on audio hardware (weather, volume, mail, frequency) are
+//! created with a `preset` constructor that fixes their values.
 //!
-//! # Notions Rust rencontrées ici
+//! # Rust notions met here
 //!
-//! - `unwrap()` partout : dans un outil de développement, une erreur doit
-//!   arrêter le programme avec un message, sans gestion plus fine.
-//! - Fermeture `shot` qui reçoit une autre fermeture `&mut dyn FnMut(...)` :
-//!   `dyn` désigne un trait manipulé derrière une référence (répartition
-//!   dynamique), ce qui permet de passer des fermetures de types différents
-//!   au même paramètre.
+//! - `unwrap()` everywhere: in a development tool, an error should stop
+//!   the program with a message, with no finer handling.
+//! - The `shot` closure receives another closure as `&mut dyn FnMut(...)`:
+//!   `dyn` denotes a trait used behind a reference (dynamic dispatch),
+//!   which makes it possible to pass closures of different types to the
+//!   same parameter.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -72,20 +71,20 @@ use waystep_dockapps::{
 };
 use waystep_render::{tile, Theme, TileContent};
 
-/// Écrit un fichier du faux système, en créant ses dossiers parents.
+/// Writes a file of the fake system, creating its parent directories.
 fn write(root: &Path, rel: &str, content: &str) {
     let p = root.join(rel);
     std::fs::create_dir_all(p.parent().unwrap()).unwrap();
     std::fs::write(p, content).unwrap();
 }
 
-/// `/proc/stat` pour 8 cœurs après `step` relevés d'une charge qui ondule.
+/// `/proc/stat` for 8 cores after `step` samples of an oscillating load.
 ///
-/// Chaque relevé ajoute 100 ticks par cœur, dont une part occupée qui suit
-/// une sinusoïde, décalée et plus ou moins ample selon le cœur : les jauges
-/// par cœur et le graphe montrent ainsi des niveaux variés. Les compteurs
-/// sont recalculés depuis zéro à chaque appel, ce qui garde la fonction sans
-/// état.
+/// Each sample adds 100 ticks per core, a busy share of which follows a
+/// sine wave, shifted and more or less wide depending on the core: the
+/// per-core gauges and the graph thus show varied levels. The counters are
+/// recomputed from zero on each call, which keeps the function
+/// stateless.
 fn stat(step: u64) -> String {
     let mut busy = [0u64; 8];
     for s in 0..=step {
@@ -106,8 +105,8 @@ fn stat(step: u64) -> String {
     out
 }
 
-/// `/proc/<pid>/stat` factice : état, `utime` (champ 14), `stime` (15) et
-/// `rss` (24) aux bons indices.
+/// Fake `/proc/<pid>/stat`: state, `utime` (field 14), `stime` (15) and
+/// `rss` (24) at the right indexes.
 fn pid_stat(comm: &str, utime: u64, stime: u64, rss_pages: u64) -> String {
     let mut fields: Vec<String> = vec!["0".into(); 22];
     fields[0] = "S".into();
@@ -117,15 +116,17 @@ fn pid_stat(comm: &str, utime: u64, stime: u64, rss_pages: u64) -> String {
     format!("999 ({comm}) {}\n", fields.join(" "))
 }
 
+/// Builds the fake system, feeds and draws every dock-app, and writes one
+/// PNG contact sheet per scale.
 fn main() {
-    // Étape 1 : dossier de sortie (premier argument, sinon le dossier
-    // courant), faux système de fichiers et langue fixée.
+    // Step 1: output directory (first argument, otherwise the current
+    // directory), fake file system and fixed language.
     let out = PathBuf::from(std::env::args().nth(1).unwrap_or_else(|| ".".into()));
     let root = std::env::temp_dir().join(format!("waystep-gallery-{}", std::process::id()));
     let sys = Sys::at(&root);
     let lang = Lang::Fr;
 
-    // Étape 2 : contenu initial du faux `/proc` et du faux `/sys`.
+    // Step 2: initial content of the fake `/proc` and fake `/sys`.
     write(&root, "proc/stat", &stat(0));
     write(&root, "proc/loadavg", "0.40 0.90 0.70 2/345 1\n");
     write(&root, "proc/meminfo", "MemTotal: 32000000 kB\nMemAvailable: 11800000 kB\nSwapTotal: 8000000 kB\nSwapFree: 7040000 kB\n");
@@ -147,9 +148,9 @@ fn main() {
         "Inter-|   Receive  |  Transmit\n face |0000 0000 0000 0000 0000 0000\n wlan0: 0000   55.  -48.  -256.      0      0      0      0      0      0\n",
     );
 
-    // Étape 3 : simuler 60 relevés d'une seconde pour remplir les
-    // historiques (processeur, charge, réseau, température). Les compteurs
-    // réseau sont cumulés à la main, comme le ferait le noyau.
+    // Step 3: simulate 60 one-second samples to fill the histories (CPU,
+    // load, network, temperature). Network counters are accumulated by
+    // hand, as the kernel would do.
     let mut cpu = Cpu::new(sys.clone());
     let mut load = Load::new(sys.clone());
     let mut net = Net::new(sys.clone(), None, lang);
@@ -176,15 +177,15 @@ fn main() {
         );
         temp.tick();
     }
-    // Deuxième moniteur processeur, basculé par un clic simulé en vue
-    // « une jauge par cœur ». `0x110` est le code Linux du bouton gauche.
+    // Second CPU monitor, switched by a simulated click to the "one gauge
+    // per core" view. `0x110` is the Linux code of the left button.
     let mut cores = Cpu::new(sys.clone());
     write(&root, "proc/stat", &stat(61));
     cores.tick();
     cores.on_click(0.0, 0.0, 0x110);
 
-    // Étape 4 : dock-apps sans historique. Un dossier `vide` inexistant
-    // donne les variantes « sans batterie » et « sans sonde ».
+    // Step 4: dock-apps without history. A nonexistent `vide` directory
+    // gives the "no battery" and "no sensor" variants.
     let mut mem = Memory::new(sys.clone());
     let mut disk = Disk::new(vec![PathBuf::from("/")], lang);
     let mut battery = BatteryApp::new(sys.clone(), lang);
@@ -205,9 +206,9 @@ fn main() {
         },
         "Paris",
     );
-    // Moniteur système et top : il faut deux relevés de processus pour
-    // obtenir une part de processeur, d'où les deux `tick` séparés par une
-    // mise à jour des compteurs.
+    // System monitor and top: two process samples are needed to get a CPU
+    // share, hence the two `tick`s separated by an update of the
+    // counters.
     let mut sysmon = SysMon::new(sys.clone());
     sysmon.tick();
     write(
@@ -337,8 +338,8 @@ fn main() {
         calc.press(key);
     }
 
-    // Étape 5 : horloges, dates, Lune et Soleil sont dessinés à un instant
-    // fixe, pour que la planche soit identique d'une exécution à l'autre.
+    // Step 5: clocks, dates, Moon and Sun are drawn at a fixed instant, so
+    // that the sheet is identical from one run to the next.
     let moment = NaiveDate::from_ymd_opt(2026, 11, 5)
         .unwrap()
         .and_hms_opt(10, 8, 37)
@@ -351,19 +352,19 @@ fn main() {
     let mut month = Date::new(lang);
     month.month_view = true;
 
-    // Étape 6 : pour chaque scale, dessiner chaque dock-app dans une tuile
-    // du thème par défaut (le même fond que dans le dock), puis assembler
-    // les tuiles en planche de 8 colonnes et l'enregistrer en PNG.
+    // Step 6: for each scale, draw every dock-app into a tile of the default
+    // theme (the same background as in the dock), then assemble the tiles
+    // into an 8-column sheet and save it as PNG.
     let theme = Theme::default();
     let mut text = TextRenderer::new();
     for scale in [1.0, 2.0] {
         let size = (64.0 * scale) as u32;
         let mut tiles: Vec<Pixmap> = Vec::new();
-        // `shot` dessine le contenu dans une image transparente, le pose sur
-        // une tuile vide et range le résultat dans `tiles`. Elle capture
-        // `tiles`, `text` et `theme` par emprunt ; tant qu'elle existe, ces
-        // variables ne sont pas utilisables ailleurs, d'où l'assemblage après
-        // le dernier appel.
+        // `shot` draws the content into a transparent image, lays it over an
+        // empty tile and stores the result in `tiles`. It captures `tiles`,
+        // `text` and `theme` by borrow; as long as it exists, those variables
+        // cannot be used elsewhere, hence the assembly after the last
+        // call.
         let mut shot = |draw: &mut dyn FnMut(&mut Pixmap)| {
             let mut content = Pixmap::new(size, size).unwrap();
             draw(&mut content);
@@ -421,6 +422,8 @@ fn main() {
         shot(&mut |p| mounts.draw(p, scale));
         shot(&mut |p| vmgr.draw(p, scale));
 
+        // Lay the tiles out on a grid with a `gap` margin around each one,
+        // over a neutral background.
         let per_row = 8;
         let rows = tiles.len().div_ceil(per_row) as u32;
         let gap = (6.0 * scale) as u32;
@@ -445,7 +448,7 @@ fn main() {
         sheet.save_png(&path).unwrap();
         println!("{}", path.display());
     }
-    // Nettoyage du faux système ; une erreur ici est sans conséquence
-    // (`let _ =` ignore explicitement le résultat).
+    // Clean up the fake system; an error here has no consequence
+    // (`let _ =` explicitly ignores the result).
     let _ = std::fs::remove_dir_all(&root);
 }

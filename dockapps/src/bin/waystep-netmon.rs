@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! `waystep-netmon` : surveillance d'hôtes.
+//! `waystep-netmon`: host monitoring.
+//!
+//! Minimal program built on `launch`; the common pattern is explained
+//! in `waystep-clock.rs`.
+//!
+//! Builds a `NetMon` (module `netmon`). Parsing of the repeatable
+//! `--host` option is delegated to `netmon::hosts_from_args`, which also
+//! supplies default hosts; the language is ignored.
 
 use waystep_dockapps::{
     launch,

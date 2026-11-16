@@ -1,56 +1,56 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Sources de données des dock-apps : lecture et analyse de `/proc` et `/sys`.
+//! Data sources of the dock-apps: reading and parsing `/proc` and `/sys`.
 //!
-//! Chaque analyseur est une fonction pure sur du texte ; les lectures passent
-//! par [`Sys`], dont la racine est remplaçable pour les tests.
+//! Each parser is a pure function over text; reads go through
+//! [`Sys`], whose root can be replaced for tests.
 //!
-//! # Place dans l'ensemble
+//! # Place in the whole
 //!
-//! Ce module ne dessine rien et ne connaît pas Wayland. Il fournit les
-//! mesures brutes que les dock-apps de `monitors`, `sysmon`, `top` et
-//! `cpufreq` relèvent à chaque `tick` puis mettent en image. Séparer la
-//! lecture (ici) du dessin (là-bas) permet de tester chaque analyseur sur un
-//! texte écrit à la main, sans machine particulière.
+//! This module draws nothing and knows nothing about Wayland. It provides the
+//! raw measurements that the dock-apps of `monitors`, `sysmon`, `top` and
+//! `cpufreq` sample on every `tick` and then turn into an image. Separating
+//! reading (here) from drawing (there) makes it possible to test each parser
+//! on hand-written text, without any particular machine.
 //!
-//! `/proc` et `/sys` sont des systèmes de fichiers virtuels du noyau Linux :
-//! lire `/proc/stat` ou `/sys/class/power_supply/BAT0/capacity` ne touche
-//! pas le disque, le noyau fabrique le texte au moment de la lecture.
-//! Beaucoup de valeurs y sont des *compteurs cumulés* depuis le démarrage ;
-//! un débit ou un taux s'obtient donc par différence entre deux relevés.
+//! `/proc` and `/sys` are virtual file systems of the Linux kernel:
+//! reading `/proc/stat` or `/sys/class/power_supply/BAT0/capacity` does not
+//! touch the disk, the kernel produces the text at read time.
+//! Many values there are *cumulative counters* since boot;
+//! a rate is therefore obtained as the difference between two samples.
 //!
-//! # Notions Rust rencontrées ici
+//! # Rust notions met here
 //!
-//! - `Option<T>` : valeur présente (`Some`) ou absente (`None`). Rust n'a pas
-//!   de `null` ; un fichier manquant ou un nombre illisible donne `None`,
-//!   et l'appelant est obligé de traiter ce cas.
-//! - Opérateur `?` sur une `Option` : « si c'est `None`, renvoyer `None`
-//!   tout de suite », ce qui évite une cascade de tests imbriqués.
-//! - Itérateurs chaînés (`lines().filter_map(...).collect()`) : on décrit
-//!   une suite de transformations ; rien n'est calculé avant `collect`, qui
-//!   construit le résultat final.
-//! - `let … else` : déstructurer une valeur ou sortir du bloc (`continue`,
-//!   `return`) si elle ne correspond pas au motif attendu.
-//! - `saturating_sub` / `saturating_add` : soustraction et addition qui
-//!   s'arrêtent à 0 ou au maximum au lieu de déborder, utiles quand un
-//!   compteur du noyau repart à zéro.
+//! - `Option<T>`: a value that is present (`Some`) or absent (`None`). Rust
+//!   has no `null`; a missing file or an unreadable number gives `None`,
+//!   and the caller is forced to handle that case.
+//! - The `?` operator on an `Option`: "if it is `None`, return `None`
+//!   right away", which avoids a cascade of nested checks.
+//! - Chained iterators (`lines().filter_map(...).collect()`): one describes
+//!   a sequence of transformations; nothing is computed before `collect`,
+//!   which builds the final result.
+//! - `let … else`: destructure a value or leave the block (`continue`,
+//!   `return`) if it does not match the expected pattern.
+//! - `saturating_sub` / `saturating_add`: subtraction and addition that
+//!   stop at 0 or at the maximum instead of overflowing, useful when a
+//!   kernel counter restarts from zero.
 
 use std::path::{Path, PathBuf};
 
-/// Racine du système de fichiers à lire (`/` en production).
+/// Root of the file system to read (`/` in production).
 ///
-/// Toutes les lectures passent par cette structure plutôt que par des
-/// chemins absolus : les tests construisent un `Sys` pointant vers un dossier
-/// temporaire rempli de faux fichiers (voir `testutil::fixture` dans
-/// `lib.rs`). Le champ `root` est privé (pas de `pub`) : on ne peut créer un
-/// `Sys` que par [`Sys::at`] ou [`Default`].
+/// Every read goes through this structure rather than through absolute
+/// paths: the tests build a `Sys` pointing to a temporary directory filled
+/// with fake files (see `testutil::fixture` in `lib.rs`). The `root` field
+/// is private (no `pub`): a `Sys` can only be created through [`Sys::at`] or
+/// [`Default`].
 #[derive(Debug, Clone)]
 pub struct Sys {
     root: PathBuf,
 }
 
-/// `impl Trait for Type` : on implémente le trait standard `Default` pour
-/// que `Sys::default()` désigne la vraie racine `/`, comme le font les
-/// binaires (`Sys::default()` dans `waystep-net.rs`, par exemple).
+/// `impl Trait for Type`: the standard `Default` trait is implemented so
+/// that `Sys::default()` means the real root `/`, as the binaries use it
+/// (`Sys::default()` in `waystep-net.rs`, for example).
 impl Default for Sys {
     fn default() -> Self {
         Sys::at("/")
@@ -58,43 +58,43 @@ impl Default for Sys {
 }
 
 impl Sys {
-    /// Racine arbitraire. `impl Into<PathBuf>` accepte tout ce qui se
-    /// convertit en chemin (`&str`, `String`, `PathBuf`…) : l'appelant n'a
-    /// pas à convertir lui-même.
+    /// Arbitrary root. `impl Into<PathBuf>` accepts anything that converts
+    /// into a path (`&str`, `String`, `PathBuf`…): the caller does not have
+    /// to convert it itself.
     pub fn at(root: impl Into<PathBuf>) -> Self {
         Sys { root: root.into() }
     }
 
-    /// Chemin réel d'un fichier relatif à la racine. Le `/` initial
-    /// éventuel est retiré, sinon `join` repartirait de la racine absolue et
-    /// ignorerait celle des tests.
+    /// Real path of a file relative to the root. Any leading `/` is
+    /// removed, otherwise `join` would restart from the absolute root and
+    /// ignore the test root.
     pub fn path(&self, rel: &str) -> PathBuf {
         self.root.join(rel.trim_start_matches('/'))
     }
 
-    /// Contenu d'un fichier, sans les blancs de fin.
+    /// Content of a file, without trailing whitespace.
     ///
-    /// Les fichiers de `/sys` se terminent par un saut de ligne, qu'on
-    /// retire pour pouvoir comparer directement (`== "Battery"`). Toute
-    /// erreur (fichier absent, droits) devient `None` : `ok()` convertit le
-    /// `Result` d'entrée/sortie en `Option` en oubliant le détail de
-    /// l'erreur, qui n'intéresse pas une dock-app.
+    /// Files in `/sys` end with a newline, which is removed so the value can
+    /// be compared directly (`== "Battery"`). Any error (missing file,
+    /// permissions) becomes `None`: `ok()` converts the I/O `Result` into an
+    /// `Option`, dropping the error details, which a dock-app does not care
+    /// about.
     pub fn read(&self, rel: &str) -> Option<String> {
         std::fs::read_to_string(self.path(rel))
             .ok()
             .map(|s| s.trim_end().to_owned())
     }
 
-    /// Noms des entrées d'un dossier, triés.
+    /// Names of the entries of a directory, sorted.
     ///
-    /// Un dossier absent donne une liste vide. Le tri rend l'ordre
-    /// déterministe (`hwmon0` avant `hwmon1`), donc les choix « première
-    /// batterie trouvée » reproductibles.
+    /// A missing directory gives an empty list. Sorting makes the order
+    /// deterministic (`hwmon0` before `hwmon1`), hence "first battery found"
+    /// choices are reproducible.
     pub fn list(&self, rel: &str) -> Vec<String> {
-        // `read_dir` renvoie un `Result` d'itérateur dont chaque élément est
-        // lui-même un `Result`. Le premier `flatten` ignore l'échec
-        // d'ouverture (aucun élément), le second ignore les entrées
-        // illisibles. Les noms non UTF-8 sont écartés par `into_string().ok()`.
+        // `read_dir` returns a `Result` holding an iterator whose items are
+        // themselves `Result`s. The first `flatten` ignores a failure to
+        // open (no items), the second ignores unreadable entries. Non-UTF-8
+        // names are dropped by `into_string().ok()`.
         let mut names: Vec<String> = std::fs::read_dir(self.path(rel))
             .into_iter()
             .flatten()
@@ -106,30 +106,29 @@ impl Sys {
     }
 }
 
-// --- Processeur ---------------------------------------------------------------
+// --- CPU ---------------------------------------------------------------------
 
-/// Compteurs cumulés d'un processeur (en ticks).
+/// Cumulative counters of a CPU (in ticks).
 ///
-/// Un tick (ou « jiffy ») est l'unité de temps comptable du noyau,
-/// généralement 1/100 s. Seule la différence entre deux relevés a un sens :
-/// voir [`cpu_usage`]. `Copy` : la structure est petite, on la copie au lieu
-/// de l'emprunter.
+/// A tick (or "jiffy") is the kernel's accounting time unit, usually
+/// 1/100 s. Only the difference between two samples is meaningful:
+/// see [`cpu_usage`]. `Copy`: the structure is small, so it is copied rather
+/// than borrowed.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CpuTimes {
     pub busy: u64,
     pub total: u64,
 }
 
-/// Analyse `/proc/stat` : compteurs agrégés, puis un par cœur.
+/// Parses `/proc/stat`: aggregated counters, then one per core.
 ///
-/// Les lignes utiles commencent par `cpu` (total de la machine) ou `cpuN`
-/// (un cœur) ; les autres (`intr`, `ctxt`…) sont ignorées. Une ligne avec
-/// moins de quatre nombres est écartée, faute de colonne `idle`. Le temps
-/// « inactif » regroupe `idle` et `iowait` (attente de disque, pendant
-/// laquelle le processeur ne travaille pas) ; tout le reste compte comme
-/// occupé.
+/// The useful lines start with `cpu` (machine total) or `cpuN`
+/// (one core); the others (`intr`, `ctxt`…) are ignored. A line with
+/// fewer than four numbers is dropped, since it lacks the `idle` column.
+/// "Idle" time groups `idle` and `iowait` (waiting for the disk, during
+/// which the CPU does no work); everything else counts as busy.
 ///
-/// Renvoie un tuple : `None` pour le total si la ligne `cpu` manque.
+/// Returns a tuple: `None` for the total if the `cpu` line is missing.
 pub fn parse_stat(text: &str) -> (Option<CpuTimes>, Vec<CpuTimes>) {
     let mut all = None;
     let mut cores = Vec::new();
@@ -138,7 +137,7 @@ pub fn parse_stat(text: &str) -> (Option<CpuTimes>, Vec<CpuTimes>) {
         let Some(name) = fields.next().filter(|n| n.starts_with("cpu")) else {
             continue;
         };
-        // user nice system idle iowait irq softirq steal (guest est déjà dans user).
+        // user nice system idle iowait irq softirq steal (guest is already in user).
         let v: Vec<u64> = fields.take(8).filter_map(|f| f.parse().ok()).collect();
         if v.len() < 4 {
             continue;
@@ -158,12 +157,12 @@ pub fn parse_stat(text: &str) -> (Option<CpuTimes>, Vec<CpuTimes>) {
     (all, cores)
 }
 
-/// Taux d'occupation (0 à 1) entre deux relevés.
+/// Usage ratio (0 to 1) between two samples.
 ///
-/// Ticks occupés écoulés divisés par ticks totaux écoulés. Si aucun tick
-/// n'est passé, ou si les compteurs ont reculé (relevés inversés, compteur
-/// remis à zéro), le résultat est 0 plutôt qu'une division par zéro ou une
-/// valeur absurde.
+/// Elapsed busy ticks divided by elapsed total ticks. If no tick has
+/// passed, or if the counters went backwards (samples swapped, counter
+/// reset), the result is 0 rather than a division by zero or an absurd
+/// value.
 pub fn cpu_usage(prev: CpuTimes, now: CpuTimes) -> f32 {
     let total = now.total.saturating_sub(prev.total);
     if total == 0 {
@@ -172,13 +171,13 @@ pub fn cpu_usage(prev: CpuTimes, now: CpuTimes) -> f32 {
     (now.busy.saturating_sub(prev.busy) as f32 / total as f32).clamp(0.0, 1.0)
 }
 
-// --- Mémoire --------------------------------------------------------------------
+// --- Memory ------------------------------------------------------------------
 
-/// Mémoire et swap, en kibioctets.
+/// Memory and swap, in kibibytes.
 ///
-/// `available` est la mémoire réellement disponible pour de nouveaux
-/// programmes, caches récupérables compris ; c'est la bonne base pour un
-/// « taux d'occupation », contrairement à `MemFree` qui ignore les caches.
+/// `available` is the memory really available for new programs, including
+/// reclaimable caches; it is the right basis for a "usage ratio", unlike
+/// `MemFree` which ignores caches.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Mem {
     pub total: u64,
@@ -188,7 +187,7 @@ pub struct Mem {
 }
 
 impl Mem {
-    /// Part de mémoire utilisée (0 à 1), caches récupérables exclus.
+    /// Fraction of memory in use (0 to 1), reclaimable caches excluded.
     pub fn used_fraction(&self) -> f32 {
         if self.total == 0 {
             return 0.0;
@@ -196,11 +195,11 @@ impl Mem {
         (self.total.saturating_sub(self.available) as f32 / self.total as f32).clamp(0.0, 1.0)
     }
 
-    /// Part de swap utilisée ; `None` sans swap.
+    /// Fraction of swap in use; `None` without swap.
     ///
-    /// `condition.then(|| …)` vaut `Some(résultat de la fermeture)` si la
-    /// condition est vraie, `None` sinon : la dock-app peut ainsi masquer la
-    /// jauge de swap au lieu d'afficher un faux 0 %.
+    /// `condition.then(|| …)` is `Some(result of the closure)` if the
+    /// condition is true, `None` otherwise: the dock-app can thus hide the
+    /// swap gauge instead of showing a fake 0 %.
     pub fn swap_fraction(&self) -> Option<f32> {
         (self.swap_total > 0).then(|| {
             (self.swap_total.saturating_sub(self.swap_free) as f32 / self.swap_total as f32)
@@ -209,15 +208,15 @@ impl Mem {
     }
 }
 
-/// Analyse `/proc/meminfo`.
+/// Parses `/proc/meminfo`.
 ///
-/// Le fichier est une suite de lignes `Clé:   valeur kB`. `MemTotal` est
-/// obligatoire (sinon `None`) ; le swap absent compte pour 0.
+/// The file is a series of `Key:   value kB` lines. `MemTotal` is
+/// mandatory (otherwise `None`); missing swap counts as 0.
 pub fn parse_meminfo(text: &str) -> Option<Mem> {
-    // Fermeture locale qui cherche une clé et lit le premier nombre qui suit.
-    // Elle *capture* `text` par emprunt, sans qu'on ait à le passer en
-    // argument. Chaque `?` interrompt la recherche sur cette ligne dès qu'un
-    // morceau manque (préfixe différent, pas de `:`, pas de nombre).
+    // Local closure that looks for a key and reads the first number after it.
+    // It *captures* `text` by borrow, without having to pass it as an
+    // argument. Each `?` abandons the search on that line as soon as a piece
+    // is missing (different prefix, no `:`, no number).
     let field = |key: &str| -> Option<u64> {
         text.lines().find_map(|l| {
             let rest = l.strip_prefix(key)?.strip_prefix(':')?;
@@ -225,7 +224,7 @@ pub fn parse_meminfo(text: &str) -> Option<Mem> {
         })
     };
     let total = field("MemTotal")?;
-    // Noyaux antérieurs à 3.14 : pas de MemAvailable.
+    // Kernels older than 3.14: no MemAvailable.
     let available = field("MemAvailable").or_else(|| {
         Some(field("MemFree")? + field("Buffers").unwrap_or(0) + field("Cached").unwrap_or(0))
     })?;
@@ -237,26 +236,26 @@ pub fn parse_meminfo(text: &str) -> Option<Mem> {
     })
 }
 
-// --- Charge -------------------------------------------------------------------------
+// --- Load --------------------------------------------------------------------
 
-/// Analyse `/proc/loadavg` : charges moyennes sur 1, 5 et 15 minutes.
+/// Parses `/proc/loadavg`: load averages over 1, 5 and 15 minutes.
 ///
-/// La charge est le nombre moyen de processus prêts à tourner ou en attente
-/// de disque. Les deux champs suivants du fichier sont ignorés. Il faut
-/// trois nombres valides, sinon `None` : `it.next()?` traite la fin du texte,
-/// `.ok()?` un nombre illisible.
+/// The load is the average number of processes ready to run or waiting
+/// for the disk. The next two fields of the file are ignored. Three valid
+/// numbers are required, otherwise `None`: `it.next()?` handles the end of
+/// the text, `.ok()?` an unreadable number.
 pub fn parse_loadavg(text: &str) -> Option<[f32; 3]> {
     let mut it = text.split_ascii_whitespace().map(|f| f.parse::<f32>());
     Some([it.next()?.ok()?, it.next()?.ok()?, it.next()?.ok()?])
 }
 
-// --- Réseau ---------------------------------------------------------------------------
+// --- Network -----------------------------------------------------------------
 
-/// Compteurs cumulés d'une interface réseau (octets).
+/// Cumulative counters of a network interface (bytes).
 ///
-/// Contrairement à [`CpuTimes`], la structure contient une `String` (le nom),
-/// qui possède de la mémoire allouée : elle ne peut pas être `Copy`, seulement
-/// `Clone` (copie explicite).
+/// Unlike [`CpuTimes`], this structure holds a `String` (the name), which
+/// owns allocated memory: it cannot be `Copy`, only `Clone` (explicit
+/// copy).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Iface {
     pub name: String,
@@ -264,13 +263,13 @@ pub struct Iface {
     pub tx: u64,
 }
 
-/// Analyse `/proc/net/dev`.
+/// Parses `/proc/net/dev`.
 ///
-/// Les deux lignes d'en-tête n'ont pas de `:` et sont donc écartées par
-/// `split_once(':')?`. Une ligne dont un champ n'est pas un nombre est
-/// écartée en entier : `collect::<Option<_>>()` transforme une suite
-/// d'`Option` en une seule `Option` de vecteur, qui vaut `None` dès qu'un
-/// élément est `None`.
+/// The two header lines have no `:` and are therefore dropped by
+/// `split_once(':')?`. A line where one field is not a number is dropped
+/// entirely: `collect::<Option<_>>()` turns a sequence of `Option`s into a
+/// single `Option` of a vector, which is `None` as soon as one item is
+/// `None`.
 pub fn parse_net_dev(text: &str) -> Vec<Iface> {
     text.lines()
         .filter_map(|line| {
@@ -279,7 +278,7 @@ pub fn parse_net_dev(text: &str) -> Vec<Iface> {
                 .split_ascii_whitespace()
                 .map(|f| f.parse().ok())
                 .collect::<Option<_>>()?;
-            // 16 colonnes : réception (octets en 0), émission (octets en 8).
+            // 16 columns: receive (bytes at 0), transmit (bytes at 8).
             (v.len() >= 9).then(|| Iface {
                 name: name.trim().to_owned(),
                 rx: v[0],
@@ -289,12 +288,12 @@ pub fn parse_net_dev(text: &str) -> Vec<Iface> {
         .collect()
 }
 
-/// Interface à suivre par défaut : hors boucle locale, celle qui a le plus de trafic.
+/// Default interface to follow: apart from loopback, the one with the most traffic.
 ///
-/// Le résultat est un *emprunt* (`&Iface`) d'un élément de la tranche reçue :
-/// aucune copie, mais il ne peut pas survivre à `ifaces`. Le compilateur le
-/// vérifie grâce aux durées de vie implicites (le `&` de sortie est lié au
-/// `&` d'entrée). `None` si seule `lo` existe.
+/// The result is a *borrow* (`&Iface`) of an item of the given slice:
+/// no copy, but it cannot outlive `ifaces`. The compiler checks this
+/// through implicit lifetimes (the output `&` is tied to the input `&`).
+/// `None` if only `lo` exists.
 pub fn busiest_iface(ifaces: &[Iface]) -> Option<&Iface> {
     ifaces
         .iter()
@@ -302,41 +301,41 @@ pub fn busiest_iface(ifaces: &[Iface]) -> Option<&Iface> {
         .max_by_key(|i| i.rx.saturating_add(i.tx))
 }
 
-// --- Batterie ---------------------------------------------------------------------------
+// --- Battery -----------------------------------------------------------------
 
-/// État de charge, d'après le fichier `status` de la batterie.
+/// Charge state, from the battery's `status` file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BatteryStatus {
     Charging,
     Discharging,
     Full,
-    /// Branchée mais ni en charge ni pleine (seuil de charge atteint…).
+    /// Plugged in but neither charging nor full (charge threshold reached…).
     Idle,
 }
 
-/// Relevé d'une batterie.
+/// Reading of a battery.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Battery {
-    /// Niveau de charge, 0 à 100.
+    /// Charge level, 0 to 100.
     pub percent: u8,
     pub status: BatteryStatus,
 }
 
-/// Première batterie du système (`/sys/class/power_supply`), s'il y en a une.
-/// Les batteries de périphériques (souris, casque) sont ignorées.
+/// First battery of the system (`/sys/class/power_supply`), if there is one.
+/// Peripheral batteries (mouse, headset) are ignored.
 ///
-/// Chaque entrée de `/sys/class/power_supply` est une alimentation (`AC`
-/// pour le secteur, `BAT0`…). On garde la première de type `Battery` dont la
-/// portée (`scope`) n'est pas `Device`. Le pourcentage vient de `capacity`
-/// quand le pilote le fournit, sinon du rapport `energy_now/energy_full`
-/// (en µWh) ou `charge_now/charge_full` (en µAh) selon le pilote. Un état
-/// inconnu (`Not charging`, `Unknown`) devient [`BatteryStatus::Idle`].
+/// Each entry of `/sys/class/power_supply` is a power supply (`AC`
+/// for mains, `BAT0`…). The first one of type `Battery` whose `scope` is not
+/// `Device` is kept. The percentage comes from `capacity` when the driver
+/// provides it, otherwise from the ratio `energy_now/energy_full` (in µWh)
+/// or `charge_now/charge_full` (in µAh) depending on the driver. An unknown
+/// state (`Not charging`, `Unknown`) becomes [`BatteryStatus::Idle`].
 pub fn read_battery(sys: &Sys) -> Option<Battery> {
     const DIR: &str = "sys/class/power_supply";
     sys.list(DIR).into_iter().find_map(|name| {
-        // `find_map` essaie chaque entrée et garde le premier `Some`. Dans
-        // cette fermeture, `?` et `return None` signifient « pas celle-ci,
-        // entrée suivante ».
+        // `find_map` tries each entry and keeps the first `Some`. Inside
+        // this closure, `?` and `return None` mean "not this one, next
+        // entry".
         let read = |file: &str| sys.read(&format!("{DIR}/{name}/{file}"));
         if read("type")? != "Battery" || read("scope").as_deref() == Some("Device") {
             return None;
@@ -345,7 +344,7 @@ pub fn read_battery(sys: &Sys) -> Option<Battery> {
             let (now, full): (f64, f64) = (read(now)?.parse().ok()?, read(full)?.parse().ok()?);
             (full > 0.0).then(|| now / full * 100.0)
         };
-        // Trois sources possibles, essayées dans l'ordre par `or_else`.
+        // Three possible sources, tried in order through `or_else`.
         let percent = read("capacity")
             .and_then(|c| c.parse::<f64>().ok())
             .or_else(|| ratio("energy_now", "energy_full"))
@@ -363,33 +362,33 @@ pub fn read_battery(sys: &Sys) -> Option<Battery> {
     })
 }
 
-// --- Température -------------------------------------------------------------------------
+// --- Temperature -------------------------------------------------------------
 
-/// Relevé d'une sonde de température.
+/// Reading of a temperature sensor.
 ///
-/// Seulement `PartialEq` (pas `Eq`) : un `f32` ne peut pas être `Eq`, car
+/// Only `PartialEq` (not `Eq`): an `f32` cannot be `Eq`, because
 /// `NaN != NaN`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Temp {
-    /// Nom de la puce (`coretemp`, `k10temp`…) ou de la zone thermique.
+    /// Name of the chip (`coretemp`, `k10temp`…) or of the thermal zone.
     pub chip: String,
-    /// Libellé de la sonde (`Package id 0`, `Tctl`…), s'il existe.
+    /// Label of the sensor (`Package id 0`, `Tctl`…), if any.
     pub label: String,
     pub celsius: f32,
 }
 
-/// Toutes les sondes : `hwmon` d'abord, zones thermiques à défaut.
+/// All sensors: `hwmon` first, thermal zones as a fallback.
 ///
-/// `hwmon` (hardware monitoring) expose les capteurs des pilotes matériels :
-/// un dossier par puce, des fichiers `tempN_input` en millidegrés et un
-/// libellé facultatif `tempN_label`. Les zones thermiques (`thermal_zoneN`)
-/// sont l'interface ACPI, plus pauvre ; on ne s'en sert que si `hwmon` n'a
-/// rien donné, pour ne pas compter deux fois les mêmes sondes.
+/// `hwmon` (hardware monitoring) exposes the sensors of hardware drivers:
+/// one directory per chip, `tempN_input` files in millidegrees and an
+/// optional `tempN_label`. Thermal zones (`thermal_zoneN`) are the ACPI
+/// interface, which is poorer; they are only used if `hwmon` gave nothing,
+/// so the same sensors are not counted twice.
 pub fn read_temps(sys: &Sys) -> Vec<Temp> {
     const HWMON: &str = "sys/class/hwmon";
     let mut temps = Vec::new();
-    // Étape 1 : parcourir chaque puce `hwmon` et chacune de ses sondes de
-    // température (`temp*_input` ; les `fan*`, `in*`… sont ignorés).
+    // Step 1: walk every `hwmon` chip and each of its temperature sensors
+    // (`temp*_input`; `fan*`, `in*`… are ignored).
     for hw in sys.list(HWMON) {
         let chip = sys.read(&format!("{HWMON}/{hw}/name")).unwrap_or_default();
         for file in sys.list(&format!("{HWMON}/{hw}")) {
@@ -414,9 +413,8 @@ pub fn read_temps(sys: &Sys) -> Vec<Temp> {
             });
         }
     }
-    // Étape 2 : repli sur les zones thermiques, en ignorant les autres
-    // entrées du dossier (`cooling_device*`, ventilateurs et autres
-    // organes de refroidissement).
+    // Step 2: fall back on thermal zones, ignoring the other entries of the
+    // directory (`cooling_device*`, fans and other cooling devices).
     if temps.is_empty() {
         const THERMAL: &str = "sys/class/thermal";
         for zone in sys.list(THERMAL) {
@@ -437,19 +435,18 @@ pub fn read_temps(sys: &Sys) -> Vec<Temp> {
             }
         }
     }
-    // Étape 3 : filtrage final. `retain` garde en place les éléments pour
-    // lesquels la fermeture renvoie vrai.
-    // Valeurs aberrantes (sonde débranchée : −273 °C, 0 ou plus de 150 °C).
+    // Step 3: final filtering. `retain` keeps in place the items for which
+    // the closure returns true.
+    // Aberrant values (disconnected sensor: −273 °C, 0 or more than 150 °C).
     temps.retain(|t| t.celsius > 0.0 && t.celsius < 150.0);
     temps
 }
 
-/// Sonde à afficher : celle du processeur si on la reconnaît, sinon la plus chaude.
+/// Sensor to display: the CPU one if it is recognized, otherwise the hottest.
 ///
-/// Trois essais successifs : un libellé de boîtier processeur connu (Intel
-/// `Package id 0`, AMD `Tctl`/`Tdie`), puis une puce connue pour être celle
-/// du processeur, puis n'importe quelle sonde. À chaque niveau, la plus
-/// chaude l'emporte.
+/// Three successive attempts: a known CPU package label (Intel
+/// `Package id 0`, AMD `Tctl`/`Tdie`), then a chip known to be the CPU
+/// one, then any sensor. At each level, the hottest wins.
 pub fn main_temp(temps: &[Temp]) -> Option<&Temp> {
     const CPU_CHIPS: [&str; 5] = [
         "coretemp",
@@ -459,10 +456,10 @@ pub fn main_temp(temps: &[Temp]) -> Option<&Temp> {
         "x86_pkg_temp",
     ];
     const CPU_LABELS: [&str; 3] = ["Package id 0", "Tctl", "Tdie"];
-    // Comparateur partagé par les trois essais. `total_cmp` ordonne aussi
-    // les flottants spéciaux, là où `<` ne donne pas d'ordre total. Le
-    // double `&&` vient de ce que `iter()` produit des `&Temp` et que
-    // `max_by` passe des références vers ces éléments.
+    // Comparator shared by the three attempts. `total_cmp` also orders
+    // special floats, where `<` gives no total order. The double `&&` comes
+    // from `iter()` yielding `&Temp` and `max_by` passing references to
+    // those items.
     let by_heat = |a: &&Temp, b: &&Temp| a.celsius.total_cmp(&b.celsius);
     temps
         .iter()
@@ -477,22 +474,22 @@ pub fn main_temp(temps: &[Temp]) -> Option<&Temp> {
         .or_else(|| temps.iter().max_by(by_heat))
 }
 
-// --- Disques ------------------------------------------------------------------------------
+// --- Disks -------------------------------------------------------------------
 
-/// Occupation d'un système de fichiers.
+/// Usage of a file system.
 ///
-/// On ne garde pas la taille totale brute : une partie est réservée à root
-/// (souvent 5 % en ext4), ni utilisée ni disponible pour l'utilisateur.
+/// The raw total size is not kept: part of it is reserved for root
+/// (often 5 % on ext4), neither used nor available to the user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DiskUsage {
-    /// Octets utilisés.
+    /// Bytes used.
     pub used: u64,
-    /// Octets disponibles pour l'utilisateur.
+    /// Bytes available to the user.
     pub available: u64,
 }
 
 impl DiskUsage {
-    /// Taux d'occupation comme l'affiche `df` : utilisé / (utilisé + disponible).
+    /// Usage ratio as `df` shows it: used / (used + available).
     pub fn used_fraction(&self) -> f32 {
         let total = self.used.saturating_add(self.available);
         if total == 0 {
@@ -503,16 +500,16 @@ impl DiskUsage {
     }
 }
 
-/// Occupation du système de fichiers qui contient `path`.
+/// Usage of the file system that contains `path`.
 ///
-/// Appel système `statvfs` (via le crate `rustix`, qui l'expose sans
-/// `unsafe`). Les tailles sont données en blocs de `f_frsize` octets :
-/// utilisé = blocs totaux − blocs libres ; disponible = blocs libres pour un
-/// utilisateur ordinaire (`f_bavail`, hors réserve root). Chemin inexistant :
+/// `statvfs` system call (through the `rustix` crate, which exposes it
+/// without `unsafe`). Sizes are given in blocks of `f_frsize` bytes:
+/// used = total blocks − free blocks; available = blocks free for an
+/// ordinary user (`f_bavail`, excluding the root reserve). Nonexistent path:
 /// `None`.
 ///
-/// Contrairement aux autres lectures, celle-ci ne passe pas par [`Sys`] : la
-/// racine des tests n'a pas d'effet ici.
+/// Unlike the other reads, this one does not go through [`Sys`]: the test
+/// root has no effect here.
 pub fn disk_usage(path: &Path) -> Option<DiskUsage> {
     let s = rustix::fs::statvfs(path).ok()?;
     let block = s.f_frsize;
@@ -522,15 +519,15 @@ pub fn disk_usage(path: &Path) -> Option<DiskUsage> {
     })
 }
 
-// --- Mise en forme ---------------------------------------------------------------------------
+// --- Formatting --------------------------------------------------------------
 
-/// Quantité en base 1024, sur quatre caractères au plus : `850`, `1.5K`, `33K`, `128G`.
+/// Quantity in base 1024, at most four characters: `850`, `1.5K`, `33K`, `128G`.
 ///
-/// La tuile n'a de place que pour quatre caractères. On divise par 1024
-/// tant que la valeur arrondie aurait quatre chiffres (seuil 999,5 et non
-/// 1000, pour que 999,7 ne s'affiche pas « 1000 »). Une décimale n'est
-/// gardée que sous 10 (même raisonnement avec 9,95). Valeur négative ou
-/// non finie (`NaN`, infini) : « 0 ».
+/// The tile only has room for four characters. The value is divided by 1024
+/// as long as the rounded value would have four digits (threshold 999.5 and
+/// not 1000, so that 999.7 is not shown as "1000"). One decimal is kept only
+/// below 10 (same reasoning with 9.95). Negative or non-finite value
+/// (`NaN`, infinity): "0".
 pub fn human(n: f64) -> String {
     const UNITS: [&str; 6] = ["", "K", "M", "G", "T", "P"];
     let mut v = if n.is_finite() { n.max(0.0) } else { 0.0 };
@@ -548,11 +545,11 @@ pub fn human(n: f64) -> String {
     }
 }
 
-// Tests : chaque analyseur est nourri de textes écrits à la main qui imitent
-// le vrai format du noyau, cas limites compris (fichier incomplet, compteurs
-// qui reculent, sondes aberrantes, batterie de souris à ignorer). Les
-// lectures de `/sys` utilisent une arborescence factice (`fixture`).
-// `use super::*` importe tout le module parent dans le module de test.
+// Tests: each parser is fed hand-written texts that mimic the real kernel
+// format, edge cases included (incomplete file, counters going backwards,
+// aberrant sensors, mouse battery to ignore). Reads from `/sys` use a fake
+// tree (`fixture`).
+// `use super::*` imports the whole parent module into the test module.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -572,11 +569,11 @@ mod tests {
                 total: 1000
             }
         );
-        // +150 occupés sur +300 ticks.
+        // +150 busy out of +300 ticks.
         assert_eq!(cpu_usage(a_all.unwrap(), b_all.unwrap()), 0.5);
         assert_eq!(cpu_usage(a_cores[0], b_cores[0]), 1.0);
         assert_eq!(cpu_usage(a_cores[1], b_cores[1]), 0.0);
-        // Aucun tick écoulé, ou compteurs qui reculent : pas de division par zéro.
+        // No tick elapsed, or counters going backwards: no division by zero.
         assert_eq!(cpu_usage(a_all.unwrap(), a_all.unwrap()), 0.0);
         assert_eq!(cpu_usage(b_all.unwrap(), a_all.unwrap()), 0.0);
         assert_eq!(parse_stat("cpu 1 2\n"), (None, vec![]));
@@ -590,7 +587,7 @@ mod tests {
         .unwrap();
         assert_eq!(m.used_fraction(), 0.75);
         assert_eq!(m.swap_fraction(), Some(0.25));
-        // Sans MemAvailable ni swap.
+        // Without MemAvailable or swap.
         let m =
             parse_meminfo("MemTotal: 1000 kB\nMemFree: 100 kB\nBuffers: 50 kB\nCached: 350 kB\n")
                 .unwrap();
@@ -646,7 +643,7 @@ mod tests {
                 status: BatteryStatus::Charging
             })
         );
-        // Sans fichier capacity : rapport energy_now / energy_full.
+        // Without a capacity file: energy_now / energy_full ratio.
         let sys = fixture(
             "bat2",
             &[
@@ -691,10 +688,10 @@ mod tests {
         assert_eq!(temps.len(), 3);
         let main = main_temp(&temps).unwrap();
         assert_eq!((main.chip.as_str(), main.celsius), ("coretemp", 54.0));
-        // Sans sonde de processeur reconnue : la plus chaude.
+        // No recognized CPU sensor: the hottest one.
         assert_eq!(main_temp(&temps[..1]).unwrap().celsius, 71.85);
 
-        // Repli sur les zones thermiques.
+        // Fallback on thermal zones.
         let sys = fixture(
             "thermal",
             &[
@@ -709,8 +706,8 @@ mod tests {
         assert!(read_temps(&fixture("notemp", &[])).is_empty());
     }
 
-    // Seul test qui lit la vraie machine : on ne vérifie que la cohérence
-    // (bornes), pas des valeurs exactes.
+    // The only test that reads the real machine: only consistency (bounds) is
+    // checked, not exact values.
     #[test]
     fn disk_usage_of_root() {
         let d = disk_usage(Path::new("/")).unwrap();
@@ -727,8 +724,8 @@ mod tests {
         );
     }
 
-    // Garantit le format sur quatre caractères au plus, y compris aux seuils
-    // de changement d'unité et pour les valeurs invalides.
+    // Guarantees the four-character-at-most format, including at the unit
+    // change thresholds and for invalid values.
     #[test]
     fn human_readable_quantities() {
         let cases = [

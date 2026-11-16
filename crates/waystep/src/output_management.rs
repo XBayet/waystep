@@ -1,50 +1,49 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Réglage des écrans : `wlr-output-management-unstable-v1` (wlr-randr,
-//! kanshi, wdisplays).
+//! Screen settings: `wlr-output-management-unstable-v1` (wlr-randr, kanshi,
+//! wdisplays).
 //!
-//! Appliqués : résolution (modes de l'écran ; tout mode en imbriqué),
-//! rotation, échelle, position. Refusée : l'extinction d'un écran.
+//! Applied: resolution (the screen's modes; any mode when nested), rotation,
+//! scale, position. Rejected: turning a screen off.
 //!
-//! # Le protocole en bref
+//! # The protocol in brief
 //!
-//! Un **protocole** Wayland est un ensemble d'objets et de messages entre
-//! client et compositeur. Celui-ci en définit plusieurs :
+//! A Wayland **protocol** is a set of objects and messages between client
+//! and compositor. This one defines several:
 //!
-//! - `zwlr_output_manager_v1` : le **global** (objet de départ que le client
-//!   découvre) ; le compositeur y annonce les écrans, puis envoie `done`
-//!   avec un **sérial** qui identifie cette version de l'état ;
-//! - `zwlr_output_head_v1` (« tête ») : un écran tel que le client le voit
-//!   (nom, taille physique, position, échelle, rotation, mode courant) ;
-//! - `zwlr_output_mode_v1` : un mode (résolution + fréquence) d'une tête ;
-//! - `zwlr_output_configuration_v1` : une demande de changement que le
-//!   client construit tête par tête, puis soumet par `test` (vérifier
-//!   seulement) ou `apply` (appliquer) ; le compositeur répond
-//!   `succeeded`, `failed` ou `cancelled` (état périmé) ;
-//! - `zwlr_output_configuration_head_v1` : les réglages demandés pour une tête.
+//! - `zwlr_output_manager_v1`: the **global** (the starting object the
+//!   client discovers); the compositor announces the screens on it, then
+//!   sends `done` with a **serial** identifying this version of the state;
+//! - `zwlr_output_head_v1` ("head"): a screen as the client sees it (name,
+//!   physical size, position, scale, rotation, current mode);
+//! - `zwlr_output_mode_v1`: a mode (resolution + refresh rate) of a head;
+//! - `zwlr_output_configuration_v1`: a change request that the client builds
+//!   head by head, then submits with `test` (check only) or `apply`; the
+//!   compositor answers `succeeded`, `failed` or `cancelled` (stale state);
+//! - `zwlr_output_configuration_head_v1`: the settings requested for one head.
 //!
-//! # Place dans l'ensemble
+//! # Place in the whole
 //!
-//! Le global est créé par [`create_global`] au démarrage. Les autres
-//! modules appellent [`Waystep::output_management_refresh`] dès que les
-//! sorties changent (branchement dans `udev.rs`, rechargement dans
-//! `ipc.rs`…). Les changements de mode passent par
-//! `Waystep::set_output_mode` (`outputs.rs`), qui délègue au backend.
+//! The global is created by [`create_global`] at startup. Other modules
+//! call [`Waystep::output_management_refresh`] whenever the outputs change
+//! (hotplug in `udev.rs`, reload in `ipc.rs`…). Mode changes go through
+//! `Waystep::set_output_mode` (`outputs.rs`), which delegates to the
+//! backend.
 //!
-//! # Notions rencontrées
+//! # Notions met here
 //!
-//! - **traits `GlobalDispatch` / `Dispatch`** : wayland-server appelle
-//!   `bind` quand un client s'attache au global, et `request` pour chaque
-//!   message reçu sur un objet. Chaque objet porte des « données
-//!   utilisateur » (le troisième paramètre de type : `()`, `Output`,
-//!   `ConfigData`…) qu'on retrouve à chaque requête.
-//! - **`Arc<Mutex<…>>`** : la configuration en cours est partagée entre
-//!   l'objet configuration et ses objets « tête de configuration ».
-//!   wayland-server exige des données partageables entre threads, d'où
-//!   `Arc` (compteur de références atomique) et `Mutex` (verrou) plutôt
-//!   que `Rc<RefCell<…>>`. `lock().unwrap()` prend le verrou.
-//! - **`std::mem::take`** : sort une valeur d'un champ en y laissant la
-//!   valeur par défaut, pour la modifier pendant qu'on emprunte `self`.
-//! - **`post_error`** : erreur de protocole ; le client fautif est déconnecté.
+//! - **`GlobalDispatch` / `Dispatch` traits**: wayland-server calls `bind`
+//!   when a client binds the global, and `request` for every message
+//!   received on an object. Each object carries "user data" (the third type
+//!   parameter: `()`, `Output`, `ConfigData`…) that is handed back with each
+//!   request.
+//! - **`Arc<Mutex<…>>`**: the configuration being built is shared between
+//!   the configuration object and its "configuration head" objects.
+//!   wayland-server requires data that can be shared between threads, hence
+//!   `Arc` (atomic reference counter) and `Mutex` (lock) rather than
+//!   `Rc<RefCell<…>>`. `lock().unwrap()` takes the lock.
+//! - **`std::mem::take`**: moves a value out of a field, leaving the default
+//!   value behind, so it can be modified while `self` is borrowed.
+//! - **`post_error`**: protocol error; the offending client is disconnected.
 
 use std::sync::{Arc, Mutex};
 
@@ -68,24 +67,24 @@ use smithay::{
 
 use crate::Waystep;
 
-/// Version du protocole annoncée (la 4 ajoute la synchronisation adaptative).
+/// Advertised protocol version (version 4 adds adaptive sync).
 const VERSION: u32 = 4;
 
-/// Ce qu'un client voit d'une sortie : la tête et ses modes.
+/// What a client sees of an output: the head and its modes.
 struct Head {
-    /// Sortie décrite par cette tête.
+    /// Output described by this head.
     output: Output,
-    /// Objet tête côté client.
+    /// Client-side head object.
     head: ZwlrOutputHeadV1,
-    /// Modes annoncés, avec l'objet mode correspondant côté client.
+    /// Advertised modes, with the matching client-side mode object.
     modes: Vec<(Mode, ZwlrOutputModeV1)>,
-    /// Dernier état envoyé, pour n'envoyer ensuite que les différences.
+    /// Last state sent, so that only the differences are sent afterwards.
     sent: HeadState,
 }
 
-/// État annoncé d'une sortie.
+/// Advertised state of an output.
 ///
-/// `#[derive(PartialEq)]` permet de comparer deux états avec `==` / `!=`.
+/// `#[derive(PartialEq)]` allows comparing two states with `==` / `!=`.
 #[derive(Debug, Clone, PartialEq)]
 struct HeadState {
     mode: Option<Mode>,
@@ -94,26 +93,26 @@ struct HeadState {
     scale: f64,
 }
 
-/// Un client attaché au global, et les têtes qu'on lui a annoncées.
+/// A client bound to the global, and the heads announced to it.
 struct Manager {
     manager: ZwlrOutputManagerV1,
     heads: Vec<Head>,
 }
 
-/// État du protocole, rangé dans `Waystep::output_management`.
+/// Protocol state, stored in `Waystep::output_management`.
 pub struct OutputManagement {
-    /// Un gestionnaire par client attaché.
+    /// One manager per bound client.
     managers: Vec<Manager>,
-    /// Sérial de l'état courant des sorties, envoyé avec `done`. Une
-    /// configuration construite sur un sérial plus ancien est annulée.
+    /// Serial of the current output state, sent with `done`. A
+    /// configuration built on an older serial is cancelled.
     serial: u32,
 }
 
-/// Valeur initiale écrite à la main (et non dérivée) parce que le sérial
-/// doit commencer à 1.
+/// Initial value written by hand (rather than derived) because the serial
+/// must start at 1.
 impl Default for OutputManagement {
     fn default() -> Self {
-        // Jamais 0 : wlr-randr attend un numéro non nul.
+        // Never 0: wlr-randr expects a non-zero number.
         OutputManagement {
             managers: Vec::new(),
             serial: 1,
@@ -121,38 +120,38 @@ impl Default for OutputManagement {
     }
 }
 
-/// Réglages demandés pour une sortie.
+/// Settings requested for an output.
 ///
-/// Chaque champ est un `Option` : `None` = « pas de changement demandé ».
+/// Each field is an `Option`: `None` = "no change requested".
 #[derive(Debug, Default, Clone)]
 struct HeadConfig {
-    /// Un des modes annoncés de l'écran.
+    /// One of the screen's advertised modes.
     mode: Option<Mode>,
-    /// Mode libre (largeur, hauteur, fréquence en mHz), accepté seulement
-    /// en mode imbriqué.
+    /// Free-form mode (width, height, refresh rate in mHz), only accepted in
+    /// nested mode.
     custom_mode: Option<(i32, i32, i32)>,
     position: Option<Point<i32, Logical>>,
     transform: Option<Transform>,
     scale: Option<f64>,
 }
 
-/// Configuration en cours de construction par un client.
+/// Configuration being built by a client.
 pub struct PendingConfig {
-    /// Sérial sur lequel le client s'est basé.
+    /// Serial the client based itself on.
     serial: u32,
-    /// `None` : sortie à éteindre.
+    /// `None`: output to turn off.
     heads: Vec<(Output, Option<HeadConfig>)>,
-    /// Une configuration ne sert qu'une fois (test ou application).
+    /// A configuration can only be used once (test or apply).
     used: bool,
 }
 
-/// Données de l'objet configuration : la configuration partagée.
+/// Data of the configuration object: the shared configuration.
 type ConfigData = Arc<Mutex<PendingConfig>>;
-/// Données d'un objet « tête de configuration » : la configuration
-/// partagée et l'indice de la tête dans `heads` (`usize::MAX` = aucune).
+/// Data of a "configuration head" object: the shared configuration and the
+/// index of the head in `heads` (`usize::MAX` = none).
 type ConfigHeadData = (ConfigData, usize);
 
-/// Crée le global du protocole ; appelée une fois au démarrage.
+/// Creates the protocol's global; called once at startup.
 pub fn create_global(dh: &DisplayHandle) {
     dh.create_global::<Waystep, ZwlrOutputManagerV1, _>(VERSION, ());
 }
@@ -160,9 +159,9 @@ pub fn create_global(dh: &DisplayHandle) {
 use crate::outputs::user_transform;
 
 impl Waystep {
-    /// État actuel d'une sortie, sous la forme annoncée aux clients. La
-    /// rotation est celle choisie par l'utilisateur (`outputs.rs`), pas la
-    /// rotation interne de la sortie.
+    /// Current state of an output, in the form advertised to clients. The
+    /// rotation is the one chosen by the user (`outputs.rs`), not the
+    /// output's internal rotation.
     fn head_state(&self, output: &Output) -> HeadState {
         HeadState {
             mode: output.current_mode(),
@@ -176,15 +175,15 @@ impl Waystep {
         }
     }
 
-    /// Crée la tête d'une sortie pour un client et lui envoie tout son état.
+    /// Creates an output's head for a client and sends it the whole state.
     ///
-    /// Renvoie `None` si le client a disparu ou si l'objet n'a pas pu être
-    /// créé. L'ordre des messages suit le protocole : annonce de la tête,
-    /// description, modes, puis état courant (sans `done`, envoyé par
-    /// l'appelant).
+    /// Returns `None` if the client is gone or the object could not be
+    /// created. The message order follows the protocol: head announcement,
+    /// description, modes, then current state (without `done`, which the
+    /// caller sends).
     fn announce_head(&self, manager: &ZwlrOutputManagerV1, output: &Output) -> Option<Head> {
-        // Étape 1 : création de l'objet tête côté client ; ses données
-        // utilisateur sont la sortie, retrouvée dans les requêtes du client.
+        // Step 1: create the client-side head object; its user data is the
+        // output, found again in the client's requests.
         let client = manager.client()?;
         let dh = &self.display_handle;
         let head = client
@@ -197,7 +196,7 @@ impl Waystep {
         if props.size.w > 0 && props.size.h > 0 {
             head.physical_size(props.size.w, props.size.h);
         }
-        // Étape 2 : un objet mode par mode de l'écran, le préféré marqué.
+        // Step 2: one mode object per screen mode, the preferred one marked.
         let mut modes = Vec::new();
         let preferred = output.preferred_mode();
         for mode in output.modes() {
@@ -216,13 +215,13 @@ impl Waystep {
             }
             modes.push((mode, res));
         }
-        // Les messages ajoutés par une version plus récente du protocole ne
-        // sont envoyés qu'aux clients qui la connaissent.
+        // Messages added by a newer protocol version are only sent to the
+        // clients that know it.
         if head.version() >= 2 {
             head.make(props.make.clone());
             head.model(props.model.clone());
         }
-        // Étape 3 : état complet.
+        // Step 3: full state.
         let sent = self.head_state(output);
         send_head_state(&head, &modes, &sent, None);
         Some(Head {
@@ -233,22 +232,22 @@ impl Waystep {
         })
     }
 
-    /// À appeler quand les sorties changent (branchement, échelle, position…) :
-    /// les clients reçoivent les différences, puis `done`.
+    /// To be called when the outputs change (hotplug, scale, position…):
+    /// clients receive the differences, then `done`.
     ///
-    /// Pour chaque client : les têtes des sorties disparues sont closes
-    /// (`finished`), les nouvelles sorties annoncées, les autres mises à
-    /// jour. Si quelque chose a changé, le sérial avance et tous les clients
-    /// reçoivent `done` : leurs configurations en cours deviennent périmées.
+    /// For each client: heads of vanished outputs are closed (`finished`),
+    /// new outputs are announced, the others updated. If anything changed,
+    /// the serial moves forward and every client receives `done`: their
+    /// in-progress configurations become stale.
     pub fn output_management_refresh(&mut self) {
         let outputs: Vec<Output> = self.space.outputs().cloned().collect();
-        // La liste des clients est sortie de `self` le temps de la boucle :
-        // `announce_head` emprunte `self` en lecture pendant qu'on modifie
-        // les têtes, ce que Rust refuserait sur le même champ.
+        // The client list is moved out of `self` for the duration of the
+        // loop: `announce_head` borrows `self` for reading while the heads
+        // are being modified, which Rust would reject on the same field.
         let mut managers = std::mem::take(&mut self.output_management.managers);
         let mut changed = false;
         for m in &mut managers {
-            // Sorties disparues.
+            // Vanished outputs.
             m.heads.retain(|h| {
                 let keep = outputs.contains(&h.output);
                 if !keep {
@@ -260,7 +259,7 @@ impl Waystep {
                 }
                 keep
             });
-            // Sorties nouvelles ou modifiées.
+            // New or modified outputs.
             for output in &outputs {
                 match m.heads.iter_mut().find(|h| h.output == *output) {
                     None => {
@@ -282,8 +281,8 @@ impl Waystep {
         }
         self.output_management.managers = managers;
         if changed {
-            // `wrapping_add` repasse à 0 après le maximum au lieu de paniquer ;
-            // `max(1)` évite alors la valeur 0.
+            // `wrapping_add` goes back to 0 after the maximum instead of
+            // panicking; `max(1)` then avoids the value 0.
             self.output_management.serial = self.output_management.serial.wrapping_add(1).max(1);
             let serial = self.output_management.serial;
             for m in &self.output_management.managers {
@@ -292,14 +291,13 @@ impl Waystep {
         }
     }
 
-    /// Vérifie (et, si `apply`, applique) une configuration.
+    /// Checks (and, if `apply`, applies) a configuration.
     ///
-    /// Appelée par les requêtes `test` et `apply` du client. Toute la
-    /// vérification a lieu avant la moindre modification ; l'application
-    /// suit, sortie par sortie.
+    /// Called by the client's `test` and `apply` requests. All checks happen
+    /// before any change; applying follows, output by output.
     fn run_config(&mut self, config: &ZwlrOutputConfigurationV1, data: &ConfigData, apply: bool) {
-        // Étape 1 : contrôles du protocole (usage unique, sérial à jour,
-        // toutes les sorties mentionnées).
+        // Step 1: protocol checks (single use, up-to-date serial, every
+        // output mentioned).
         let mut pending = data.lock().unwrap();
         if pending.used {
             config.post_error(
@@ -309,8 +307,8 @@ impl Waystep {
             return;
         }
         pending.used = true;
-        // Configuration périmée (écran branché entre-temps) : annulée, avant
-        // tout contrôle ; le client recommence avec les nouvelles sorties.
+        // Stale configuration (screen plugged in meanwhile): cancelled before
+        // any other check; the client starts over with the new outputs.
         if pending.serial != self.output_management.serial {
             config.cancelled();
             return;
@@ -326,10 +324,9 @@ impl Waystep {
             );
             return;
         }
-        // Étape 2 : vérification de chaque sortie et préparation de la
-        // liste des changements.
-        // Vérification : modes connus de l'écran (ou personnalisés en mode
-        // imbriqué), échelles raisonnables. L'extinction n'est pas prise en charge.
+        // Step 2: check each output and prepare the list of changes.
+        // Checks: modes known to the screen (or custom ones in nested mode),
+        // reasonable scales. Turning a screen off is not supported.
         let mut changes = Vec::new();
         for (output, conf) in &pending.heads {
             let Some(conf) = conf else {
@@ -340,9 +337,8 @@ impl Waystep {
                 config.failed();
                 return;
             };
-            // Mode retenu et indicateur « personnalisé ». Le `match` sur un
-            // couple traite les quatre combinaisons ; `_` accepte n'importe
-            // quelle valeur.
+            // Selected mode and "custom" flag. The `match` on a pair handles
+            // the four combinations; `_` accepts any value.
             let mode = match (conf.mode, conf.custom_mode) {
                 (Some(m), _) => Some((m, false)),
                 (None, Some((w, h, refresh))) => {
@@ -377,12 +373,12 @@ impl Waystep {
                 conf.position,
             ));
         }
-        // Le verrou est rendu avant d'appliquer : les fonctions appelées
-        // ensuite n'en ont pas besoin et peuvent prendre du temps.
+        // The lock is released before applying: the functions called next do
+        // not need it and may take some time.
         drop(pending);
-        // Étape 3 : application (requête `apply` seulement). Un mode refusé
-        // par le backend interrompt tout ; les clients reçoivent alors l'état
-        // réel des sorties.
+        // Step 3: apply (`apply` request only). A mode rejected by the
+        // backend aborts everything; clients then receive the actual state
+        // of the outputs.
         if apply {
             for (output, mode, transform, scale, position) in changes {
                 if let Some((mode, custom)) = mode {
@@ -412,7 +408,7 @@ impl Waystep {
                     "sortie réglée"
                 );
             }
-            // Les menus ouverts se rapportaient à l'ancienne géométrie.
+            // Open menus referred to the old geometry.
             self.close_menus();
             self.full_redraw = self.full_redraw.max(2);
             self.output_management_refresh();
@@ -421,12 +417,12 @@ impl Waystep {
     }
 }
 
-/// Envoie l'état d'une tête (complet si `before` est `None`, sinon les
-/// différences), sans `done`.
+/// Sends a head's state (in full if `before` is `None`, otherwise only the
+/// differences), without `done`.
 ///
-/// `is_none_or(|b| …)` est vrai si `before` est absent, ou si la condition
-/// est vraie sur sa valeur : soit tout envoyer, soit seulement ce qui a changé.
-/// Le mode courant n'est envoyé que s'il fait partie des modes annoncés.
+/// `is_none_or(|b| …)` is true if `before` is absent, or if the condition
+/// holds for its value: either send everything, or only what changed.
+/// The current mode is only sent if it is one of the advertised modes.
 fn send_head_state(
     head: &ZwlrOutputHeadV1,
     modes: &[(Mode, ZwlrOutputModeV1)],
@@ -455,10 +451,10 @@ fn send_head_state(
     }
 }
 
-/// Attachement d'un client au global : on lui annonce toutes les sorties
-/// puis `done`, et on le mémorise pour les mises à jour suivantes.
+/// A client binds the global: all outputs are announced to it, then `done`,
+/// and it is remembered for later updates.
 impl GlobalDispatch<ZwlrOutputManagerV1, (), Waystep> for Waystep {
-    /// Invisible aux applications isolées (voir [`crate::state::trusted`]).
+    /// Invisible to sandboxed applications (see [`crate::state::trusted`]).
     fn can_view(client: smithay::reexports::wayland_server::Client, _: &()) -> bool {
         crate::state::trusted(&client)
     }
@@ -485,8 +481,8 @@ impl GlobalDispatch<ZwlrOutputManagerV1, (), Waystep> for Waystep {
     }
 }
 
-/// Requêtes sur le gestionnaire : créer une configuration (portant le
-/// sérial que le client a vu), ou cesser de recevoir les mises à jour.
+/// Requests on the manager: create a configuration (carrying the serial the
+/// client saw), or stop receiving updates.
 impl Dispatch<ZwlrOutputManagerV1, (), Waystep> for Waystep {
     fn request(
         state: &mut Waystep,
@@ -519,7 +515,7 @@ impl Dispatch<ZwlrOutputManagerV1, (), Waystep> for Waystep {
         }
     }
 
-    /// Objet détruit (client parti) : on l'oublie.
+    /// Object destroyed (client gone): forget it.
     fn destroyed(
         state: &mut Waystep,
         _: smithay::reexports::wayland_server::backend::ClientId,
@@ -543,11 +539,11 @@ impl Dispatch<ZwlrOutputHeadV1, Output, Waystep> for Waystep {
         _: &DisplayHandle,
         _: &mut DataInit<'_, Waystep>,
     ) {
-        // Seule requête : release (destructeur).
+        // Only request: release (destructor).
     }
 }
 
-/// Les objets mode n'ont pas de requête utile (seulement `release`).
+/// Mode objects have no useful request (only `release`).
 impl Dispatch<ZwlrOutputModeV1, (Output, Mode), Waystep> for Waystep {
     fn request(
         _: &mut Waystep,
@@ -561,8 +557,8 @@ impl Dispatch<ZwlrOutputModeV1, (Output, Mode), Waystep> for Waystep {
     }
 }
 
-/// Construction d'une configuration : le client active (`enable_head`) ou
-/// désactive (`disable_head`) chaque tête, puis demande `test` ou `apply`.
+/// Building a configuration: the client enables (`enable_head`) or disables
+/// (`disable_head`) each head, then asks for `test` or `apply`.
 impl Dispatch<ZwlrOutputConfigurationV1, ConfigData, Waystep> for Waystep {
     fn request(
         state: &mut Waystep,
@@ -575,15 +571,15 @@ impl Dispatch<ZwlrOutputConfigurationV1, ConfigData, Waystep> for Waystep {
     ) {
         use zwlr_output_configuration_v1::Request;
         match request {
-            // Activation d'une tête : on crée l'objet « tête de
-            // configuration » qui recevra ses réglages, avec l'indice de son
-            // entrée dans `heads`. Le protocole exige de créer l'objet `id`
-            // même en cas de refus, d'où l'indice `usize::MAX` (« aucune »).
+            // Enabling a head: create the "configuration head" object that
+            // will receive its settings, with the index of its entry in
+            // `heads`. The protocol requires creating the `id` object even
+            // when refusing, hence the `usize::MAX` index ("none").
             Request::EnableHead { id, head } => {
                 let output = head.data::<Output>().cloned();
                 let mut pending = data.lock().unwrap();
                 let Some(output) = output else {
-                    // Tête inconnue : l'objet est créé mais ne règle rien.
+                    // Unknown head: the object is created but sets nothing.
                     drop(pending);
                     data_init.init(id, (data.clone(), usize::MAX));
                     return;
@@ -602,7 +598,7 @@ impl Dispatch<ZwlrOutputConfigurationV1, ConfigData, Waystep> for Waystep {
                 drop(pending);
                 data_init.init(id, (data.clone(), index));
             }
-            // Désactivation : notée (`None`), puis refusée par `run_config`.
+            // Disabling: recorded (`None`), then rejected by `run_config`.
             Request::DisableHead { head } => {
                 let Some(output) = head.data::<Output>().cloned() else {
                     return;
@@ -624,10 +620,10 @@ impl Dispatch<ZwlrOutputConfigurationV1, ConfigData, Waystep> for Waystep {
     }
 }
 
-/// Réglages d'une tête activée. Chaque réglage ne peut être donné qu'une
-/// fois (erreur `AlreadySet` sinon) ; les valeurs manifestement invalides
-/// sont refusées par une erreur de protocole. Les contrôles plus fins
-/// (mode accepté par l'écran, plage d'échelle) ont lieu dans `run_config`.
+/// Settings of an enabled head. Each setting can only be given once
+/// (`AlreadySet` error otherwise); obviously invalid values are rejected
+/// with a protocol error. Finer checks (mode accepted by the screen, scale
+/// range) happen in `run_config`.
 impl Dispatch<ZwlrOutputConfigurationHeadV1, ConfigHeadData, Waystep> for Waystep {
     fn request(
         _: &mut Waystep,
@@ -640,12 +636,12 @@ impl Dispatch<ZwlrOutputConfigurationHeadV1, ConfigHeadData, Waystep> for Wayste
     ) {
         use zwlr_output_configuration_head_v1::{Error, Request};
         let mut pending = data.lock().unwrap();
-        // Indice invalide (tête refusée) ou tête désactivée : rien à régler.
+        // Invalid index (rejected head) or disabled head: nothing to set.
         let Some((_, Some(conf))) = pending.heads.get_mut(*index) else {
             return;
         };
-        // Petite fermeture locale pour l'erreur « réglage déjà donné »,
-        // commune à toutes les branches.
+        // Small local closure for the "setting already given" error, shared
+        // by every branch.
         let already = |res: &ZwlrOutputConfigurationHeadV1| {
             res.post_error(Error::AlreadySet, "réglage déjà donné");
         };
@@ -682,8 +678,8 @@ impl Dispatch<ZwlrOutputConfigurationHeadV1, ConfigHeadData, Waystep> for Wayste
                 if conf.transform.is_some() {
                     return already(res);
                 }
-                // `WEnum` : valeur d'énumération venue du client, connue
-                // (`Value`) ou non (`Unknown`, client plus récent ou fautif).
+                // `WEnum`: enum value coming from the client, either known
+                // (`Value`) or not (`Unknown`, newer or buggy client).
                 match transform {
                     WEnum::Value(t) => conf.transform = Some(t.into()),
                     WEnum::Unknown(_) => {

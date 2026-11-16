@@ -1,50 +1,50 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Dessin des éléments propres à Waystep : barres de titre, barres de
-//! redimensionnement, tuiles du dock et icônes.
+//! Drawing of Waystep's own elements: title bars, resize bars, dock tiles
+//! and icons.
 //!
-//! Tout est dessiné en pixels physiques à partir de tailles logiques et d'un
-//! facteur d'échelle (`scale`), entier ou fractionnaire : rien n'est agrandi
-//! après coup, d'où un rendu net en 4K.
+//! Everything is drawn in physical pixels from logical sizes and a scale
+//! factor (`scale`), integer or fractional: nothing is enlarged after the
+//! fact, hence a sharp rendering in 4K.
 //!
-//! Ce crate ne dépend pas de Smithay : il produit des [`Pixmap`] RGBA
-//! prémultipliés que le compositeur téléverse en textures.
+//! This crate does not depend on Smithay: it produces premultiplied RGBA
+//! [`Pixmap`]s that the compositor uploads as textures.
 //!
-//! # Rôle dans l'ensemble
+//! # Role in the whole
 //!
-//! Ce fichier est la racine du crate (la « bibliothèque » `waystep_render`).
-//! Il déclare les sous-modules et choisit ce qui est visible de l'extérieur.
-//! Le compositeur et l'exemple `preview` n'importent que ce qui est ré-exporté
-//! ici ; ils n'ont pas à connaître le découpage interne en fichiers.
+//! This file is the crate root (the `waystep_render` "library"). It declares
+//! the submodules and chooses what is visible from the outside. The
+//! compositor and the `preview` example only import what is re-exported
+//! here; they do not need to know how the code is split into files.
 //!
-//! - `theme` : couleurs et dimensions des thèmes intégrés, choisis par leur
-//!   nom dans la configuration ;
-//! - `text` : mise en forme et rendu du texte ;
-//! - `draw` : barres de titre, barres de redimensionnement, tuiles, Clip ;
-//! - `menu` : menus (racine, sous-menus, flèches de défilement) ;
-//! - `panel` : bulles d'aide (balloons) et panneau de bascule de fenêtres ;
-//! - `icon` : recherche et rastérisation des icônes de thème.
+//! - `theme`: colors and dimensions of the built-in themes, chosen by name
+//!   in the configuration;
+//! - `text`: text layout and rendering;
+//! - `draw`: title bars, resize bars, tiles, Clip;
+//! - `menu`: menus (root, submenus, scroll arrows);
+//! - `panel`: help balloons and the window switch panel;
+//! - `icon`: lookup and rasterization of theme icons.
 //!
-//! # Notions Rust rencontrées ici
+//! # Rust notions met here
 //!
-//! - **Modules et visibilité** : `mod x;` inclut le fichier `x.rs` comme
-//!   sous-module privé ; `pub mod x;` le rend accessible de l'extérieur.
-//!   Par défaut, tout est privé en Rust : il faut `pub` pour exposer.
-//! - **Ré-export** (`pub use`) : rend un élément d'un sous-module accessible
-//!   directement à la racine, par exemple `waystep_render::titlebar` au lieu
-//!   de `waystep_render::draw::titlebar`. Cela fixe l'API publique
-//!   indépendamment de l'organisation des fichiers.
-//! - **Attributs** (`#[derive(...)]`) : instructions données au compilateur.
-//!   `derive` génère automatiquement des implémentations de traits
-//!   (copie, comparaison, affichage de débogage).
+//! - **Modules and visibility**: `mod x;` includes the file `x.rs` as a
+//!   private submodule; `pub mod x;` makes it reachable from the outside.
+//!   Everything is private by default in Rust: `pub` is needed to expose it.
+//! - **Re-export** (`pub use`): makes an item of a submodule reachable
+//!   directly at the root, for example `waystep_render::titlebar` instead of
+//!   `waystep_render::draw::titlebar`. This fixes the public API
+//!   independently of how the files are organized.
+//! - **Attributes** (`#[derive(...)]`): instructions given to the compiler.
+//!   `derive` automatically generates trait implementations (copy,
+//!   comparison, debug display).
 
-// On ré-exporte tiny-skia (via resvg, qui l'embarque déjà) pour que les
-// utilisateurs du crate manipulent exactement la même version de `Pixmap`,
-// `Color`, etc., sans devoir ajouter eux-mêmes la dépendance.
+// tiny-skia is re-exported (through resvg, which already bundles it) so that
+// users of the crate handle exactly the same version of `Pixmap`, `Color`,
+// etc., without having to add the dependency themselves.
 pub use resvg::tiny_skia;
 
-// Déclaration des sous-modules. `icon` et `theme` sont publics car leurs
-// fonctions et types annexes sont utilisés tels quels par le compositeur ;
-// les autres restent privés et n'exposent que ce qui est ré-exporté plus bas.
+// Submodule declarations. `icon` and `theme` are public because their helper
+// functions and types are used as is by the compositor; the others stay
+// private and only expose what is re-exported below.
 mod draw;
 pub mod icon;
 mod menu;
@@ -52,8 +52,8 @@ mod panel;
 mod text;
 pub mod theme;
 
-// API publique du crate : fonctions de dessin et types de description
-// (« vues ») que le compositeur remplit avant de demander un rendu.
+// Public API of the crate: drawing functions and description types
+// ("views") that the compositor fills in before asking for a rendering.
 pub use draw::{
     clip_part, dim, resizebar, running_mark, tile, titlebar, ClipPart, TileContent, TitlebarState,
 };
@@ -65,15 +65,15 @@ pub use text::{Align, TextRenderer};
 pub use theme::Theme;
 pub use tiny_skia::Pixmap;
 
-/// Rectangle en unités logiques, relatif à l'élément qui le contient.
+/// Rectangle in logical units, relative to the element that contains it.
 ///
-/// Sert surtout au test de position du pointeur (quel bouton de la barre de
-/// titre est survolé, par exemple). Les coordonnées sont en `f64` car les
-/// positions du pointeur Wayland sont fractionnaires.
+/// Mostly used for pointer hit testing (which title bar button is hovered,
+/// for example). Coordinates are `f64` because Wayland pointer positions are
+/// fractional.
 ///
-/// `#[derive(Clone, Copy)]` rend le type copiable par simple recopie de bits :
-/// on peut le passer par valeur sans se soucier de la possession, comme un
-/// entier. `PartialEq` permet de le comparer avec `==`.
+/// `#[derive(Clone, Copy)]` makes the type copyable by a plain bit copy: it
+/// can be passed by value without worrying about ownership, like an integer.
+/// `PartialEq` allows comparing it with `==`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {
     pub x: f64,
@@ -82,32 +82,32 @@ pub struct Rect {
     pub h: f64,
 }
 
-// Un bloc `impl Type { ... }` regroupe les fonctions (méthodes) associées à
-// un type. `Self` y désigne le type lui-même.
+// An `impl Type { ... }` block groups the functions (methods) associated
+// with a type. `Self` there means the type itself.
 impl Rect {
-    /// Construit un rectangle. `const fn` permet de l'appeler à la
-    /// compilation, par exemple pour définir une constante.
+    /// Builds a rectangle. `const fn` allows calling it at compile time, for
+    /// example to define a constant.
     pub const fn new(x: f64, y: f64, w: f64, h: f64) -> Self {
         Rect { x, y, w, h }
     }
 
-    /// Indique si le point (`x`, `y`) est dans le rectangle. Le bord gauche
-    /// et le bord haut sont inclus, le bord droit et le bord bas exclus, pour
-    /// que deux rectangles adjacents ne revendiquent jamais le même point.
+    /// Tells whether the point (`x`, `y`) is inside the rectangle. The left
+    /// and top edges are included, the right and bottom edges excluded, so
+    /// that two adjacent rectangles never both claim the same point.
     ///
-    /// `&self` signifie que la méthode emprunte le rectangle en lecture
-    /// seule : l'appelant le conserve et peut continuer à s'en servir.
+    /// `&self` means the method borrows the rectangle read-only: the caller
+    /// keeps it and can go on using it.
     pub fn contains(&self, x: f64, y: f64) -> bool {
         x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
     }
 }
 
-/// Taille en pixels physiques d'une longueur logique au scale donné.
+/// Size in physical pixels of a logical length at the given scale.
 ///
-/// L'arrondi évite les décalages d'un pixel aux échelles fractionnaires
-/// (1,5×, par exemple). Le minimum de 1 garantit qu'un élément très fin
-/// (une bordure) reste visible et qu'on ne crée jamais de `Pixmap` de largeur
-/// nulle, ce que tiny-skia refuse.
+/// Rounding avoids one-pixel offsets at fractional scales (1.5×, for
+/// example). The minimum of 1 guarantees that a very thin element (a border)
+/// stays visible and that a zero-width `Pixmap` is never created, which
+/// tiny-skia refuses.
 pub fn to_physical(logical: f64, scale: f64) -> u32 {
     (logical * scale).round().max(1.0) as u32
 }

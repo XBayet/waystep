@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! `waystep-date` : éphéméride ; un clic affiche la grille du mois.
+//! `waystep-date`: date display; a click shows the month grid.
 //!
-//! Programme minimal construit sur `launch` ; le motif commun est expliqué
-//! dans `waystep-clock.rs`.
+//! Minimal program built on `launch`; the common pattern is explained
+//! in `waystep-clock.rs`.
 //!
-//! Construit un `Date` (module `time`). La fermeture a ici un
-//! corps en bloc `{ … }` : elle crée la dock-app, règle le champ public
-//! `month_view` selon `--month`, puis renvoie la valeur (dernière expression
-//! du bloc, sans `;`). `let mut` est nécessaire car on modifie `date` après
-//! sa création : en Rust, une variable est non modifiable par défaut.
+//! Builds a `Date` (module `time`). Here the closure has a
+//! block body `{ … }`: it creates the dock-app, sets the public field
+//! `month_view` according to `--month`, then returns the value (the last
+//! expression of the block, without `;`). `let mut` is required because
+//! `date` is modified after its creation: in Rust, a variable is immutable
+//! by default.
 
 use waystep_dockapps::{launch, time::Date};
 

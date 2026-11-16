@@ -1,19 +1,45 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Gestionnaire de volumes, d'après wmmount : un double clic déplie le dock
-//! et montre les volumes avec leur taux de remplissage ; un clic droit les
-//! monte ou les démonte. En plus des volumes blocs vus par `mounts`, l'utilisateur
-//! peut ajouter ses propres volumes (lecteur réseau, etc.) dans une liste
-//! persistée dans `~/.config/waystep/volumes.conf` (une ligne `nom=chemin`) :
+//! Volume manager, after wmmount: a double click unfolds the tile and shows
+//! the volumes with how full they are; a right click mounts or unmounts
+//! them. Besides the block volumes seen by `mounts`, the user can add their
+//! own volumes (network drive, etc.) to a list persisted in
+//! `~/.config/waystep/volumes.conf` (one `name=path` line each):
 //!
 //! ```text
-//! waystep-volumes --add nas=//serveur/partage   # ajoute (ou remplace)
-//! waystep-volumes --remove nas                  # retire
-//! waystep-volumes --list                        # liste
-//! waystep-volumes --volume sauvegardes=/mnt/backup   # pour la session
+//! waystep-volumes --add nas=//server/share      # add (or replace)
+//! waystep-volumes --remove nas                  # remove
+//! waystep-volumes --list                        # list
+//! waystep-volumes --volume backup=/mnt/backup   # for this session only
 //! ```
 //!
-//! Un volume personnalisé déjà monté (son point de montage apparaît dans
-//! `/proc/mounts`) n'est pas doublé : il est affiché comme volume bloc.
+//! A custom volume that is already mounted (its mount point appears in
+//! `/proc/mounts`) is not listed twice: it is shown as a block volume.
+//!
+//! ## Place in the whole
+//!
+//! The binary `src/bin/waystep-volumes.rs` handles `--add`, `--remove` and
+//! `--list` itself (with [`add_entry`], [`remove_entry`], [`config_path`])
+//! and otherwise calls [`crate::launch`] with a [`Vmgr`]. The list of block
+//! volumes comes from [`crate::mounts`] (which reads `/proc/mounts` and
+//! `/sys/block`), the disk usage from [`crate::sources::disk_usage`].
+//! The `waystep_dockapp` SDK calls [`DockApp::tick`] every two seconds and
+//! forwards clicks.
+//!
+//! Two operations may block for a long time: measuring a network share
+//! that no longer answers (`statvfs` waits for the server) and mounting
+//! (which may ask for a system password through polkit). Both run in
+//! background threads so the tile never freezes.
+//!
+//! ## Rust notions met here
+//!
+//! - `impl Fn(&str) -> Option<f32>` as a parameter type: "any closure with
+//!   this signature", resolved at compile time (static dispatch).
+//! - Threads with `move` closures and an `mpsc` channel to bring a result
+//!   back; `try_recv` never waits.
+//! - `Option` combinators: `map`, `filter`, `or_else`, `unwrap_or_else`,
+//!   `is_some_and`.
+//! - `std::process::Command` to run an external program.
+//! - Slices `args[1..]` and `to_vec()` to copy part of a vector.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -30,25 +56,27 @@ use waystep_dockapp::{
 use crate::mounts::{self, Volume};
 use crate::sources::{self, Sys};
 
-/// Deux clics gauche rapprochés déplient ou replient le dock.
+/// Two left clicks closer than this unfold or fold the tile.
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 
-/// Volumes affichés au maximum quand le dock est déplié.
+/// Maximum number of volumes shown when the tile is unfolded.
 const ROWS_MAX: usize = 5;
+/// Height of a row of the list, in pt.
 const ROW_H: f32 = 10.0;
+/// Top of the first row, in pt.
 const ROWS_Y: f32 = 7.0;
 
-/// Volume ajouté par l'utilisateur (lecteur réseau, liage, etc.).
+/// Volume added by the user (network drive, bind mount, etc.).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CustomVol {
-    /// Nom court affiché dans la liste.
+    /// Short name shown in the list.
     pub name: String,
-    /// Point de montage (`/mnt/backup`) ou cible (`//serveur/partage`).
+    /// Mount point (`/mnt/backup`) or source (`//server/share`).
     pub target: String,
 }
 
-/// Lit la configuration `nom=chemin` : les commentaires (`#`) et les lignes
-/// vides ou mal formées sont ignorés.
+/// Reads the `name=path` configuration: comments (`#`) and empty or
+/// malformed lines are ignored.
 pub fn parse_config(text: &str) -> Vec<CustomVol> {
     let mut out = Vec::new();
     for line in text.lines() {
@@ -69,7 +97,8 @@ pub fn parse_config(text: &str) -> Vec<CustomVol> {
     out
 }
 
-/// Nom d'entrée d'une ligne de configuration, `None` pour commentaire ou vide.
+/// Entry name of a configuration line, `None` for a comment or an empty
+/// line. The returned `&str` borrows from `line` (no copy).
 fn entry_name(line: &str) -> Option<&str> {
     let line = line.trim();
     if line.is_empty() || line.starts_with('#') {
@@ -80,8 +109,9 @@ fn entry_name(line: &str) -> Option<&str> {
         .filter(|n| !n.is_empty())
 }
 
-/// Ajoute (ou remplace) l'entrée `nom=chemin` en conservant le reste du
-/// fichier (commentaires, ordre).
+/// Adds (or replaces) the `name=path` entry while keeping the rest of the
+/// file (comments, order). Works on text so the binary can read, edit and
+/// write the file in three simple steps.
 pub fn add_entry(text: &str, name: &str, target: &str) -> String {
     let entry = format!("{name}={target}");
     let mut out = Vec::new();
@@ -102,7 +132,8 @@ pub fn add_entry(text: &str, name: &str, target: &str) -> String {
     s
 }
 
-/// Retire l'entrée `nom` en conservant le reste du fichier.
+/// Removes the `name` entry while keeping the rest of the file; trailing
+/// blank lines are dropped, and an emptied file becomes an empty string.
 pub fn remove_entry(text: &str, name: &str) -> String {
     let mut out: Vec<&str> = text
         .lines()
@@ -119,8 +150,9 @@ pub fn remove_entry(text: &str, name: &str) -> String {
     s
 }
 
-/// Chemin de la configuration : `$XDG_CONFIG_HOME/waystep/volumes.conf` sinon
-/// `$HOME/.config/waystep/volumes.conf`.
+/// Path of the configuration: `$XDG_CONFIG_HOME/waystep/volumes.conf`,
+/// otherwise `$HOME/.config/waystep/volumes.conf`. A relative
+/// `XDG_CONFIG_HOME` is ignored, as the XDG specification requires.
 pub fn config_path() -> PathBuf {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
@@ -130,30 +162,36 @@ pub fn config_path() -> PathBuf {
     base.join("waystep").join("volumes.conf")
 }
 
-/// Origine d'une ligne de la liste.
+/// Origin of a row of the list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-    /// Volume bloc (`/dev/…`) vu dans `/proc/mounts` ou `/sys/block`.
+    /// Block volume (`/dev/…`) seen in `/proc/mounts` or `/sys/block`.
     Block,
-    /// Volume personnalisé de la configuration.
+    /// Custom volume from the configuration.
     Custom,
 }
 
-/// Ligne de la liste (tests, galerie).
+/// Row of the list (tests, gallery).
 #[derive(Clone, Debug)]
 pub struct Row {
+    /// Label shown.
     pub name: String,
+    /// Mount point (or source, for a custom volume).
     pub target: String,
+    /// Block device (`/dev/sda1`); empty for a custom volume.
     pub device: String,
+    /// Where the row comes from, which decides how it is (un)mounted.
     pub kind: Kind,
+    /// Whether the volume is currently mounted.
     pub mounted: bool,
-    /// Taux de remplissage, `None` si inconnu (non monté).
+    /// Fill ratio, `None` if unknown (not mounted, or not measured yet).
     pub fraction: Option<f32>,
 }
 
-/// Fusionne les volumes système et les volumes personnalisés : montés
-/// d'abord, puis partitions non montées, puis personnalisés non montés.
-/// Un personnalisé dont le point de montage est déjà monté n'est pas doublé.
+/// Merges the system volumes and the custom volumes: mounted first, then
+/// unmounted partitions (in the order given by `vols`), then unmounted
+/// custom ones. A custom volume whose mount point is already mounted is not
+/// listed twice. `fraction` supplies the fill ratio of a mount point.
 pub fn rows(
     vols: &[Volume],
     custom: &[CustomVol],
@@ -191,9 +229,9 @@ pub fn rows(
     out
 }
 
-/// Commande de (dé)montage d'un volume personnalisé : `mount`/`umount` sur le
-/// point de montage (fonctionne avec l'option `user` de fstab ou un liage) ;
-/// `--` sépare les options du chemin, qui pourrait commencer par un tiret.
+/// Command to (un)mount a custom volume: `mount`/`umount` on the mount
+/// point (works with the `user` option in fstab, or a bind mount); `--`
+/// separates the options from the path, which could start with a dash.
 pub fn custom_args(target: &str, mounted: bool) -> Vec<String> {
     if mounted {
         vec!["umount".into(), "--".into(), target.into()]
@@ -202,26 +240,38 @@ pub fn custom_args(target: &str, mounted: bool) -> Vec<String> {
     }
 }
 
-/// Gestionnaire de volumes : dock déplié au double clic.
+/// Volume manager: the tile unfolds on a double click.
 pub struct Vmgr {
+    /// Text rasterizer required by `Painter`.
     text: TextRenderer,
+    /// Access to the system files, relative to a root.
     sys: Sys,
+    /// Configuration file of the custom volumes, re-read on each refresh.
     config: Option<PathBuf>,
+    /// Custom volumes given on the command line (`--volume`), for this
+    /// session only.
     extra: Vec<CustomVol>,
-    /// Lignes figées (tests, galerie) : `refresh` ne relit rien.
+    /// Frozen rows (tests, gallery): `refresh` re-reads nothing.
     fixed: Option<Vec<Row>>,
+    /// Rows currently shown.
     items: Vec<Row>,
+    /// Row shown when folded, and target of a right click when folded.
     selected: usize,
+    /// Whether the tile shows the whole list.
     expanded: bool,
+    /// Time of the last lone left click, to detect a double click.
     last_click: Option<Instant>,
-    /// Dernier relevé d'occupation connu (cible → taux), mesuré en fond.
+    /// Last known usage reading (target → ratio), measured in the
+    /// background.
     measures: Vec<(String, f32)>,
-    /// Relevé en cours (fil de fond) : un partage réseau injoignable fige le
-    /// relevé, jamais l'interface.
+    /// Reading in progress (background thread): an unreachable network
+    /// share freezes the reading, never the interface.
     rx: Option<Receiver<Vec<(String, f32)>>>,
 }
 
 impl Vmgr {
+    /// Manager reading the system through `sys`, the custom volumes from
+    /// `config` plus `extra`; folded at start, with a first refresh done.
     pub fn new(sys: Sys, config: Option<PathBuf>, extra: Vec<CustomVol>) -> Self {
         let mut app = Vmgr {
             text: TextRenderer::new(),
@@ -240,7 +290,8 @@ impl Vmgr {
         app
     }
 
-    /// Version de test ou d'embarquement : volumes et taux fournis directement.
+    /// Test or embedded version: volumes and ratios supplied directly; the
+    /// tile starts unfolded and never re-reads the system.
     pub fn preset(vols: Vec<Volume>, custom: Vec<CustomVol>, fractions: Vec<(&str, f32)>) -> Self {
         let items = rows(&vols, &custom, |t| {
             fractions.iter().find(|(p, _)| *p == t).map(|(_, f)| *f)
@@ -260,14 +311,17 @@ impl Vmgr {
         }
     }
 
-    /// Relit la configuration, `/proc/mounts`, `/sys/block` ; l'occupation
-    /// des volumes montés vient du dernier relevé de fond.
+    /// Re-reads the configuration, `/proc/mounts`, `/sys/block`; the usage
+    /// of mounted volumes comes from the last background reading, and a new
+    /// reading is started for the next refresh.
     pub fn refresh(&mut self) {
         self.collect();
         if let Some(fixed) = &self.fixed {
             self.items = fixed.clone();
         } else {
             let vols = mounts::volumes(&self.sys);
+            // Session volumes first, then those of the configuration file
+            // (a missing or unreadable file simply adds nothing).
             let mut custom = self.extra.clone();
             if let Some(path) = &self.config {
                 if let Ok(text) = std::fs::read_to_string(path) {
@@ -279,14 +333,16 @@ impl Vmgr {
             });
             self.spawn_measure(&vols);
         }
+        // Keep the selection valid if volumes disappeared.
         if self.selected >= self.items.len() {
             self.selected = 0;
         }
     }
 
-    /// Lance un relevé d'occupation en fil de fond (un seul à la fois) :
-    /// `statvfs` peut rester bloqué sur un partage NFS/CIFS injoignable,
-    /// l'interface continue de vivre et garde les dernières mesures.
+    /// Starts a usage reading in a background thread (only one at a time):
+    /// `statvfs` may hang on an unreachable NFS/CIFS share; the interface
+    /// keeps running and keeps the last measures. The thread receives its
+    /// own copy of the mount points (`move`), since it may outlive `vols`.
     fn spawn_measure(&mut self, vols: &[Volume]) {
         if self.rx.is_some() {
             return;
@@ -309,7 +365,8 @@ impl Vmgr {
         });
     }
 
-    /// Récupère le relevé arrivé, s'il y en a un.
+    /// Picks up the reading that arrived, if any, and allows a new one to
+    /// start.
     pub fn collect(&mut self) {
         let Some(rx) = &self.rx else {
             return;
@@ -324,7 +381,8 @@ impl Vmgr {
         }
     }
 
-    /// Ligne sous le curseur quand le dock est déplié.
+    /// Row under the pointer when the tile is unfolded (`None` when folded
+    /// or outside the rows).
     pub fn row_at(&self, y: f64) -> Option<usize> {
         if !self.expanded {
             return None;
@@ -336,10 +394,10 @@ impl Vmgr {
         Some(i as usize)
     }
 
-    /// Monte ou démonte le volume `i` — `udisksctl` pour un volume bloc,
-    /// `mount`/`umount` pour un volume personnalisé — lancé en fil de fond
-    /// (une demande de mot de passe système ne doit pas figer le dock) ;
-    /// l'état est relu au tic suivant.
+    /// Mounts or unmounts volume `i` — `udisksctl` for a block volume,
+    /// `mount`/`umount` for a custom volume — run in a background thread (a
+    /// system password prompt must not freeze the tile); the new state is
+    /// read at the next tick. The command's outcome is ignored.
     pub fn toggle(&mut self, i: usize) -> bool {
         let Some(row) = self.items.get(i) else {
             return false;
@@ -360,20 +418,23 @@ impl Vmgr {
         true
     }
 
-    /// État affiché (tests, galerie).
+    /// Rows shown (tests, gallery).
     pub fn snapshot(&self) -> Vec<Row> {
         self.items.clone()
     }
 
+    /// Whether the tile is unfolded.
     pub fn expanded(&self) -> bool {
         self.expanded
     }
 
+    /// Index of the selected row.
     pub fn selected(&self) -> usize {
         self.selected
     }
 
-    /// Couleur du voyant : vert si monté, ambre pour un personnalisé, gris sinon.
+    /// Colour of the status light: green if mounted, amber for a custom
+    /// volume, grey otherwise.
     fn dot_color(row: &Row) -> Rgba {
         if row.mounted {
             color::GREEN
@@ -384,10 +445,12 @@ impl Vmgr {
         }
     }
 
-    /// Dessin d'un état donné (tests, galerie).
+    /// Draws a given state (tests, gallery).
     pub fn draw_at(&mut self, canvas: &mut Pixmap, scale: f64, expanded: bool, rows: &[Row]) {
         let mut g = Painter::new(canvas, scale, &mut self.text);
         g.screen();
+        // Folded: the selected volume only, with its name, a large fill bar
+        // and its status light.
         if !expanded {
             let Some(row) = rows.get(self.selected) else {
                 return;
@@ -407,6 +470,8 @@ impl Vmgr {
             g.disc(32.0, 44.0, 3.0, Self::dot_color(row));
             return;
         }
+        // Unfolded: one row per volume — light, name, small fill bar (an
+        // empty track when the ratio is unknown).
         for (i, row) in rows.iter().take(ROWS_MAX).enumerate() {
             let y = ROWS_Y + i as f32 * ROW_H + ROW_H / 2.0;
             g.disc(11.0, y, 2.5, Self::dot_color(row));
@@ -428,6 +493,7 @@ impl Vmgr {
     }
 }
 
+/// The SDK contract: identity, two-second period, refresh, clicks, drawing.
 impl DockApp for Vmgr {
     fn app_id(&self) -> String {
         "waystep-volumes".into()
@@ -442,8 +508,12 @@ impl DockApp for Vmgr {
         true
     }
 
+    /// Linux button codes: 0x110 = `BTN_LEFT`, 0x111 = `BTN_RIGHT`.
     fn on_click(&mut self, _x: f64, y: f64, button: u32) -> bool {
         match button {
+            // Left: a double click folds/unfolds; a lone click on an
+            // unfolded list selects a row. After a double click the timer is
+            // cleared, so a third click does not count as another double.
             0x110 => {
                 let now = Instant::now();
                 let double = self
@@ -459,6 +529,8 @@ impl DockApp for Vmgr {
                 }
                 true
             }
+            // Right: (un)mount the row under the pointer, or the selected
+            // volume when folded.
             0x111 => {
                 let i = if self.expanded {
                     self.row_at(y)
@@ -477,11 +549,13 @@ impl DockApp for Vmgr {
     }
 }
 
+// Unit tests, compiled only by `cargo test`.
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testutil::SCALES;
 
+    /// Builds a `Volume`; an empty target means "not mounted".
     fn volume(device: &str, target: &str, fstype: &str) -> Volume {
         Volume {
             device: device.into(),
@@ -600,18 +674,18 @@ mod tests {
         );
         assert!(app.expanded());
 
-        // Premier clic : sélection, pas de bascule.
+        // First click: selection, no toggle.
         app.last_click = Some(Instant::now() - Duration::from_millis(500));
         app.on_click(0.0, 12.0, 0x110);
         assert!(app.expanded(), "un clic isolé ne bascule pas");
         assert_eq!(app.selected(), 0);
 
-        // Deuxième clic rapproché : replie.
+        // Second click soon after: folds.
         app.last_click = Some(Instant::now());
         app.on_click(0.0, 12.0, 0x110);
         assert!(!app.expanded(), "double clic : replié");
 
-        // Double clic suivant : déplie à nouveau.
+        // Next double click: unfolds again.
         app.last_click = Some(Instant::now());
         app.on_click(0.0, 12.0, 0x110);
         assert!(app.expanded(), "double clic : déplié");

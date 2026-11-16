@@ -1,29 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Moniteur système, d'après wmsysmon : temps de fonctionnement, mémoire,
-//! swap, interruptions par seconde et charge moyenne — tout depuis `/proc`.
+//! System monitor, after wmsysmon: uptime, memory, swap, interrupts per
+//! second and load average — all from `/proc`.
 //!
-//! # Place dans l'ensemble
+//! # Place in the whole
 //!
-//! Lancé par le binaire `waystep-sysmon`. Contrairement aux moniteurs de
-//! `monitors.rs`, qui montrent une seule grandeur avec un graphe, celui-ci
-//! regroupe cinq valeurs sur une seule tuile, en lignes « libellé, valeur ».
-//! Il réutilise les analyseurs de `sources` (mémoire, charge) et ajoute ici
-//! les deux qui lui sont propres : `/proc/uptime` et la ligne `intr` de
+//! Launched by the `waystep-sysmon` binary. Unlike the monitors of
+//! `monitors.rs`, which show a single quantity with a graph, this one
+//! groups five values on a single tile, as "label, value" rows.
+//! It reuses the parsers of `sources` (memory, load) and adds here the two
+//! that are specific to it: `/proc/uptime` and the `intr` line of
 //! `/proc/stat`.
 //!
-//! Une *interruption* est un signal matériel (clavier, carte réseau,
-//! horloge…) qui force le processeur à traiter un événement ; leur fréquence
-//! donne une idée de l'activité matérielle.
+//! An *interrupt* is a hardware signal (keyboard, network card, clock…)
+//! that forces the CPU to handle an event; their frequency gives an idea
+//! of the hardware activity.
 //!
-//! # Notions Rust rencontrées ici
+//! # Rust notions met here
 //!
-//! - `Option` et l'opérateur `?` dans les petits analyseurs : chaque étape
-//!   qui peut échouer renvoie `None` à l'appelant.
-//! - `as_deref()` puis `and_then(fonction)` : on passe une fonction nommée
-//!   (`parse_uptime`) là où une fermeture est attendue.
-//! - Fonction associée sans `self` (`Self::row`) : l'équivalent d'une
-//!   méthode statique, rangée dans `impl SysMon` pour la regrouper avec le
-//!   type qui l'utilise.
+//! - `Option` and the `?` operator in the small parsers: each step that can
+//!   fail returns `None` to the caller.
+//! - `as_deref()` then `and_then(function)`: a named function
+//!   (`parse_uptime`) is passed where a closure is expected.
+//! - Associated function without `self` (`Self::row`): the equivalent of a
+//!   static method, placed in `impl SysMon` to group it with the type that
+//!   uses it.
 
 use std::time::{Duration, Instant};
 
@@ -38,28 +38,28 @@ use crate::{
     sources::{self, Mem, Sys},
 };
 
-/// Analyse `/proc/uptime` : secondes de fonctionnement.
+/// Parses `/proc/uptime`: seconds since boot.
 ///
-/// Le fichier contient deux nombres (temps écoulé depuis le démarrage, puis
-/// temps d'inactivité cumulé des processeurs) ; seul le premier est utile.
+/// The file holds two numbers (time elapsed since boot, then the cumulative
+/// idle time of the CPUs); only the first one is useful.
 pub fn parse_uptime(text: &str) -> Option<f64> {
     text.split_whitespace().next()?.parse::<f64>().ok()
 }
 
-/// Nombre d'interruptions cumulées dans `/proc/stat` (ligne `intr NNN …`).
+/// Cumulative number of interrupts in `/proc/stat` (line `intr NNN …`).
 ///
-/// Le premier nombre de la ligne est le total ; les suivants détaillent
-/// chaque source d'interruption et sont ignorés.
+/// The first number of the line is the total; the following ones detail
+/// each interrupt source and are ignored.
 pub fn parse_intr(text: &str) -> Option<u64> {
     let line = text.lines().find(|l| l.starts_with("intr "))?;
     line.split_whitespace().nth(1)?.parse::<u64>().ok()
 }
 
-/// « 2 j 03:24 » : jours, heures, minutes.
+/// "2 j 03:24": days, hours, minutes.
 ///
-/// Les jours ne sont affichés que s'il y en a au moins un. L'abréviation du
-/// jour dépend de la langue, relue ici dans l'environnement (`SysMon` ne
-/// reçoit pas la langue choisie par `launch`).
+/// Days are only shown if there is at least one. The abbreviation of "day"
+/// depends on the language, re-read here from the environment (`SysMon` does
+/// not receive the language chosen by `launch`).
 pub fn uptime_label(seconds: f64) -> String {
     let total = seconds.floor().max(0.0) as u64;
     let days = total / 86_400;
@@ -71,12 +71,12 @@ pub fn uptime_label(seconds: f64) -> String {
     }
 }
 
-/// Écran de supervision système.
+/// System supervision screen.
 ///
-/// Chaque champ vaut `None` tant que la valeur n'a pas été lue (ou si le
-/// fichier est illisible) ; la tuile affiche alors « — ». `prev_intr` garde
-/// le dernier total d'interruptions et l'instant du relevé, pour en tirer un
-/// débit par seconde au relevé suivant.
+/// Each field is `None` as long as the value has not been read (or if the
+/// file is unreadable); the tile then shows "—". `prev_intr` keeps the
+/// last interrupt total and the instant of the sample, to derive a
+/// per-second rate at the next sample.
 pub struct SysMon {
     text: TextRenderer,
     sys: Sys,
@@ -88,7 +88,7 @@ pub struct SysMon {
 }
 
 impl SysMon {
-    /// Crée le moniteur sans relever : les valeurs apparaissent au premier
+    /// Creates the monitor without sampling: the values appear at the first
     /// `tick`.
     pub fn new(sys: Sys) -> Self {
         SysMon {
@@ -102,13 +102,13 @@ impl SysMon {
         }
     }
 
-    /// Relit les quatre fichiers et met à jour les valeurs ; renvoie
-    /// toujours vrai (l'uptime change à chaque relevé, il faut redessiner).
+    /// Re-reads the four files and updates the values; always returns
+    /// true (the uptime changes at every sample, a redraw is needed).
     ///
-    /// Pour les interruptions, le débit n'est recalculé que si plus de 0,2 s
-    /// se sont écoulées depuis la référence : un intervalle trop court
-    /// donnerait une valeur très bruitée. La référence n'avance qu'à ce
-    /// moment-là.
+    /// For interrupts, the rate is only recomputed if more than 0.2 s have
+    /// passed since the reference: too short an interval would give a very
+    /// noisy value. The reference only moves forward at that
+    /// moment.
     pub fn sample(&mut self) -> bool {
         self.uptime = self
             .sys
@@ -125,8 +125,8 @@ impl SysMon {
             .read("proc/loadavg")
             .as_deref()
             .and_then(sources::parse_loadavg);
-        // Interruptions : au premier relevé, mémoriser seulement la
-        // référence ; ensuite, débit = différence / durée réelle écoulée.
+        // Interrupts: at the first sample, only remember the reference;
+        // afterwards, rate = difference / real elapsed time.
         if let Some(intr) = self.sys.read("proc/stat").as_deref().and_then(parse_intr) {
             let now = Instant::now();
             if let Some((prev, at)) = self.prev_intr {
@@ -142,8 +142,8 @@ impl SysMon {
         true
     }
 
-    /// Une ligne de la tuile : libellé discret à gauche, valeur en gras à
-    /// droite, centrés verticalement sur `y`.
+    /// One row of the tile: discreet label on the left, bold value on the
+    /// right, both vertically centered on `y`.
     fn row(g: &mut Painter, label: &str, value: &str, y: f32, value_color: Rgba) {
         g.text(label, 6.5, false, color::DIM, INNER.x, 20.0, y, Align::Left);
         g.text(
@@ -159,7 +159,7 @@ impl SysMon {
     }
 }
 
-/// Relevé toutes les 2 s ; pas de clic.
+/// Sampled every 2 s; no click.
 impl DockApp for SysMon {
     fn app_id(&self) -> String {
         "waystep-sysmon".into()
@@ -176,7 +176,7 @@ impl DockApp for SysMon {
     fn draw(&mut self, canvas: &mut Pixmap, scale: f64) {
         let mut g = Painter::new(canvas, scale, &mut self.text);
         g.screen();
-        // Temps de fonctionnement, en tête.
+        // Uptime, at the top.
         let up = self.uptime.map(uptime_label).unwrap_or_else(|| "—".into());
         g.text(
             &up,
@@ -188,8 +188,8 @@ impl DockApp for SysMon {
             11.0,
             Align::Center,
         );
-        // Mémoire et swap : valeur et fine jauge sous chaque ligne. Sans swap,
-        // la ligne SWP affiche « — » en gris et n'a pas de jauge.
+        // Memory and swap: value and a thin gauge under each row. Without
+        // swap, the SWP row shows a grey "—" and has no gauge.
         let mem = self.mem.as_ref();
         let mem_used = mem.map_or(0.0, |m| m.used_fraction());
         Self::row(
@@ -213,7 +213,7 @@ impl DockApp for SysMon {
         if let Some(f) = swap_used {
             g.bar(INNER.x, 36.0, INNER.w, 3.0, f, level_color(f));
         }
-        // Interruptions par seconde, puis charge sur 1 minute.
+        // Interrupts per second, then 1-minute load.
         Self::row(
             &mut g,
             "INT",
@@ -237,14 +237,14 @@ impl DockApp for SysMon {
     }
 }
 
-// Tests : analyseurs sur des textes types, relevé complet sur une
-// arborescence `/proc` factice, et dessin à chaque scale.
+// Tests: parsers on typical texts, full sampling on a fake `/proc` tree,
+// and drawing at each scale.
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testutil::{fixture, rgb, SCALES};
 
-    /// Moniteur sur un `/proc` factice, après un premier relevé.
+    /// Monitor on a fake `/proc`, after a first sample.
     fn app() -> SysMon {
         let mut app = SysMon::new(fixture(
             "sysmon",
@@ -292,9 +292,9 @@ mod tests {
         assert_eq!(app.intr_rate, None, "premier relevé : pas de taux");
     }
 
-    // On recule artificiellement l'instant de référence de 2 s pour franchir
-    // le seuil de 0,2 s sans attendre ; le compteur n'ayant pas bougé, le
-    // test vérifie surtout qu'un taux est bien produit.
+    // The reference instant is artificially moved back by 2 s to cross the
+    // 0.2 s threshold without waiting; since the counter did not move, the
+    // test mainly checks that a rate is produced.
     #[test]
     fn interrupt_rate_uses_the_elapsed_time() {
         let mut a = app();
@@ -311,7 +311,7 @@ mod tests {
             let px = (64.0 * scale).round() as u32;
             let mut p = Pixmap::new(px, px).unwrap();
             a.draw(&mut p, scale);
-            // Le temps de fonctionnement est écrit (pixels clairs en tête).
+            // The uptime is written (light pixels at the top).
             let s = scale as f32;
             let lit = ((10.0 * s) as u32..(54.0 * s) as u32)
                 .filter(|&x| rgb(&p, x, (12.0 * s) as u32).0 > 128)

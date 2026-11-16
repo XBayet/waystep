@@ -1,80 +1,78 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Construction de la liste des éléments à rendre pour une sortie, de l'avant
-//! vers l'arrière : dock, appicons, puis chaque fenêtre avec son cadre.
+//! Builds the list of elements to render for one output, front to back:
+//! dock, appicons, then each window with its frame.
 //!
-//! # Rôle dans l'ensemble
+//! # Role in the whole
 //!
-//! Ce module ne dessine rien lui-même à l'écran. À chaque trame, les backends
-//! (`winit.rs` pour la fenêtre de test, `udev.rs` pour le TTY/DRM,
-//! `screencopy.rs` pour les captures d'écran) appellent [`output_elements`]
-//! (et [`cursor_elements`] quand le curseur est composé par logiciel). Ils
-//! reçoivent une liste d'« éléments de rendu » qu'ils confient au moteur de
-//! rendu de Smithay. Après l'affichage, ils appellent [`post_render`] pour
-//! prévenir les clients que la trame est partie.
+//! This module draws nothing on screen by itself. On every frame, the
+//! backends (`winit.rs` for the test window, `udev.rs` for the TTY/DRM,
+//! `screencopy.rs` for screenshots) call [`output_elements`] (and
+//! [`cursor_elements`] when the cursor is composited in software). They get
+//! back a list of "render elements" that they hand to Smithay's renderer.
+//! After display, they call [`post_render`] to tell clients that the frame
+//! went out.
 //!
-//! Rappel Wayland : le compositeur (ici Waystep) est le seul programme qui
-//! dessine à l'écran. Chaque application (le « client ») dessine dans ses
-//! propres tampons, attachés à des « surfaces », puis les confie au
-//! compositeur, qui les assemble. Une « sortie » (`Output`) est un écran.
+//! Wayland reminder: the compositor (Waystep here) is the only program that
+//! draws on screen. Each application (the "client") draws into its own
+//! buffers, attached to "surfaces", then hands them to the compositor, which
+//! assembles them. An "output" (`Output`) is a screen.
 //!
-//! # Les éléments de rendu Smithay
+//! # Smithay render elements
 //!
-//! Smithay ne dessine pas une scène retenue d'une trame à l'autre : on lui
-//! donne, à chaque trame, une liste plate d'éléments, **du premier plan vers
-//! l'arrière-plan**. Chaque élément sait où il se trouve (en pixels
-//! physiques), quelle texture il affiche et quelle zone a changé depuis la
-//! trame précédente (les « dégâts », *damage*). Le traqueur de dégâts de
-//! Smithay compare les listes successives et ne redessine que ce qui a
-//! changé ; c'est pour cela que l'ordre de la liste compte (l'élément de
-//! tête masque ceux qui suivent) et que les éléments doivent garder une
-//! identité stable d'une trame à l'autre.
+//! Smithay does not keep a retained scene from one frame to the next: on
+//! every frame it is given a flat list of elements, **from foreground to
+//! background**. Each element knows where it is (in physical pixels), which
+//! texture it shows and which area changed since the previous frame (the
+//! "damage"). Smithay's damage tracker compares successive lists and only
+//! redraws what changed; that is why the order of the list matters (the
+//! first element hides those that follow) and why elements must keep a
+//! stable identity from one frame to the next.
 //!
-//! Trois sortes d'éléments servent ici, réunies dans l'énumération
-//! [`WaystepElement`] :
-//! - `Surface` : le contenu d'une surface de client (fenêtre, layer-shell,
-//!   dock-app, curseur, écran de verrouillage) ;
-//! - `Memory` : un tampon en mémoire dessiné par Waystep (tuiles, barres de
-//!   titre, menus, bulles d'aide) ;
-//! - `Solid` : un rectangle de couleur unie (aperçu d'ancrage).
+//! Three kinds of elements are used here, gathered in the
+//! [`WaystepElement`] enum:
+//! - `Surface`: the contents of a client surface (window, layer-shell,
+//!   dock-app, cursor, lock screen);
+//! - `Memory`: an in-memory buffer drawn by Waystep (tiles, title bars,
+//!   menus, help balloons);
+//! - `Solid`: a solid-colour rectangle (snap preview).
 //!
-//! # Les caches de pixmaps
+//! # Pixmap caches
 //!
-//! Le décor de Waystep est dessiné sur le processeur avec tiny-skia (crate
-//! `waystep_render`), dans un `Pixmap` (image RGBA). Redessiner une barre de
-//! titre ou une tuile à chaque trame serait coûteux, et produirait un
-//! nouveau tampon à chaque fois, donc des dégâts permanents. On garde donc
-//! le résultat dans un [`Cached`] : le tampon téléversé, accompagné de la
-//! « clé » qui l'a produit (taille, titre, focus, scale, état lancé ou
-//! caché…). À chaque trame, on recalcule la clé ; si elle est identique, on
-//! réutilise le tampon tel quel, sinon on redessine. Un tampon réutilisé
-//! garde son identité, et Smithay sait qu'il n'y a rien à redessiner.
+//! Waystep's decorations are drawn on the CPU with tiny-skia (crate
+//! `waystep_render`), into a `Pixmap` (RGBA image). Redrawing a title bar or
+//! a tile on every frame would be costly, and would produce a new buffer
+//! each time, hence permanent damage. So the result is kept in a
+//! [`Cached`]: the uploaded buffer, together with the "key" that produced it
+//! (size, title, focus, scale, running or hidden state…). On every frame the
+//! key is recomputed; if it is identical, the buffer is reused as is,
+//! otherwise it is redrawn. A reused buffer keeps its identity, and Smithay
+//! knows there is nothing to redraw.
 //!
-//! # Les échelles HiDPI
+//! # HiDPI scales
 //!
-//! Wayland distingue deux systèmes de coordonnées, que Smithay encode dans
-//! les types (`Point<i32, Logical>` et `Point<i32, Physical>`) pour
-//! empêcher de les mélanger par erreur :
-//! - les coordonnées **logiques**, celles de la disposition (le dock fait
-//!   le même nombre d'unités logiques quelle que soit la densité de
-//!   l'écran) ;
-//! - les coordonnées **physiques**, en pixels réels de l'écran.
+//! Wayland distinguishes two coordinate systems, which Smithay encodes in
+//! the types (`Point<i32, Logical>` and `Point<i32, Physical>`) to prevent
+//! mixing them up by mistake:
+//! - **logical** coordinates, those of the layout (the dock is the same
+//!   number of logical units whatever the screen density);
+//! - **physical** coordinates, in actual screen pixels.
 //!
-//! Le « scale » d'une sortie (1.0, 1.5, 2.0…) fait passer de l'un à l'autre.
-//! Le décor est dessiné directement à la résolution physique (le scale est
-//! passé aux fonctions de `waystep_render`), ce qui le garde net sur un
-//! écran 4K ; c'est aussi pourquoi le scale fait partie de chaque clé de
-//! cache. Les positions, elles, sont calculées en logique puis converties
-//! en physique au dernier moment, relativement au coin de la sortie.
-//! Enfin, [`send_preferred_scale`] et ses variantes indiquent aux clients
-//! le scale de l'écran où ils s'affichent, pour qu'ils fournissent des
-//! tampons à la bonne résolution.
+//! An output's "scale" (1.0, 1.5, 2.0…) converts from one to the other.
+//! Decorations are drawn directly at physical resolution (the scale is
+//! passed to the `waystep_render` functions), which keeps them sharp on a
+//! 4K screen; that is also why the scale is part of every cache key.
+//! Positions, on the other hand, are computed in logical units and
+//! converted to physical at the last moment, relative to the output's
+//! corner. Finally, [`send_preferred_scale`] and its variants tell clients
+//! the scale of the screen they are shown on, so that they provide buffers
+//! at the right resolution.
 //!
-//! # Notions Rust repérables ici
+//! # Rust notions found here
 //!
-//! Génériques contraints (`R: Renderer + ImportAll`), macros déclaratives
-//! (`render_elements!`), `Option` chaîné (`and_then`, `map`, `is_none_or`),
-//! `let … else`, fermetures passées en paramètre (`impl Fn`), `OnceLock`
-//! pour une valeur globale calculée une seule fois, et un module de tests.
+//! Bounded generics (`R: Renderer + ImportAll`), declarative macros
+//! (`render_elements!`), chained `Option` (`and_then`, `map`, `is_none_or`),
+//! `let … else`, closures passed as parameters (`impl Fn`), `OnceLock` for a
+//! global value computed only once, and a test module.
 
 use smithay::wayland::shell::wlr_layer::Layer;
 use smithay::{
@@ -101,21 +99,22 @@ use crate::{
     Waystep,
 };
 
-/// Couleur du fond d'écran (en attendant les fonds configurables).
+/// Background colour (until wallpapers become configurable).
 pub const CLEAR_COLOR: [f32; 4] = [0.33, 0.35, 0.43, 1.0];
 
-// `render_elements!` est une macro de Smithay : elle génère l'énumération
-// `WaystepElement<R>` (une variante par sorte d'élément) et l'implémentation
-// du trait `RenderElement` qui délègue à la variante concernée. Ainsi une
-// seule liste `Vec<WaystepElement<R>>` peut mêler surfaces, tampons mémoire
-// et rectangles unis. Une macro Rust (reconnaissable au `!`) produit du code
-// à la compilation ; elle évite ici d'écrire des dizaines de lignes répétitives.
+// `render_elements!` is a Smithay macro: it generates the
+// `WaystepElement<R>` enum (one variant per kind of element) and the
+// implementation of the `RenderElement` trait that delegates to the
+// relevant variant. That way a single `Vec<WaystepElement<R>>` list can mix
+// surfaces, memory buffers and solid rectangles. A Rust macro (recognisable
+// by its `!`) produces code at compile time; here it saves dozens of
+// repetitive lines.
 //
-// `R` est un paramètre générique : le moteur de rendu (OpenGL ES dans les
-// faits). La clause `where R: ImportAll + ImportMem` exige que ce moteur sache
-// importer les tampons des clients et des tampons en mémoire. Un trait est
-// l'équivalent d'une interface ; un générique contraint par des traits est
-// résolu à la compilation, sans coût à l'exécution.
+// `R` is a generic parameter: the renderer (OpenGL ES in practice). The
+// `where R: ImportAll + ImportMem` clause requires that this renderer can
+// import client buffers and in-memory buffers. A trait is the equivalent of
+// an interface; a generic bounded by traits is resolved at compile time, at
+// no runtime cost.
 render_elements! {
     pub WaystepElement<R> where R: ImportAll + ImportMem;
     Surface = WaylandSurfaceRenderElement<R>,
@@ -123,20 +122,20 @@ render_elements! {
     Solid = SolidColorRenderElement,
 }
 
-/// Téléverse un pixmap tiny-skia (RGBA prémultiplié) dans un tampon mémoire.
+/// Uploads a tiny-skia pixmap (premultiplied RGBA) into a memory buffer.
 ///
-/// Le tampon est créé avec un scale de tampon de 1 : ses pixels sont pris
-/// tels quels, la correspondance avec la taille logique étant donnée plus
-/// tard par [`element`]. La clé est vide (`()`) ; [`cached`] y met la vraie.
+/// The buffer is created with a buffer scale of 1: its pixels are taken as
+/// they are, the mapping to the logical size being given later by
+/// [`element`]. The key is empty (`()`); [`cached`] puts the real one in.
 ///
-/// `&Pixmap` est un emprunt en lecture seule : la fonction lit le pixmap sans
-/// en prendre possession, l'appelant le garde. En Rust, chaque valeur a un
-/// seul propriétaire ; `&` prête un accès en lecture, `&mut` un accès exclusif
-/// en écriture, et le compilateur vérifie qu'aucun emprunt ne survit à la valeur.
+/// `&Pixmap` is a read-only borrow: the function reads the pixmap without
+/// taking ownership of it, the caller keeps it. In Rust, each value has a
+/// single owner; `&` lends read access, `&mut` exclusive write access, and
+/// the compiler checks that no borrow outlives the value.
 fn to_buffer(p: &Pixmap) -> Cached<()> {
     Cached {
         key: (),
-        // ABGR8888 (DRM, petit-boutiste) = octets R, G, B, A : l'ordre de tiny-skia.
+        // ABGR8888 (DRM, little-endian) = bytes R, G, B, A: tiny-skia's order.
         buffer: MemoryRenderBuffer::from_slice(
             p.data(),
             Fourcc::Abgr8888,
@@ -149,10 +148,10 @@ fn to_buffer(p: &Pixmap) -> Cached<()> {
     }
 }
 
-/// Entrée de cache complète : le pixmap téléversé et la clé qui l'a produit.
+/// Complete cache entry: the uploaded pixmap and the key that produced it.
 ///
-/// `K` est générique : chaque cache choisit sa clé (un simple `f64` de scale,
-/// un tuple `(scale, état)`, une structure [`DecoKey`]…).
+/// `K` is generic: each cache picks its own key (a plain `f64` scale, a
+/// `(scale, state)` tuple, a [`DecoKey`] struct…).
 fn cached<K>(key: K, p: &Pixmap) -> Cached<K> {
     let c = to_buffer(p);
     Cached {
@@ -162,23 +161,22 @@ fn cached<K>(key: K, p: &Pixmap) -> Cached<K> {
     }
 }
 
-/// Élément pour un tampon dont la taille logique est `logical` et dont les
-/// pixels sont déjà à la résolution physique de la sortie.
+/// Element for a buffer whose logical size is `logical` and whose pixels are
+/// already at the output's physical resolution.
 ///
-/// C'est le point de passage commun de tout le décor dessiné par Waystep.
-/// `at` est la position logique dans l'espace global (toutes sorties
-/// confondues) ; on la rend relative au coin de la sortie (`output_loc`),
-/// puis on la convertit en pixels physiques avec le scale. On indique à
-/// Smithay toute la surface du tampon comme source (`src`) et la taille
-/// logique comme destination : comme le pixmap a été dessiné à `logical ×
-/// scale` pixels, aucun étirement n'a lieu et le rendu reste net.
+/// This is the common path for all decorations drawn by Waystep. `at` is the
+/// logical position in global space (all outputs together); it is made
+/// relative to the output's corner (`output_loc`), then converted to
+/// physical pixels with the scale. Smithay is given the whole buffer as the
+/// source (`src`) and the logical size as the destination: since the pixmap
+/// was drawn at `logical × scale` pixels, no stretching happens and the
+/// result stays sharp.
 ///
-/// Renvoie `None` (avec un avertissement dans le journal) si l'import du
-/// tampon échoue : l'élément est alors simplement omis de la trame.
-/// `Option<T>` est le type Rust d'une valeur facultative (`Some(v)` ou
-/// `None`) ; il remplace les pointeurs nuls et oblige l'appelant à traiter
-/// l'absence. Les appelants font `elements.extend(element(…))`, ce qui
-/// n'ajoute rien quand c'est `None`.
+/// Returns `None` (with a warning in the log) if importing the buffer
+/// fails: the element is then simply left out of the frame. `Option<T>` is
+/// Rust's type for an optional value (`Some(v)` or `None`); it replaces null
+/// pointers and forces the caller to handle absence. Callers do
+/// `elements.extend(element(…))`, which adds nothing when it is `None`.
 fn element<R, K>(
     renderer: &mut R,
     cache: &Cached<K>,
@@ -191,12 +189,12 @@ where
     R: Renderer + ImportAll + ImportMem,
     R::TextureId: Send + Clone + 'static,
 {
-    // L'arrondi se fait sur la position physique finale, pour que deux
-    // éléments jointifs en logique restent jointifs en pixels.
+    // Rounding is done on the final physical position, so that two elements
+    // that touch in logical units still touch in pixels.
     let loc: Point<i32, Physical> = (at - output_loc).to_physical_precise_round(scale);
-    // `from_buffer` renvoie un `Result` (succès `Ok` ou erreur `Err`) : on
-    // journalise l'erreur avec `map_err`, puis `.ok()` convertit en `Option`
-    // et `.map(...)` emballe l'élément dans la variante `Memory`.
+    // `from_buffer` returns a `Result` (success `Ok` or error `Err`): the
+    // error is logged with `map_err`, then `.ok()` converts to an `Option`
+    // and `.map(...)` wraps the element in the `Memory` variant.
     MemoryRenderBufferRenderElement::from_buffer(
         renderer,
         loc.to_f64(),
@@ -213,33 +211,32 @@ where
     .map(WaystepElement::Memory)
 }
 
-/// Met à jour l'entrée du cache correspondant à ce scale (`same_scale`) si sa
-/// clé a changé, ou la crée ; renvoie son indice.
+/// Updates the cache entry for this scale (`same_scale`) if its key has
+/// changed, or creates it; returns its index.
 ///
-/// Sert aux caches des décorations de fenêtre, qui gardent une entrée par
-/// scale : une fenêtre à cheval sur deux écrans de densités différentes est
-/// rendue deux fois par trame, une fois par sortie, et ne doit pas
-/// redessiner sa barre de titre à chaque passage. `same_scale` dit quelle
-/// entrée correspond au scale courant ; la clé complète dit si elle est encore
-/// valable.
+/// Used by the window decoration caches, which keep one entry per scale: a
+/// window straddling two screens of different densities is rendered twice
+/// per frame, once per output, and must not redraw its title bar on every
+/// pass. `same_scale` says which entry matches the current scale; the full
+/// key says whether it is still valid.
 ///
-/// `draw` est une fermeture (une fonction anonyme qui capture des variables
-/// de son contexte), de type `impl FnOnce() -> Pixmap` : elle n'est appelée
-/// que si un dessin est nécessaire, ce qui évite de dessiner pour rien.
-/// `FnOnce` signifie qu'elle peut n'être appelée qu'une fois ; `Fn` (pour
-/// `same_scale`) qu'elle peut l'être autant qu'on veut sans rien modifier.
-/// La contrainte `K: PartialEq + Clone` exige que la clé soit comparable
-/// (`!=`) et copiable (`clone()`).
+/// `draw` is a closure (an anonymous function that captures variables from
+/// its context), of type `impl FnOnce() -> Pixmap`: it is only called if
+/// drawing is needed, which avoids drawing for nothing. `FnOnce` means it
+/// may be called only once; `Fn` (for `same_scale`) that it may be called
+/// any number of times without modifying anything. The
+/// `K: PartialEq + Clone` bound requires the key to be comparable (`!=`)
+/// and copyable (`clone()`).
 fn upsert<K: PartialEq + Clone>(
     cache: &mut Vec<Cached<K>>,
     same_scale: impl Fn(&K) -> bool,
     key: &K,
     draw: impl FnOnce() -> Pixmap,
 ) -> usize {
-    // `match` examine les deux cas possibles d'une `Option` : une entrée pour
-    // ce scale existe déjà (on la redessine seulement si la clé a changé), ou
-    // non (on l'ajoute en fin de liste). Le compilateur refuse un `match` qui
-    // oublierait un cas.
+    // `match` examines both possible cases of an `Option`: an entry for this
+    // scale already exists (it is redrawn only if the key changed), or not
+    // (it is appended at the end). The compiler rejects a `match` that
+    // forgets a case.
     match cache.iter().position(|c| same_scale(&c.key)) {
         Some(i) => {
             if cache[i].key != *key {
@@ -254,35 +251,35 @@ fn upsert<K: PartialEq + Clone>(
     }
 }
 
-/// Rendu d'une tuile (avec cache par scale).
+/// Renders a tile (cached per scale).
 ///
-/// Produit le pixmap d'une tuile carrée (côté logique `theme.tile_size`) au
-/// scale demandé, selon ce qu'elle représente ([`TileSource`]). Cette
-/// fonction dessine toujours ; ce sont les appelants qui gardent le résultat
-/// en cache et ne l'appellent que si la clé a changé.
+/// Produces the pixmap of a square tile (logical side `theme.tile_size`) at
+/// the requested scale, according to what it represents ([`TileSource`]).
+/// This function always draws; it is the callers that keep the result in
+/// cache and only call it when the key has changed.
 ///
-/// L'icône occupe les trois quarts de la tuile ; sa taille en pixels
-/// physiques est calculée ici pour que le chargeur d'icônes choisisse la
-/// meilleure résolution disponible (ou rastérise le SVG à la bonne taille).
+/// The icon takes three quarters of the tile; its size in physical pixels
+/// is computed here so that the icon loader picks the best available
+/// resolution (or rasterises the SVG at the right size).
 fn tile_pixmap(state: &mut Waystep, content: TileSource, scale: f64) -> Pixmap {
     let icon_px = (state.theme.tile_size * 0.75 * scale).round() as u32;
-    // On emprunte séparément trois champs de `state` : le thème et les
-    // icônes en lecture, le moteur de texte en écriture (il garde un cache
-    // de glyphes). Rust autorise ces emprunts simultanés car ils portent sur
-    // des champs distincts ; emprunter `state` entier en écriture
-    // l'interdirait.
+    // Three fields of `state` are borrowed separately: the theme and the
+    // icons for reading, the text engine for writing (it keeps a glyph
+    // cache). Rust allows these simultaneous borrows because they concern
+    // distinct fields; borrowing the whole of `state` mutably would forbid
+    // it.
     let theme = &state.theme;
     let text = &mut state.text;
     let icons = &state.icons;
     match content {
-        // Tuile principale du dock : logo de la distribution s'il est
-        // installé, sinon le logo dessiné par Waystep.
+        // Main dock tile: the distribution's logo if it is installed,
+        // otherwise the logo drawn by Waystep.
         TileSource::Logo => match distro_logo(theme, icons, icon_px) {
             Some(i) => waystep_render::tile(theme, text, scale, TileContent::Icon(&i)),
             None => waystep_render::tile(theme, text, scale, TileContent::Logo),
         },
-        // Le Clip affiche le numéro et le nom du bureau courant (nom traduit
-        // par `i18n` s'il s'agit d'un nom par défaut).
+        // The Clip shows the number and name of the current workspace (name
+        // translated by `i18n` if it is a default name).
         TileSource::Clip => {
             let index = state.current_workspace;
             let name = state
@@ -304,13 +301,13 @@ fn tile_pixmap(state: &mut Waystep, content: TileSource, scale: f64) -> Pixmap {
             icon: name,
             fallback,
         } => {
-            // Nom d'icône explicite d'abord, puis recherche par application
-            // (fichier .desktop, variantes du nom).
+            // Explicit icon name first, then lookup by application
+            // (.desktop file, name variants).
             let loaded = name
                 .as_deref()
                 .and_then(|n| icons.load(n, icon_px))
                 .or_else(|| icons.load_for_app(&fallback, icon_px));
-            // Sans icône trouvée, la tuile montre les initiales du nom.
+            // When no icon is found, the tile shows the name's initials.
             match loaded {
                 Some(i) => waystep_render::tile(theme, text, scale, TileContent::Icon(&i)),
                 None => {
@@ -322,26 +319,25 @@ fn tile_pixmap(state: &mut Waystep, content: TileSource, scale: f64) -> Pixmap {
     }
 }
 
-/// Logo de la distribution du thème, tel qu'installé sur le système : ses
-/// noms d'icône connus, puis — si c'est la distribution qui tourne — le
-/// `LOGO=` d'os-release et `distributor-logo`. Aucun logo n'est livré avec
-/// Waystep.
+/// The theme's distribution logo, as installed on the system: its known
+/// icon names, then — if it is the running distribution — os-release's
+/// `LOGO=` and `distributor-logo`. No logo ships with Waystep.
 ///
-/// Renvoie `None` si le thème n'est pas lié à une distribution ou si aucune
-/// icône candidate n'est installée.
+/// Returns `None` if the theme is not tied to a distribution or if no
+/// candidate icon is installed.
 fn distro_logo(theme: &waystep_render::Theme, icons: &icon::IconFinder, px: u32) -> Option<Pixmap> {
-    // L'opérateur `?` appliqué à une `Option` renvoie immédiatement `None`
-    // depuis la fonction si la valeur est absente ; sinon il en extrait le
-    // contenu. Il remplace un `if … == null return`.
+    // The `?` operator applied to an `Option` immediately returns `None`
+    // from the function if the value is absent; otherwise it extracts the
+    // contents. It replaces an `if … == null return`.
     let id = theme.distro_id?;
     let os = os_release();
     let running = os.0.as_deref() == Some(id);
-    // Itérateurs chaînés : on construit, sans liste intermédiaire, la suite
-    // des noms candidats (ceux du thème, puis, seulement si le thème
-    // correspond à la distribution installée, le `LOGO=` d'os-release et
-    // `distributor-logo`). `bool::then_some` donne `Some(x)` si vrai, `None`
-    // sinon ; `chain` sur une `Option` ajoute zéro ou un élément.
-    // `find_map` s'arrête au premier nom dont l'icône se charge.
+    // Chained iterators: the sequence of candidate names is built without
+    // any intermediate list (the theme's names, then, only if the theme
+    // matches the installed distribution, os-release's `LOGO=` and
+    // `distributor-logo`). `bool::then_some` gives `Some(x)` if true, `None`
+    // otherwise; `chain` on an `Option` adds zero or one element.
+    // `find_map` stops at the first name whose icon loads.
     theme
         .logo_icons
         .iter()
@@ -351,14 +347,13 @@ fn distro_logo(theme: &waystep_render::Theme, icons: &icon::IconFinder, px: u32)
         .find_map(|name| icons.load(name, px))
 }
 
-/// (`ID`, `LOGO`) de `/etc/os-release` (ou `/usr/lib/os-release`), lus une fois.
+/// (`ID`, `LOGO`) from `/etc/os-release` (or `/usr/lib/os-release`), read once.
 ///
-/// La tuile du logo est redessinée à chaque changement de scale ; inutile de
-/// relire le fichier à chaque fois. `OnceLock` est une cellule globale
-/// initialisée au premier accès (par la fermeture passée à `get_or_init`),
-/// puis lue sans coût. La durée de vie `'static` du résultat dit que la
-/// référence reste valable jusqu'à la fin du programme, ce qui est vrai
-/// pour une variable `static`.
+/// The logo tile is redrawn on every scale change; no need to reread the
+/// file each time. `OnceLock` is a global cell initialised on first access
+/// (by the closure passed to `get_or_init`), then read at no cost. The
+/// `'static` lifetime of the result says that the reference stays valid
+/// until the end of the program, which is true for a `static` variable.
 fn os_release() -> &'static (Option<String>, Option<String>) {
     static OS: std::sync::OnceLock<(Option<String>, Option<String>)> = std::sync::OnceLock::new();
     OS.get_or_init(|| {
@@ -369,14 +364,14 @@ fn os_release() -> &'static (Option<String>, Option<String>) {
     })
 }
 
-/// Extrait `ID` et `LOGO` du texte d'un fichier os-release (format
-/// `CLÉ=valeur`, valeur éventuellement entre guillemets simples ou doubles).
-/// Séparée de [`os_release`] pour pouvoir être testée sans fichier.
+/// Extracts `ID` and `LOGO` from the text of an os-release file (`KEY=value`
+/// format, value optionally in single or double quotes).
+/// Kept separate from [`os_release`] so that it can be tested without a file.
 fn parse_os_release(text: &str) -> (Option<String>, Option<String>) {
-    // La fermeture `get` cherche la première ligne `key=…` ; `strip_prefix`
-    // renvoie `None` si la ligne ne commence pas par le préfixe, et `?` passe
-    // alors à la ligne suivante. Le double `strip_prefix` évite qu'`ID`
-    // corresponde à `ID_LIKE`. Une valeur vide compte comme absente.
+    // The `get` closure looks for the first `key=…` line; `strip_prefix`
+    // returns `None` if the line does not start with the prefix, and `?`
+    // then moves on to the next line. The double `strip_prefix` keeps `ID`
+    // from matching `ID_LIKE`. An empty value counts as absent.
     let get = |key: &str| {
         text.lines().find_map(|l| {
             let v = l.strip_prefix(key)?.strip_prefix('=')?;
@@ -387,10 +382,10 @@ fn parse_os_release(text: &str) -> (Option<String>, Option<String>) {
     (get("ID"), get("LOGO"))
 }
 
-/// Tuile d'un lanceur (un tiroir sans icône montre ses initiales).
+/// Tile of a launcher (a drawer without an icon shows its initials).
 ///
-/// Le nom de repli sert à chercher une icône par application, puis à
-/// former les initiales : premier mot de la commande, sinon nom du tiroir.
+/// The fallback name is used to look up an icon by application, then to
+/// form the initials: first word of the command, otherwise the drawer's name.
 fn launcher_source(l: &waystep_config::Launcher) -> TileSource {
     TileSource::App {
         icon: l.icon.clone(),
@@ -403,14 +398,14 @@ fn launcher_source(l: &waystep_config::Launcher) -> TileSource {
     }
 }
 
-/// Clé de cache d'une icône de rangée : (identité, lancée, cachée).
+/// Cache key of a row icon: (identity, running, hidden).
 ///
-/// Contrairement aux autres caches, rangés dans l'objet qu'ils dessinent,
-/// celui des rangées (Clip, tiroirs) est une table partagée indexée par
-/// cette clé (voir `rows::RowCache`) : deux éléments identiques partagent
-/// le même tampon, et un élément qui change d'état (lancé, caché) obtient
-/// une autre entrée. L'identité d'un lanceur combine son icône, sa commande
-/// et son tiroir ; une application attirée est préfixée par `@`.
+/// Unlike the other caches, stored in the object they draw, the row cache
+/// (Clip, drawers) is a shared table indexed by this key (see
+/// `rows::RowCache`): two identical items share the same buffer, and an
+/// item that changes state (running, hidden) gets another entry. A
+/// launcher's identity combines its icon, its command and its drawer; an
+/// attracted application is prefixed with `@`.
 fn row_key(state: &Waystep, item: &crate::rows::RowItem) -> (String, bool, bool) {
     let id = item.window_id().to_lowercase();
     let ident = match item {
@@ -429,47 +424,47 @@ fn row_key(state: &Waystep, item: &crate::rows::RowItem) -> (String, bool, bool)
     (ident, running, running && state.is_hidden(&id))
 }
 
-/// Ce qu'une tuile représente, donc comment [`tile_pixmap`] la dessine.
+/// What a tile represents, hence how [`tile_pixmap`] draws it.
 ///
-/// Une `enum` Rust est un type somme : une valeur est exactement l'une des
-/// variantes, et chaque variante peut porter ses propres données (ici
-/// `App` porte un nom d'icône facultatif et un nom de repli).
+/// A Rust `enum` is a sum type: a value is exactly one of the variants, and
+/// each variant can carry its own data (here `App` carries an optional icon
+/// name and a fallback name).
 enum TileSource {
-    /// Tuile principale du dock (logo).
+    /// Main dock tile (logo).
     Logo,
-    /// Tuile du Clip (bureau courant).
+    /// Clip tile (current workspace).
     Clip,
-    /// Application : `icon` est un nom d'icône explicite (configuration),
-    /// `fallback` l'identifiant ou la commande servant à chercher une icône
-    /// ou, à défaut, à former des initiales.
+    /// Application: `icon` is an explicit icon name (configuration),
+    /// `fallback` the identifier or command used to look up an icon or,
+    /// failing that, to form initials.
     App {
         icon: Option<String>,
         fallback: String,
     },
 }
 
-/// Liste complète des éléments à rendre pour `output`, du premier plan vers
-/// l'arrière-plan (le curseur exclu, voir [`cursor_elements`]).
+/// Complete list of elements to render for `output`, from foreground to
+/// background (cursor excluded, see [`cursor_elements`]).
 ///
-/// Appelée à chaque trame par les backends et par la capture d'écran.
-/// Elle prend `state` en `&mut` car elle met à jour les caches de pixmaps au
-/// passage : le dessin est paresseux, fait au moment où un élément est
-/// demandé et seulement si sa clé a changé.
+/// Called on every frame by the backends and by screen capture. It takes
+/// `state` as `&mut` because it updates the pixmap caches along the way:
+/// drawing is lazy, done when an element is requested and only if its key
+/// has changed.
 ///
-/// Ordre produit (de l'avant vers l'arrière) :
-/// 1. bulle d'aide, sélecteur Alt-Tab, menus, tuile en cours de glisser,
-///    aperçu d'ancrage ;
-/// 2. surfaces layer-shell `Overlay`, fenêtres au-dessus du dock (jusqu'à
-///    la plus haute fenêtre plein écran), puis `Top` ;
-/// 3. sur la sortie principale seulement : dock, dock-apps, rangées
-///    ouvertes, appicons des applications, appicons des miniatures ;
-/// 4. autres fenêtres, puis layer-shell `Bottom` et `Background`.
+/// Order produced (front to back):
+/// 1. help balloon, Alt-Tab switcher, menus, tile being dragged, snap
+///    preview;
+/// 2. `Overlay` layer-shell surfaces, windows above the dock (up to the
+///    topmost fullscreen window), then `Top`;
+/// 3. on the primary output only: dock, dock-apps, open rows, application
+///    appicons, miniaturized appicons;
+/// 4. other windows, then `Bottom` and `Background` layer-shell.
 ///
-/// Session verrouillée : seule la surface de verrouillage est rendue.
+/// Locked session: only the lock surface is rendered.
 ///
-/// `R::TextureId: Send + Clone + 'static` est une contrainte exigée par
-/// Smithay sur le type de texture du moteur : transférable entre threads,
-/// copiable, et sans référence empruntée à durée limitée.
+/// `R::TextureId: Send + Clone + 'static` is a bound Smithay requires on the
+/// renderer's texture type: transferable between threads, copyable, and
+/// holding no borrowed reference of limited lifetime.
 pub fn output_elements<R>(
     state: &mut Waystep,
     renderer: &mut R,
@@ -479,11 +474,11 @@ where
     R: Renderer + ImportAll + ImportMem,
     R::TextureId: Send + Clone + 'static,
 {
-    // Étape 0 : paramètres de la sortie. La première sortie de l'espace est
-    // la sortie « principale », la seule qui porte le dock et les appicons.
-    // `let … else` : si la sortie n'a pas (ou plus) de place dans l'espace,
-    // on sort immédiatement avec une liste vide ; sinon `out_geo` reçoit la
-    // géométrie.
+    // Step 0: output parameters. The first output of the space is the
+    // "primary" output, the only one that carries the dock and appicons.
+    // `let … else`: if the output has no (or no longer any) place in the
+    // space, return an empty list right away; otherwise `out_geo` receives
+    // the geometry.
     let scale = output.current_scale().fractional_scale();
     let Some(out_geo) = state.space.output_geometry(output) else {
         return Vec::new();
@@ -493,16 +488,16 @@ where
     let tile = state.theme.tile_size.round() as i32;
     let mut elements = Vec::new();
 
-    // Applications lancées sans tuile : leur rangée d'appicons.
+    // Applications running without a tile: their row of appicons.
     if primary {
         state.refresh_app_icons();
     }
 
-    // Session verrouillée : seulement la surface de verrouillage (ou rien).
-    // Le protocole ext-session-lock exige qu'aucun autre contenu ne soit
-    // visible ; sans surface de verrouillage, l'écran reste à la couleur de
-    // fond. `render_elements_from_surface_tree` parcourt la surface et ses
-    // sous-surfaces et produit un élément par tampon.
+    // Locked session: only the lock surface (or nothing).
+    // The ext-session-lock protocol requires that no other content be
+    // visible; without a lock surface, the screen stays at the background
+    // colour. `render_elements_from_surface_tree` walks the surface and its
+    // subsurfaces and produces one element per buffer.
     if state.is_locked() {
         if let Some(lock) = state.lock_surface_for(output) {
             elements.extend(
@@ -521,11 +516,11 @@ where
         return elements;
     }
 
-    // Bulle d'aide, devant tout.
-    // Son cache a pour clé le seul scale : le texte, lui, ne change pas sans
-    // que `hover` remplace toute la bulle (et donc vide son cache). Le texte
-    // est cloné avant de dessiner, car on ne peut pas garder un emprunt sur
-    // `state.hover` tout en empruntant `state.text` en écriture.
+    // Help balloon, in front of everything.
+    // Its cache is keyed by the scale alone: the text does not change
+    // without `hover` replacing the whole balloon (and thus emptying its
+    // cache). The text is cloned before drawing, because a borrow of
+    // `state.hover` cannot be kept while `state.text` is borrowed mutably.
     let balloon_rect = state.hover.balloon.as_ref().map(|b| {
         Rectangle::<i32, Logical>::new(
             b.at,
@@ -568,11 +563,11 @@ where
         }
     }
 
-    // Sélecteur de fenêtres (Alt-Tab), devant tout.
-    // Il n'apparaît que sur la sortie où il a été ouvert. Sa clé est
-    // (fenêtre sélectionnée, scale) : changer de sélection redessine le
-    // panneau entier, tuiles comprises. `range` est la tranche de fenêtres
-    // visibles quand elles ne tiennent pas toutes sur une ligne.
+    // Window switcher (Alt-Tab), in front of everything.
+    // It only appears on the output where it was opened. Its key is
+    // (selected window, scale): changing the selection redraws the whole
+    // panel, tiles included. `range` is the slice of visible windows when
+    // they do not all fit on one line.
     if state.switcher.as_ref().and_then(|s| s.output.as_ref()) == Some(output) {
         if let Some((rect, range)) = state.switcher_layout() {
             let index = state.switcher.as_ref().map_or(0, |s| s.index);
@@ -624,12 +619,11 @@ where
         }
     }
 
-    // Menus de Waystep, devant tout le reste (le plus profond d'abord).
-    // `state.menus` est la pile des menus ouverts (racine puis sous-menus) ;
-    // on la parcourt à l'envers pour mettre le dernier sous-menu au premier
-    // plan. La boucle est faite par indice plutôt que par itérateur, parce
-    // que le corps a besoin de `state` en écriture (moteur de texte, cache
-    // du menu) en même temps qu'il lit le menu.
+    // Waystep menus, in front of everything else (deepest first).
+    // `state.menus` is the stack of open menus (root then submenus); it is
+    // walked in reverse to put the last submenu in the foreground. The loop
+    // uses an index rather than an iterator, because the body needs `state`
+    // mutably (text engine, menu cache) while it reads the menu.
     for i in (0..state.menus.len()).rev() {
         let rect = state.menus[i].rect;
         if !rect.overlaps(out_geo) {
@@ -659,11 +653,11 @@ where
         }
     }
 
-    // Tuile ou appicon qu'on fait glisser vers le dock, devant tout.
-    // Le glisser ne redessine rien : il réutilise le tampon déjà en cache
-    // de l'objet d'origine, simplement placé à la position du pointeur
-    // (`drag.at`). `if let` exécute le bloc seulement si l'`Option` contient
-    // une valeur, en la nommant au passage.
+    // Tile or appicon being dragged towards the dock, in front of everything.
+    // Dragging redraws nothing: it reuses the buffer already cached by the
+    // source object, simply placed at the pointer position (`drag.at`).
+    // `if let` runs the block only if the `Option` holds a value, naming it
+    // along the way.
     if let Some(drag) = state.dock_drag.clone() {
         let dragged = match &drag.source {
             crate::dock::DragSource::Tile(i) => state
@@ -687,10 +681,10 @@ where
         elements.extend(dragged);
     }
 
-    // Aperçu d'ancrage, devant les fenêtres.
-    // Le rectangle montrant où une fenêtre sera ancrée est fait de
-    // plusieurs aplats de couleur (`parts`), rendus en éléments unis : pas de
-    // texture à téléverser.
+    // Snap preview, in front of the windows.
+    // The rectangle showing where a window will be snapped is made of
+    // several flat colour parts (`parts`), rendered as solid elements: no
+    // texture to upload.
     if state.snap_preview.rect.is_some_and(|r| r.overlaps(out_geo)) {
         for (buffer, at) in state.snap_preview.parts() {
             let loc: Point<i32, Physical> = (at - output_loc).to_physical_precise_round(scale);
@@ -704,15 +698,15 @@ where
         }
     }
 
-    // De l'avant vers l'arrière : les fenêtres au-dessus du dock (plein écran),
-    // le dock et les appicons, puis les autres fenêtres.
-    // `space.elements()` va du bas vers le haut de la pile ; `rev()` l'inverse.
-    // Les fenêtres sont clonées dans un `Vec` (un `Window` Smithay est un
-    // pointeur partagé, le clone est léger) pour libérer l'emprunt de
-    // `state.space` pendant qu'on modifie les caches de `state`. Les
-    // surfaces layer-shell (barres, fonds d'écran fournis par des clients)
-    // s'intercalent selon leur niveau : `Overlay` et `Top` au-dessus,
-    // `Bottom` et `Background` en dessous des fenêtres.
+    // Front to back: windows above the dock (fullscreen), the dock and the
+    // appicons, then the other windows.
+    // `space.elements()` goes from the bottom to the top of the stack;
+    // `rev()` reverses it. The windows are cloned into a `Vec` (a Smithay
+    // `Window` is a shared pointer, cloning is cheap) to release the borrow
+    // of `state.space` while `state`'s caches are modified. Layer-shell
+    // surfaces (bars, wallpapers provided by clients) are interleaved
+    // according to their level: `Overlay` and `Top` above, `Bottom` and
+    // `Background` below the windows.
     let focused = state.focused_window().and_then(|w| toplevel_surface(&w));
     let windows: Vec<_> = state.space.elements().rev().cloned().collect();
     let (above, below) = windows.split_at(state.windows_above_dock());
@@ -740,16 +734,15 @@ where
 
     if primary {
         // Dock.
-        // La clé de chaque tuile est (scale, `shown`), où `shown` vaut le
-        // numéro du bureau courant pour le Clip, et 1 ou 0 (lancée ou non)
-        // pour un lanceur. Le `match` avec garde (`_ if …`) teste d'abord le
-        // cas du Clip avant de regarder le lanceur. `bool as usize` donne 0
-        // ou 1.
+        // Each tile's key is (scale, `shown`), where `shown` is the current
+        // workspace number for the Clip, and 1 or 0 (running or not) for a
+        // launcher. The `match` with a guard (`_ if …`) tests the Clip case
+        // first before looking at the launcher. `bool as usize` gives 0 or 1.
         let running = state.running_ids();
         for i in 0..state.dock.len() {
             let shown = match &state.dock[i].launcher {
                 _ if state.dock[i].clip => state.current_workspace,
-                // Témoin « lancée » : une fenêtre de l'application existe.
+                // "Running" indicator: a window of the application exists.
                 Some(l) => running.contains(&l.window_id().to_lowercase()) as usize,
                 None => 0,
             };
@@ -779,12 +772,12 @@ where
             }
         }
 
-        // Dock-apps : la surface du client par-dessus une tuile vide.
-        // Une dock-app est un petit client (horloge, moniteur…) affiché dans
-        // une case du dock, après les tuiles de lanceurs. Une seule tuile
-        // vide, en cache par scale, sert de fond à toutes. Comme la liste va
-        // de l'avant vers l'arrière, la surface du client est ajoutée avant
-        // la tuile vide qu'elle recouvre.
+        // Dock-apps: the client's surface on top of an empty tile.
+        // A dock-app is a small client (clock, monitor…) shown in a dock
+        // slot, after the launcher tiles. A single empty tile, cached per
+        // scale, serves as the background for all of them. Since the list
+        // goes front to back, the client's surface is added before the empty
+        // tile it covers.
         if !state.dockapps.is_empty() && state.empty_tile.as_ref().is_none_or(|c| c.key != scale) {
             let p = waystep_render::tile(&state.theme, &mut state.text, scale, TileContent::Empty);
             state.empty_tile = Some(cached(scale, &p));
@@ -822,11 +815,11 @@ where
             }
         }
 
-        // Rangées ouvertes à gauche du dock (Clip, tiroir).
-        // Le cache est la table partagée `row_cache` ; la clé décrit l'icône
-        // (voir `row_key`), la valeur stockée garde le scale qui l'a
-        // produite. Les marques « lancée » (`key.1`) et l'atténuation
-        // « cachée » (`key.2`) sont appliquées au pixmap avant mise en cache.
+        // Rows open to the left of the dock (Clip, drawer).
+        // The cache is the shared `row_cache` table; the key describes the
+        // icon (see `row_key`), the stored value keeps the scale that
+        // produced it. The "running" marks (`key.1`) and the "hidden"
+        // dimming (`key.2`) are applied to the pixmap before caching.
         for row in state.open_rows() {
             let items = state.row_items(row);
             for (k, item) in items.iter().enumerate() {
@@ -865,8 +858,8 @@ where
             }
         }
 
-        // Appicons des applications lancées sans tuile.
-        // Clé (scale, cachée) : une application cachée a son appicon atténuée.
+        // Appicons of applications running without a tile.
+        // Key (scale, hidden): a hidden application has its appicon dimmed.
         for j in 0..state.app_icons.len() {
             let id = state.app_icons[j].id.clone();
             let hidden = state.is_hidden(&id);
@@ -903,9 +896,9 @@ where
             }
         }
 
-        // Appicons des fenêtres miniaturisées.
-        // Clé : le seul scale. L'icône est cherchée d'après l'app_id de la
-        // fenêtre, ou son titre si elle n'en a pas.
+        // Appicons of miniaturized windows.
+        // Key: the scale alone. The icon is looked up from the window's
+        // app_id, or its title if it has none.
         for i in 0..state.miniaturized.len() {
             let stale = state.miniaturized[i]
                 .cache
@@ -935,8 +928,9 @@ where
         }
     }
 
-    // Arrière-plan : fenêtres ordinaires, puis surfaces layer-shell du bas.
-    // Le fond uni (`CLEAR_COLOR`) est appliqué par le backend sous le tout.
+    // Background: ordinary windows, then the bottom layer-shell surfaces.
+    // The solid background (`CLEAR_COLOR`) is applied by the backend under
+    // everything.
     for window in below {
         window_elements(
             state,
@@ -960,14 +954,14 @@ where
     elements
 }
 
-/// Éléments des surfaces layer-shell d'un niveau, de l'avant vers l'arrière.
+/// Elements of the layer-shell surfaces of one level, front to back.
 ///
-/// Le protocole wlr-layer-shell permet à un client (barre de tâches, fond
-/// d'écran, notification) de placer une surface sur un des quatre niveaux
-/// fixes d'une sortie, hors de la pile des fenêtres. `layers_on` donne les
-/// surfaces déjà placées ; on convertit leur position en pixels physiques
-/// relatifs à la sortie et Smithay produit les éléments (sous-surfaces et
-/// popups comprises) grâce au trait `AsRenderElements`.
+/// The wlr-layer-shell protocol lets a client (task bar, wallpaper,
+/// notification) place a surface on one of an output's four fixed levels,
+/// outside the window stack. `layers_on` gives the already-placed surfaces;
+/// their position is converted to physical pixels relative to the output and
+/// Smithay produces the elements (subsurfaces and popups included) thanks to
+/// the `AsRenderElements` trait.
 fn layer_elements<R>(
     state: &Waystep,
     renderer: &mut R,
@@ -994,17 +988,16 @@ fn layer_elements<R>(
     }
 }
 
-/// Éléments d'une fenêtre (cadre compris), ajoutés à `elements`.
+/// Elements of a window (frame included), appended to `elements`.
 ///
-/// Le cadre (barre de titre en haut, barre de redimensionnement en bas)
-/// n'est dessiné que pour les fenêtres à décorations côté serveur (SSD) ;
-/// les autres dessinent leurs propres décorations. Une fenêtre enroulée
-/// (*shaded*) ne montre que sa barre de titre. Comme pour toute la liste,
-/// les éléments du cadre précèdent le contenu de la fenêtre.
+/// The frame (title bar at the top, resize bar at the bottom) is only drawn
+/// for windows with server-side decorations (SSD); the others draw their own
+/// decorations. A shaded window only shows its title bar. As for the whole
+/// list, the frame elements come before the window's contents.
 ///
-/// `elements` est passé en `&mut Vec<…>` : la fonction ajoute à la liste
-/// de l'appelant au lieu d'en renvoyer une nouvelle, ce qui évite des
-/// allocations à chaque fenêtre.
+/// `elements` is passed as `&mut Vec<…>`: the function appends to the
+/// caller's list instead of returning a new one, which avoids allocations
+/// for every window.
 fn window_elements<R>(
     state: &mut Waystep,
     renderer: &mut R,
@@ -1021,17 +1014,17 @@ fn window_elements<R>(
     let Some(loc) = state.space.element_location(window) else {
         return;
     };
-    // `window_data` renvoie les données Waystep de la fenêtre, partagées via
-    // un `RefCell` : `borrow()` les lit, `borrow_mut()` les modifie. Le
-    // `RefCell` vérifie ces emprunts à l'exécution (et non à la compilation),
-    // ce qui permet de modifier des données accessibles depuis plusieurs
-    // endroits ; un double emprunt en écriture provoquerait un arrêt.
+    // `window_data` returns the window's Waystep data, shared through a
+    // `RefCell`: `borrow()` reads it, `borrow_mut()` modifies it. The
+    // `RefCell` checks these borrows at runtime (not at compile time), which
+    // allows modifying data reachable from several places; a double mutable
+    // borrow would cause a panic.
     let shaded = window_data(window).borrow().shaded;
     let ssd = state.decorated(window);
 
-    // Une fenêtre entièrement hors de cette sortie n'y est pas rendue.
-    // La zone testée est l'union du cadre (barres comprises) et de la boîte
-    // englobante de la fenêtre (popups et ombres comprises).
+    // A window entirely outside this output is not rendered on it.
+    // The tested area is the union of the frame (bars included) and the
+    // window's bounding box (popups and shadows included).
     let size = window.geometry().size;
     let (th, rh) = state.decoration_heights(window);
     let framed = Rectangle::new(
@@ -1046,12 +1039,11 @@ fn window_elements<R>(
         return;
     }
 
-    // Cadre côté serveur. La barre de titre dépend de la largeur, du titre,
-    // du focus et du scale (voir `DecoKey`) ; la barre de redimensionnement,
-    // seulement de la largeur et du scale. Chacune a un cache par scale,
-    // mis à jour par `upsert`. Le `&mut *data` transforme la garde du
-    // `RefCell` en simple référence, pour pouvoir emprunter ses deux caches
-    // séparément.
+    // Server-side frame. The title bar depends on the width, the title, the
+    // focus and the scale (see `DecoKey`); the resize bar only on the width
+    // and the scale. Each has a per-scale cache, updated by `upsert`. The
+    // `&mut *data` turns the `RefCell` guard into a plain reference, so that
+    // its two caches can be borrowed separately.
     if ssd {
         if let Some(frame) = state.frame(window) {
             let (title, _) = title_and_app_id(window);
@@ -1108,10 +1100,10 @@ fn window_elements<R>(
         }
     }
 
-    // Contenu de la fenêtre. La géométrie d'une fenêtre peut ne pas
-    // commencer au coin de son tampon (ombres dessinées par le client) :
-    // on retranche `geometry().loc` pour que la partie utile tombe à la
-    // position `loc` de l'espace.
+    // Window contents. A window's geometry may not start at the corner of
+    // its buffer (shadows drawn by the client): `geometry().loc` is
+    // subtracted so that the useful part lands at position `loc` in the
+    // space.
     if !shaded {
         let render_loc: Point<i32, Physical> =
             (loc - window.geometry().loc - output_loc).to_physical_precise_round(scale);
@@ -1124,14 +1116,14 @@ fn window_elements<R>(
     }
 }
 
-/// Indique à une arborescence de surfaces le scale préféré de la sortie
-/// (`wp-fractional-scale-v1` et `wl_surface.preferred_buffer_scale`).
+/// Tells a surface tree the output's preferred scale
+/// (`wp-fractional-scale-v1` and `wl_surface.preferred_buffer_scale`).
 ///
-/// Deux protocoles coexistent : le scale fractionnaire (1.5, 1.25…) pour
-/// les clients qui le gèrent, et le scale entier du cœur de Wayland pour
-/// les autres, qui dessinent alors à l'entier supérieur et laissent le
-/// compositeur réduire. On envoie les deux à chaque surface de l'arbre
-/// (surface principale et sous-surfaces).
+/// Two protocols coexist: the fractional scale (1.5, 1.25…) for clients
+/// that support it, and the core Wayland integer scale for the others,
+/// which then draw at the next integer up and let the compositor scale
+/// down. Both are sent to every surface of the tree (main surface and
+/// subsurfaces).
 pub fn send_preferred_scale(
     surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
     scale: smithay::output::Scale,
@@ -1155,10 +1147,10 @@ pub fn send_preferred_scale(
     );
 }
 
-/// Comme [`send_preferred_scale`], pour une fenêtre et toutes ses popups.
+/// Like [`send_preferred_scale`], for a window and all its popups.
 ///
-/// `Window::with_surfaces` parcourt déjà toutes les surfaces liées à la
-/// fenêtre ; il suffit d'appliquer les deux réglages à chacune.
+/// `Window::with_surfaces` already walks all the surfaces tied to the
+/// window; the two settings just need to be applied to each.
 pub fn send_window_preferred_scale(
     window: &smithay::desktop::Window,
     scale: smithay::output::Scale,
@@ -1175,19 +1167,20 @@ pub fn send_window_preferred_scale(
     });
 }
 
-/// Éléments du curseur (à placer devant tout le reste) pour le backend TTY.
+/// Cursor elements (to be placed in front of everything else) for the TTY
+/// backend.
 ///
-/// En TTY/DRM, Waystep pilote directement la carte graphique et doit donc
-/// dessiner lui-même le pointeur (sous winit, c'est le système hôte qui
-/// s'en charge). Aussi utilisée par la capture d'écran quand le client
-/// demande le curseur. Liste vide si le pointeur n'est pas sur cette sortie
-/// ou si le curseur est caché.
+/// On TTY/DRM, Waystep drives the graphics card directly and therefore has
+/// to draw the pointer itself (under winit, the host system takes care of
+/// it). Also used by screen capture when the client asks for the cursor.
+/// Empty list if the pointer is not on this output or if the cursor is
+/// hidden.
 ///
-/// Trois états possibles, fixés par les clients : caché ; une surface
-/// fournie par le client (avec son point chaud, *hotspot*, c'est-à-dire le
-/// pixel qui « pointe ») ; ou un curseur nommé (« default », « text »…) pris
-/// dans le thème de curseurs. Le type `Kind::Cursor` permet au backend de le
-/// placer sur un plan matériel dédié quand c'est possible.
+/// Three possible states, set by clients: hidden; a surface provided by the
+/// client (with its hotspot, i.e. the pixel that "points"); or a named
+/// cursor ("default", "text"…) taken from the cursor theme. The
+/// `Kind::Cursor` kind lets the backend put it on a dedicated hardware plane
+/// when possible.
 pub fn cursor_elements<R>(
     state: &mut Waystep,
     renderer: &mut R,
@@ -1213,8 +1206,8 @@ where
     let scale = output.current_scale().fractional_scale();
     let local = pos - out_geo.loc.to_f64();
 
-    // Un client qui fournissait la surface du curseur a pu se fermer : on
-    // revient alors au curseur nommé par défaut.
+    // A client that provided the cursor surface may have exited: fall back
+    // to the default named cursor.
     if let CursorImageStatus::Surface(surface) = &state.cursor_status {
         if !surface.alive() {
             state.cursor_status = CursorImageStatus::default_named();
@@ -1222,10 +1215,10 @@ where
     }
     match state.cursor_status.clone() {
         CursorImageStatus::Hidden => Vec::new(),
-        // Curseur fourni par le client : le point chaud est rangé dans les
-        // données de la surface, derrière un `Mutex` (verrou d'exclusion
-        // mutuelle). `lock().unwrap()` prend le verrou et arrête le programme
-        // si un autre thread a paniqué en le tenant.
+        // Cursor provided by the client: the hotspot is stored in the
+        // surface's data, behind a `Mutex` (mutual exclusion lock).
+        // `lock().unwrap()` takes the lock and stops the program if another
+        // thread panicked while holding it.
         CursorImageStatus::Surface(surface) => {
             let hotspot = smithay::wayland::compositor::with_states(&surface, |states| {
                 states
@@ -1248,10 +1241,10 @@ where
             .map(WaystepElement::Surface)
             .collect()
         }
-        // Curseur nommé : l'image est chargée (et mise en cache par
-        // `cursor.rs`) à la taille physique voulue ; son point chaud est en
-        // pixels physiques. La taille logique est déduite en divisant par
-        // le scale, pour que Smithay ne l'étire pas.
+        // Named cursor: the image is loaded (and cached by `cursor.rs`) at
+        // the desired physical size; its hotspot is in physical pixels. The
+        // logical size is derived by dividing by the scale, so that Smithay
+        // does not stretch it.
         CursorImageStatus::Named(icon) => {
             let size_px = (crate::cursor::logical_size() as f64 * scale).round() as u32;
             let img = state.cursors.get(icon.name(), size_px);
@@ -1280,21 +1273,21 @@ where
     }
 }
 
-/// Après le rendu d'une sortie : frame callbacks et scale préféré pour les
-/// fenêtres et les dock-apps qu'elle affiche.
+/// After rendering an output: frame callbacks and preferred scale for the
+/// windows and dock-apps it shows.
 ///
-/// Un client Wayland qui anime son contenu demande un « frame callback » :
-/// une notification « c'est le moment de dessiner la trame suivante ».
-/// Le compositeur l'envoie après avoir affiché la trame, ce qui cale le
-/// rythme des clients sur celui de l'écran et évite qu'une application
-/// cachée dessine pour rien. On en profite pour envoyer le scale préféré,
-/// au cas où la sortie de la surface ou son scale aient changé.
+/// A Wayland client that animates its contents asks for a "frame callback":
+/// a notification meaning "now is the time to draw the next frame". The
+/// compositor sends it after displaying the frame, which paces clients on
+/// the screen's rhythm and keeps a hidden application from drawing for
+/// nothing. The preferred scale is sent at the same time, in case the
+/// surface's output or its scale changed.
 ///
-/// Seules les surfaces visibles sur cette sortie sont notifiées : surface
-/// de verrouillage si la session est verrouillée, sinon dock-apps (sortie
-/// principale), surfaces layer-shell et fenêtres qui chevauchent la sortie.
-/// La fermeture `|_, _| Some(output.clone())` dit à Smithay que la sortie
-/// principale de chaque surface est celle-ci.
+/// Only surfaces visible on this output are notified: the lock surface if
+/// the session is locked, otherwise dock-apps (primary output), layer-shell
+/// surfaces and windows that overlap the output. The closure
+/// `|_, _| Some(output.clone())` tells Smithay that each surface's primary
+/// output is this one.
 pub fn post_render(state: &mut Waystep, output: &Output) {
     let scale = output.current_scale();
     let transform = output.current_transform();
@@ -1311,7 +1304,7 @@ pub fn post_render(state: &mut Waystep, output: &Output) {
                 |_, _| Some(output.clone()),
             );
         }
-        // Les écrans ne montrent plus rien d'autre : le client peut le savoir.
+        // The screens no longer show anything else: the client may know it.
         state.confirm_lock(output);
         return;
     }
@@ -1361,16 +1354,16 @@ pub fn post_render(state: &mut Waystep, output: &Output) {
     }
 }
 
-// Tests unitaires. `#[cfg(test)]` ne compile ce module que pour
-// `cargo test` ; `use super::*` importe tout le module parent, y compris
-// ses fonctions privées. Chaque fonction marquée `#[test]` est exécutée par
-// le lanceur de tests, et échoue si un `assert_eq!` n'est pas vérifié.
+// Unit tests. `#[cfg(test)]` compiles this module only for `cargo test`;
+// `use super::*` imports the whole parent module, including its private
+// functions. Each function marked `#[test]` is run by the test runner, and
+// fails if an `assert_eq!` does not hold.
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Lecture d'os-release : guillemets doubles ou simples retirés, `ID`
-    /// non confondu avec `ID_LIKE`, et `LOGO` absent donné comme `None`.
+    /// Reading os-release: double or single quotes removed, `ID` not
+    /// confused with `ID_LIKE`, and a missing `LOGO` given as `None`.
     #[test]
     fn os_release_fields() {
         let (id, logo) =
@@ -1382,10 +1375,9 @@ mod tests {
         assert_eq!(logo, None);
     }
 
-    /// Les noms de thèmes connus de la configuration (`waystep_config`) et
-    /// ceux que sait dessiner `waystep_render` sont les mêmes, dans le même
-    /// ordre : les deux crates ne peuvent pas diverger sans que ce test
-    /// échoue.
+    /// The theme names known to the configuration (`waystep_config`) and
+    /// those `waystep_render` can draw are the same, in the same order: the
+    /// two crates cannot diverge without this test failing.
     #[test]
     fn themes_match_the_configuration() {
         let names: Vec<&str> = waystep_config::THEMES.iter().map(|(n, _)| *n).collect();

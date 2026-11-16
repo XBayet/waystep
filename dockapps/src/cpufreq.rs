@@ -1,29 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Fréquence du processeur, d'après wmcpufreq : fréquence actuelle la plus
-//! élevée, plage min–max, depuis `/sys/devices/system/cpu/*/cpufreq`.
+//! CPU frequency, after wmcpufreq: highest current frequency and min–max
+//! range, read from `/sys/devices/system/cpu/*/cpufreq`.
 //!
-//! ## Place dans l'ensemble
+//! ## Place in the whole
 //!
-//! Le binaire `src/bin/waystep-cpufreq.rs` lance un [`CpuFreq`] via
-//! [`crate::launch`]. Le SDK `waystep_dockapp` appelle [`DockApp::tick`]
-//! toutes les deux secondes : on relit alors les fichiers de `/sys` exposés
-//! par le pilote cpufreq du noyau Linux (un dossier par cœur, valeurs en
-//! kHz). Les lectures passent par [`Sys`] (module `sources`), dont la
-//! racine peut pointer vers une arborescence factice dans les tests.
+//! The binary `src/bin/waystep-cpufreq.rs` launches a [`CpuFreq`] through
+//! [`crate::launch`]. The `waystep_dockapp` SDK calls [`DockApp::tick`]
+//! every two seconds: we then re-read the `/sys` files exposed by the Linux
+//! kernel's cpufreq driver (one directory per core, values in kHz). Reads go
+//! through [`Sys`] (module `sources`), whose root can point to a fake tree
+//! in the tests.
 //!
-//! Les fonctions de mise en forme (`format_freq`, `split_freq`) et
-//! d'analyse (`parse_freq`) sont pures, donc testables sans `/sys`.
+//! The formatting functions (`format_freq`, `split_freq`) and the parser
+//! (`parse_freq`) are pure, so they can be tested without `/sys`.
 //!
-//! ## Notions Rust rencontrées
+//! ## Rust notions met here
 //!
-//! - `#[derive(...)]` : macro d'attribut qui génère automatiquement des
-//!   implémentations de traits (copie, comparaison `==`, affichage de débogage).
-//! - `Option<T>` : valeur présente (`Some`) ou absente (`None`) ; ici
-//!   l'absence signifie « pas de capteur cpufreq sur cette machine ».
-//! - `&'static str` : chaîne littérale inscrite dans le binaire, valable
-//!   pendant toute l'exécution ; on peut donc la renvoyer sans copie.
-//! - `let … else` : déstructure une valeur ou sort immédiatement de la
-//!   fonction si le motif ne correspond pas.
+//! - `#[derive(...)]`: an attribute macro that automatically generates trait
+//!   implementations (copying, `==` comparison, debug printing).
+//! - `Option<T>`: a value that is present (`Some`) or absent (`None`); here
+//!   absence means "no cpufreq sensor on this machine".
+//! - `&'static str`: a string literal stored in the binary, valid for the
+//!   whole run; it can therefore be returned without copying.
+//! - `let … else`: destructures a value, or leaves the function right away
+//!   if the pattern does not match.
 
 use std::time::Duration;
 
@@ -35,7 +35,7 @@ use waystep_dockapp::{
 
 use crate::sources::Sys;
 
-/// Fréquences d'un système, en kHz.
+/// Frequencies of a system, in kHz.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Freqs {
     pub cur: u64,
@@ -43,11 +43,10 @@ pub struct Freqs {
     pub max: u64,
 }
 
-/// « 2.45 GHz » au-delà d'un gigahertz, « 812 MHz » en dessous.
+/// "2.45 GHz" from one gigahertz up, "812 MHz" below.
 ///
-/// `format!` est une macro (le `!` l'indique) : elle construit une `String`
-/// à partir d'un gabarit vérifié à la compilation ; `{:.2}` fixe deux
-/// décimales.
+/// `format!` is a macro (the `!` says so): it builds a `String` from a
+/// template checked at compile time; `{:.2}` sets two decimal places.
 pub fn format_freq(khz: u64) -> String {
     if khz >= 1_000_000 {
         format!("{:.2} GHz", khz as f64 / 1_000_000.0)
@@ -56,11 +55,11 @@ pub fn format_freq(khz: u64) -> String {
     }
 }
 
-/// (« 3.65 », « GHz ») ou (« 812 », « MHz »).
+/// ("3.65", "GHz") or ("812", "MHz").
 ///
-/// Variante de [`format_freq`] qui sépare valeur et unité, pour les afficher
-/// sur deux lignes de tailles différentes. L'unité est un littéral, d'où le
-/// type `&'static str` plutôt qu'une `String` allouée.
+/// Variant of [`format_freq`] that splits value and unit, to display them
+/// on two lines of different sizes. The unit is a literal, hence the
+/// `&'static str` type rather than an allocated `String`.
 pub fn split_freq(khz: u64) -> (String, &'static str) {
     if khz >= 1_000_000 {
         (format!("{:.2}", khz as f64 / 1_000_000.0), "GHz")
@@ -69,20 +68,20 @@ pub fn split_freq(khz: u64) -> (String, &'static str) {
     }
 }
 
-/// Fréquences d'après un contenu `scaling_*_freq` (kHz).
+/// Frequency from the contents of a `scaling_*_freq` file (kHz).
 ///
-/// Renvoie `None` si le texte n'est pas un entier. `.ok()` convertit le
-/// `Result` de `parse` (succès ou erreur détaillée) en `Option`, car l'erreur
-/// elle-même ne sert à rien ici.
+/// Returns `None` if the text is not an integer. `.ok()` turns the `Result`
+/// of `parse` (success or detailed error) into an `Option`, since the error
+/// itself is of no use here.
 pub fn parse_freq(text: &str) -> Option<u64> {
     text.trim().parse().ok()
 }
 
-/// Affiche la fréquence du processeur.
+/// Shows the CPU frequency.
 ///
-/// `freqs` vaut `None` tant qu'aucune mesure n'a réussi, ou si la machine
-/// n'expose pas cpufreq (machine virtuelle, par exemple) ; la tuile affiche
-/// alors « pas de sonde ».
+/// `freqs` is `None` as long as no measurement has succeeded, or if the
+/// machine does not expose cpufreq (a virtual machine, for example); the
+/// tile then shows "no sensor".
 pub struct CpuFreq {
     text: TextRenderer,
     sys: Sys,
@@ -90,8 +89,8 @@ pub struct CpuFreq {
 }
 
 impl CpuFreq {
-    /// Dock-app réelle, qui lit `/sys` à partir de la racine `sys`. Aucune
-    /// mesure n'est faite ici : la première arrive au premier `tick`.
+    /// Real dock-app, reading `/sys` from the root `sys`. No measurement is
+    /// taken here: the first one comes with the first `tick`.
     pub fn new(sys: Sys) -> Self {
         CpuFreq {
             text: TextRenderer::new(),
@@ -100,7 +99,7 @@ impl CpuFreq {
         }
     }
 
-    /// État figé (galerie, tests) : pas de lecture de `/sys`.
+    /// Frozen state (gallery, tests): no reading of `/sys`.
     pub fn preset(freqs: Freqs) -> Self {
         CpuFreq {
             text: TextRenderer::new(),
@@ -109,19 +108,19 @@ impl CpuFreq {
         }
     }
 
-    /// Relève les fréquences ; renvoie `true` si l'affichage change.
+    /// Samples the frequencies; returns `true` if the display changes.
     ///
-    /// Appelée par `tick` toutes les deux secondes et à chaque clic.
-    /// Agrège tous les cœurs : `cur` est la fréquence actuelle la plus
-    /// élevée, `min` la plus basse des fréquences actuelles, `max` la plus
-    /// haute des fréquences maximales autorisées (`scaling_max_freq`, à
-    /// défaut la fréquence actuelle du cœur).
+    /// Called by `tick` every two seconds and on each click. Aggregates all
+    /// cores: `cur` is the highest current frequency, `min` the lowest of
+    /// the current frequencies, `max` the highest of the allowed maximum
+    /// frequencies (`scaling_max_freq`, or failing that the core's current
+    /// frequency).
     pub fn sample(&mut self) -> bool {
-        // Étape 1 : liste des cœurs. On garde les entrées `cpu0`, `cpu1`…
-        // en écartant les autres dossiers du même endroit (`cpufreq`,
-        // `cpuidle`) : le quatrième caractère doit être un chiffre. La
-        // chaîne d'itérateurs `into_iter().filter(…).collect()` est évaluée
-        // paresseusement et produit un `Vec` en une passe.
+        // Step 1: list the cores. We keep the `cpu0`, `cpu1`… entries and
+        // drop the other directories in the same place (`cpufreq`,
+        // `cpuidle`): the fourth character must be a digit. The iterator
+        // chain `into_iter().filter(…).collect()` is evaluated lazily and
+        // produces a `Vec` in a single pass.
         let base = "sys/devices/system/cpu";
         let cores: Vec<String> = self
             .sys
@@ -131,11 +130,10 @@ impl CpuFreq {
                 n.starts_with("cpu") && n.as_bytes().get(3).is_some_and(|b| b.is_ascii_digit())
             })
             .collect();
-        // Étape 2 : lecture de chaque cœur. Un cœur sans fichier lisible
-        // est ignoré. `as_deref()` transforme l'`Option<String>` en
-        // `Option<&str>` (emprunt du contenu, sans copie) pour la passer à
-        // `parse_freq`, et `and_then` enchaîne une étape qui peut elle-même
-        // échouer.
+        // Step 2: read each core. A core without a readable file is
+        // skipped. `as_deref()` turns the `Option<String>` into an
+        // `Option<&str>` (borrowing the contents, no copy) to pass it to
+        // `parse_freq`, and `and_then` chains a step that can itself fail.
         let mut freqs = None;
         if !cores.is_empty() {
             let mut cur = 0u64;
@@ -160,9 +158,9 @@ impl CpuFreq {
                     );
                 }
             }
-            // Étape 3 : on ne publie une mesure que si au moins un cœur a
-            // répondu ; `u64::MAX` (valeur de départ du minimum) ne doit pas
-            // fuir vers l'affichage.
+            // Step 3: publish a measurement only if at least one core
+            // answered; `u64::MAX` (the starting value of the minimum) must
+            // not leak into the display.
             if cur > 0 {
                 freqs = Some(Freqs {
                     cur,
@@ -171,24 +169,24 @@ impl CpuFreq {
                 });
             }
         }
-        // Étape 4 : on compare à la mesure précédente pour éviter un
-        // redessin inutile quand rien n'a changé.
+        // Step 4: compare with the previous measurement to avoid a useless
+        // redraw when nothing changed.
         let changed = freqs != self.freqs;
         self.freqs = freqs;
         changed
     }
 
-    /// Dessine la tuile pour `freqs`. Séparée de `draw` pour que les tests
-    /// puissent dessiner un état donné sans passer par `self.freqs`.
+    /// Draws the tile for `freqs`. Kept apart from `draw` so that the tests
+    /// can draw a given state without going through `self.freqs`.
     ///
-    /// Mise en page de haut en bas : valeur en grand, unité, barre de
-    /// remplissage (fréquence actuelle rapportée au maximum, colorée
-    /// vert/ambre/rouge), puis plage min–max en GHz.
+    /// Layout from top to bottom: large value, unit, fill bar (current
+    /// frequency relative to the maximum, coloured green/amber/red), then
+    /// the min–max range in GHz.
     fn draw_at(&mut self, canvas: &mut Pixmap, scale: f64, freqs: Option<Freqs>) {
         let mut g = Painter::new(canvas, scale, &mut self.text);
         g.screen();
-        // Sans mesure, message « pas de sonde » dans la langue de
-        // l'environnement, et rien d'autre.
+        // Without a measurement, a "no sensor" message in the environment's
+        // language, and nothing else.
         let Some(f) = freqs else {
             g.text(
                 crate::i18n::Lang::from_env().no_sensor(),
@@ -202,7 +200,7 @@ impl CpuFreq {
             );
             return;
         };
-        // Valeur et unité séparées : « 3.65 GHz » ne tient pas en grand.
+        // Value and unit apart: "3.65 GHz" does not fit in large type.
         let (value, unit) = split_freq(f.cur);
         g.text(
             &value,
@@ -224,8 +222,8 @@ impl CpuFreq {
             29.0,
             Align::Center,
         );
-        // Remplissage de la barre ; un maximum nul (fichier absent) donne
-        // une barre vide plutôt qu'une division par zéro.
+        // Bar fill; a zero maximum (missing file) gives an empty bar rather
+        // than a division by zero.
         let fraction = if f.max > 0 {
             (f.cur as f32 / f.max as f32).clamp(0.0, 1.0)
         } else {
@@ -249,16 +247,17 @@ impl CpuFreq {
     }
 }
 
-/// `Default` est le trait des valeurs « par défaut » : ici une dock-app qui
-/// lit le vrai `/sys`.
+/// `Default` is the trait for "default" values: here a dock-app that reads
+/// the real `/sys`.
 impl Default for CpuFreq {
     fn default() -> Self {
         Self::new(Sys::default())
     }
 }
 
-/// Contrat avec le SDK : relevé toutes les deux secondes (`tick` ne demande
-/// un redessin que si la mesure change), relevé immédiat et redessin au clic.
+/// Contract with the SDK: sample every two seconds (`tick` only asks for a
+/// redraw when the measurement changes), immediate sample and redraw on
+/// click.
 impl DockApp for CpuFreq {
     fn app_id(&self) -> String {
         "waystep-cpufreq".into()
@@ -278,16 +277,16 @@ impl DockApp for CpuFreq {
     }
 
     fn draw(&mut self, canvas: &mut Pixmap, scale: f64) {
-        // Copie de `self.freqs` avant l'appel : `draw_at` emprunte déjà
-        // `self` en mutable, Rust interdit donc d'y passer en même temps un
-        // emprunt d'un de ses champs. `Freqs` étant `Copy`, la copie est gratuite.
+        // Copy `self.freqs` before the call: `draw_at` already borrows
+        // `self` mutably, so Rust forbids passing a borrow of one of its
+        // fields at the same time. `Freqs` being `Copy`, the copy is free.
         let freqs = self.freqs;
         self.draw_at(canvas, scale, freqs);
     }
 }
 
-/// Tests : mise en forme, lecture d'une arborescence `/sys` factice, absence
-/// de capteur et dessin aux différents scales.
+/// Tests: formatting, reading a fake `/sys` tree, missing sensor and
+/// drawing at the various scales.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -303,9 +302,9 @@ mod tests {
         assert_eq!(parse_freq("3700000\n"), Some(3_700_000));
     }
 
-    /// Deux cœurs, dont un sans fichier `scaling_max_freq`, plus un dossier
-    /// `cpuidle` qui ne doit pas être pris pour un cœur. Un second relevé
-    /// identique doit renvoyer `false` (pas de redessin).
+    /// Two cores, one without a `scaling_max_freq` file, plus a `cpuidle`
+    /// directory that must not be mistaken for a core. A second identical
+    /// sample must return `false` (no redraw).
     #[test]
     fn sysfs_frequencies_are_sampled() {
         let sys = fixture(
@@ -343,8 +342,8 @@ mod tests {
         assert!(!app.sample());
     }
 
-    /// Une machine sans dossier `cpu*/cpufreq` n'a pas de mesure, et le
-    /// relevé ne réclame pas de redessin.
+    /// A machine without a `cpu*/cpufreq` directory has no measurement, and
+    /// sampling does not ask for a redraw.
     #[test]
     fn without_cpufreq_there_is_no_sensor() {
         let sys = fixture("cpufreq-vide", &[("proc/stat", "cpu 1 0 0 1\n")]);
@@ -367,8 +366,8 @@ mod tests {
         }
     }
 
-    /// À fréquence maximale, la barre est pleine et prend la couleur
-    /// d'alerte du niveau 100 %.
+    /// At maximum frequency, the bar is full and takes the alert colour of
+    /// the 100 % level.
     #[test]
     fn bar_tracks_the_current_frequency() {
         let mut app = CpuFreq::preset(Freqs {

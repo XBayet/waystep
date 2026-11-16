@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! `waystep-mixer` : volume audio.
+//! `waystep-mixer`: audio volume.
 //!
-//! Programme minimal construit sur `launch` ; le motif commun est expliqué
-//! dans `waystep-clock.rs`.
+//! Minimal program built on `launch`; the common pattern is explained
+//! in `waystep-clock.rs`.
 //!
-//! Construit un `Mixer` (module `mixer`). Ni argument ni
-//! langue.
+//! Builds a `Mixer` (module `mixer`). No arguments and no
+//! language.
 
 use waystep_dockapps::{launch, mixer::Mixer};
 

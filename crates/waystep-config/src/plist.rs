@@ -1,70 +1,70 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Listes de propriétés GNUstep au format texte (OpenStep), celui des
-//! fichiers de `~/GNUstep/Defaults` de Window Maker :
-//! `{ Clé = valeur; }`, `( a, b )`, chaînes entre guillemets ou nues,
-//! données `<0fbd>`, commentaires `//` et `/* */`.
+//! GNUstep property lists in text (OpenStep) format, the format of the
+//! files in Window Maker's `~/GNUstep/Defaults`:
+//! `{ Key = value; }`, `( a, b )`, quoted or bare strings,
+//! data `<0fbd>`, comments `//` and `/* */`.
 //!
-//! Rôle dans l'ensemble : ce module ne sert qu'à l'import des réglages de
-//! Window Maker ([`crate::wmaker`]). Il transforme le texte d'un fichier
-//! GNUstep en un arbre de valeurs [`Plist`], que `wmaker.rs` parcourt
-//! ensuite pour en tirer de la configuration KDL. Il n'écrit jamais de
-//! plist : Waystep lit les fichiers de Window Maker, sans les modifier.
+//! Role in the whole: this module only serves the import of Window Maker's
+//! settings ([`crate::wmaker`]). It turns the text of a GNUstep file into
+//! a tree of [`Plist`] values, which `wmaker.rs` then walks to derive KDL
+//! configuration from it. It never writes a plist: Waystep reads Window
+//! Maker's files without modifying them.
 //!
-//! Structure : un analyseur « à descente récursive » écrit à la main. Une
-//! fonction par sorte de valeur (dictionnaire, tableau, chaîne, données) ;
-//! chacune lit sa valeur et, pour les conteneurs, rappelle `Parser::value`
-//! sur chaque élément. Aucune bibliothèque externe n'est nécessaire.
+//! Structure: a hand-written "recursive descent" parser. One function per
+//! kind of value (dictionary, array, string, data); each one reads its
+//! value and, for containers, calls `Parser::value` again on every
+//! element. No external library is needed.
 //!
-//! Notions Rust rencontrées ici :
-//! - `enum` portant des données (chaque variante de [`Plist`] contient sa
-//!   propre valeur) et `match` pour les distinguer ;
-//! - `Option<T>` (une valeur ou rien) et `Result<T, E>` (une valeur ou une
-//!   erreur), avec l'opérateur `?` qui propage l'erreur à l'appelant ;
-//! - implémentation de traits standard (`Display`, `Error`) pour que
-//!   l'erreur s'affiche et se combine avec les autres erreurs du projet ;
-//! - fermetures (`|x| …`) et itérateurs chaînés.
+//! Rust notions met here:
+//! - an `enum` carrying data (each [`Plist`] variant holds its own value)
+//!   and `match` to tell them apart;
+//! - `Option<T>` (a value or nothing) and `Result<T, E>` (a value or an
+//!   error), with the `?` operator that propagates the error to the caller;
+//! - implementing standard traits (`Display`, `Error`) so that the error
+//!   can be displayed and combined with the project's other errors;
+//! - closures (`|x| …`) and iterator chains.
 
 use std::fmt;
 
-/// Une valeur de liste de propriétés : l'arbre produit par [`parse`].
+/// A property list value: the tree produced by [`parse`].
 ///
-/// En Rust, un `enum` est un type « somme » : une valeur `Plist` est
-/// exactement l'une de ces quatre variantes, chacune avec ses données. Le
-/// format OpenStep n'a pas de nombres ni de booléens : `Yes`, `30` ou
-/// `"0,1"` sont tous des chaînes, que l'appelant interprète (voir
+/// In Rust, an `enum` is a "sum" type: a `Plist` value is exactly one of
+/// these four variants, each with its own data. The OpenStep format has
+/// neither numbers nor booleans: `Yes`, `30` or `"0,1"` are all strings,
+/// which the caller interprets (see
 /// [`Plist::bool_of`]).
 ///
-/// `#[derive(...)]` demande au compilateur d'écrire automatiquement des
-/// implémentations courantes : `Debug` (affichage de débogage), `Clone`
-/// (copie profonde explicite) et `PartialEq` (comparaison `==`, utilisée
-/// par les tests).
+/// `#[derive(...)]` asks the compiler to write common implementations
+/// automatically: `Debug` (debug display), `Clone` (explicit deep copy)
+/// and `PartialEq` (`==` comparison, used by the
+/// tests).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Plist {
-    /// Chaîne, entre guillemets ou nue dans le fichier.
+    /// String, quoted or bare in the file.
     String(String),
-    /// Tableau `( a, b, … )`. Le type est récursif : un `Vec` (tableau
-    /// dynamique) d'autres `Plist`.
+    /// Array `( a, b, … )`. The type is recursive: a `Vec` (dynamic
+    /// array) of other `Plist` values.
     Array(Vec<Plist>),
-    /// Paires dans l'ordre du fichier.
+    /// Pairs in file order.
     ///
-    /// Un `Vec` de couples plutôt qu'une table de hachage : l'ordre est
-    /// conservé et les fichiers sont petits, une recherche linéaire suffit.
+    /// A `Vec` of pairs rather than a hash table: the order is preserved
+    /// and the files are small, so a linear search is enough.
     Dict(Vec<(String, Plist)>),
-    /// Données binaires `<0fbd …>`, déjà converties en octets.
+    /// Binary data `<0fbd …>`, already converted to bytes.
     Data(Vec<u8>),
 }
 
-// Bloc `impl` : les méthodes attachées au type `Plist`. Ce sont des
-// accesseurs tolérants : ils renvoient `None` (ou `false`) quand la valeur
-// n'a pas la forme attendue, ce qui permet à `wmaker.rs` d'enchaîner les
-// accès (`p.get("Dock")?.get("Applications")…`) sans gérer chaque cas
-// d'erreur : un réglage absent ou mal formé est simplement ignoré.
+// `impl` block: the methods attached to the `Plist` type. They are lenient
+// accessors: they return `None` (or `false`) when the value does not have
+// the expected shape, which lets `wmaker.rs` chain accesses
+// (`p.get("Dock")?.get("Applications")…`) without handling every error
+// case: a missing or malformed setting is simply ignored.
 impl Plist {
-    /// Contenu de la chaîne, ou `None` si la valeur n'est pas une chaîne.
+    /// Contents of the string, or `None` if the value is not a string.
     ///
-    /// `&self` : la méthode emprunte la valeur en lecture, sans la prendre.
-    /// Le `&str` renvoyé est lui-même un emprunt de la chaîne contenue : pas
-    /// de copie, et le compilateur vérifie qu'il ne survit pas à `self`.
+    /// `&self`: the method borrows the value for reading, without taking it.
+    /// The returned `&str` is itself a borrow of the contained string: no
+    /// copy, and the compiler checks that it does not outlive `self`.
     pub fn as_str(&self) -> Option<&str> {
         match self {
             Plist::String(s) => Some(s),
@@ -72,8 +72,8 @@ impl Plist {
         }
     }
 
-    /// Éléments du tableau, ou `None` si la valeur n'est pas un tableau.
-    /// `&[Plist]` est une « tranche » : une vue empruntée sur le `Vec`.
+    /// Elements of the array, or `None` if the value is not an array.
+    /// `&[Plist]` is a "slice": a borrowed view over the `Vec`.
     pub fn as_array(&self) -> Option<&[Plist]> {
         match self {
             Plist::Array(a) => Some(a),
@@ -81,12 +81,12 @@ impl Plist {
         }
     }
 
-    /// Valeur de la clé `key` d'un dictionnaire (la dernière si répétée).
+    /// Value of the key `key` of a dictionary (the last one if repeated).
     ///
-    /// Itérateur chaîné : on parcourt les paires à l'envers (`rev`), on
-    /// garde la première dont la clé correspond (`find`), puis on n'en
-    /// retient que la valeur (`map`). La fermeture `|(k, _)| k == key`
-    /// déstructure chaque couple ; `_` ignore la partie inutile.
+    /// Iterator chain: the pairs are walked backwards (`rev`), the first
+    /// one whose key matches is kept (`find`), then only its value is
+    /// retained (`map`). The closure `|(k, _)| k == key` destructures each
+    /// pair; `_` ignores the unneeded part.
     pub fn get(&self, key: &str) -> Option<&Plist> {
         match self {
             Plist::Dict(d) => d.iter().rev().find(|(k, _)| k == key).map(|(_, v)| v),
@@ -94,61 +94,61 @@ impl Plist {
         }
     }
 
-    /// Chaîne de la clé `key`.
+    /// String of the key `key`.
     ///
-    /// `and_then` enchaîne deux opérations qui peuvent chacune échouer :
-    /// si `get` donne `None`, le résultat est `None` sans appeler `as_str`.
+    /// `and_then` chains two operations that can each fail: if `get`
+    /// gives `None`, the result is `None` without calling `as_str`.
     pub fn str_of(&self, key: &str) -> Option<&str> {
         self.get(key).and_then(Plist::as_str)
     }
 
-    /// Booléen à la Window Maker : `Yes`, `YES`, `y`, `true`, `1`.
+    /// Window Maker-style boolean: `Yes`, `YES`, `y`, `true`, `1`.
     ///
-    /// Toute autre valeur, ou une clé absente, vaut `false`. La macro
-    /// `matches!` teste si une valeur correspond à un motif ; `|` y sépare
-    /// les alternatives.
+    /// Any other value, or a missing key, counts as `false`. The `matches!`
+    /// macro tests whether a value matches a pattern; `|` separates the
+    /// alternatives there.
     pub fn bool_of(&self, key: &str) -> bool {
         self.str_of(key)
             .is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "yes" | "y" | "true" | "1"))
     }
 }
 
-/// Erreur de lecture : où (ligne) et quoi (message en français).
+/// Parse error: where (line) and what (message in French).
 ///
-/// `wmaker.rs` la convertit en `ConfigError::Invalid` en préfixant le nom
-/// du fichier GNUstep fautif.
+/// `wmaker.rs` converts it into `ConfigError::Invalid`, prefixing the name
+/// of the offending GNUstep file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlistError {
-    /// Ligne (à partir de 1).
+    /// Line (starting from 1).
     pub line: usize,
-    /// Description de ce qui était attendu ou de ce qui a été trouvé.
+    /// Description of what was expected or of what was found.
     pub message: String,
 }
 
-// Un trait est une interface : un ensemble de méthodes qu'un type promet de
-// fournir. `impl fmt::Display for PlistError` donne à l'erreur son texte
-// lisible (utilisé par `to_string()` et `{}` dans `format!`).
+// A trait is an interface: a set of methods that a type promises to
+// provide. `impl fmt::Display for PlistError` gives the error its
+// readable text (used by `to_string()` and `{}` in `format!`).
 impl fmt::Display for PlistError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "ligne {} : {}", self.line, self.message)
     }
 }
 
-// `Error` est le trait commun des erreurs en Rust ; ses méthodes ont des
-// implémentations par défaut, d'où le bloc vide. Il suffit de le déclarer
-// pour que `PlistError` puisse circuler comme n'importe quelle erreur.
+// `Error` is the common trait of errors in Rust; its methods have default
+// implementations, hence the empty block. Declaring it is enough for
+// `PlistError` to travel like any other error.
 impl std::error::Error for PlistError {}
 
-/// Lit une liste de propriétés (une seule valeur, éventuellement suivie
-/// d'espaces et de commentaires).
+/// Parses a property list (a single value, possibly followed by
+/// whitespace and comments).
 ///
-/// Point d'entrée public du module, appelé par `wmaker.rs` pour chaque
-/// fichier de `~/GNUstep/Defaults`. On lit une valeur complète, puis on
-/// vérifie qu'il ne reste rien d'autre que des blancs : un texte qui
-/// continue après la valeur est probablement un fichier mal formé.
+/// Public entry point of the module, called by `wmaker.rs` for each file
+/// of `~/GNUstep/Defaults`. A complete value is read, then we check that
+/// nothing but whitespace remains: a text that goes on after the value is
+/// probably a malformed file.
 ///
-/// `?` après `p.value()` : si la lecture échoue, la fonction s'arrête et
-/// renvoie l'erreur telle quelle ; sinon on récupère la valeur.
+/// `?` after `p.value()`: if parsing fails, the function stops and
+/// returns the error as is; otherwise we get the value.
 pub fn parse(text: &str) -> Result<Plist, PlistError> {
     let mut p = Parser {
         chars: text.chars().collect(),
@@ -162,33 +162,33 @@ pub fn parse(text: &str) -> Result<Plist, PlistError> {
     Ok(value)
 }
 
-/// État de l'analyseur : le texte et la position de lecture courante.
+/// Parser state: the text and the current read position.
 ///
-/// Le texte est d'abord découpé en `Vec<char>` : en Rust une `String` est
-/// en UTF-8 et ne s'indexe pas par caractère (un caractère peut occuper
-/// plusieurs octets). Avec un tableau de `char`, `pos` désigne un caractère
-/// et l'on peut regarder en avant (`pos + 1`) simplement. Sans `pub`, ce
-/// type reste privé au module : seul [`parse`] est visible de l'extérieur.
+/// The text is first split into a `Vec<char>`: in Rust a `String` is
+/// UTF-8 and cannot be indexed by character (a character may take several
+/// bytes). With an array of `char`, `pos` designates a character and
+/// looking ahead (`pos + 1`) is simple. Without `pub`, this type stays
+/// private to the module: only [`parse`] is visible from outside.
 struct Parser {
     chars: Vec<char>,
     pos: usize,
 }
 
-/// Caractères permis dans une chaîne sans guillemets.
+/// Characters allowed in an unquoted string.
 fn bare(c: char) -> bool {
     c.is_alphanumeric() || "_$+/:.-#".contains(c)
 }
 
-// Méthodes de lecture. Convention commune : chaque méthode commence là où
-// se trouve `pos`, consomme sa construction et laisse `pos` juste après.
-// `&mut self` : la méthode emprunte l'analyseur en écriture, pour avancer.
+// Reading methods. Common convention: each method starts where `pos` is,
+// consumes its construct and leaves `pos` just after it.
+// `&mut self`: the method borrows the parser mutably, in order to advance.
 impl Parser {
-    /// Construit une erreur située à la position courante.
+    /// Builds an error located at the current position.
     ///
-    /// La ligne n'est pas suivie pendant la lecture : on la recalcule ici
-    /// en comptant les retours à la ligne déjà lus, ce qui ne coûte que
-    /// lorsqu'une erreur survient. `impl Into<String>` accepte aussi bien
-    /// un `&str` littéral qu'une `String` déjà construite par `format!`.
+    /// The line is not tracked during parsing: it is recomputed here by
+    /// counting the line breaks already read, which only costs something
+    /// when an error occurs. `impl Into<String>` accepts a literal `&str`
+    /// as well as a `String` already built by `format!`.
     fn error(&self, message: impl Into<String>) -> PlistError {
         let line = 1 + self.chars[..self.pos.min(self.chars.len())]
             .iter()
@@ -200,29 +200,29 @@ impl Parser {
         }
     }
 
-    /// Caractère courant sans avancer ; `None` en fin de texte.
+    /// Current character without advancing; `None` at the end of the text.
     fn peek(&self) -> Option<char> {
         self.chars.get(self.pos).copied()
     }
 
-    /// Espaces et commentaires.
+    /// Whitespace and comments.
     ///
-    /// Appelée avant chaque élément lexical : les blancs et commentaires
-    /// peuvent apparaître partout entre deux éléments. On examine le
-    /// couple (caractère courant, caractère suivant) dans un seul `match` ;
-    /// la garde `if c.is_whitespace()` affine un motif par une condition.
+    /// Called before each token: whitespace and comments can appear
+    /// anywhere between two tokens. The pair (current character, next
+    /// character) is examined in a single `match`; the guard
+    /// `if c.is_whitespace()` refines a pattern with a condition.
     fn skip(&mut self) {
         loop {
             match (self.peek(), self.chars.get(self.pos + 1)) {
                 (Some(c), _) if c.is_whitespace() => self.pos += 1,
-                // Commentaire `//` : jusqu'à la fin de la ligne.
+                // `//` comment: up to the end of the line.
                 (Some('/'), Some('/')) => {
                     while self.peek().is_some_and(|c| c != '\n') {
                         self.pos += 1;
                     }
                 }
-                // Commentaire `/* */` : jusqu'au `*/`, ou jusqu'à la fin du
-                // texte s'il n'est pas fermé (sans erreur).
+                // `/* */` comment: up to the `*/`, or up to the end of the
+                // text if it is not closed (without an error).
                 (Some('/'), Some('*')) => {
                     self.pos += 2;
                     while self.pos < self.chars.len()
@@ -238,9 +238,9 @@ impl Parser {
         }
     }
 
-    /// Consomme le caractère `c` (après les blancs), ou renvoie une erreur.
-    /// `Result<(), _>` : en cas de succès il n'y a rien à rendre, `()` est
-    /// le type vide.
+    /// Consumes the character `c` (after whitespace), or returns an error.
+    /// `Result<(), _>`: on success there is nothing to return, `()` is
+    /// the empty type.
     fn expect(&mut self, c: char) -> Result<(), PlistError> {
         self.skip();
         if self.peek() == Some(c) {
@@ -251,12 +251,12 @@ impl Parser {
         }
     }
 
-    /// Lit une valeur quelconque.
+    /// Reads any value.
     ///
-    /// Aiguillage sur le premier caractère : chaque sorte de valeur a son
-    /// délimiteur ouvrant (`{`, `(`, `<`, `"`), sauf la chaîne nue, reconnue
-    /// à ses caractères permis. `self.quoted().map(Plist::String)` emballe
-    /// la chaîne lue dans la variante `Plist::String` si la lecture réussit.
+    /// Dispatches on the first character: each kind of value has its
+    /// opening delimiter (`{`, `(`, `<`, `"`), except the bare string,
+    /// recognised by its allowed characters. `self.quoted().map(Plist::String)`
+    /// wraps the string read in the `Plist::String` variant if parsing succeeds.
     fn value(&mut self) -> Result<Plist, PlistError> {
         self.skip();
         match self.peek() {
@@ -270,8 +270,8 @@ impl Parser {
         }
     }
 
-    /// Chaîne sans guillemets : la plus longue suite de caractères permis.
-    /// Le premier caractère a déjà été vérifié par l'appelant.
+    /// Unquoted string: the longest run of allowed characters. The first
+    /// character has already been checked by the caller.
     fn bare(&mut self) -> String {
         let start = self.pos;
         while self.peek().is_some_and(bare) {
@@ -280,38 +280,38 @@ impl Parser {
         self.chars[start..self.pos].iter().collect()
     }
 
-    /// Chaîne entre guillemets, avec ses échappements.
+    /// Quoted string, with its escapes.
     ///
-    /// Window Maker écrit les caractères non ASCII sous forme d'octets
-    /// UTF-8 en octal (`\303\251` pour « é »). Ces octets n'ont de sens
-    /// qu'ensemble : on accumule donc des octets, et la conversion en texte
-    /// n'a lieu qu'au guillemet fermant. `from_utf8_lossy` remplace une
-    /// séquence invalide par `�` plutôt que d'échouer.
+    /// Window Maker writes non-ASCII characters as UTF-8 bytes in octal
+    /// (`\303\251` for "é"). Those bytes only make sense together: we
+    /// therefore accumulate bytes, and the conversion to text only happens
+    /// at the closing quote. `from_utf8_lossy` replaces an invalid
+    /// sequence with `�` rather than failing.
     fn quoted(&mut self) -> Result<String, PlistError> {
-        // Le guillemet ouvrant, déjà vu par l'appelant.
+        // The opening quote, already seen by the caller.
         self.pos += 1;
-        // Octets : un échappement octal (`\303\251`) est un octet UTF-8.
+        // Bytes: an octal escape (`\303\251`) is one UTF-8 byte.
         let mut out: Vec<u8> = Vec::new();
-        // Fermeture (fonction anonyme) qui ajoute un caractère encodé en
-        // UTF-8 au tampon. Elle reçoit `out` en paramètre plutôt que de le
-        // capturer : sinon elle l'emprunterait en continu et la boucle ne
-        // pourrait plus y écrire directement (`out.push`).
+        // Closure (anonymous function) that appends a UTF-8 encoded
+        // character to the buffer. It receives `out` as a parameter rather
+        // than capturing it: otherwise it would borrow it permanently and
+        // the loop could no longer write to it directly (`out.push`).
         let push = |out: &mut Vec<u8>, c: char| {
             out.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes())
         };
         loop {
-            // `let … else` : si le motif ne correspond pas (fin du texte),
-            // la branche `else` doit quitter la fonction.
+            // `let … else`: if the pattern does not match (end of text),
+            // the `else` branch must leave the function.
             let Some(c) = self.peek() else {
                 return Err(self.error("guillemet fermant manquant"));
             };
             self.pos += 1;
             match c {
                 '"' => return Ok(String::from_utf8_lossy(&out).into_owned()),
-                // Échappements : ceux du C, `\U` suivi de 4 chiffres
-                // hexadécimaux (point de code Unicode), octal sur 1 à 3
-                // chiffres (un octet), sinon le caractère lui-même (`\"`,
-                // `\\`). Les séquences invalides sont ignorées sans erreur.
+                // Escapes: the C ones, `\U` followed by 4 hexadecimal
+                // digits (Unicode code point), octal with 1 to 3 digits
+                // (one byte), otherwise the character itself (`\"`,
+                // `\\`). Invalid sequences are ignored without an error.
                 '\\' => {
                     let Some(e) = self.peek() else {
                         return Err(self.error("échappement incomplet"));
@@ -356,7 +356,7 @@ impl Parser {
         }
     }
 
-    /// Clé de dictionnaire : une chaîne, avec ou sans guillemets.
+    /// Dictionary key: a string, quoted or not.
     fn key(&mut self) -> Result<String, PlistError> {
         self.skip();
         match self.peek() {
@@ -366,11 +366,11 @@ impl Parser {
         }
     }
 
-    /// Dictionnaire `{ clé = valeur; … }`.
+    /// Dictionary `{ key = value; … }`.
     ///
-    /// À chaque tour : fin du dictionnaire (`}`), sinon une paire
-    /// `clé = valeur` suivie de `;`. L'appel à `self.value()` est récursif :
-    /// la valeur peut elle-même être un dictionnaire ou un tableau.
+    /// On each iteration: end of the dictionary (`}`), otherwise a
+    /// `key = value` pair followed by `;`. The call to `self.value()` is
+    /// recursive: the value can itself be a dictionary or an array.
     fn dict(&mut self) -> Result<Plist, PlistError> {
         self.pos += 1;
         let mut pairs = Vec::new();
@@ -387,15 +387,15 @@ impl Parser {
             self.skip();
             match self.peek() {
                 Some(';') => self.pos += 1,
-                // Le dernier « ; » est parfois omis.
+                // The last ";" is sometimes omitted.
                 Some('}') => {}
                 _ => return Err(self.error("« ; » attendu")),
             }
         }
     }
 
-    /// Tableau `( a, b, … )`. Même schéma que [`Parser::dict`], avec `,`
-    /// pour séparateur ; une virgule finale avant `)` est acceptée.
+    /// Array `( a, b, … )`. Same scheme as [`Parser::dict`], with `,` as
+    /// the separator; a trailing comma before `)` is accepted.
     fn array(&mut self) -> Result<Plist, PlistError> {
         self.pos += 1;
         let mut items = Vec::new();
@@ -415,10 +415,10 @@ impl Parser {
         }
     }
 
-    /// Données `<0fbd 77>` : chiffres hexadécimaux, espaces permis.
+    /// Data `<0fbd 77>`: hexadecimal digits, whitespace allowed.
     ///
-    /// Étape 1 : on recueille les chiffres jusqu'au `>` en sautant les
-    /// blancs. Étape 2 : on les convertit deux par deux en octets.
+    /// Step 1: collect the digits up to the `>`, skipping whitespace.
+    /// Step 2: convert them two by two into bytes.
     fn data(&mut self) -> Result<Plist, PlistError> {
         self.pos += 1;
         let mut hex = String::new();
@@ -437,9 +437,9 @@ impl Parser {
         if hex.len() % 2 != 0 {
             return Err(self.error("nombre impair de chiffres hexadécimaux"));
         }
-        // Indices 0, 2, 4… ; chaque tranche `hex[i..i + 2]` est un octet.
-        // `collect()` rassemble le tout dans le `Vec<u8>` attendu par
-        // `Plist::Data` (le type cible est déduit par le compilateur).
+        // Indices 0, 2, 4…; each slice `hex[i..i + 2]` is one byte.
+        // `collect()` gathers everything into the `Vec<u8>` expected by
+        // `Plist::Data` (the target type is inferred by the compiler).
         let bytes = (0..hex.len())
             .step_by(2)
             .filter_map(|i| u8::from_str_radix(&hex[i..i + 2], 16).ok())
@@ -448,19 +448,19 @@ impl Parser {
     }
 }
 
-// Tests unitaires. `#[cfg(test)]` : ce module n'est compilé que par
-// `cargo test`, jamais dans le programme livré. `use super::*` importe tout
-// le module parent, y compris les éléments privés (`Parser`). Chaque
-// fonction marquée `#[test]` est exécutée séparément ; elle échoue si un
-// `assert!` ou un `unwrap()` échoue.
+// Unit tests. `#[cfg(test)]`: this module is compiled only by
+// `cargo test`, never into the shipped program. `use super::*` imports the
+// whole parent module, private items included (`Parser`). Each function
+// marked `#[test]` runs separately; it fails if an `assert!` or an
+// `unwrap()` fails.
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Extrait réaliste d'un `WMState` : dictionnaires imbriqués, tableaux,
-    /// chaînes nues et entre guillemets, `;` final omis, tabulations,
-    /// commentaire `/* */` et données binaires. Le `r###"…"###` est une
-    /// chaîne « brute » : ni `\` ni `"` n'y sont interprétés.
+    /// Realistic excerpt of a `WMState`: nested dictionaries, arrays, bare
+    /// and quoted strings, final `;` omitted, tabs, a `/* */` comment and
+    /// binary data. The `r###"…"###` is a "raw" string: neither `\` nor `"`
+    /// is interpreted in it.
     #[test]
     fn window_maker_state() {
         let text = r###"{
@@ -497,10 +497,10 @@ mod tests {
         assert_eq!(p.get("Data"), Some(&Plist::Data(vec![0x0f, 0xbd, 0x77])));
     }
 
-    /// Format d'un `WMRootMenu` (tableaux imbriqués, virgule finale,
-    /// commentaire `//`), échappements dans les chaînes, erreurs (valeur
-    /// non fermée, texte en trop) et décodage des octets UTF-8 en octal
-    /// comme de `\U00e9` : les deux doivent donner « é ».
+    /// Format of a `WMRootMenu` (nested arrays, trailing comma, `//`
+    /// comment), escapes in strings, errors (unclosed value, extra text)
+    /// and decoding of UTF-8 bytes in octal as well as of `\U00e9`: both
+    /// must give "é".
     #[test]
     fn menus_and_strings() {
         let p = parse(

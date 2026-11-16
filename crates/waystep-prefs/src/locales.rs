@@ -1,61 +1,61 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Locales disponibles (`locale -a`), en UTF-8.
+//! Available locales (`locale -a`), in UTF-8.
 //!
-//! Une locale (`fr_FR.UTF-8`) fixe la langue et les conventions (dates,
-//! nombres) des programmes. Ce module fournit la liste proposée par la page
-//! « Langue » de `gui.rs` et par la commande `locales` de `cli.rs`. Seules
-//! les locales UTF-8 sont retenues, et leurs graphies variées (`utf8`,
-//! `UTF-8`) sont unifiées pour ne présenter qu'une entrée par locale.
+//! A locale (`fr_FR.UTF-8`) sets the language and conventions (dates,
+//! numbers) of programs. This module provides the list offered by the
+//! "Language" page of `gui.rs` and by the `locales` command of `cli.rs`.
+//! Only UTF-8 locales are kept, and their various spellings (`utf8`,
+//! `UTF-8`) are unified so that each locale shows up only once.
 //!
-//! Notions Rust rencontrées : `Option` et l'opérateur `?` (sortie anticipée
-//! quand une valeur manque), `match` sur un `Option`, la macro `format!`,
-//! les itérateurs chaînés (`lines().filter_map(…)`), et un module de tests.
+//! Rust notions met here: `Option` and the `?` operator (early return when
+//! a value is missing), `match` on an `Option`, the `format!` macro,
+//! chained iterators (`lines().filter_map(…)`), and a test module.
 
 use std::process::Command;
 
-/// Normalise `fr_FR.utf8` en `fr_FR.UTF-8` ; `None` pour C, POSIX et les
-/// locales non UTF-8.
+/// Normalizes `fr_FR.utf8` into `fr_FR.UTF-8`; `None` for C, POSIX and
+/// non-UTF-8 locales.
 ///
-/// Le nom d'une locale a la forme `base.jeu_de_caractères@modificateur`, le
-/// modificateur étant facultatif (`ca_ES.utf8@valencia`). Un nom sans point
-/// (`de_DE@euro`, `C`) n'a pas de jeu de caractères explicite et est écarté.
+/// A locale name has the form `base.codeset@modifier`, the modifier being
+/// optional (`ca_ES.utf8@valencia`). A name without a dot (`de_DE@euro`,
+/// `C`) has no explicit codeset and is discarded.
 pub fn normalize(raw: &str) -> Option<String> {
     let raw = raw.trim();
-    // `split_once` renvoie un `Option` : `None` s'il n'y a pas de point.
-    // L'opérateur `?` fait alors sortir la fonction avec `None` ; sinon il
-    // déballe la paire `(base, reste)`.
+    // `split_once` returns an `Option`: `None` if there is no dot. The `?`
+    // operator then returns `None` from the function; otherwise it unwraps
+    // the `(base, rest)` pair.
     let (base, rest) = raw.split_once('.')?;
-    // Le modificateur `@…` est séparé du jeu de caractères. `match` examine
-    // les deux formes possibles de l'`Option` et en tire un couple.
+    // The `@…` modifier is split off the codeset. `match` examines both
+    // possible shapes of the `Option` and turns them into a pair.
     let (codeset, modifier) = match rest.split_once('@') {
         Some((c, m)) => (c, Some(m)),
         None => (rest, None),
     };
-    // On écarte C et POSIX (locales minimales, sans langue) et tout jeu de
-    // caractères autre qu'UTF-8, quelle qu'en soit la casse.
+    // Discard C and POSIX (minimal locales, with no language) and any
+    // codeset other than UTF-8, whatever its case.
     if base == "C"
         || base == "POSIX"
         || !codeset.eq_ignore_ascii_case("utf8") && !codeset.eq_ignore_ascii_case("utf-8")
     {
         return None;
     }
-    // Reconstruction sous la forme canonique `UTF-8`, en conservant le
-    // modificateur. `format!` construit une `String` comme `printf`.
+    // Rebuild in the canonical `UTF-8` form, keeping the modifier.
+    // `format!` builds a `String` like `printf`.
     Some(match modifier {
         Some(m) => format!("{base}.UTF-8@{m}"),
         None => format!("{base}.UTF-8"),
     })
 }
 
-/// Locales UTF-8 installées, triées, sans doublon.
+/// Installed UTF-8 locales, sorted, without duplicates.
 ///
-/// Si `locale` est introuvable ou échoue, la liste est simplement vide :
-/// l'interface affiche alors une liste vide plutôt qu'une erreur.
+/// If `locale` cannot be found or fails, the list is simply empty: the
+/// interface then shows an empty list rather than an error.
 pub fn available() -> Vec<String> {
-    // `output()` lance la commande et attend sa fin ; il renvoie un `Result`.
-    // `map` convertit la sortie standard en texte (les octets non UTF-8 sont
-    // remplacés, d'où `lossy`) ; `unwrap_or_default` donne "" en cas d'échec.
-    // `|o| …` est une fermeture (closure) : une fonction anonyme.
+    // `output()` runs the command and waits for it to finish; it returns a
+    // `Result`. `map` turns standard output into text (non-UTF-8 bytes are
+    // replaced, hence `lossy`); `unwrap_or_default` gives "" on failure.
+    // `|o| …` is a closure: an anonymous function.
     let out = Command::new("locale")
         .arg("-a")
         .output()
@@ -64,13 +64,13 @@ pub fn available() -> Vec<String> {
     parse(&out)
 }
 
-/// Transforme la sortie brute de `locale -a` (une locale par ligne) en liste
-/// normalisée, triée et dédoublonnée.
+/// Turns the raw output of `locale -a` (one locale per line) into a
+/// normalized, sorted and deduplicated list.
 ///
-/// Séparée de [`available`] pour être testable sans lancer de commande.
-/// `filter_map` applique `normalize` à chaque ligne et ne garde que les
-/// `Some`. Le tri précède `dedup`, qui ne retire que les doublons voisins :
-/// `fr_FR.utf8` et `fr_FR.UTF-8` deviennent identiques et adjacents.
+/// Kept separate from [`available`] so it can be tested without running a
+/// command. `filter_map` applies `normalize` to each line and keeps only
+/// the `Some`s. Sorting comes before `dedup`, which only removes adjacent
+/// duplicates: `fr_FR.utf8` and `fr_FR.UTF-8` become identical and adjacent.
 pub fn parse(output: &str) -> Vec<String> {
     let mut v: Vec<String> = output.lines().filter_map(normalize).collect();
     v.sort();
@@ -78,15 +78,15 @@ pub fn parse(output: &str) -> Vec<String> {
     v
 }
 
-/// Tests unitaires. `#[cfg(test)]` n'inclut ce module que lors de
-/// `cargo test` ; `use super::*` importe tout le module parent.
+/// Unit tests. `#[cfg(test)]` only compiles this module for `cargo test`;
+/// `use super::*` imports everything from the parent module.
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Vérifie en un seul jeu d'entrée : l'exclusion de C, POSIX et des
-    /// locales sans jeu de caractères, l'unification `utf8`/`UTF-8` (une
-    /// seule entrée `fr_FR`), la conservation du modificateur et le tri.
+    /// Checks in a single input set: exclusion of C, POSIX and locales
+    /// without a codeset, `utf8`/`UTF-8` unification (a single `fr_FR`
+    /// entry), keeping the modifier, and sorting.
     #[test]
     fn normalizes_and_filters() {
         assert_eq!(

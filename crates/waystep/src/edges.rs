@@ -1,33 +1,31 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Bords pendant un déplacement de fenêtre, comme dans Window Maker :
-//! attraction (la fenêtre se colle aux bords de la zone utile et des autres
-//! fenêtres, et y résiste tant qu'on ne pousse pas plus loin que
-//! `edge-resistance`) ; changement de bureau en poussant contre le bord
-//! gauche ou droit de l'écran (`edge-workspace-delay`).
+//! Edges during a window move, as in Window Maker: attraction (the window
+//! sticks to the edges of the usable area and of other windows, and resists
+//! there as long as one does not push further than `edge-resistance`);
+//! workspace switching by pushing against the left or right edge of the
+//! screen (`edge-workspace-delay`).
 //!
-//! # Place dans l'ensemble
+//! # Place in the whole
 //!
-//! Les deux fonctions publiques sont appelées à chaque mouvement par le
-//! grab de déplacement (`grabs/move_grab.rs`). Les calculs géométriques
-//! purs (`span`, `attract`, `facing`) sont des fonctions libres, testables
-//! sans compositeur ; les méthodes de `Waystep` y ajoutent l'état (fenêtres,
-//! sorties, configuration).
+//! The two public functions are called on every motion by the move grab
+//! (`grabs/move_grab.rs`). The pure geometric computations (`span`,
+//! `attract`, `facing`) are free functions, testable without a compositor;
+//! the `Waystep` methods add the state (windows, outputs, configuration).
 //!
-//! Le changement de bureau repose sur une minuterie de la boucle
-//! d'événements *calloop* : la boucle centrale du compositeur, qui attend
-//! en même temps les clients, les périphériques et les minuteries, et
-//! appelle la fermeture associée à chaque source prête.
+//! Workspace switching relies on a timer of the *calloop* event loop: the
+//! compositor's central loop, which waits on clients, devices and timers at
+//! the same time, and calls the closure associated with each ready source.
 //!
-//! # Notions Rust rencontrées ici
+//! # Rust notions met here
 //!
-//! - Tuples `(i32, i32)` : couples de valeurs sans nom de type.
-//! - Fermetures `move |_, _, state| { … }` : la minuterie garde sa propre
-//!   copie de la fenêtre (`w`) et de la direction (`dir`), car elle est
-//!   appelée bien après la fin de `edge_push`.
-//! - `std::mem::replace` : remplacer une valeur en récupérant l'ancienne,
-//!   en une seule opération.
-//! - Itérateurs : `fold` accumule une valeur (ici les bords extrêmes) en
-//!   parcourant tous les éléments.
+//! - Tuples `(i32, i32)`: pairs of values without a named type.
+//! - Closures `move |_, _, state| { … }`: the timer keeps its own copy of
+//!   the window (`w`) and of the direction (`dir`), because it is called
+//!   long after `edge_push` has returned.
+//! - `std::mem::replace`: replace a value while getting the old one back,
+//!   in a single operation.
+//! - Iterators: `fold` accumulates a value (here the outermost edges) while
+//!   walking all the elements.
 
 use std::time::Duration;
 
@@ -39,9 +37,9 @@ use smithay::{
 
 use crate::{shell::window_data, Waystep};
 
-/// Bords (début, fin) d'un axe d'un rectangle.
+/// Edges (start, end) of a rectangle along one axis.
 ///
-/// `horizontal` vrai : bords gauche et droit ; faux : haut et bas.
+/// `horizontal` true: left and right edges; false: top and bottom.
 fn span(r: Rectangle<i32, Logical>, horizontal: bool) -> (i32, i32) {
     if horizontal {
         (r.loc.x, r.loc.x + r.size.w)
@@ -50,11 +48,11 @@ fn span(r: Rectangle<i32, Logical>, horizontal: bool) -> (i32, i32) {
     }
 }
 
-/// Décalage qui colle `frame` (sur un axe) au bord le plus proche parmi
-/// `edges`, s'il est à moins de `dist`.
+/// Offset that sticks `frame` (along one axis) to the closest edge among
+/// `edges`, if it is closer than `dist`.
 ///
-/// Les deux côtés du cadre sont essayés contre chaque bord ; le plus petit
-/// écart l'emporte. Renvoie 0 si aucun bord n'est assez proche.
+/// Both sides of the frame are tried against each edge; the smallest gap
+/// wins. Returns 0 if no edge is close enough.
 fn attract(frame: (i32, i32), edges: &[i32], dist: i32) -> i32 {
     let mut best: Option<i32> = None;
     for &e in edges {
@@ -68,23 +66,23 @@ fn attract(frame: (i32, i32), edges: &[i32], dist: i32) -> i32 {
     best.unwrap_or(0)
 }
 
-/// Les deux rectangles se recouvrent-ils sur l'autre axe (bords voisins) ?
+/// Do the two rectangles overlap on the other axis (neighboring edges)?
 ///
-/// Pour l'attraction horizontale, deux fenêtres ne s'attirent que si elles
-/// sont face à face verticalement ; sinon leurs bords, bien qu'alignés en
-/// x, ne se touchent pas.
+/// For horizontal attraction, two windows only attract each other if they
+/// face each other vertically; otherwise their edges, although aligned in
+/// x, do not touch.
 fn facing(a: Rectangle<i32, Logical>, b: Rectangle<i32, Logical>, horizontal: bool) -> bool {
     let (a0, a1) = span(a, !horizontal);
     let (b0, b1) = span(b, !horizontal);
     a0 < b1 && b0 < a1
 }
 
-/// Attraction des bords et changement de bureau au bord de l'écran.
+/// Edge attraction and workspace switching at the screen edge.
 impl Waystep {
-    /// Cadre complet (décorations comprises) d'une fenêtre placée en `loc`.
+    /// Full frame (decorations included) of a window placed at `loc`.
     ///
-    /// `loc` est le coin du contenu ; la barre de titre est au-dessus, la
-    /// barre de redimensionnement en dessous.
+    /// `loc` is the corner of the content; the title bar is above it, the
+    /// resize bar below.
     fn frame_at(&self, window: &Window, loc: Point<i32, Logical>) -> Rectangle<i32, Logical> {
         let (title, bottom) = self.decoration_heights(window);
         let size = window.geometry().size;
@@ -94,11 +92,11 @@ impl Waystep {
         )
     }
 
-    /// Position d'une fenêtre déplacée vers `loc`, collée aux bords proches.
+    /// Position of a window moved to `loc`, stuck to nearby edges.
     ///
-    /// Bords candidats : ceux de la zone utile de l'écran sous le pointeur
-    /// et ceux des autres fenêtres gérées. Une résistance nulle dans la
-    /// configuration désactive l'attraction.
+    /// Candidate edges: those of the usable area of the screen under the
+    /// pointer and those of the other managed windows. A zero resistance in
+    /// the configuration disables attraction.
     pub fn attract_edges(
         &self,
         window: &Window,
@@ -109,8 +107,8 @@ impl Waystep {
         if dist == 0 {
             return loc;
         }
-        // Étape 1 : cadre de la fenêtre déplacée, zone utile et cadres des
-        // autres fenêtres.
+        // Step 1: frame of the moved window, usable area and frames of the
+        // other windows.
         let frame = self.frame_at(window, loc);
         let area = self
             .space
@@ -124,8 +122,8 @@ impl Waystep {
             .filter(|w| *w != window && !window_data(w).borrow().unmanaged)
             .filter_map(|w| Some(self.frame_at(w, self.space.element_location(w)?)))
             .collect();
-        // Étape 2 : chaque axe séparément (horizontal puis vertical) ; on
-        // réunit les bords candidats et on applique le plus petit décalage.
+        // Step 2: each axis separately (horizontal then vertical); we gather
+        // the candidate edges and apply the smallest offset.
         let mut out = loc;
         for horizontal in [true, false] {
             let mut edges = Vec::new();
@@ -135,7 +133,7 @@ impl Waystep {
             }
             for o in others.iter().filter(|o| facing(frame, **o, horizontal)) {
                 let (o0, o1) = span(*o, horizontal);
-                // Bord à bord, et alignés.
+                // Edge to edge, and aligned.
                 edges.extend([o0, o1]);
             }
             let d = attract(span(frame, horizontal), &edges, dist);
@@ -148,16 +146,16 @@ impl Waystep {
         out
     }
 
-    /// Le pointeur d'un déplacement est en `pos` : poussé contre le bord
-    /// gauche ou droit de l'écran, la fenêtre change de bureau après le délai.
+    /// The pointer of a move is at `pos`: pushed against the left or right
+    /// edge of the screen, the window changes workspace after the delay.
     ///
-    /// `edge_switch` retient la direction en cours (-1 gauche, 1 droite) et
-    /// le jeton de la minuterie, pour ne pas la relancer à chaque mouvement
-    /// et pouvoir l'annuler dès que le pointeur quitte le bord.
+    /// `edge_switch` remembers the current direction (-1 left, 1 right) and
+    /// the timer's token, so as not to restart it on every motion and to be
+    /// able to cancel it as soon as the pointer leaves the edge.
     pub fn edge_push(&mut self, window: &Window, pos: Point<f64, Logical>) {
-        // Étape 1 : direction poussée. Les bords considérés sont ceux de
-        // l'ensemble des écrans (bord gauche du plus à gauche, bord droit du
-        // plus à droite) ; un délai nul désactive la fonction.
+        // Step 1: pushed direction. The edges considered are those of the
+        // set of screens as a whole (left edge of the leftmost, right edge of
+        // the rightmost); a zero delay disables the feature.
         let delay = self.config.edge_workspace_delay as u64;
         let dir = if delay == 0 {
             0
@@ -177,8 +175,9 @@ impl Waystep {
                 0
             }
         };
-        // Étape 2 : même direction qu'avant, la minuterie en cours continue ;
-        // sinon elle est annulée, et relancée si le pointeur est à un bord.
+        // Step 2: same direction as before, the running timer continues;
+        // otherwise it is cancelled, and restarted if the pointer is at an
+        // edge.
         if self.edge_switch.as_ref().map_or(0, |(d, _)| *d) == dir {
             return;
         }
@@ -186,16 +185,15 @@ impl Waystep {
         if dir == 0 {
             return;
         }
-        // Étape 3 : programmer le changement de bureau. La fermeture reçoit
-        // l'état du compositeur (`state`) à chaque échéance et dit à la
-        // boucle si elle doit la rappeler (`ToDuration`) ou la supprimer
-        // (`Drop`).
+        // Step 3: schedule the workspace switch. The closure receives the
+        // compositor state (`state`) on each expiry and tells the loop
+        // whether to call it again (`ToDuration`) or remove it (`Drop`).
         let w = window.clone();
         let inserted = self.loop_handle.insert_source(
             Timer::from_duration(Duration::from_millis(delay)),
             move |_, _, state| {
-                // Fenêtre fermée ou retirée entre-temps, ou pas de bureau
-                // dans cette direction : on s'arrête.
+                // Window closed or removed in the meantime, or no workspace
+                // in that direction: we stop.
                 if !w.alive() || state.space.element_location(&w).is_none() {
                     state.edge_switch = None;
                     return TimeoutAction::Drop;
@@ -205,14 +203,14 @@ impl Waystep {
                     state.edge_switch = None;
                     return TimeoutAction::Drop;
                 }
-                // La fenêtre saisie suit : présente partout le temps du changement.
+                // The grabbed window follows: present everywhere for the duration of the switch.
                 let was = std::mem::replace(&mut window_data(&w).borrow_mut().omnipresent, true);
                 state.switch_workspace(next as usize);
                 window_data(&w).borrow_mut().omnipresent = was;
                 state.focus_window(Some(&w), SERIAL_COUNTER.next_serial());
-                // Écrans au repos redessinés tout de suite (backend TTY).
+                // Idle screens redrawn right away (TTY backend).
                 crate::udev::wake(state);
-                // Toujours contre le bord : on continue.
+                // Still against the edge: we keep going.
                 TimeoutAction::ToDuration(Duration::from_millis(delay))
             },
         );
@@ -221,8 +219,8 @@ impl Waystep {
         }
     }
 
-    /// Annule la minuterie de changement de bureau, s'il y en a une
-    /// (pointeur parti du bord, ou fin du déplacement).
+    /// Cancels the workspace-switch timer, if there is one (pointer left the
+    /// edge, or end of the move).
     pub fn stop_edge_push(&mut self) {
         if let Some((_, token)) = self.edge_switch.take() {
             self.loop_handle.remove(token);
@@ -230,30 +228,30 @@ impl Waystep {
     }
 }
 
-/// Tests des calculs géométriques purs.
+/// Tests of the pure geometric computations.
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Collage au bord le plus proche, seulement sous la distance donnée,
-    /// quel que soit le côté du cadre concerné.
+    /// Sticking to the closest edge, only below the given distance, whichever
+    /// side of the frame is involved.
     #[test]
     fn attraction() {
-        // Bord gauche à 3 du bord 0 : collé ; à 12 : libre.
+        // Left edge 3 away from edge 0: stuck; 12 away: free.
         assert_eq!(attract((3, 103), &[0, 1000], 10), -3);
         assert_eq!(attract((12, 112), &[0, 1000], 10), 0);
-        // Bord droit près de 1000.
+        // Right edge near 1000.
         assert_eq!(attract((895, 995), &[0, 1000], 10), 5);
-        // Le plus proche l'emporte.
+        // The closest one wins.
         assert_eq!(attract((498, 600), &[500, 605], 10), 2);
         assert_eq!(attract((0, 10), &[], 10), 0);
     }
 
-    /// Deux fenêtres côte à côte se font face ; décalées verticalement au
-    /// point de ne pas se chevaucher, non.
+    /// Two windows side by side face each other; shifted vertically so far
+    /// that they no longer overlap, they do not.
     #[test]
     fn facing_edges() {
-        // Fermeture utilitaire pour écrire les rectangles en une ligne.
+        // Helper closure to write the rectangles on one line.
         let r = |x, y, w, h| Rectangle::<i32, Logical>::new((x, y).into(), (w, h).into());
         assert!(facing(r(0, 0, 100, 100), r(100, 50, 100, 100), true));
         assert!(!facing(r(0, 0, 100, 100), r(100, 200, 100, 100), true));

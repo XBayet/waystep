@@ -1,7 +1,30 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Signal Wi-Fi, d'après wmWave : qualité du lien lue dans
-//! `/proc/net/wireless`, historique en graphe et jauge de la valeur courante ;
-//! un clic passe à l'interface suivante.
+//! Wi-Fi signal, after wmWave: link quality read from
+//! `/proc/net/wireless`, a history graph and a gauge of the current value;
+//! a click switches to the next interface.
+//!
+//! ## Place in the whole
+//!
+//! The binary `src/bin/waystep-wave.rs` calls [`crate::launch`] with a
+//! [`Wave`], optionally naming an interface. File access goes through
+//! [`crate::sources::Sys`] (a configurable root, so tests can supply a fake
+//! `/proc`). The `waystep_dockapp` SDK calls [`DockApp::tick`] every second
+//! and redraws; the graph and the bar are SDK widgets (`History`,
+//! `Painter::graph`, `Painter::vbar`).
+//!
+//! `/proc/net/wireless` is a kernel text file with two header lines, then
+//! one line per wireless interface: name, status, link quality, signal
+//! level, noise…
+//!
+//! ## Rust notions met here
+//!
+//! - let-else (`let Some(x) = … else { continue; }`) to skip lines that do
+//!   not match.
+//! - `parse::<f32>()`: the "turbofish" syntax names the target type of a
+//!   generic function explicitly.
+//! - `Iterator::nth`, `find`, `position`: searching in iterators.
+//! - `const` values of a struct type (`Area { … }`), evaluated at compile
+//!   time.
 
 use std::time::Duration;
 
@@ -13,10 +36,10 @@ use waystep_dockapp::{
 
 use crate::sources::Sys;
 
-/// Qualité maximale de `/proc/net/wireless` (échelle classique /70).
+/// Maximum quality in `/proc/net/wireless` (the classic /70 scale).
 const LINK_MAX: f32 = 70.0;
 
-/// Zone du graphe d'historique (moitié haute de la tuile).
+/// Area of the history graph (upper half of the tile).
 const GRAPH: Area = Area {
     x: INNER.x,
     y: INNER.y,
@@ -24,7 +47,7 @@ const GRAPH: Area = Area {
     h: 28.0,
 };
 
-/// Jauge verticale de la valeur courante (moitié basse).
+/// Vertical gauge of the current value (lower half).
 const BAR: Area = Area {
     x: 26.0,
     y: 38.0,
@@ -32,10 +55,11 @@ const BAR: Area = Area {
     h: 20.0,
 };
 
-/// Qualité de chaque interface, extraite de `/proc/net/wireless` :
-/// `(nom, qualité 0 à 1)`. La ligne de qualité vaut « 62. » ou « 62/70 ».
+/// Quality of each interface, taken from `/proc/net/wireless`:
+/// `(name, quality 0 to 1)`. The quality field reads "62." or "62/70".
 pub fn parse_wireless(text: &str) -> Vec<(String, f32)> {
     let mut out = Vec::new();
+    // Skip the two header lines; each data line is "name: fields…".
     for line in text.lines().skip(2) {
         let Some((name, rest)) = line.split_once(':') else {
             continue;
@@ -45,7 +69,8 @@ pub fn parse_wireless(text: &str) -> Vec<(String, f32)> {
             continue;
         }
         let mut fields = rest.split_ascii_whitespace();
-        // statut, puis qualité du lien.
+        // Status, then link quality. "a/b" is normalised by its own
+        // maximum, a bare "62." by the classic 70.
         let quality = match fields.nth(1) {
             Some(link) => {
                 let v = if let Some((cur, max)) = link.split_once('/') {
@@ -63,18 +88,25 @@ pub fn parse_wireless(text: &str) -> Vec<(String, f32)> {
     out
 }
 
-/// Signal Wi-Fi.
+/// Wi-Fi signal.
 pub struct Wave {
+    /// Text rasterizer required by `Painter`.
     text: TextRenderer,
+    /// Access to the system files, relative to a root.
     sys: Sys,
-    /// Interface affichée (la première trouvée par défaut).
+    /// Interface shown (the first one found by default).
     iface: Option<String>,
+    /// All wireless interfaces seen at the last sample, for cycling.
     ifaces: Vec<String>,
+    /// Current quality, 0 to 1.
     quality: f32,
+    /// Recent qualities, one per graph column (one per point of width).
     history: History,
 }
 
 impl Wave {
+    /// Monitor reading from `sys`, on `iface` or the first interface, with
+    /// a first sample taken at once.
     pub fn new(sys: Sys, iface: Option<String>) -> Self {
         let mut app = Wave {
             text: TextRenderer::new(),
@@ -88,7 +120,8 @@ impl Wave {
         app
     }
 
-    /// Relève la qualité de l'interface affichée.
+    /// Samples the quality of the shown interface. If the file or the
+    /// interface is missing, nothing changes.
     pub fn sample(&mut self) {
         let Some(text) = self.sys.read("proc/net/wireless") else {
             return;
@@ -105,7 +138,8 @@ impl Wave {
         }
     }
 
-    /// Passe à l'interface suivante.
+    /// Switches to the next interface (wrapping around) and samples it at
+    /// once; returns `false` when there is nothing to switch to.
     pub fn next_iface(&mut self) -> bool {
         if self.ifaces.len() < 2 {
             return false;
@@ -121,6 +155,8 @@ impl Wave {
         true
     }
 
+    /// Draws the history graph and the gauge for `quality`, both coloured
+    /// by level (tests, gallery).
     pub fn draw_at(&mut self, canvas: &mut Pixmap, scale: f64, quality: f32) {
         let mut g = Painter::new(canvas, scale, &mut self.text);
         g.screen();
@@ -130,6 +166,8 @@ impl Wave {
     }
 }
 
+/// The SDK contract: identity, one-second period, sampling, clicks,
+/// drawing.
 impl DockApp for Wave {
     fn app_id(&self) -> String {
         "waystep-wave".into()
@@ -144,6 +182,7 @@ impl DockApp for Wave {
         true
     }
 
+    /// Left click (Linux `BTN_LEFT` = 0x110) cycles through interfaces.
     fn on_click(&mut self, _x: f64, _y: f64, button: u32) -> bool {
         if button == 0x110 {
             self.next_iface()
@@ -158,6 +197,8 @@ impl DockApp for Wave {
     }
 }
 
+// Unit tests, compiled only by `cargo test`, on a sample
+// `/proc/net/wireless` with both quality notations.
 #[cfg(test)]
 mod tests {
     use super::*;
