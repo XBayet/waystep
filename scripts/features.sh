@@ -1117,6 +1117,43 @@ xdotool key a; sleep 0.5
 expect_line "… et le clavier retourne à l'application" km "^key "
 stop
 
+# --- Workspaces on the fly ------------------------------------------------------
+# Clip menu (right click on the Clip, tile 1 of the dock): the workspaces,
+# "Replier", "Attirer", then "Nouveau bureau", "Supprimer le dernier
+# bureau", "Renommer le bureau…". Driven by keyboard (first ↓ = first
+# entry). Each change is written to the `workspaces` line of the file.
+echo "== Bureaux à la volée (menu du Clip)"
+cat >"$OUT/wsedit.kdl" <<'KDL'
+terminal "foot"
+balloons #false
+workspaces "Un" "Deux"
+binds {
+    "Ctrl+Alt+Q" { quit; }
+}
+KDL
+start "$OUT/wsedit.kdl" -c true
+clip_menu() { # number of ↓
+    xdotool mousemove 1248 96 click 3; sleep 0.8
+    xdotool mousemove 900 700; sleep 0.3
+    for _ in $(seq 1 "$1"); do xdotool key Down; done
+    sleep 0.2
+    xdotool key Return; sleep 1
+}
+clip_menu 5
+check "« Nouveau bureau » : un troisième bureau, retenu" 1 \
+    "$(grep -cE '^workspaces Un Deux "?Bureau 3"?$' "$OUT/wsedit.kdl")"
+check "… et affiché" 1 \
+    "$(sed 's/\x1b\[[0-9;]*m//g' "$OUT/waystep-wsedit.log" | grep -c 'bureau index=2')"
+clip_menu 8
+xdotool key BackSpace BackSpace BackSpace BackSpace BackSpace BackSpace BackSpace BackSpace
+xdotool type --delay 50 "Atelier"
+xdotool key Return; sleep 1
+check "« Renommer le bureau… » : nom tapé au clavier, retenu" 1 \
+    "$(grep -cE '^workspaces Un Deux "?Atelier"?$' "$OUT/wsedit.kdl")"
+clip_menu 7
+check "« Supprimer le dernier bureau »" 1 "$(grep -cE '^workspaces Un Deux$' "$OUT/wsedit.kdl")"
+stop
+
 # --- Application attributes (app blocks) -------------------------------------
 # `app "waystep-testclient" { … }` applies to the test client's windows when
 # they appear. With cascade placement, a decorated window has its content at

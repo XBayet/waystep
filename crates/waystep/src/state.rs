@@ -143,6 +143,8 @@ pub struct Waystep {
     pub dockapps: Vec<crate::dockapp::DockApp>,
     /// Commands of the dock-apps launched at startup (state.kdl, otherwise configuration).
     pub dockapp_commands: Vec<Vec<String>>,
+    /// Text prompt (renaming a workspace, `workspaces_edit.rs`), when open.
+    pub prompt: Option<crate::workspaces_edit::Prompt>,
     /// Keyboard move/resize mode (`keymove.rs`), when active.
     pub key_move: Option<crate::keymove::KeyMove>,
     /// Workspace switch by pushing a window against the edge: direction, timer.
@@ -422,6 +424,7 @@ impl Waystep {
             clip_collapsed: false,
             edge_switch: None,
             key_move: None,
+            prompt: None,
             clip_attracted: Vec::new(),
             open_drawer: None,
             row_cache: Default::default(),

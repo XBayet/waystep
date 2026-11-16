@@ -76,6 +76,8 @@ enum KeyOutcome {
     Menu(u32),
     /// Key for the keyboard move/resize mode: keysym, Ctrl, Shift.
     KeyMove(u32, bool, bool),
+    /// Key for the text prompt: keysym and the character it produces.
+    Prompt(u32, Option<char>),
 }
 
 /// Input processing.
@@ -353,6 +355,12 @@ impl Waystep {
                         if state.is_locked() {
                             return FilterResult::Forward;
                         }
+                        // Text prompt (renaming a workspace): every key.
+                        if state.prompt.is_some() {
+                            state.suppressed_keys.insert(keycode);
+                            let ch = handle.modified_sym().key_char();
+                            return FilterResult::Intercept(Some(KeyOutcome::Prompt(sym, ch)));
+                        }
                         // Keyboard move/resize: it takes every key.
                         if state.key_move.is_some() {
                             state.suppressed_keys.insert(keycode);
@@ -433,6 +441,7 @@ impl Waystep {
                     Some(Some(KeyOutcome::SwitcherCommit)) => self.switcher_commit(),
                     Some(Some(KeyOutcome::SwitcherCancel)) => self.switcher_cancel(),
                     Some(Some(KeyOutcome::Menu(sym))) => self.menu_key(sym),
+                    Some(Some(KeyOutcome::Prompt(sym, ch))) => self.prompt_key(sym, ch),
                     Some(Some(KeyOutcome::KeyMove(sym, ctrl, shift))) => {
                         self.key_move_key(sym, ctrl, shift)
                     }
@@ -527,6 +536,10 @@ impl Waystep {
                 // and ends a keyboard move/resize, keeping the geometry.
                 self.hide_balloon();
                 self.end_key_move(true);
+                // A click also cancels a workspace-name prompt.
+                if self.prompt.take().is_some() {
+                    crate::udev::wake(self);
+                }
                 let (Some(pointer), Some(keyboard)) =
                     (self.seat.get_pointer(), self.seat.get_keyboard())
                 else {

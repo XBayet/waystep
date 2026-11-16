@@ -435,7 +435,7 @@ impl Waystep {
     /// current workspace disappears, we first switch to the last remaining
     /// one; the moved windows are then shown directly (they join the visible
     /// space) instead of being stored away.
-    fn apply_workspace_names(&mut self, names: &[String]) {
+    pub(crate) fn apply_workspace_names(&mut self, names: &[String]) {
         let names: Vec<String> = if names.is_empty() {
             vec!["1".into()]
         } else {

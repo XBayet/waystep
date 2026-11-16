@@ -115,6 +115,7 @@ mod toplevels;
 mod udev;
 mod winit;
 mod workspace;
+mod workspaces_edit;
 mod xwayland;
 
 // `use` brings names into scope; `pub use` re-exports them, so that other

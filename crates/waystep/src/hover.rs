@@ -117,6 +117,12 @@ impl Waystep {
         }
         let grabbed = self.seat.get_pointer().is_some_and(|p| p.is_grabbed());
         let target = self.target_at(pos);
+        // The keyboard move/resize mode and the workspace-name prompt use
+        // the balloon themselves: hovering must not replace it.
+        if self.key_move.is_some() || self.prompt.is_some() {
+            self.update_hot_corner(pos, grabbed);
+            return;
+        }
         if !grabbed && !self.menu_open() && self.switcher.is_none() {
             if self.config.focus_mode == FocusMode::Sloppy {
                 if let Target::Window(w, _) = &target {

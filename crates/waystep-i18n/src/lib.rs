@@ -475,6 +475,46 @@ const TABLE: &[Row] = &[
     ),
     ("Dock", ["Dock", "Dock", "Dock", "Dock", "Dock"]),
     (
+        "Nouveau bureau",
+        [
+            "New workspace",
+            "Neue Arbeitsfläche",
+            "Nuovo desktop",
+            "Nuevo escritorio",
+            "Nova área de trabalho",
+        ],
+    ),
+    (
+        "Supprimer le dernier bureau",
+        [
+            "Remove last workspace",
+            "Letzte Arbeitsfläche entfernen",
+            "Rimuovi l'ultimo desktop",
+            "Eliminar el último escritorio",
+            "Remover a última área de trabalho",
+        ],
+    ),
+    (
+        "Renommer le bureau…",
+        [
+            "Rename workspace…",
+            "Arbeitsfläche umbenennen…",
+            "Rinomina il desktop…",
+            "Renombrar el escritorio…",
+            "Renomear a área de trabalho…",
+        ],
+    ),
+    (
+        "Nom du bureau",
+        [
+            "Workspace name",
+            "Name der Arbeitsfläche",
+            "Nome del desktop",
+            "Nombre del escritorio",
+            "Nome da área de trabalho",
+        ],
+    ),
+    (
         "Déplacer / redimensionner",
         [
             "Move / resize",

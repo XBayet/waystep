@@ -116,6 +116,10 @@ pub enum Command {
     ToggleDrawer(usize),
     ToggleClipCollapsed,
     ToggleClipAttract,
+    /// Workspaces on the fly (`workspaces_edit.rs`).
+    AddWorkspace,
+    RemoveLastWorkspace,
+    RenameWorkspace(usize),
     /// Theme chosen in the menu: applied and saved in the configuration.
     Theme(String),
 }
@@ -567,6 +571,32 @@ impl Waystep {
             tr("Attirer les icônes"),
             self.config.clip_attract,
             Command::ToggleClipAttract,
+        ));
+        // Workspaces on the fly (Window Maker's Clip menu).
+        let n = self.workspaces.len();
+        let can = |ok: bool, label: &str, cmd: Command| {
+            if ok {
+                command(tr(label), cmd)
+            } else {
+                Entry {
+                    label: tr(label).into(),
+                    kind: EntryKind::Disabled,
+                }
+            }
+        };
+        entries.push(can(
+            n < crate::workspaces_edit::MAX_WORKSPACES,
+            "Nouveau bureau",
+            Command::AddWorkspace,
+        ));
+        entries.push(can(
+            n > 1,
+            "Supprimer le dernier bureau",
+            Command::RemoveLastWorkspace,
+        ));
+        entries.push(command(
+            tr("Renommer le bureau…"),
+            Command::RenameWorkspace(self.current_workspace),
         ));
         Menu {
             title: tr("Bureaux").into(),
@@ -1105,6 +1135,9 @@ impl Waystep {
                     }
                 }
             }
+            Command::AddWorkspace => self.add_workspace(),
+            Command::RemoveLastWorkspace => self.remove_last_workspace(),
+            Command::RenameWorkspace(i) => self.start_rename_workspace(i),
             Command::ToggleClipAttract => {
                 self.config.clip_attract = !self.config.clip_attract;
                 // Saved in the configuration (harmless if there is none).
