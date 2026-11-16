@@ -1019,10 +1019,11 @@ check "redémarrage : bureau « Deux » rétabli" 1 "$(sed 's/\x1b\[[0-9;]*m//g'
 # Tile dropped outside the dock: removed.
 drag 1248 160 600 400
 check "tuile lâchée hors du dock : retirée" "foot" "$(launchers)"
-# Right click → "Retirer du dock" (Remove from dock, 3rd entry, after Launch and New drawer).
+# Right click → "Retirer du dock" (Remove from dock, 4th entry, after Launch,
+# New drawer and Settings…).
 xdotool mousemove 1248 160 click 3; sleep 1
 shot 124-menu-tuile
-click 1190 221
+click 1190 241
 check "menu de tuile : Retirer du dock" "" "$(launchers)"
 # Window: "Garder dans le dock" (Keep in dock) from the window menu.
 client b window --color 3060c8
@@ -1038,6 +1039,44 @@ shot 126-menu-fenetre
 click $((WX + 60)) $((WY - 11 + 161))
 check "menu de fenêtre : Garder dans le dock" 1 "$(grep -c 'waystep-testclient' "$STATE")"
 stop
+
+# --- Settings panel of a dock icon (waystep-prefs --launcher N) --------------------
+# The panel of the first launcher ("foot") opens in its own window; the
+# "Commande" field is replaced, then Return ("Enregistrer"): the
+# launcher changes in state.kdl and the session redraws the dock.
+echo "== Réglages d'une icône du dock"
+PREFS="$(dirname "$BIN")/waystep-prefs"
+if [ -x "$PREFS" ]; then
+    cat >"$OUT/launcher.kdl" <<'KDL'
+terminal "foot"
+balloons #false
+binds {
+    "Ctrl+Alt+Q" { quit; }
+}
+dock {
+    launcher "foot"
+}
+KDL
+    rm -f "$OUT/state.kdl"
+    start "$OUT/launcher.kdl" -c true
+    WAYLAND_DISPLAY=$(socket) GSK_RENDERER=cairo "$PREFS" --launcher 0 >"$OUT/launcher-gui.log" 2>&1 &
+    LPID=$!
+    sleep 6
+    shot 200-reglages-icone
+    check "le panneau de réglages s'ouvre" vivant "$(kill -0 $LPID 2>/dev/null && echo vivant || echo mort)"
+    # The "Commande" field has the focus, its text selected: typing replaces
+    # it, Return saves (default button).
+    xdotool type --delay 30 'foot -e "htop -d 5"'
+    sleep 0.5
+    xdotool key Return; sleep 2
+    check "« Enregistrer » : commande changée dans state.kdl" 1 \
+        "$(grep -c 'launcher foot -e "htop -d 5"' "$OUT/state.kdl" 2>/dev/null)"
+    check "… et le panneau se ferme" mort "$(kill -0 $LPID 2>/dev/null && echo vivant || echo mort)"
+    kill $LPID 2>/dev/null
+    stop
+else
+    echo "skip waystep-prefs absent"
+fi
 
 # --- Partial maximization -----------------------------------------------------
 # maximize-vertical / maximize-horizontal (Window Maker's "Maximize

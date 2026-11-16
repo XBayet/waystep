@@ -15,6 +15,7 @@
 // library (no `pub`), since only `main` and themselves need them.
 mod cli;
 mod gui;
+mod launcher;
 
 /// Entry point: chooses between the GTK window and the command line.
 ///
@@ -25,6 +26,17 @@ fn main() -> std::process::ExitCode {
     // The arguments, without the first one (the program name). `collect()`
     // gathers the iterator into the annotated type, here a `Vec<String>`.
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // `--launcher N`: the settings panel of a dock icon (`launcher.rs`).
+    if let [flag, n] = args.as_slice() {
+        if flag == "--launcher" {
+            let Ok(index) = n.parse::<usize>() else {
+                eprintln!("--launcher : numéro de lanceur attendu");
+                return std::process::ExitCode::FAILURE;
+            };
+            let code = launcher::run(index);
+            return std::process::ExitCode::from(code.value() as u8);
+        }
+    }
     // No arguments: open the window and return its exit code.
     if args.is_empty() {
         let code = gui::run();

@@ -475,6 +475,16 @@ const TABLE: &[Row] = &[
     ),
     ("Dock", ["Dock", "Dock", "Dock", "Dock", "Dock"]),
     (
+        "Réglages…",
+        [
+            "Settings…",
+            "Einstellungen…",
+            "Impostazioni…",
+            "Ajustes…",
+            "Definições…",
+        ],
+    ),
+    (
         "Nouveau bureau",
         [
             "New workspace",

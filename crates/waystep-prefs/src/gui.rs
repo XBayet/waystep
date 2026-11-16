@@ -1459,6 +1459,20 @@ fn dock_page(p: &Rc<Prefs>) -> gtk::Widget {
             .title(l.command.join(" "))
             .subtitle(l.icon.clone().unwrap_or_default())
             .build();
+        // "Réglages…": the icon's settings panel, in its own process
+        // (`waystep-prefs --launcher i`, see `launcher.rs`).
+        let settings = gtk::Button::from_icon_name("emblem-system-symbolic");
+        settings.set_valign(gtk::Align::Center);
+        settings.set_tooltip_text(Some("Réglages…"));
+        settings.add_css_class("flat");
+        row.add_suffix(&settings);
+        settings.connect_clicked(move |_| {
+            if let Ok(exe) = std::env::current_exe() {
+                let _ = std::process::Command::new(exe)
+                    .args(["--launcher", &i.to_string()])
+                    .spawn();
+            }
+        });
         let remove = gtk::Button::from_icon_name("user-trash-symbolic");
         remove.set_valign(gtk::Align::Center);
         remove.set_tooltip_text(Some("Retirer"));

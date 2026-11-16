@@ -116,6 +116,8 @@ pub enum Command {
     ToggleDrawer(usize),
     ToggleClipCollapsed,
     ToggleClipAttract,
+    /// Settings panel of a dock tile (`waystep-prefs --launcher N`).
+    TileSettings(usize),
     /// Workspaces on the fly (`workspaces_edit.rs`).
     AddWorkspace,
     RemoveLastWorkspace,
@@ -750,6 +752,7 @@ impl Waystep {
                 entries: vec![
                     command(tr(label), Command::ToggleDrawer(i)),
                     command(tr("Nouveau tiroir"), Command::NewDrawer(i)),
+                    command(tr("Réglages…"), Command::TileSettings(i)),
                     command(tr("Retirer du dock"), Command::RemoveTile(i)),
                 ],
             };
@@ -773,6 +776,7 @@ impl Waystep {
             entries.extend(self.app_entries(&id, true));
         }
         entries.push(command(tr("Nouveau tiroir"), Command::NewDrawer(i)));
+        entries.push(command(tr("Réglages…"), Command::TileSettings(i)));
         entries.push(command(tr("Retirer du dock"), Command::RemoveTile(i)));
         Menu { title, entries }
     }
@@ -1134,6 +1138,19 @@ impl Waystep {
                         }
                     }
                 }
+            }
+            Command::TileSettings(i) => {
+                // Position of the tile's launcher among the dock launchers
+                // (the logo and the Clip have none).
+                let n = self.dock[..i.min(self.dock.len())]
+                    .iter()
+                    .filter(|t| t.launcher.is_some())
+                    .count();
+                crate::spawn(&[
+                    "waystep-prefs".to_owned(),
+                    "--launcher".to_owned(),
+                    n.to_string(),
+                ]);
             }
             Command::AddWorkspace => self.add_workspace(),
             Command::RemoveLastWorkspace => self.remove_last_workspace(),
