@@ -332,8 +332,8 @@ fn main() {
         ],
         vec![("/", 0.62)],
     );
-    // Zone de notification : deux icônes factices (une application normale,
-    // une demandant l'attention), dessinées à partir de pixels plats.
+    // System tray: two dummy icons (a normal application,
+    // one requesting attention), drawn from flat pixels.
     let flat_icon = |argb: [u8; 4]| IconPix {
         w: 1,
         h: 1,

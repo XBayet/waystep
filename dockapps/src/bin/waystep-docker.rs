@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! `waystep-docker` : zone de notification, d'après docker.
+//! `waystep-docker`: system tray, after docker.
 //!
 //! Port of `docker` (https://www.dockapps.net/), the classic Window Maker
 //! system tray. This dockapp is a **StatusNotifierItem host**: it listens on

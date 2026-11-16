@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! `waystep-wmsystemtray` : zone de notification, d'après wmsystemtray.
+//! `waystep-wmsystemtray`: system tray, after wmsystemtray.
 //!
 //! Port of `wmsystemtray` (https://www.dockapps.net/). The original shows the
 //! tray icons in a **vertical** window; the Waystep tile is square, so this

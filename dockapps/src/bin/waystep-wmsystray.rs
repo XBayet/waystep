@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! `waystep-wmsystray` : zone de notification, d'après wmsystray.
+//! `waystep-wmsystray`: system tray, after wmsystray.
 //!
 //! Port of `wmsystray` (https://www.dockapps.net/). The original prides
 //! itself on being *compact*: it shrinks every icon so that the whole tray
