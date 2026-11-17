@@ -567,6 +567,12 @@ impl Waystep {
                     self.insert_in_row(to, s, l);
                 }
             }
+            // From the desktop onto a row: the icon leaves the desktop.
+            (DragSource::Desktop(i), Some((to, s)), _) => {
+                if let Some(l) = self.remove_desktop_icon(i) {
+                    self.insert_in_row(to, s, l);
+                }
+            }
             // Onto the dock.
             (DragSource::Tile(i), None, Some(slot)) => self.move_in_dock(i, slot),
             (DragSource::Row(from, k), None, Some(slot)) => {
