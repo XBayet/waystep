@@ -380,7 +380,17 @@ impl Waystep {
         let dock = Waystep::build_dock(&config.dock);
         let dockapp_commands = config.dockapps.clone();
         let icons = waystep_render::icon::IconFinder::new(config.icon_theme.as_deref());
-        let theme = Theme::built_in(&config.theme).unwrap_or_default();
+        let mut theme = Theme::built_in(&config.theme).unwrap_or_default();
+        // A Window Maker theme (`wm-theme "…"` in the configuration) is
+        // loaded *over* the built-in one: the keys its style file sets
+        // override the base colors, everything else is unchanged. An
+        // unreadable theme keeps the session usable: only a warning.
+        if let Some(path) = config.wm_theme.as_deref() {
+            match waystep_render::wmtheme::load(std::path::Path::new(path)) {
+                Some(t) => theme = t,
+                None => tracing::warn!(path, "thème Window Maker illisible, thème intégré conservé"),
+            }
+        }
 
         // Step 4: assembly. `start_time,` is shorthand for
         // `start_time: start_time,`. `binds` is computed before `config` is

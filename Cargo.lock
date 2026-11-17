@@ -3604,6 +3604,7 @@ dependencies = [
  "freedesktop-icons",
  "resvg",
  "tracing",
+ "waystep-config",
 ]
 
 [[package]]

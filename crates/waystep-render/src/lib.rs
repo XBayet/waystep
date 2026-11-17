@@ -51,6 +51,7 @@ mod menu;
 mod panel;
 mod text;
 pub mod theme;
+pub mod wmtheme;
 
 // Public API of the crate: drawing functions and description types
 // ("views") that the compositor fills in before asking for a rendering.
