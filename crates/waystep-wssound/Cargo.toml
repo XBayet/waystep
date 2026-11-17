@@ -1,0 +1,10 @@
+[package]
+name = "waystep-wssound"
+description = "Sons des événements de la session Waystep, réglés à la façon de WMSound"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+waystep-config = { path = "../waystep-config" }
