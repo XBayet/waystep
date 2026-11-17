@@ -12,6 +12,12 @@
 //! - `WMWindowAttributes`: the per-application attributes (no titlebar,
 //!   workspace, …).
 //!
+//! Both files are *merged*, not replaced: what Waystep manages is
+//! rewritten, what the existing files hold beyond it — the icon of each
+//! application, the settings of the user's dock and Clip — is kept. For
+//! a key both sides set, Waystep's wins; tiles and application blocks
+//! are matched by name.
+//!
 //! What has no Window Maker equivalent (drawers, custom icon names,
 //! themes…) is not written: it is listed in [`Export::skipped`] and shown
 //! to the user, exactly like the import's own `skipped` list.
@@ -210,28 +216,47 @@ fn program(cmd: &str) -> &str {
 ///   back as the three arguments `sh`, `-c`, `…`: the inner command is
 ///   written as is, and the import will hand it to the shell again (a
 ///   nested `sh -c "sh -c …"` would run the shell twice);
-/// - an argument containing whitespace or a quote cannot be written in
-///   the word-separated form: the whole command goes through `sh -c "…"`,
-///   with the inner quotes protected;
-/// - otherwise the arguments are joined with spaces, which the import
-///   splits back into the same words.
+/// - otherwise each argument is quoted individually by [`shell_word`], so
+///   that Window Maker (which runs the line through a shell) and the
+///   import (which re-splits it with `split_command`, quotes aware)
+///   both read back the original arguments: `foot -e "htop -d 5"` stays
+///   three arguments, not five words.
 fn command_string(args: &[String]) -> String {
     if let [prog, flag, inner] = args {
         if prog == "sh" && flag == "-c" {
             return inner.clone();
         }
     }
-    if args.iter().any(|a| {
-        a.chars()
-            .any(|c| c.is_whitespace() || c == '"' || c == '\'')
-    }) {
-        let cmd = args.join(" ");
-        return format!(
-            "sh -c \"{}\"",
-            cmd.replace('\\', "\\\\").replace('"', "\\\"")
-        );
+    args.iter()
+        .map(|a| shell_word(a))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// One command argument, quoted so that a shell and
+/// [`crate::wmaker::split_command`] read it back as one argument.
+///
+/// A word made only of characters a shell leaves alone (letters, digits
+/// and the common punctuation of program paths and options) is written
+/// as is; anything else — whitespace, quote, shell substitutions — is
+/// wrapped in double quotes with the four characters a double-quoted
+/// string still interprets escaped: backslash, the quote itself, `$`
+/// and the backtick.
+fn shell_word(arg: &str) -> String {
+    let plain = |c: char| c.is_alphanumeric() || "_-./+=:@%^,".contains(c);
+    if !arg.is_empty() && arg.chars().all(plain) {
+        return arg.to_owned();
     }
-    args.join(" ")
+    let mut out = String::with_capacity(arg.len() + 2);
+    out.push('"');
+    for c in arg.chars() {
+        if matches!(c, '\\' | '"' | '$' | '`') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('"');
+    out
 }
 
 /// Builds the text of `WMWindowAttributes`: one block per application
@@ -280,6 +305,10 @@ fn build_attributes(config: &Config, export: &mut Export) -> String {
 /// Writes the two files into `dir` (created if needed) and returns their
 /// paths. Backing up the previous files is the caller's job (`main.rs`
 /// copies them to `*.avant-export` first).
+///
+/// The writing is a *merge* (see [`merged_text`]): what Waystep manages
+/// is rewritten, what the existing file holds beyond it (application
+/// icons, dock settings…) is kept.
 pub fn write(dir: &Path, export: &Export) -> Result<Vec<PathBuf>, ConfigError> {
     std::fs::create_dir_all(dir).map_err(|source| ConfigError::Io {
         path: dir.to_owned(),
@@ -291,13 +320,305 @@ pub fn write(dir: &Path, export: &Export) -> Result<Vec<PathBuf>, ConfigError> {
         ("WMWindowAttributes", export.wm_window_attributes.as_str()),
     ] {
         let path = dir.join(name);
-        std::fs::write(&path, text).map_err(|source| ConfigError::Io {
+        std::fs::write(&path, merged_text(dir, name, text)).map_err(|source| ConfigError::Io {
             path: path.clone(),
             source,
         })?;
         files.push(path);
     }
     Ok(files)
+}
+
+/// The text to write for one file: the fresh export merged into the
+/// existing file of `dir`, or the fresh export alone when there is no
+/// readable previous version.
+///
+/// Why a merge: the export used to replace `WMState` and
+/// `WMWindowAttributes` entirely, losing everything Waystep does not
+/// manage — the `Icon` of each application and dock tile, and any other
+/// setting from a real Window Maker session. The backup is still made by
+/// the caller; with the merge it is only a precaution.
+fn merged_text(dir: &Path, name: &str, fresh: &str) -> String {
+    let fresh = match plist::parse(fresh) {
+        Ok(p) => p,
+        // Unreachable in practice (`build` serializes a tree it built),
+        // but writing the text as is is the safest fallback anyway.
+        Err(_) => return fresh.to_owned(),
+    };
+    let old = std::fs::read_to_string(dir.join(name))
+        .ok()
+        .and_then(|t| plist::parse(&t).ok());
+    match old {
+        None => plist::write(&fresh),
+        Some(old) => plist::write(&match name {
+            "WMState" => merge_state(&old, &fresh),
+            _ => merge_attributes(&old, &fresh),
+        }),
+    }
+}
+
+// --- Merging helpers ----------------------------------------------------
+//
+// The rule everywhere: Waystep's values win for what it writes; anything
+// the existing file holds (extra keys, unknown tiles) is kept.
+
+/// The `(key, value)` pairs of a dictionary, `None` for any other value.
+fn dict_pairs(p: &Plist) -> Option<&[(String, Plist)]> {
+    match p {
+        Plist::Dict(d) => Some(d),
+        _ => None,
+    }
+}
+
+/// The items of an array, `None` for any other value.
+fn array_items(p: &Plist) -> Option<&[Plist]> {
+    match p {
+        Plist::Array(a) => Some(a),
+        _ => None,
+    }
+}
+
+/// String value of one key of a dictionary (last occurrence, like the
+/// parser's own `get`).
+fn key_str<'a>(p: &'a Plist, key: &str) -> Option<&'a str> {
+    dict_pairs(p)?
+        .iter()
+        .rev()
+        .find(|(k, _)| k == key)
+        .and_then(|(_, v)| match v {
+            Plist::String(s) => Some(s.as_str()),
+            _ => None,
+        })
+}
+
+/// Merge of two dictionaries: `fresh`'s keys override `old`'s, `old`'s
+/// extra keys are kept. A side that is not a dictionary returns `fresh`.
+fn merge_dict(old: &Plist, fresh: &Plist) -> Plist {
+    let Some(o) = dict_pairs(old) else {
+        return fresh.clone();
+    };
+    let Some(f) = dict_pairs(fresh) else {
+        return fresh.clone();
+    };
+    let mut out = o.to_vec();
+    for (k, v) in f {
+        match out.iter_mut().find(|(key, _)| key == k) {
+            Some(slot) => slot.1 = v.clone(),
+            None => out.push((k.clone(), v.clone())),
+        }
+    }
+    Plist::Dict(out)
+}
+
+/// `Name` of a dock tile (the merge key: two exports of the same
+/// application match by name, the logo by `Logo.WMDock`).
+fn tile_name(t: &Plist) -> Option<&str> {
+    key_str(t, "Name")
+}
+
+/// Merge of two tile lists (dock, Clip): old tiles kept — with fresh
+/// values for those whose name matches — fresh tiles appended.
+///
+/// Returns the merged list and the ranks of the *appended* tiles, whose
+/// position may need fixing (see `merge_state`).
+fn merge_tiles(old: &[Plist], fresh: &[Plist]) -> (Vec<Plist>, Vec<usize>) {
+    let mut out = old.to_vec();
+    let mut appended = Vec::new();
+    for f in fresh {
+        let pos = tile_name(f).and_then(|n| out.iter().position(|t| tile_name(t) == Some(n)));
+        match pos {
+            Some(i) => {
+                let base = out[i].clone();
+                out[i] = merge_dict(&base, f);
+            }
+            None => {
+                appended.push(out.len());
+                out.push(f.clone());
+            }
+        }
+    }
+    (out, appended)
+}
+
+/// The `Applications` array of the dock dict (`Dock = {Applications = (…); }`).
+fn dock_apps(p: &Plist) -> Option<&[Plist]> {
+    dict_pairs(p)?
+        .iter()
+        .rev()
+        .find(|(k, _)| k == "Applications")
+        .and_then(|(_, v)| array_items(v))
+}
+
+/// The `Applications` array of a workspace's Clip.
+fn clip_apps(clip: &Plist) -> Option<&[Plist]> {
+    dict_pairs(clip)?
+        .iter()
+        .rev()
+        .find(|(k, _)| k == "Applications")
+        .and_then(|(_, v)| array_items(v))
+}
+
+/// `Position` of a tile, as `(column, row)` (`"0,4"`).
+fn position_of(t: &Plist) -> Option<(i64, i64)> {
+    let (col, row) = key_str(t, "Position")?.split_once(',')?;
+    Some((col.trim().parse().ok()?, row.trim().parse().ok()?))
+}
+
+/// Writes `(col, row)` into a tile's `Position` key.
+fn set_position(t: &mut Plist, col: i64, row: i64) {
+    if let Plist::Dict(d) = t {
+        let value = Plist::String(format!("{col},{row}"));
+        match d.iter_mut().rev().find(|(k, _)| k == "Position") {
+            Some(slot) => slot.1 = value,
+            None => d.push(("Position".to_owned(), value)),
+        }
+    }
+}
+
+/// Merge of the two `WMState` trees.
+///
+/// Top level: the keys Waystep writes (`Dock`, `Workspaces`) are merged
+/// section by section; every other key of the existing file (Window
+/// Maker keeps several there) is kept. The dock is positional: tiles
+/// appended without a free cell are placed on the first free row of the
+/// first column, below the used cells.
+fn merge_state(old: &Plist, fresh: &Plist) -> Plist {
+    let Some(o) = dict_pairs(old) else {
+        return fresh.clone();
+    };
+    let Some(f) = dict_pairs(fresh) else {
+        return fresh.clone();
+    };
+    let mut out = o.to_vec();
+    for (k, v) in f {
+        let merged = match k.as_str() {
+            "Dock" => merge_dock(o.iter().find(|(key, _)| key == k).map(|(_, val)| val), v),
+            "Workspaces" => match (o.iter().find(|(key, _)| key == k).map(|(_, val)| val), v) {
+                (Some(old), Plist::Array(fw)) => match array_items(old) {
+                    Some(ow) => Plist::Array(merge_workspaces(ow, fw)),
+                    None => v.clone(),
+                },
+                _ => v.clone(),
+            },
+            _ => v.clone(),
+        };
+        match out.iter_mut().find(|(key, _)| key == k) {
+            Some(slot) => slot.1 = merged,
+            None => out.push((k.clone(), merged)),
+        }
+    }
+    Plist::Dict(out)
+}
+
+/// Merge of the `Dock` section: the dict merged, then the tile list,
+/// then the positions of the tiles Waystep appends repaired.
+fn merge_dock(old: Option<&Plist>, fresh: &Plist) -> Plist {
+    let mut out = match old {
+        Some(o) => merge_dict(o, fresh),
+        None => fresh.clone(),
+    };
+    if let (Some(oa), Some(fa)) = (old.and_then(dock_apps), dock_apps(fresh)) {
+        let (mut tiles, appended) = merge_tiles(oa, fa);
+        // The existing tiles keep their cells. An appended tile whose
+        // own position is free keeps it; otherwise it lands on the first
+        // free row of the first column, below the used cells (the
+        // Waystep dock is one column; Window Maker reflows its own tiles
+        // as needed). The `used` set grows as tiles are placed, so that
+        // two appended tiles never share a cell.
+        let mut used: Vec<(i64, i64)> = tiles
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !appended.contains(i))
+            .filter_map(|(_, t)| position_of(t))
+            .collect();
+        for &i in &appended {
+            let Some(t) = tiles.get_mut(i) else {
+                continue;
+            };
+            match position_of(t) {
+                Some(p) if !used.contains(&p) => used.push(p),
+                _ => {
+                    let mut row = used.iter().map(|(_, r)| *r).max().unwrap_or(0) + 1;
+                    while used.contains(&(0, row)) {
+                        row += 1;
+                    }
+                    set_position(t, 0, row);
+                    used.push((0, row));
+                }
+            }
+        }
+        if let Plist::Dict(d) = &mut out {
+            if let Some(slot) = d.iter_mut().rev().find(|(k, _)| k == "Applications") {
+                slot.1 = Plist::Array(tiles);
+            }
+        }
+    }
+    out
+}
+
+/// Merge of the `Workspaces` section: matched by `Name`, the Clip of a
+/// matched workspace merged tile by tile (the icons kept by the user in
+/// Window Maker survive), unmatched workspaces kept or appended.
+fn merge_workspaces(old: &[Plist], fresh: &[Plist]) -> Vec<Plist> {
+    let mut out = old.to_vec();
+    for f in fresh {
+        let pos =
+            key_str(f, "Name").and_then(|n| out.iter().position(|w| key_str(w, "Name") == Some(n)));
+        match pos {
+            Some(i) => {
+                let base = out[i].clone();
+                let mut merged = merge_dict(&base, f);
+                let (oc, fc) = (key_dict(&base, "Clip"), key_dict(f, "Clip"));
+                if let (Some(oc), Some(fc)) = (oc, fc) {
+                    if let (Some(oa), Some(fa)) = (clip_apps(oc), clip_apps(fc)) {
+                        let (tiles, _) = merge_tiles(oa, fa);
+                        let clip =
+                            Plist::Dict(vec![("Applications".to_owned(), Plist::Array(tiles))]);
+                        if let Plist::Dict(d) = &mut merged {
+                            if let Some(slot) = d.iter_mut().rev().find(|(k, _)| k == "Clip") {
+                                slot.1 = clip;
+                            }
+                        }
+                    }
+                }
+                out[i] = merged;
+            }
+            None => out.push(f.clone()),
+        }
+    }
+    out
+}
+
+/// The dictionary value of one key of a dictionary.
+fn key_dict<'a>(p: &'a Plist, key: &str) -> Option<&'a Plist> {
+    dict_pairs(p)?
+        .iter()
+        .rev()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v)
+}
+
+/// Merge of the two `WMWindowAttributes` trees: a block per application,
+/// matched by the top-level key; the `Icon` and the other unmanaged keys
+/// of an existing block are kept, Waystep's override theirs.
+fn merge_attributes(old: &Plist, fresh: &Plist) -> Plist {
+    let Some(o) = dict_pairs(old) else {
+        return fresh.clone();
+    };
+    let Some(f) = dict_pairs(fresh) else {
+        return fresh.clone();
+    };
+    let mut out = o.to_vec();
+    for (k, v) in f {
+        match out.iter().position(|(key, _)| key == k) {
+            Some(i) => {
+                let base = out[i].1.clone();
+                out[i].1 = merge_dict(&base, v);
+            }
+            None => out.push((k.clone(), v.clone())),
+        }
+    }
+    Plist::Dict(out)
 }
 
 impl Export {
@@ -443,6 +764,81 @@ mod tests {
                 "xosview || xload".to_owned()
             ]
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An argument holding spaces stays one argument: written quoted in
+    /// the `Command`, read back as one word by the import.
+    #[test]
+    fn arguments_with_spaces_round_trip() {
+        let mut config = config();
+        config.dock = vec![Launcher {
+            command: vec!["foot".to_owned(), "-e".to_owned(), "htop -d 5".to_owned()],
+            ..Default::default()
+        }];
+        let state = State {
+            dock: Some(config.dock.clone()),
+            dockapps: Some(vec![]),
+            ..state()
+        };
+        let export = build(&config, &state);
+        // The Command carries the quotes (escaped by the plist writer as
+        // `\"`, the raw string below matches them); a shell would run
+        // the same three arguments.
+        assert!(export.wm_state.contains(r#"foot -e \"htop -d 5\""#));
+        let dir = temp_dir("spaces");
+        write(&dir, &export).unwrap();
+        let imported = wmaker::import(&dir).unwrap();
+        assert_eq!(
+            imported.launchers.unwrap()[0].command,
+            ["foot".to_owned(), "-e".to_owned(), "htop -d 5".to_owned()]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The existing files are merged, not replaced: an application icon
+    /// (`Icon` of a WMWindowAttributes block, of a WMState tile) and a
+    /// dock tile unknown to Waystep survive the export.
+    #[test]
+    fn export_merges_with_existing_files() {
+        let dir = temp_dir("merge");
+        // A previous Window Maker session: an icon for xterm, an extra
+        // dock tile (xeyes), a second dock column.
+        std::fs::write(
+            dir.join("WMWindowAttributes"),
+            "{ xterm = { Icon = \"xterm.xpm\"; }; xeyes = { Icon = \"xeyes.xpm\"; KeepOnTop = Yes; }; }",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("WMState"),
+            "{ Dock = { Applications = ( {Name = Logo.WMDock; Command = -; Position = \"0,0\"; }, \
+              {Name = xeyes.XEyes; Command = xeyes; Position = \"1,0\"; Icon = \"xeyes.xpm\"; } ); }; \
+              Workspaces = ( {Name = Main; Clip = {Applications = (); }; } ); }",
+        )
+        .unwrap();
+        let (config, state) = (config(), state());
+        write(&dir, &build(&config, &state)).unwrap();
+        let wm_state =
+            plist::parse(&std::fs::read_to_string(dir.join("WMState")).unwrap()).unwrap();
+        let attrs = plist::parse(&std::fs::read_to_string(dir.join("WMWindowAttributes")).unwrap())
+            .unwrap();
+        // The attribute block of xterm: Waystep's keys (NoTitlebar), and
+        // the icon of the previous session kept. The xeyes block, which
+        // Waystep knows nothing about, is intact.
+        assert_eq!(wmaker::import(&dir).unwrap().apps.len(), 2);
+        let xterm_app = key_dict(&attrs, "xterm").unwrap();
+        assert_eq!(key_str(xterm_app, "Icon"), Some("xterm.xpm"));
+        let xeyes_app = key_dict(&attrs, "xeyes").unwrap();
+        assert_eq!(key_str(xeyes_app, "Icon"), Some("xeyes.xpm"));
+        assert_eq!(key_str(xeyes_app, "KeepOnTop"), Some("Yes"));
+        let dock = key_dict(&wm_state, "Dock").unwrap();
+        let apps = dock_apps(dock).unwrap();
+        // Merged with the icon kept for the xeyes tile kept too.
+        assert!(apps.iter().any(|t| tile_name(t) == Some("xeyes.XEyes")));
+        // The xterm tile is appended: its (0, row) cell is not taken by
+        // an existing tile (xeyes sits on column 1 there).
+        let xterm = apps.iter().find(|t| tile_name(t) == Some("xterm")).unwrap();
+        assert_eq!(position_of(xterm), Some((0, 1)));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

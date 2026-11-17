@@ -163,7 +163,7 @@ waystep import-wmaker --dry-run   # show what would be written
 waystep import-wmaker             # writes waystep.kdl (backs up the old file as .avant-import) and state.kdl
 
 waystep export-wmaker --dry-run   # show the WMState / WMWindowAttributes texts
-waystep export-wmaker             # writes them into ~/GNUstep/Defaults (backs up the old files as .avant-export)
+waystep export-wmaker             # writes them into ~/GNUstep/Defaults (merges with existing files, keeps a .avant-export backup; what Waystep does not manage — per-app icons, dock tiles — is preserved)
 ```
 
 Without a `keyboard` block, the layout comes from `XKB_DEFAULT_LAYOUT` and `XKB_DEFAULT_VARIANT`, or defaults to `us`. In nested mode, the host session may intercept some `Super` shortcuts; use `Ctrl+Alt` combinations instead.
@@ -264,7 +264,7 @@ Smoke-test dependencies: Xvfb, xdotool, foot, ImageMagick. `features.sh` additio
 - The Clip is integrated into the dock below its logo rather than appearing as a separate tile in the top-left as in Window Maker. Its icons, like those in an open drawer (only one at a time), line up to the left of the dock.
 - When edge snapping is active, dropping a window at the edge while changing workspaces also snaps it to that edge on the new workspace.
 - Window Maker import does not import hot-corner commands, themes (`.themed`, styles), the legacy menu format (cpp preprocessor), or menu entries requiring input (`%a`, `%s`). The import report lists skipped items.
-- Window Maker export (`export-wmaker`) writes the dock, dock-apps, workspaces, Clip icons and per-application attributes, but not drawers, custom dock icon names or themes (no equivalent in `WMState`); an `app-id` containing a dot is split by Window Maker's `instance.class` convention on re-import. The export report lists skipped items.
+- Window Maker export (`export-wmaker`) writes the dock, dock-apps, workspaces, Clip icons and per-application attributes, but not drawers, custom dock icon names or themes (no equivalent in `WMState`); an `app-id` containing a dot is split by Window Maker's `instance.class` convention on re-import. The export report lists skipped items. The export **merges** with the `WMState` / `WMWindowAttributes` files already present: what Waystep does not manage (per-application icons, dock or Clip tiles and settings) is kept.
 - X11 applications render at scale 1 and are then enlarged on HiDPI displays (blurry).
 - X11 dockapp shapes (SHAPE) are not applied, so the window background covers the tile. Under XWayland an icon window that is a child of the main window has no independent surface, so the main window is displayed instead (the same applies to wmgeneral dockapps).
 - The `tty` backend has never been run on real hardware.

@@ -281,7 +281,7 @@ configuration existante est d'abord copiée en waystep.kdl.avant-import.
 --dry-run affiche le résultat sans rien écrire.";
 
 const EXPORT_USAGE: &str = "\
-usage : waystep export-wmaker [--dry-run] [--config FICHIER] [DOSSIER]\n\nÉcrit les réglages de Waystep au format Window Maker dans DOSSIER (par\ndéfaut ~/GNUstep/Defaults) : WMState (dock, dock-apps, bureaux, Clip) et\nWMWindowAttributes (attributs par application). Les fichiers existants\nsont d'abord copiés en « .avant-export ». --dry-run affiche le résultat\nsans rien écrire.";
+usage : waystep export-wmaker [--dry-run] [--config FICHIER] [DOSSIER]\n\nÉcrit les réglages de Waystep au format Window Maker dans DOSSIER (par\ndéfaut ~/GNUstep/Defaults) : WMState (dock, dock-apps, bureaux, Clip) et\nWMWindowAttributes (attributs par application). Les fichiers existants\nsont fusionnés : ce que Waystep ne gère pas (icônes par application,\ntuiles et réglages du dock) est conservé ; une copie « .avant-export »\nest gardée avant la fusion. --dry-run affiche le résultat sans rien\nécrire.";
 
 /// `waystep export-wmaker`: the reverse of `import_wmaker` — writes
 /// Waystep's settings as Window Maker files (`WMState`,
