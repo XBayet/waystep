@@ -14,7 +14,7 @@ A Wayland compositor written in Rust, in the spirit of Window Maker: a dock, app
 | Workspaces | Named virtual workspaces; a Window Maker-style Clip below the dock logo with workspace navigation and per-workspace icons, whose menu adds a workspace, removes the last one (its windows move to the previous one) or renames the current one (name typed in place); shortcuts for switching and moving windows; a window list spanning all workspaces. |
 | Dock | Right-edge columns, added when the screen fills; header tile, launchers, freedesktop theme icons and `.desktop` entries. Drag appicons onto the dock to pin apps; drag tiles to rearrange them. Context menus, launch-state indicators, and expandable drawers are supported. Each tile's **Settings…** panel (like Window Maker's) edits its command, icon (theme name or image file, with a preview and a file chooser), window identifier and launch at startup; for a drawer, its name and icon (`waystep-prefs --launcher N`, also reachable from the Dock page of the preferences). Dock state persists separately from the main configuration. |
 | Window Maker | `waystep import-wmaker` imports `~/GNUstep/Defaults` settings, including placement, focus, edge resistance, linked workspaces, shortcuts, root menu, dock, Clip, workspace names, and per-application attributes (`WMWindowAttributes`). Import is automatic on first launch if no configuration exists; the Window Maker files are never modified. |
-| Security | `wp-security-context-v1`: sandboxed applications (Flatpak) cannot access session locking, screen capture or configuration, layer-shell, task bars, or dockapps. Non-sandboxed applications are trusted, like in niri. |
+| Sounds | `waystep-wssound` ("Waystep sound", after Window Maker's `wmsound`): a daemon that plays a WAV for each session event, configured in Window Maker's own `~/GNUstep/Defaults/WMSound` file (keys `AppStart`, `Iconify`, `DeIconify`, `Maximize`, `WindowShade`, `WorkspaceChange`, `Shutdown`…, search path `SoundPath`). The compositor broadcasts its events on the command socket (a client that sends `events` receives `event <name>` lines); sounds are played by an external player (`paplay`, `pw-play` or `aplay`). |
 | Appicons | One appicon per running application without a dock tile. Double-click to raise; right-click for launch, hide/show, hide others, pin to dock, or close windows. Drag appicons to the dock, Clip, or a drawer. Minimized windows appear as appicons. |
 | Layer shell | `wlr-layer-shell` supports panels (e.g. waybar) with exclusive zones, wallpapers (swaybg), notifications, and launchers (fuzzel, wofi) with exclusive keyboard input. Panels can also provide window menus. |
 | Session | `ext-session-lock` (e.g. swaylock): nothing else is displayed or receives input while locked; shortcuts are disabled, and the screen stays hidden if the locker exits. Also supports `ext-idle-notify` (swayidle), idle inhibition, and `wlr-screencopy` (grim), including zones; capture is denied while locked. Foreign toplevel management lets panels activate, close, minimize, maximize, or fullscreen windows. Output management supports per-screen modes, rotation, scale, and position. |
@@ -253,6 +253,7 @@ Smoke-test dependencies: Xvfb, xdotool, foot, ImageMagick. `features.sh` additio
 | `waystep-protocols` | Bindings for `waystep-dockapp-v1` | MIT |
 | `waystep-dockapp` | Dockapp SDK and shared widgets | GPL-3.0-or-later |
 | `waystep-dockapps` (`dockapps/`) | 39 included dockapps | GPL-3.0-or-later |
+| `waystep-wssound` | Event sounds, `WMSound`-compatible | GPL-3.0-or-later |
 
 ## Known limitations
 
@@ -262,6 +263,7 @@ Smoke-test dependencies: Xvfb, xdotool, foot, ImageMagick. `features.sh` additio
 - X11 applications render at scale 1 and are then enlarged on HiDPI displays (blurry).
 - X11 dockapp shapes (SHAPE) are not applied, so the window background covers the tile. Under XWayland an icon window that is a child of the main window has no independent surface, so the main window is displayed instead (the same applies to wmgeneral dockapps).
 - The `tty` backend has never been run on real hardware.
+- Sounds (`waystep-wssound`) need an external player (`paplay`, `pw-play` or `aplay`) and are limited to the events the compositor emits: applications started, workspace change, iconify/deiconify, maximize/unmaximize, shade/unshade and shutdown. There is no `AppExit` sound (tracking child exits would add bookkeeping for little gain), and no Waystep-native audio backend.
 
 ## License
 

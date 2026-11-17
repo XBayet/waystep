@@ -61,6 +61,10 @@ use std::{
     io::{BufRead, BufReader, Write},
     os::unix::net::{UnixListener, UnixStream},
     path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc, Mutex,
+    },
     time::Duration,
 };
 
@@ -82,6 +86,64 @@ use crate::{workspace::Workspace, CalloopData, Waystep};
 pub fn socket_path(display: &str) -> Option<PathBuf> {
     let dir = std::env::var_os("XDG_RUNTIME_DIR")?;
     Some(Path::new(&dir).join(format!("waystep-{display}.sock")))
+}
+
+// --- Event stream ------------------------------------------------------------
+
+/// Subscribers of the event stream: `(id, stream)` pairs to which the
+/// compositor writes `event <name>` lines as things happen (application
+/// started, workspace changed…). A static registry rather than a field of
+/// `Waystep`: events are emitted from many places that do not have the
+/// state at hand (`spawn`, the workspace switch…), and a `Mutex` makes
+/// that safe from any thread.
+///
+/// A `static` with a constructor that runs at compile time: `Mutex::new`
+/// and `Vec::new` are `const` functions, so no lazy initialization crate
+/// is needed.
+static EVENT_SINKS: Mutex<Vec<(u64, UnixStream)>> = Mutex::new(Vec::new());
+/// Id of the next subscriber (1, 2, 3…): the key used to remove the right
+/// entry when a subscriber leaves.
+static NEXT_SINK_ID: AtomicU64 = AtomicU64::new(1);
+/// Maximum number of simultaneous subscribers: a runaway program must not
+/// pile up connections (`events` connections are never closed by a
+/// timeout, unlike commands).
+const EVENT_SINKS_MAX: usize = 16;
+
+/// Registers an event subscriber and returns its id; `None` if there are
+/// already too many. The stream must be non-blocking (it is: the
+/// connection was set so on arrival), so that broadcasting never blocks
+/// the compositor even if a subscriber stops reading.
+fn add_event_sink(stream: UnixStream) -> Option<u64> {
+    let mut sinks = EVENT_SINKS.lock().unwrap_or_else(|p| p.into_inner());
+    if sinks.len() >= EVENT_SINKS_MAX {
+        return None;
+    }
+    let id = NEXT_SINK_ID.fetch_add(1, Ordering::Relaxed);
+    sinks.push((id, stream));
+    Some(id)
+}
+
+/// Removes subscriber `id` (peer gone, or misbehaving).
+fn remove_event_sink(id: u64) {
+    EVENT_SINKS
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .retain(|(i, _)| *i != id);
+}
+
+/// Broadcasts an event to the subscribers: each one receives a line
+/// `event <name>`.
+///
+/// Called from anywhere in the compositor (`ipc::emit("workspace-change")`),
+/// it needs neither the state nor the event loop. A write that fails means
+/// the subscriber is gone (or its socket buffer is full because it stopped
+/// reading): it is dropped on the way — `retain` keeps only the entries
+/// whose write succeeded.
+pub fn emit(event: &str) {
+    let mut sinks = EVENT_SINKS.lock().unwrap_or_else(|p| p.into_inner());
+    // `retain_mut` (not `retain`): writing to the stream needs a mutable
+    // borrow, and the entries whose write fails are dropped on the way.
+    sinks.retain_mut(|(_, s)| writeln!(s, "event {event}").is_ok());
 }
 
 /// Opens the command socket and adds it to the event loop.
@@ -185,6 +247,16 @@ impl Waystep {
         // closure: it accumulates the chunks received from one wake-up to
         // the next.
         let mut buf = Vec::new();
+        // Event subscription: `false` until the peer sends `events`. A
+        // subscriber stays connected (no deadline, no removal after the
+        // first command); `subscribed` is shared with the timer below,
+        // which must then leave the connection alone.
+        let mut subscriber = false;
+        let mut sink_id: Option<u64> = None;
+        let subscribed = Arc::new(AtomicBool::new(false));
+        // A second handle for the timer closure: an `Arc` is cloned, both
+        // then point to the same flag.
+        let subscribed_for_timer = subscribed.clone();
         let inserted = self.loop_handle.insert_source(
             Generic::new(stream, Interest::READ, CMode::Level),
             move |_, stream, state| {
@@ -192,29 +264,65 @@ impl Waystep {
                 let stream = unsafe { stream.get_mut() };
                 // Safeguard against a peer that trickles bytes in: once the
                 // deadline has passed, give up even if it is still active.
-                if std::time::Instant::now() > deadline {
+                // An event subscriber is exempt: it stays connected.
+                if !subscriber && std::time::Instant::now() > deadline {
                     return Ok(PostAction::Remove);
                 }
                 match read_available(stream, &mut buf) {
                     Ok(None) => Ok(PostAction::Continue),
+                    // First line `events`, before any subscription: the
+                    // peer becomes an event subscriber. A clone of the
+                    // stream joins the registry (the source keeps the
+                    // original); its id lets us remove it later.
+                    Ok(Some(line)) if !subscriber && line.trim() == "events" => {
+                        match stream.try_clone().ok().and_then(add_event_sink) {
+                            Some(id) => {
+                                sink_id = Some(id);
+                                subscriber = true;
+                                subscribed.store(true, Ordering::Relaxed);
+                                let _ = writeln!(stream, "ok événements");
+                                Ok(PostAction::Continue)
+                            }
+                            None => {
+                                let _ = writeln!(stream, "erreur trop d'abonnés");
+                                Ok(PostAction::Remove)
+                            }
+                        }
+                    }
                     Ok(Some(line)) => {
+                        // A subscriber that sends anything else (or just
+                        // closes: empty line) is unsubscribed.
+                        if subscriber || line.is_empty() {
+                            if let Some(id) = sink_id {
+                                remove_event_sink(id);
+                            }
+                            return Ok(PostAction::Remove);
+                        }
                         state.serve(stream, &line);
                         crate::udev::wake(state);
                         Ok(PostAction::Remove)
                     }
-                    Err(()) => Ok(PostAction::Remove),
+                    Err(()) => {
+                        if let Some(id) = sink_id {
+                            remove_event_sink(id);
+                        }
+                        Ok(PostAction::Remove)
+                    }
                 }
             },
         );
         match inserted {
             // Silent peer: the source is removed at the deadline.
-            // If it already was (command served), this removal has no effect.
+            // If it already was (command served), this removal has no
+            // effect; a subscriber is spared (the flag was raised).
             Ok(token) => {
                 let handle = self.loop_handle.clone();
                 let _ = self.loop_handle.insert_source(
                     smithay::reexports::calloop::timer::Timer::from_duration(COMMAND_TIMEOUT),
                     move |_, _, _| {
-                        handle.remove(token);
+                        if !subscribed_for_timer.load(Ordering::Relaxed) {
+                            handle.remove(token);
+                        }
                         smithay::reexports::calloop::timer::TimeoutAction::Drop
                     },
                 );
