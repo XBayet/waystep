@@ -388,7 +388,9 @@ impl Waystep {
         if let Some(path) = config.wm_theme.as_deref() {
             match waystep_render::wmtheme::load(std::path::Path::new(path)) {
                 Some(t) => theme = t,
-                None => tracing::warn!(path, "thème Window Maker illisible, thème intégré conservé"),
+                None => {
+                    tracing::warn!(path, "thème Window Maker illisible, thème intégré conservé")
+                }
             }
         }
 
