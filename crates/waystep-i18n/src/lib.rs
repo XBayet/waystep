@@ -464,6 +464,16 @@ const TABLE: &[Row] = &[
         ["Launch", "Starten", "Avvia", "Iniciar", "Iniciar"],
     ),
     (
+        "Poser sur le bureau",
+        [
+            "Pin to desktop",
+            "Auf den Schreibtisch legen",
+            "Posa sulla scrivania",
+            "Poner en el escritorio",
+            "Colocar na área de trabalho",
+        ],
+    ),
+    (
         "Retirer du dock",
         [
             "Remove from dock",

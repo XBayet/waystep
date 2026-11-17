@@ -112,6 +112,10 @@ pub enum Command {
     /// Persistent desktop icons.
     DesktopLaunch(usize),
     DesktopRemove(usize),
+    /// Copy a dock tile (or a row icon from the Clip or a drawer) onto
+    /// the desktop as a persistent icon.
+    DesktopFromTile(usize),
+    DesktopFromRow(crate::rows::Row, usize),
     /// Application attracted by the Clip: kept in it.
     RowKeep(usize),
     /// New drawer after the dock tile.
@@ -780,6 +784,10 @@ impl Waystep {
         }
         entries.push(command(tr("Nouveau tiroir"), Command::NewDrawer(i)));
         entries.push(command(tr("Réglages…"), Command::TileSettings(i)));
+        entries.push(command(
+            tr("Poser sur le bureau"),
+            Command::DesktopFromTile(i),
+        ));
         entries.push(command(tr("Retirer du dock"), Command::RemoveTile(i)));
         Menu { title, entries }
     }
@@ -1141,6 +1149,21 @@ impl Waystep {
             }
             Command::DesktopRemove(i) => {
                 self.remove_desktop_icon(i);
+            }
+            // Deliberate creation of a desktop icon: from a dock tile or a
+            // row icon, always by an explicit menu entry. Dragging a
+            // running application's icon on the desktop does nothing (its
+            // appicon already belongs to the app and cannot outlive it,
+            // just as in Window Maker).
+            Command::DesktopFromTile(i) => {
+                if let Some(l) = self.dock.get(i).and_then(|t| t.launcher.clone()) {
+                    self.add_desktop_icon(l, self.default_desktop_pos());
+                }
+            }
+            Command::DesktopFromRow(row, k) => {
+                if let Some(l) = self.row_item_launcher(row, k) {
+                    self.add_desktop_icon(l, self.default_desktop_pos());
+                }
             }
             Command::RowKeep(k) => {
                 if let Some(l) = self.row_item_launcher(crate::rows::Row::Clip, k) {

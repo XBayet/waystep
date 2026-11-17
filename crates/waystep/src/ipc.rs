@@ -273,6 +273,13 @@ impl Waystep {
         for a in &mut self.app_icons {
             a.cache = None;
         }
+        // Persistent desktop icons draw the same tile as the appicons, on
+        // the same cached pixmap: the new theme changes it too.
+        for ws in &mut self.workspaces {
+            for d in &mut ws.icons {
+                d.cache = None;
+            }
+        }
         self.row_cache.clear();
         if let Some(s) = self.switcher.as_mut() {
             s.cache = None;

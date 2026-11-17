@@ -410,6 +410,9 @@ impl Waystep {
     /// Adds a persistent desktop icon on the displayed workspace, at `at`
     /// (top left corner), and records it in `state.kdl`.
     pub fn add_desktop_icon(&mut self, launcher: Launcher, at: Point<i32, Logical>) {
+        // Clamped first: `ws` below borrows `self` mutably, the clamp reads
+        // it — the two must not overlap.
+        let at = self.clamp_desktop_pos(at);
         let Some(ws) = self.workspaces.get_mut(self.current_workspace) else {
             return;
         };
@@ -435,6 +438,8 @@ impl Waystep {
 
     /// Moves desktop icon `i` to `at` (top left corner) and records it.
     pub fn move_desktop_icon(&mut self, i: usize, at: Point<i32, Logical>) {
+        // Clamped before the mutable borrow, as in `add_desktop_icon`.
+        let at = self.clamp_desktop_pos(at);
         let Some(ws) = self.workspaces.get_mut(self.current_workspace) else {
             return;
         };
@@ -443,6 +448,49 @@ impl Waystep {
         };
         icon.at = at;
         self.persist_state();
+    }
+
+    /// Bounds a drop position inside the visible area of the primary
+    /// output (the one the shell is drawn on), one tile edge in.
+    ///
+    /// The hit tests use global coordinates, but the shell's drawing pass
+    /// only covers each output it belongs to: an icon left on a secondary
+    /// screen would be invisible there yet still clickable (since this
+    /// compositor draws its shell, dock and desktop on the primary output
+    /// like Window Maker does on its screen). Clamping here is cheaper
+    /// and clearer than special-casing the drawing.
+    fn clamp_desktop_pos(&self, at: Point<i32, Logical>) -> Point<i32, Logical> {
+        let Some(zone) = self.dock_zone() else {
+            return at;
+        };
+        let s = self.tile_size();
+        // `max` on the upper bounds: an output smaller than one tile would
+        // otherwise give a range whose start is after its end.
+        let x =
+            at.x.clamp(zone.loc.x, (zone.loc.x + zone.size.w - s).max(zone.loc.x));
+        let y =
+            at.y.clamp(zone.loc.y, (zone.loc.y + zone.size.h - s).max(zone.loc.y));
+        Point::new(x, y)
+    }
+
+    /// Default position of a desktop icon created from a menu: a grid of
+    /// tiles above the appicon row, at the lower left of the primary
+    /// output, one place per icon already on the desktop (wrapping into
+    /// the rows above, so icons never stack).
+    pub fn default_desktop_pos(&self) -> Point<i32, Logical> {
+        let Some(zone) = self.dock_zone() else {
+            return Point::new(0, 0);
+        };
+        let s = self.tile_size();
+        let n = self.desktop_icons().len() as i32;
+        let columns = (zone.size.w / s).max(1);
+        let col = n % columns;
+        let row = n / columns;
+        // `+ 1` skips the appicon row of miniaturized windows.
+        Point::new(
+            zone.loc.x + s * col,
+            zone.loc.y + zone.size.h - s * (row + 2),
+        )
     }
 
     /// Identifiers (lowercase) of the applications that have a window, on
@@ -617,16 +665,15 @@ impl Waystep {
             // A desktop icon dropped outside everything (still on the
             // desktop) just moves to where it was dropped.
             (DragSource::Desktop(i), None, None) => self.move_desktop_icon(i, at),
-            // An appicon dropped on the bare desktop becomes a persistent
-            // desktop icon: as in Window Maker it stays where it was
-            // dropped, and it now also survives the application (it is a
-            // launcher). Nothing happens if no command could be derived
-            // for the window: the appicon stays where it is.
-            (DragSource::AppIcon(window), None, None) => {
-                if let Some(l) = self.launcher_for(&window) {
-                    self.add_desktop_icon(l, at);
-                }
-            }
+            // An appicon dropped on the bare desktop: nothing to do. In
+            // Window Maker an appicon stays where it is dropped, but never
+            // becomes a launcher — it still belongs to the application, and
+            // disappears when the app exits. Persistent desktop icons are a
+            // Waystep extension, created only from a dock tile, a drawer, a
+            // Clip icon's menu ("Poser sur le bureau"); they are not
+            // created by dragging a running application's icon around,
+            // which would pin a launcher at every drop by accident.
+            (DragSource::AppIcon(_), None, None) => {}
         }
     }
 
