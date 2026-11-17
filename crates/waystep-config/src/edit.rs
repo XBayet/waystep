@@ -604,6 +604,26 @@ pub(crate) fn launcher_line(l: &Launcher, indent: &str) -> String {
     format!("{indent}launcher {}{props}\n", args.join(" "))
 }
 
+/// `icon …` of the desktop icons block (`state.kdl`), indented by
+/// `indent`.
+///
+/// Inverse of `parse_desktop_icon` (`lib.rs`): same syntax as
+/// `launcher_line`, plus the `x` and `y` position, which is always
+/// written (an icon without a position could not be put back where the
+/// user left it).
+pub(crate) fn desktop_icon_line(d: &crate::DesktopIcon, indent: &str) -> String {
+    let mut props = String::new();
+    if let Some(i) = &d.icon {
+        props += &format!(" icon={}", quote(i));
+    }
+    if let Some(a) = &d.app_id {
+        props += &format!(" app-id={}", quote(a));
+    }
+    props += &format!(" x={} y={}", d.x, d.y);
+    let args: Vec<String> = d.command.iter().map(|a| quote(a)).collect();
+    format!("{indent}icon {}{props}\n", args.join(" "))
+}
+
 // Editing tests: comment preservation, in-place replacement, adding
 // missing nodes, atomic write. Compiled only by
 // `cargo test`.

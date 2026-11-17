@@ -68,6 +68,8 @@ pub enum DragSource {
     AppIcon(Window),
     /// Icon `k` of a row (Clip, drawer).
     Row(crate::rows::Row, usize),
+    /// Persistent desktop icon `i` of the displayed workspace.
+    Desktop(usize),
 }
 
 /// Drag in progress, for display.
@@ -145,6 +147,13 @@ impl Waystep {
         for (ws, clip) in self.workspaces.iter_mut().zip(state.clip.iter()) {
             ws.clip = clip.clone();
         }
+        // Persistent desktop icons of each workspace (same principle).
+        for (ws, icons) in self.workspaces.iter_mut().zip(state.icons.iter()) {
+            ws.icons = icons
+                .iter()
+                .map(crate::workspace::DesktopIconState::from_recorded)
+                .collect();
+        }
         self.clip_collapsed = state.clip_collapsed;
         if state.workspace < self.workspaces.len() {
             self.switch_workspace(state.workspace);
@@ -183,6 +192,20 @@ impl Waystep {
                     clip.pop();
                 }
                 clip
+            },
+            // Same trimming as the Clip: the empty workspaces at the end
+            // of the list are not written, so that the position of each
+            // `workspace` block stays the workspace number.
+            icons: {
+                let mut icons: Vec<Vec<waystep_config::DesktopIcon>> = self
+                    .workspaces
+                    .iter()
+                    .map(|w| w.icons.iter().map(|d| d.recorded()).collect())
+                    .collect();
+                while icons.last().is_some_and(|w| w.is_empty()) {
+                    icons.pop();
+                }
+                icons
             },
             clip_collapsed: self.clip_collapsed,
         };
@@ -384,6 +407,44 @@ impl Waystep {
             .unwrap_or_default()
     }
 
+    /// Adds a persistent desktop icon on the displayed workspace, at `at`
+    /// (top left corner), and records it in `state.kdl`.
+    pub fn add_desktop_icon(&mut self, launcher: Launcher, at: Point<i32, Logical>) {
+        let Some(ws) = self.workspaces.get_mut(self.current_workspace) else {
+            return;
+        };
+        ws.icons.push(crate::workspace::DesktopIconState {
+            launcher,
+            at,
+            cache: None,
+        });
+        self.persist_state();
+    }
+
+    /// Removes desktop icon `i` from the displayed workspace and returns
+    /// its launcher (`None`: rank no longer valid).
+    pub fn remove_desktop_icon(&mut self, i: usize) -> Option<Launcher> {
+        let ws = self.workspaces.get_mut(self.current_workspace)?;
+        if i >= ws.icons.len() {
+            return None;
+        }
+        let launcher = ws.icons.remove(i).launcher;
+        self.persist_state();
+        Some(launcher)
+    }
+
+    /// Moves desktop icon `i` to `at` (top left corner) and records it.
+    pub fn move_desktop_icon(&mut self, i: usize, at: Point<i32, Logical>) {
+        let Some(ws) = self.workspaces.get_mut(self.current_workspace) else {
+            return;
+        };
+        let Some(icon) = ws.icons.get_mut(i) else {
+            return;
+        };
+        icon.at = at;
+        self.persist_state();
+    }
+
     /// Identifiers (lowercase) of the applications that have a window, on
     /// any workspace or miniaturized.
     ///
@@ -458,12 +519,19 @@ impl Waystep {
 
     /// End of a drag dropped at `pos`.
     ///
-    /// The result depends on the origin (tile, appicon, row icon) and on the
-    /// destination (open row, dock, or nowhere). An open row takes priority
-    /// over the dock. The `match` on the triple enumerates every
-    /// combination; `_` accepts any value and an `if …` guard adds a
-    /// condition to a case.
-    fn finish_dock_drag(&mut self, source: DragSource, pos: Point<f64, Logical>) {
+    /// `at` is the top left corner where the dragged tile was drawn (the
+    /// drop position minus the grabbed offset): it is where a desktop
+    /// icon is created or moved. The result depends on the origin (tile,
+    /// appicon, row icon, desktop icon) and on the destination (open row,
+    /// dock, desktop, or nowhere). An open row takes priority over the
+    /// dock. The `match` on the triple enumerates every combination; `_`
+    /// accepts any value and an `if …` guard adds a condition to a case.
+    fn finish_dock_drag(
+        &mut self,
+        source: DragSource,
+        pos: Point<f64, Logical>,
+        at: Point<i32, Logical>,
+    ) {
         use crate::rows::Row;
         let row_slot = self.row_slot_at(pos);
         let slot = self.dock_slot_at(pos);
@@ -511,8 +579,8 @@ impl Waystep {
                         .iter()
                         .any(|d| d.drawer.is_none() && d.window_id() == l.window_id())
                     {
-                        let at = slot.saturating_sub(FIRST_LAUNCHER).min(dock.len());
-                        dock.insert(at, l);
+                        let rank = slot.saturating_sub(FIRST_LAUNCHER).min(dock.len());
+                        dock.insert(rank, l);
                         self.set_dock(dock);
                     }
                 }
@@ -520,13 +588,39 @@ impl Waystep {
             (DragSource::AppIcon(window), None, Some(slot)) => {
                 self.keep_in_dock(&window, Some(slot))
             }
+            // From the desktop onto the dock: same rule as a row icon
+            // (no duplicate tile for an application already docked).
+            (DragSource::Desktop(i), None, Some(slot)) => {
+                if let Some(l) = self.remove_desktop_icon(i) {
+                    let mut dock = self.launchers();
+                    if !dock
+                        .iter()
+                        .any(|d| d.drawer.is_none() && d.window_id() == l.window_id())
+                    {
+                        let rank = slot.saturating_sub(FIRST_LAUNCHER).min(dock.len());
+                        dock.insert(rank, l);
+                        self.set_dock(dock);
+                    }
+                }
+            }
             // Dropped outside everything: removed, as in Window Maker.
             (DragSource::Tile(i), None, None) => self.remove_from_dock(i),
             (DragSource::Row(from, k), None, None) => {
                 self.remove_from_row(from, k);
             }
-            // An appicon dropped outside everything stays where it is.
-            (DragSource::AppIcon(_), None, None) => {}
+            // A desktop icon dropped outside everything (still on the
+            // desktop) just moves to where it was dropped.
+            (DragSource::Desktop(i), None, None) => self.move_desktop_icon(i, at),
+            // An appicon dropped on the bare desktop becomes a persistent
+            // desktop icon: as in Window Maker it stays where it was
+            // dropped, and it now also survives the application (it is a
+            // launcher). Nothing happens if no command could be derived
+            // for the window: the appicon stays where it is.
+            (DragSource::AppIcon(window), None, None) => {
+                if let Some(l) = self.launcher_for(&window) {
+                    self.add_desktop_icon(l, at);
+                }
+            }
         }
     }
 
@@ -609,11 +703,15 @@ impl PointerGrab<Waystep> for DockDragGrab {
             let pos = handle.current_location();
             let source = self.source.clone();
             let moved = self.moved;
+            // Corner where the dragged tile was drawn: drop position minus
+            // the grabbed offset. Desktop icons are created or moved there.
+            let corner = pos - self.offset;
+            let at: Point<i32, Logical> = (corner.x.round() as i32, corner.y.round() as i32).into();
             // After the grab: changing the dock refreshes the pointer focus,
             // whose lock is held here.
             data.loop_handle.insert_idle(move |state| {
                 if moved {
-                    state.finish_dock_drag(source, pos);
+                    state.finish_dock_drag(source, pos, at);
                 } else {
                     state.click_dock_source(source);
                 }

@@ -109,6 +109,9 @@ pub enum Command {
     /// Row icons (Clip, drawers).
     RowLaunch(crate::rows::Row, usize),
     RowRemove(crate::rows::Row, usize),
+    /// Persistent desktop icons.
+    DesktopLaunch(usize),
+    DesktopRemove(usize),
     /// Application attracted by the Clip: kept in it.
     RowKeep(usize),
     /// New drawer after the dock tile.
@@ -781,6 +784,26 @@ impl Waystep {
         Menu { title, entries }
     }
 
+    /// Menu of a persistent desktop icon: launch, or remove from the
+    /// desktop (dragging it onto the dock or a row also works). The title
+    /// is the program's name, like the dock tiles.
+    pub fn desktop_icon_menu(&self, i: usize) -> Menu {
+        let title = self
+            .desktop_icons()
+            .get(i)
+            .and_then(|d| d.launcher.command.first())
+            .map(|p| p.rsplit('/').next().unwrap_or(p).to_owned())
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| tr("Bureau").into());
+        Menu {
+            title,
+            entries: vec![
+                command(tr("Lancer"), Command::DesktopLaunch(i)),
+                command(tr("Retirer du bureau"), Command::DesktopRemove(i)),
+            ],
+        }
+    }
+
     /// Opens a menu under the pointer: its title bar centred on `pos`, the
     /// whole menu kept inside the output.
     ///
@@ -1110,6 +1133,14 @@ impl Waystep {
             }
             Command::RowRemove(row, k) => {
                 self.remove_from_row(row, k);
+            }
+            Command::DesktopLaunch(i) => {
+                if let Some(icon) = self.desktop_icons().get(i) {
+                    crate::spawn(&icon.launcher.command);
+                }
+            }
+            Command::DesktopRemove(i) => {
+                self.remove_desktop_icon(i);
             }
             Command::RowKeep(k) => {
                 if let Some(l) = self.row_item_launcher(crate::rows::Row::Clip, k) {

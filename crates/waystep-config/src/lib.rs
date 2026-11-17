@@ -491,6 +491,30 @@ impl Launcher {
     }
 }
 
+/// A persistent desktop icon (Window Maker: an appicon dropped on the
+/// desktop and kept there).
+///
+/// It is a launcher that lives on the desktop of one workspace: it
+/// survives the closing of the application (double-clicking relaunches
+/// the command) and the session (written to `state.kdl`, block `icons`).
+/// Same fields as [`Launcher`] plus the position, because the user chose
+/// where the icon sits; the `drawer` field of `Launcher` is meaningless
+/// here, hence the flattened copy.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DesktopIcon {
+    /// Command (program, then arguments).
+    pub command: Vec<String>,
+    /// freedesktop icon name or file path; otherwise, the program name.
+    pub icon: Option<String>,
+    /// Identifier of the application's windows (Wayland app_id, X11
+    /// class); otherwise, the program name.
+    pub app_id: Option<String>,
+    /// Position of the top left corner, in global logical coordinates.
+    pub x: i32,
+    /// Position of the top left corner, in global logical coordinates.
+    pub y: i32,
+}
+
 /// Settings of an output, identified by its name (`eDP-1`, `DP-2`, `winit`…).
 ///
 /// An output is a screen as the compositor sees it. The name comes from
@@ -1298,6 +1322,38 @@ pub(crate) fn parse_launcher(node: &KdlNode) -> Result<Launcher, ConfigError> {
         app_id,
         drawer: None,
     })
+}
+
+/// An icon of the desktop: `icon "prog" "arg" icon="…" app-id="…" x=… y=…`.
+///
+/// Read from the `icons` block of `state.kdl` only (see `state.rs`):
+/// desktop icons are not part of the user's configuration. Same shape as
+/// [`parse_launcher`], plus the `x` and `y` position properties; the
+/// inverse (writing) is `desktop_icon_line` (`edit.rs`).
+pub(crate) fn parse_desktop_icon(node: &KdlNode) -> Result<DesktopIcon, ConfigError> {
+    let name = node.name().value();
+    if name != "icon" {
+        return Err(invalid(name, "seul `icon` est permis dans `icons`"));
+    }
+    let mut icon = DesktopIcon::default();
+    for entry in node.entries() {
+        match (entry.name().map(|n| n.value()), entry.value()) {
+            (_, KdlValue::String(s)) if s.contains('\0') => {
+                return Err(invalid(name, "caractère nul interdit"))
+            }
+            (None, KdlValue::String(s)) => icon.command.push(s.clone()),
+            (Some("icon"), KdlValue::String(s)) => icon.icon = Some(s.clone()),
+            (Some("app-id"), KdlValue::String(s)) => icon.app_id = Some(s.clone()),
+            (Some("x"), KdlValue::Integer(i)) => icon.x = *i as i32,
+            (Some("y"), KdlValue::Integer(i)) => icon.y = *i as i32,
+            (Some(other), _) => return Err(invalid(name, format!("propriété inconnue `{other}`"))),
+            _ => return Err(invalid(name, "chaque argument doit être une chaîne")),
+        }
+    }
+    if icon.command.is_empty() || icon.command[0].trim().is_empty() {
+        return Err(invalid(name, "une commande est attendue"));
+    }
+    Ok(icon)
 }
 
 /// `output "DP-1" { scale 2; mode "2560x1440@59.95"; transform "90";

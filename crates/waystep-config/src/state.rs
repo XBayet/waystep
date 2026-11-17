@@ -35,7 +35,8 @@ use std::path::{Path, PathBuf};
 use kdl::{KdlDocument, KdlValue};
 
 use crate::{
-    command_args, edit::dock_node, invalid, parse_launcher, Config, ConfigError, Launcher,
+    command_args, edit::dock_node, invalid, parse_desktop_icon, parse_launcher, Config,
+    ConfigError, DesktopIcon, Launcher,
 };
 
 /// File name, in the configuration directory.
@@ -65,6 +66,10 @@ pub struct State {
     /// than the number of workspaces: the compositor drops the empty
     /// workspaces at the end of the list before writing.
     pub clip: Vec<Vec<Launcher>>,
+    /// Persistent desktop icons, per workspace (same layout as `clip`:
+    /// outer index = workspace number, empty trailing workspaces not
+    /// written).
+    pub icons: Vec<Vec<DesktopIcon>>,
     /// Clip collapsed (its icons hidden).
     pub clip_collapsed: bool,
 }
@@ -138,6 +143,18 @@ impl State {
                             items.push(parse_launcher(item)?);
                         }
                         state.clip.push(items);
+                    }
+                }
+                // `icons { workspace { icon …; } … }`: persistent desktop
+                // icons, one child block per workspace, in order (same
+                // principle as `clip`).
+                "icons" => {
+                    for ws in node.children().map(|c| c.nodes()).unwrap_or_default() {
+                        let mut items = Vec::new();
+                        for item in ws.children().map(|c| c.nodes()).unwrap_or_default() {
+                            items.push(parse_desktop_icon(item)?);
+                        }
+                        state.icons.push(items);
                     }
                 }
                 // Keys from a newer version: ignored.
@@ -215,6 +232,20 @@ impl State {
             }
             text += "}\n";
         }
+        // Persistent desktop icons: same layout as the Clip (one
+        // `workspace` block per workspace, empty ones included), so that
+        // the position of each block stays the workspace number.
+        if self.icons.iter().any(|w| !w.is_empty()) {
+            text += "icons {\n";
+            for ws in &self.icons {
+                text += "    workspace {\n";
+                for d in ws {
+                    text += &crate::edit::desktop_icon_line(d, "        ");
+                }
+                text += "    }\n";
+            }
+            text += "}\n";
+        }
         text += &format!("workspace {}\n", self.workspace);
         text
     }
@@ -262,6 +293,7 @@ mod tests {
                 }],
             ],
             clip_collapsed: true,
+            icons: vec![],
         };
         assert_eq!(State::parse(&state.to_kdl()).unwrap(), state);
         let empty = State::default();
@@ -294,5 +326,31 @@ mod tests {
             .window_id(),
             "foot"
         );
+    }
+
+    /// Round trip of the desktop icons: what `to_kdl` writes, `parse`
+    /// reads back identically (command with quotes, custom icon, negative
+    /// position, empty first workspace kept to preserve the indices).
+    /// An icon without a command is rejected.
+    #[test]
+    fn desktop_icons_round_trip() {
+        let state = State {
+            icons: vec![
+                vec![],
+                vec![DesktopIcon {
+                    command: vec!["foot".into(), "-e".into(), "htop \"x\"".into()],
+                    icon: Some("utilities-terminal".into()),
+                    app_id: Some("foot".into()),
+                    x: 120,
+                    y: -40,
+                }],
+            ],
+            ..Default::default()
+        };
+        assert_eq!(State::parse(&state.to_kdl()).unwrap(), state);
+        assert!(State::parse("icons { workspace { icon x=1 y=2; } }").is_err());
+        // Unknown property rejected, unknown node inside `icons` too.
+        assert!(State::parse("icons { workspace { icon \"foot\" z=1; } }").is_err());
+        assert!(State::parse("icons { workspace { launcher \"foot\"; } }").is_err());
     }
 }

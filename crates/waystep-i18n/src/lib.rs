@@ -473,7 +473,27 @@ const TABLE: &[Row] = &[
             "Remover do dock",
         ],
     ),
+    (
+        "Retirer du bureau",
+        [
+            "Remove from desktop",
+            "Vom Schreibtisch entfernen",
+            "Rimuovi dalla scrivania",
+            "Quitar del escritorio",
+            "Remover da área de trabalho",
+        ],
+    ),
     ("Dock", ["Dock", "Dock", "Dock", "Dock", "Dock"]),
+    (
+        "Bureau",
+        [
+            "Desktop",
+            "Schreibtisch",
+            "Scrivania",
+            "Escritorio",
+            "Área de trabalho",
+        ],
+    ),
     (
         "Réglages…",
         [
