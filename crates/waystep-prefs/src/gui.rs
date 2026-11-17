@@ -1135,10 +1135,16 @@ fn windows_page(p: &Rc<Prefs>) -> gtk::Widget {
         .text(config.wm_theme.clone().unwrap_or_default())
         .show_apply_button(true)
         .build();
-    wm.set_subtitle(
-        "Chemin d'un dossier .themed ou d'un fichier .style ; vide pour n'en charger aucun.",
-    );
     g.add(&wm);
+    // An `EntryRow` has no `subtitle` property: the hint is a plain
+    // label below, dimmed like the other captions of the panel.
+    let hint = gtk::Label::new(Some(
+        "Chemin d'un dossier .themed ou d'un fichier .style ; vide pour n'en charger aucun.",
+    ));
+    hint.add_css_class("dim-label");
+    hint.set_xalign(0.0);
+    hint.set_wrap(true);
+    g.add(&hint);
     let pc = p.clone();
     wm.connect_apply(move |row| {
         let text = row.text().trim().to_owned();
