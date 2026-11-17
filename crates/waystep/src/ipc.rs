@@ -141,7 +141,9 @@ fn remove_event_sink(id: u64) {
 /// whose write succeeded.
 pub fn emit(event: &str) {
     let mut sinks = EVENT_SINKS.lock().unwrap_or_else(|p| p.into_inner());
-    sinks.retain(|(_, s)| writeln!(s, "event {event}").is_ok());
+    // `retain_mut` (not `retain`): writing to the stream needs a mutable
+    // borrow, and the entries whose write fails are dropped on the way.
+    sinks.retain_mut(|(_, s)| writeln!(s, "event {event}").is_ok());
 }
 
 /// Opens the command socket and adds it to the event loop.
