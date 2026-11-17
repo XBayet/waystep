@@ -46,6 +46,15 @@ use crate::theme::{Rgba, Theme};
 /// back to the built-in theme value for that key. `None` means "this path
 /// is not a usable theme": the caller keeps its current theme.
 pub fn load(path: &Path) -> Option<Theme> {
+    load_over(&Theme::default(), path)
+}
+
+/// Same as [`load`], but keys the style does not set keep the values of
+/// `base` instead of NeXT: the Window Maker theme is loaded *on top of*
+/// the built-in theme in use (choosing `ubuntu` in the configuration and
+/// adding `wm-theme` gives an Ubuntu theme dressed with the style's
+/// colors, not a NeXT one with a few Ubuntu remnants).
+pub fn load_over(base: &Theme, path: &Path) -> Option<Theme> {
     // A directory is a theme pack: read `<dir>/style`. A file is read as
     // is; images are then resolved relative to its directory.
     let (dir, text) = if path.is_dir() {
@@ -58,16 +67,18 @@ pub fn load(path: &Path) -> Option<Theme> {
         (dir, std::fs::read_to_string(path).ok()?)
     };
     let root = plist::parse(&text).ok()?;
-    Some(from_style(&root, &dir))
+    Some(from_style(&root, &dir, base))
 }
 
-/// Maps a parsed style dictionary onto a [`Theme`], starting from the
-/// built-in default: every key the style does not set keeps the NeXT value.
+/// Maps a parsed style dictionary onto a [`Theme`], starting from `base`:
+/// every key the style does not set keeps the value of `base` (NeXT when
+/// called through [`load`], the built-in theme in use through
+/// [`load_over`]).
 ///
 /// Pure function (no filesystem) when the style has no pixmap textures, so
 /// it can be tested offline.
-pub fn from_style(style: &Plist, dir: &Path) -> Theme {
-    let mut theme = Theme::default();
+pub fn from_style(style: &Plist, dir: &Path, base: &Theme) -> Theme {
+    let mut theme = base.clone();
     // Colors (plain strings, not textures).
     if let Some(c) = style.str_of("FTitleColor").and_then(parse_color) {
         theme.title_focused_text = c;
@@ -117,6 +128,16 @@ pub fn from_style(style: &Plist, dir: &Path) -> Theme {
             }
         }
     }
+    // Readability: the style's authors had their own fonts and rendering;
+    // once every texture is reduced to one flat color, a text can end up
+    // over a background of almost the same color. Below a 3:1 contrast
+    // (the WCAG threshold for large text), the text falls back to black
+    // or white, whichever reads better.
+    theme.title_focused_text = readable(theme.title_focused_text, theme.title_focused);
+    theme.title_unfocused_text = readable(theme.title_unfocused_text, theme.title_unfocused);
+    theme.menu_text = readable(theme.menu_text, theme.widget);
+    theme.menu_disabled_text = readable(theme.menu_disabled_text, theme.widget);
+    theme.menu_highlight_text = readable(theme.menu_highlight_text, theme.menu_highlight);
     theme
 }
 
@@ -176,27 +197,9 @@ fn texture(value: &Plist, dir: &Path) -> Option<Texture> {
                 .and_then(Plist::as_str)
                 .and_then(parse_color)
                 .unwrap_or(Rgba::rgb(170, 170, 170));
-            let pixmap = std::fs::read_to_string(dir.join(file))
-                .ok()
-                .and_then(|text| parse_xpm(&text));
-            Some(match pixmap {
-                // Average of the *opaque* pixels of the image.
-                // `demultiply()` undoes the premultiplication tiny-skia
-                // stores, giving the true RGB; its accessors return f32
-                // in 0..1, scaled back to 0..255 here.
-                Some(p) => Texture::Pixmap(average(
-                    p.pixels()
-                        .iter()
-                        .filter(|c| c.alpha() > 0)
-                        // `demultiply()` undoes the premultiplication
-                        // tiny-skia stores, giving the true RGB.
-                        .map(|c| {
-                            let c = c.demultiply();
-                            Rgba(c.red(), c.green(), c.blue(), 255)
-                        }),
-                )),
-                None => Texture::Pixmap(fallback),
-            })
+            Some(Texture::Pixmap(
+                image_average(dir, file).unwrap_or(fallback),
+            ))
         }
         _ => None,
     }
@@ -302,16 +305,100 @@ fn named_color(name: &str) -> Option<Rgba> {
     }
 }
 
+/// Average of the *opaque* pixels of an image referenced by a texture.
+///
+/// Window Maker themes mostly reference XPM images (a text format, read
+/// by [`parse_xpm`]), but older theme packs use TIFF and recent ones
+/// PNG: the `image` crate decodes those two formats. The average is the
+/// same as for gradients (per channel, opaque pixels only), since
+/// Waystep draws a texture as one representative color.
+fn image_average(dir: &Path, file: &str) -> Option<Rgba> {
+    let path = dir.join(file);
+    // XPM first: one text read, no image decoder involved. A file that
+    // exists but is not a valid XPM falls through to the decoders below.
+    if let Ok(text) = std::fs::read_to_string(&path) {
+        if let Some(p) = parse_xpm(&text) {
+            // `demultiply()` undoes the premultiplication tiny-skia
+            // stores, giving the true RGB; its accessors return f32
+            // values in 0..1, scaled back to 0..255 here.
+            return Some(average(p.pixels().iter().filter(|c| c.alpha() > 0).map(
+                |c| {
+                    let c = c.demultiply();
+                    Rgba(c.red(), c.green(), c.blue(), 255)
+                },
+            )));
+        }
+    }
+    // Binary image (TIFF, PNG…). `image::open` guesses the format from
+    // the file's content; only the formats compiled in (`png`, `tiff`
+    // features) are recognized.
+    let img = image::open(&path).ok()?.to_rgba8();
+    Some(average(
+        img.pixels()
+            .filter(|p| p[3] > 0)
+            .map(|p| Rgba(p[0], p[1], p[2], 255)),
+    ))
+}
+
+/// Relative luminance of a color (Rec. 709 weights, sRGB gamma undone).
+///
+/// The eye is far more sensitive to green than to blue: comparing raw
+/// RGB values would see lime (128,255,0) and blue (0,0,255) as equally
+/// bright, which they are not. The gamma step ("linearize") undoes the
+/// way screens value their voltage; 0.03928 and the 2.4 exponent are
+/// from the sRGB specification.
+fn luminance(c: Rgba) -> f64 {
+    let lin = |v: u8| {
+        let v = f64::from(v) / 255.0;
+        if v <= 0.03928 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(c.0) + 0.7152 * lin(c.1) + 0.0722 * lin(c.2)
+}
+
+/// Contrast ratio between two colors, from 1 (identical) to 21 (black on
+/// white). The WCAG formula: the luminances are ordered, the lighter one
+/// goes below the fraction, and 0.05 keeps the ratio finite when one of
+/// the two colors is pure black.
+fn contrast(a: Rgba, b: Rgba) -> f64 {
+    let (l1, l2) = (luminance(a), luminance(b));
+    let (hi, lo) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// A text color readable over `bg`.
+///
+/// Kept as is when its contrast with the background reaches 3.0 (the
+/// WCAG threshold for large text, close to what a title bar font looks
+/// like); otherwise black or white, whichever contrasts more — a theme
+/// that asks for `gray40` on `gray39` was never readable, black at
+/// least is.
+fn readable(text: Rgba, bg: Rgba) -> Rgba {
+    if contrast(text, bg) >= 3.0 {
+        return text;
+    }
+    let black = Rgba::rgb(0, 0, 0);
+    let white = Rgba::rgb(255, 255, 255);
+    if contrast(black, bg) >= contrast(white, bg) {
+        black
+    } else {
+        white
+    }
+}
+
 /// Average of a list of colors (per channel; alpha forced opaque).
 ///
-/// `u16` intermediates avoid overflowing when summing 255s; `fold` walks
-/// the colors keeping the running sums.
+/// `u64` intermediates avoid overflowing when summing 255s: a 4 000 ×
+/// 4 000 image holds 16 million pixels, just above what `u32` admits.
 fn average(colors: impl Iterator<Item = Rgba>) -> Rgba {
-    let (mut r, mut g, mut b, mut n) = (0u32, 0u32, 0u32, 0u32);
+    let (mut r, mut g, mut b, mut n) = (0u64, 0u64, 0u64, 0u64);
     for c in colors {
-        r += c.0 as u32;
-        g += c.1 as u32;
-        b += c.2 as u32;
+        r += u64::from(c.0);
+        g += u64::from(c.1);
+        b += u64::from(c.2);
         n += 1;
     }
     if n == 0 {
@@ -398,7 +485,7 @@ static char * tile_xpm[] = {
               MenuDisabledColor = gray40; \
               MenuTitleFont = \"font\"; WorkspaceBack = (solid, blue); }",
         );
-        let t = from_style(&s, Path::new(""));
+        let t = from_style(&s, Path::new(""), &Theme::default());
         assert_eq!(t.title_focused, Rgba::rgb(0, 0, 0));
         assert_eq!(t.title_focused_text, Rgba::rgb(255, 255, 255));
         assert_eq!(t.title_unfocused, Rgba::rgb(170, 170, 170));
@@ -407,7 +494,10 @@ static char * tile_xpm[] = {
         assert_eq!(t.menu_text, Rgba::rgb(0, 0, 0));
         assert_eq!(t.menu_highlight, Rgba::rgb(255, 255, 255));
         assert_eq!(t.menu_highlight_text, Rgba::rgb(0, 0, 0));
-        assert_eq!(t.menu_disabled_text, Rgba::rgb(102, 102, 102));
+        // gray40 on gray40 (the same `MenuTextBack` serves as background
+        // of disabled entries): contrast 1:1, the readability rule picks
+        // white (5.7:1 there, against 3.7:1 for black).
+        assert_eq!(t.menu_disabled_text, Rgba::rgb(255, 255, 255));
         // Keys without a Waystep equivalent are ignored: sizes, fonts and
         // the root background keep the built-in values.
         assert_eq!(t.title_height, Theme::default().title_height);
@@ -417,9 +507,22 @@ static char * tile_xpm[] = {
     #[test]
     fn a_two_color_gradient_fills_the_dock_tiles() {
         let s = style("{ IconBack = (vgradient, \"#202020\", \"#e0e0e0\"); }");
-        let t = from_style(&s, Path::new(""));
+        let t = from_style(&s, Path::new(""), &Theme::default());
         assert_eq!(t.tile_top, Rgba::rgb(0x20, 0x20, 0x20));
         assert_eq!(t.tile_bottom, Rgba::rgb(0xe0, 0xe0, 0xe0));
+    }
+
+    /// `load_over` starts from the given theme: what the style does not
+    /// set keeps the *base* value, not NeXT's. Here the title stays
+    /// brushed (base theme) while the tiles take the style's color.
+    #[test]
+    fn a_style_loads_over_its_base_theme() {
+        let base = Theme::built_in("brushed-metal").expect("thème intégré");
+        let s = style("{ IconBack = (solid, black); }");
+        let t = from_style(&s, Path::new(""), &base);
+        assert_eq!(t.tile_top, Rgba::rgb(0, 0, 0));
+        assert_eq!(t.title_focused, base.title_focused);
+        assert!(t.brushed);
     }
 
     #[test]
@@ -429,7 +532,50 @@ static char * tile_xpm[] = {
         assert_eq!(load(Path::new("/emplacement-factice")), None);
         // A texture whose color name is unknown: the key is ignored.
         let s = style("{ FTitleBack = (solid, pasune_couleur); }");
-        let t = from_style(&s, Path::new(""));
+        let t = from_style(&s, Path::new(""), &Theme::default());
         assert_eq!(t.title_focused, Theme::default().title_focused);
+    }
+
+    /// The readability rule only rewrites the texts that need it, and
+    /// picks black or white depending on the background.
+    #[test]
+    fn texts_stay_readable() {
+        let white = Rgba::rgb(255, 255, 255);
+        let black = Rgba::rgb(0, 0, 0);
+        // Readable already: unchanged.
+        assert_eq!(readable(white, black), white);
+        // Unreadable on a mid gray: white reads better than black.
+        assert_eq!(
+            readable(Rgba::rgb(102, 102, 102), Rgba::rgb(102, 102, 102)),
+            white
+        );
+        // Same background, near-white text: black reads better… still not
+        // enough, white wins again; check the ratio to be sure black wins
+        // on a light background.
+        assert_eq!(readable(white, Rgba::rgb(230, 230, 230)), black);
+        assert_eq!(contrast(black, white), 21.0);
+    }
+
+    /// A PNG referenced by a texture is decoded like an XPM (the older
+    /// theme packs use TIFF, covered by the same decoder).
+    #[test]
+    fn png_textures_are_decoded() {
+        let dir = std::env::temp_dir().join("waystep-wmtheme-png");
+        std::fs::create_dir_all(&dir).unwrap();
+        // A black pixel and a white one: the average is mid gray, like
+        // the gradient test above. `GrayImage::save` writes a real PNG
+        // (the `png` feature also enables the encoder).
+        let img = image::GrayImage::from_fn(2, 1, |x, _| {
+            if x == 0 {
+                image::Luma([0])
+            } else {
+                image::Luma([255])
+            }
+        });
+        img.save(dir.join("tile.png")).unwrap();
+        let s = style("{ IconBack = (tpixmap, \"tile.png\", \"black\"); }");
+        let t = from_style(&s, &dir, &Theme::default()).tile_top;
+        assert_eq!(t, Rgba::rgb(127, 127, 127));
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

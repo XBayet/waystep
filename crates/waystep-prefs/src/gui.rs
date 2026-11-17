@@ -1125,6 +1125,32 @@ fn windows_page(p: &Rc<Prefs>) -> gtk::Widget {
             .map_or("next", |(n, _)| *n);
         pc.commit(|e| e.set_strings("theme", &[t.into()]));
     });
+    // Window Maker theme (`wm-theme`): a `Name.themed` directory or a
+    // `.style` file, loaded over the built-in theme chosen above. The
+    // compositor applies it as soon as the configuration is reloaded
+    // (waystep-prefs triggers that reload on every commit); an empty
+    // field removes the key from the configuration.
+    let wm = adw::EntryRow::builder()
+        .title("Thème Window Maker")
+        .text(config.wm_theme.clone().unwrap_or_default())
+        .show_apply_button(true)
+        .build();
+    wm.set_subtitle(
+        "Chemin d'un dossier .themed ou d'un fichier .style ; vide pour n'en charger aucun.",
+    );
+    g.add(&wm);
+    let pc = p.clone();
+    wm.connect_apply(move |row| {
+        let text = row.text().trim().to_owned();
+        pc.commit(|e| {
+            if text.is_empty() {
+                e.remove("wm-theme", None);
+                Ok(())
+            } else {
+                e.set_strings("wm-theme", &[text])
+            }
+        });
+    });
 
     // Placement and edge snapping.
     let g = group("Nouvelles fenêtres", None);
