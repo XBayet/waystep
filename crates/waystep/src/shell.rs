@@ -373,7 +373,8 @@ impl Waystep {
     }
 
     /// Side of a dock tile in logical units, rounded from the theme.
-    fn tile_size(&self) -> i32 {
+    /// `pub(crate)`: the desktop-icon helpers of `dock.rs` need it too.
+    pub(crate) fn tile_size(&self) -> i32 {
         self.theme.tile_size.round() as i32
     }
 
