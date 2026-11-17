@@ -784,11 +784,13 @@ impl Waystep {
         }
         entries.push(command(tr("Nouveau tiroir"), Command::NewDrawer(i)));
         entries.push(command(tr("Réglages…"), Command::TileSettings(i)));
+        entries.push(command(tr("Retirer du dock"), Command::RemoveTile(i)));
+        // Last entry: the tile menu is read top down, and the delete
+        // actions would not keep a stable place otherwise.
         entries.push(command(
             tr("Poser sur le bureau"),
             Command::DesktopFromTile(i),
         ));
-        entries.push(command(tr("Retirer du dock"), Command::RemoveTile(i)));
         Menu { title, entries }
     }
 

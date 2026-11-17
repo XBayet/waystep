@@ -1020,7 +1020,7 @@ check "redémarrage : bureau « Deux » rétabli" 1 "$(sed 's/\x1b\[[0-9;]*m//g'
 drag 1248 160 600 400
 check "tuile lâchée hors du dock : retirée" "foot" "$(launchers)"
 # Right click → "Retirer du dock" (Remove from dock, 4th entry, after Launch,
-# New drawer and Settings…).
+# New drawer and Settings…; "Poser sur le bureau" comes after it).
 xdotool mousemove 1248 160 click 3; sleep 1
 shot 124-menu-tuile
 click 1190 241
