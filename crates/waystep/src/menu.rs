@@ -1148,7 +1148,7 @@ impl Waystep {
                     self.config.theme = name.clone();
                     if let Some(path) = self.config_path() {
                         let saved = waystep_config::ConfigEditor::open(&path).and_then(|mut e| {
-                            e.set_strings("theme", &[name.clone()])?;
+                            e.set_strings("theme", std::slice::from_ref(&name))?;
                             e.save()
                         });
                         if let Err(err) = saved {
