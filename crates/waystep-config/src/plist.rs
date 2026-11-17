@@ -7,8 +7,10 @@
 //! Role in the whole: this module only serves the import of Window Maker's
 //! settings ([`crate::wmaker`]). It turns the text of a GNUstep file into
 //! a tree of [`Plist`] values, which `wmaker.rs` then walks to derive KDL
-//! configuration from it. It never writes a plist: Waystep reads Window
-//! Maker's files without modifying them.
+//! configuration from it. The writing side ([`write`]) serves the export
+//! towards Window Maker ([`crate::wmexport`]): it turns a [`Plist`] tree
+//! back into OpenStep text, with the exact mirror of the parser's rules
+//! so that anything parsed and written parses back unchanged.
 //!
 //! Structure: a hand-written "recursive descent" parser. One function per
 //! kind of value (dictionary, array, string, data); each one reads its
@@ -448,6 +450,126 @@ impl Parser {
     }
 }
 
+// --- Writing -----------------------------------------------------------------
+
+/// Writes a plist back to OpenStep text: the reverse of [`parse`].
+///
+/// Public entry point of the writing side, used by the Window Maker
+/// export ([`crate::wmexport`]). Layout: a dictionary or an array whose
+/// elements are all strings or data stays on one line (`{ A = 1; }`,
+/// `( a, b )`); the others are written one element per line, like Window
+/// Maker's own files. Both shapes parse back identically.
+///
+/// The pair (`parse`, `write`) is a round trip: for every `Plist` value,
+/// `parse(&write(&v))` gives back `v` — the tests check it.
+pub fn write(value: &Plist) -> String {
+    let mut out = String::new();
+    write_value(value, 0, &mut out);
+    out
+}
+
+/// Can `value` be written on one line? Strings and data always; a
+/// container too when every element inside is itself flat. The `all`
+/// iterator method stops at the first element that fails.
+fn flat(value: &Plist) -> bool {
+    match value {
+        Plist::String(_) | Plist::Data(_) => true,
+        Plist::Array(items) => items.iter().all(flat),
+        Plist::Dict(pairs) => pairs.iter().all(|(_, v)| flat(v)),
+    }
+}
+
+/// Writes `value` at indentation level `indent` (two spaces per level)
+/// into `out`.
+///
+/// The recursive twin of `Parser::value`: one arm per kind of value, and
+/// for the containers two arms each — the guard `if flat(value)` selects
+/// the one-line shape, the fall-through arm the multi-line one.
+fn write_value(value: &Plist, indent: usize, out: &mut String) {
+    match value {
+        Plist::String(s) => out.push_str(&write_string(s)),
+        Plist::Data(bytes) => {
+            out.push('<');
+            for (i, b) in bytes.iter().enumerate() {
+                if i > 0 {
+                    out.push(' ');
+                }
+                out.push_str(&format!("{b:02x}"));
+            }
+            out.push('>');
+        }
+        Plist::Array(items) if flat(value) => {
+            out.push_str("( ");
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                write_value(item, indent, out);
+            }
+            out.push_str(" )");
+        }
+        Plist::Array(items) => {
+            out.push_str("(\n");
+            for item in items {
+                out.push_str(&"  ".repeat(indent + 1));
+                write_value(item, indent + 1, out);
+                out.push_str(",\n");
+            }
+            out.push_str(&"  ".repeat(indent));
+            out.push(')');
+        }
+        Plist::Dict(pairs) if flat(value) => {
+            out.push_str("{ ");
+            for (k, v) in pairs {
+                out.push_str(&write_string(k));
+                out.push_str(" = ");
+                write_value(v, indent, out);
+                out.push_str("; ");
+            }
+            out.push('}');
+        }
+        Plist::Dict(pairs) => {
+            out.push_str("{\n");
+            for (k, v) in pairs {
+                out.push_str(&"  ".repeat(indent + 1));
+                out.push_str(&write_string(k));
+                out.push_str(" = ");
+                write_value(v, indent + 1, out);
+                out.push_str(";\n");
+            }
+            out.push_str(&"  ".repeat(indent));
+            out.push('}');
+        }
+    }
+}
+
+/// Text of a string: bare (without quotes) when it is not empty and all
+/// its characters are allowed bare, quoted with escapes otherwise — the
+/// exact mirror of the parser's rules, so that the round trip holds.
+///
+/// The escapes are the ones `Parser::quoted` understands: `\"`, `\\`,
+/// `\n`, `\t`, `\r`, and `\U00e9`-style for the other control characters
+/// (a character is "control" when it is invisible and non-printable).
+fn write_string(s: &str) -> String {
+    if !s.is_empty() && s.chars().all(bare) {
+        return s.to_owned();
+    }
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            '\r' => out.push_str("\\r"),
+            c if c.is_control() => out.push_str(&format!("\\U{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
 // Unit tests. `#[cfg(test)]`: this module is compiled only by
 // `cargo test`, never into the shipped program. `use super::*` imports the
 // whole parent module, private items included (`Parser`). Each function
@@ -521,5 +643,18 @@ mod tests {
             parse(r###""\303\251t\U00e9""###).unwrap(),
             Plist::String("été".into())
         );
+    }
+    /// The writing side: anything parsed is written back and parses again
+    /// identically (round trip), bare strings stay bare, and quoting and
+    /// escapes come out as the parser expects them.
+    #[test]
+    fn written_plists_parse_back() {
+        let text = r###"{ Name = "xterm.XTerm"; Position = "0,1"; Lock = Yes;
+  Cmd = "sh -c \"a b\""; Data = <0fbd 77>; List = ( a, "b c", () ); }"###;
+        let p = parse(text).unwrap();
+        assert_eq!(parse(&write(&p)).unwrap(), p);
+        assert_eq!(write(&Plist::String("xterm".into())), "xterm");
+        assert_eq!(write(&Plist::String("a b".into())), "\"a b\"");
+        assert_eq!(write(&Plist::String("q\"q".into())), "\"q\\\"q\"");
     }
 }
