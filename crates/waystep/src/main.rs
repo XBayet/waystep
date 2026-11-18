@@ -280,6 +280,87 @@ WindowMaker, WMRootMenu, WMState) dans waystep.kdl et state.kdl. La
 configuration existante est d'abord copiée en waystep.kdl.avant-import.
 --dry-run affiche le résultat sans rien écrire.";
 
+const EXPORT_USAGE: &str = "\
+usage : waystep export-wmaker [--dry-run] [--config FICHIER] [DOSSIER]\n\nÉcrit les réglages de Waystep au format Window Maker dans DOSSIER (par\ndéfaut ~/GNUstep/Defaults) : WMState (dock, dock-apps, bureaux, Clip) et\nWMWindowAttributes (attributs par application). Les fichiers existants\nsont fusionnés : ce que Waystep ne gère pas (icônes par application,\ntuiles et réglages du dock) est conservé ; une copie « .avant-export »\nest gardée avant la fusion. --dry-run affiche le résultat sans rien\nécrire.";
+
+/// `waystep export-wmaker`: the reverse of `import_wmaker` — writes
+/// Waystep's settings as Window Maker files (`WMState`,
+/// `WMWindowAttributes`) into a GNUstep folder, so a Window Maker session
+/// can pick them up, and so the round trip (import, export, import) can be
+/// checked by hand.
+///
+/// Same options as the import: `--dry-run`/`-n` shows the texts without
+/// writing, `--config`/`-C` chooses the configuration file, the positional
+/// argument is the destination folder (by default `~/GNUstep/Defaults`).
+fn export_wmaker(args: &[String]) -> Result<(), String> {
+    use waystep_config::{wmaker, wmexport, Config, State};
+    let (mut dry_run, mut config, mut dir) = (false, None, None);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--dry-run" | "-n" => dry_run = true,
+            "--config" | "-C" => {
+                config = Some(std::path::PathBuf::from(it.next().ok_or(EXPORT_USAGE)?))
+            }
+            "-h" | "--help" => {
+                println!("{EXPORT_USAGE}");
+                return Ok(());
+            }
+            d if !d.starts_with('-') && dir.is_none() => dir = Some(std::path::PathBuf::from(d)),
+            _ => return Err(EXPORT_USAGE.into()),
+        }
+    }
+    let dir = dir
+        .or_else(wmaker::defaults_dir)
+        .ok_or("dossier GNUstep introuvable (HOME non défini)")?;
+    let path = config
+        .or_else(Config::user_path)
+        .ok_or("chemin de la configuration introuvable")?;
+    // Reading of Waystep's settings: the configuration, then the state
+    // (which takes precedence for the dock). A missing configuration file
+    // gives the default one: exporting a fresh installation is allowed.
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            waystep_config::DEFAULT_CONFIG.to_owned()
+        }
+        Err(e) => return Err(format!("lecture de {} : {e}", path.display())),
+    };
+    let cfg = Config::parse(&text).map_err(|e| e.to_string())?;
+    let state = State::load(&State::path_for(&path)).map_err(|e| e.to_string())?;
+    // Everything is built in memory first: the report and the dry-run
+    // show the result before anything is written.
+    let export = wmexport::build(&cfg, &state);
+    print!("{}", export.report());
+    if dry_run {
+        println!(
+            "--- {} ---\n{}",
+            dir.join("WMState").display(),
+            export.wm_state
+        );
+        println!(
+            "--- {} ---\n{}",
+            dir.join("WMWindowAttributes").display(),
+            export.wm_window_attributes
+        );
+        return Ok(());
+    }
+    // Backup of the Window Maker files being replaced, then writing.
+    for name in ["WMState", "WMWindowAttributes"] {
+        let existing = dir.join(name);
+        if existing.exists() {
+            let backup = existing.with_extension("avant-export");
+            std::fs::copy(&existing, &backup).map_err(|e| format!("copie de sauvegarde : {e}"))?;
+            println!("sauvegarde : {}", backup.display());
+        }
+    }
+    let files = wmexport::write(&dir, &export).map_err(|e| e.to_string())?;
+    for f in files {
+        println!("écrit : {}", f.display());
+    }
+    Ok(())
+}
+
 /// `waystep import-wmaker`: reads the GNUstep settings and writes them into
 /// Waystep's configuration (and `state.kdl` for the dock).
 ///
@@ -417,6 +498,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // `waystep import-wmaker`: import of Window Maker settings.
     if args.first().map(String::as_str) == Some("import-wmaker") {
         match import_wmaker(&args[1..], true) {
+            Ok(()) => return Ok(()),
+            Err(err) => {
+                eprintln!("{err}");
+                std::process::exit(1);
+            }
+        }
+    }
+    // `waystep export-wmaker`: export of Waystep's settings as Window
+    // Maker files.
+    if args.first().map(String::as_str) == Some("export-wmaker") {
+        match export_wmaker(&args[1..]) {
             Ok(()) => return Ok(()),
             Err(err) => {
                 eprintln!("{err}");

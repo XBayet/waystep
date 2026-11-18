@@ -46,6 +46,7 @@ pub mod edit;
 pub mod plist;
 pub mod state;
 pub mod wmaker;
+pub mod wmexport;
 pub use edit::ConfigEditor;
 pub use state::State;
 
