@@ -381,6 +381,13 @@ impl Waystep {
         for a in &mut self.app_icons {
             a.cache = None;
         }
+        // Persistent desktop icons draw the same tile as the appicons, on
+        // the same cached pixmap: the new theme changes it too.
+        for ws in &mut self.workspaces {
+            for d in &mut ws.icons {
+                d.cache = None;
+            }
+        }
         self.row_cache.clear();
         if let Some(s) = self.switcher.as_mut() {
             s.cache = None;
@@ -509,11 +516,15 @@ impl Waystep {
             }
         }
 
-        // Theme: only if it changed and is known.
-        if config.theme != self.config.theme {
-            if let Some(theme) = waystep_render::Theme::built_in(&config.theme) {
-                self.set_theme(theme);
-            }
+        // Theme: the built-in one, dressed with the Window Maker layer
+        // (`wm-theme`) when the configuration sets one. Recomputed when
+        // either changes: changing the built-in theme while a WM layer is
+        // loaded must NOT drop it (it is a layer over the built-in
+        // theme), and adding or removing `wm-theme` applies at once.
+        if config.theme != self.config.theme || config.wm_theme != self.config.wm_theme {
+            let name = config.theme.clone();
+            let wm = config.wm_theme.clone();
+            self.set_theme(crate::state::theme_from_config(&name, wm.as_deref()));
         }
 
         // Final step: the new configuration replaces the old one, the
@@ -561,7 +572,10 @@ impl Waystep {
                 self.switch_workspace(last);
             }
             let removed: Vec<Workspace> = self.workspaces.drain(names.len()..).collect();
-            for ws in removed {
+            for mut ws in removed {
+                // Its desktop icons are kept on the last remaining
+                // workspace (persistent launchers are never lost).
+                self.workspaces[last].icons.append(&mut ws.icons);
                 if last == self.current_workspace {
                     for (w, loc) in ws.windows {
                         self.space.map_element(w, loc, false);

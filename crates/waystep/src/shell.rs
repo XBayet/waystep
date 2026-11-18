@@ -255,6 +255,8 @@ pub enum Target {
     App(usize),
     /// Icon `k` of a row (Clip, open drawer).
     Row(crate::rows::Row, usize),
+    /// Persistent desktop icon `i` (launcher dropped on the desktop).
+    DesktopIcon(usize),
     /// A window and the part that was hit (content, title, button, edge).
     Window(Window, Part),
     /// Layer-shell surface (bar, wallpaper, launcher…).
@@ -275,6 +277,9 @@ pub enum ClickTarget {
     AppIcon(usize),
     App(String),
     Row(crate::rows::Row, usize),
+    /// Persistent desktop icon (compared by rank: the list only changes
+    /// when a drag ends, never between two clicks).
+    Desktop(usize),
     Clip,
 }
 
@@ -368,7 +373,8 @@ impl Waystep {
     }
 
     /// Side of a dock tile in logical units, rounded from the theme.
-    fn tile_size(&self) -> i32 {
+    /// `pub(crate)`: the desktop-icon helpers of `dock.rs` need it too.
+    pub(crate) fn tile_size(&self) -> i32 {
         self.theme.tile_size.round() as i32
     }
 
@@ -434,6 +440,21 @@ impl Waystep {
             (out.loc.x + s * k as i32, out.loc.y + out.size.h - s).into(),
             (s, s).into(),
         ))
+    }
+
+    /// Persistent desktop icons of the displayed workspace.
+    pub fn desktop_icons(&self) -> &[crate::workspace::DesktopIconState] {
+        self.workspaces
+            .get(self.current_workspace)
+            .map(|w| w.icons.as_slice())
+            .unwrap_or_default()
+    }
+
+    /// Rectangle of desktop icon `i` (one tile, wherever the user left it).
+    pub fn desktop_icon_rect(&self, i: usize) -> Option<Rectangle<i32, Logical>> {
+        let s = self.tile_size();
+        let at = self.desktop_icons().get(i)?.at;
+        Some(Rectangle::new(at, (s, s).into()))
     }
 
     /// Frame of a window decorated by Waystep. `None` if the window is not in
@@ -515,6 +536,14 @@ impl Waystep {
         for window in below {
             if let Some(target) = self.window_target_at(window, pos) {
                 return target;
+            }
+        }
+        // Persistent desktop icons: under the windows (they sit on the
+        // desktop), above the background surfaces (a wallpaper must not
+        // hide them). Same order here as in `render.rs`.
+        for i in 0..self.desktop_icons().len() {
+            if self.desktop_icon_rect(i).is_some_and(contains) {
+                return Target::DesktopIcon(i);
             }
         }
         layer(Layer::Bottom)
@@ -866,6 +895,19 @@ impl Waystep {
                 {
                     // Dragged onto the dock: the application gets docked there.
                     let source = crate::dock::DragSource::AppIcon(m.window.clone());
+                    self.start_dock_drag(source, rect, pos, button, serial);
+                }
+                true
+            }
+            Target::DesktopIcon(i) => {
+                if self.is_double_click(ClickTarget::Desktop(i)) {
+                    if let Some(icon) = self.desktop_icons().get(i) {
+                        crate::spawn(&icon.launcher.command);
+                    }
+                } else if let Some(rect) = self.desktop_icon_rect(i) {
+                    // Dragged: move on the desktop, or drop onto the dock
+                    // or a row (the drop decides, `finish_dock_drag`).
+                    let source = crate::dock::DragSource::Desktop(i);
                     self.start_dock_drag(source, rect, pos, button, serial);
                 }
                 true

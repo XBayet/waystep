@@ -109,6 +109,13 @@ pub enum Command {
     /// Row icons (Clip, drawers).
     RowLaunch(crate::rows::Row, usize),
     RowRemove(crate::rows::Row, usize),
+    /// Persistent desktop icons.
+    DesktopLaunch(usize),
+    DesktopRemove(usize),
+    /// Copy a dock tile (or a row icon from the Clip or a drawer) onto
+    /// the desktop as a persistent icon.
+    DesktopFromTile(usize),
+    DesktopFromRow(crate::rows::Row, usize),
     /// Application attracted by the Clip: kept in it.
     RowKeep(usize),
     /// New drawer after the dock tile.
@@ -124,6 +131,9 @@ pub enum Command {
     RenameWorkspace(usize),
     /// Theme chosen in the menu: applied and saved in the configuration.
     Theme(String),
+    /// Removes the Window Maker theme layer (`wm-theme` of the
+    /// configuration): back to the built-in theme alone.
+    WmThemeOff,
 }
 
 /// Kind of entry: command to run, submenu (contents already built, opened
@@ -460,20 +470,39 @@ impl Waystep {
             .collect()
     }
 
-    /// Built-in themes; the one in use is checked.
+    /// Built-in themes; the one in use is checked. A Window Maker theme
+    /// (`wm-theme` in the configuration) gets its own entry: selecting it
+    /// re-applies it over the currently chosen built-in theme — and
+    /// selecting a built-in theme keeps the layer (it is charged over the
+    /// built-in one, see `theme_from_config`).
     pub fn themes_menu(&self) -> Menu {
+        let mut entries: Vec<Entry> = waystep_config::THEMES
+            .iter()
+            .map(|(name, label)| {
+                toggle(
+                    tr(label),
+                    self.config.theme == *name,
+                    Command::Theme((*name).into()),
+                )
+            })
+            .collect();
+        if let Some(path) = &self.config.wm_theme {
+            // Only the file name in the label: the path rarely fits.
+            let file = std::path::Path::new(path)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.clone());
+            // Checked while loaded; choosing it removes the layer (the
+            // path is set again in waystep-prefs).
+            entries.push(toggle(
+                &format!("{} ({file})", tr("Thème Window Maker")),
+                true,
+                Command::WmThemeOff,
+            ));
+        }
         Menu {
             title: tr("Thèmes").into(),
-            entries: waystep_config::THEMES
-                .iter()
-                .map(|(name, label)| {
-                    toggle(
-                        tr(label),
-                        self.config.theme == *name,
-                        Command::Theme((*name).into()),
-                    )
-                })
-                .collect(),
+            entries,
         }
     }
 
@@ -778,7 +807,33 @@ impl Waystep {
         entries.push(command(tr("Nouveau tiroir"), Command::NewDrawer(i)));
         entries.push(command(tr("Réglages…"), Command::TileSettings(i)));
         entries.push(command(tr("Retirer du dock"), Command::RemoveTile(i)));
+        // Last entry: the tile menu is read top down, and the delete
+        // actions would not keep a stable place otherwise.
+        entries.push(command(
+            tr("Poser sur le bureau"),
+            Command::DesktopFromTile(i),
+        ));
         Menu { title, entries }
+    }
+
+    /// Menu of a persistent desktop icon: launch, or remove from the
+    /// desktop (dragging it onto the dock or a row also works). The title
+    /// is the program's name, like the dock tiles.
+    pub fn desktop_icon_menu(&self, i: usize) -> Menu {
+        let title = self
+            .desktop_icons()
+            .get(i)
+            .and_then(|d| d.launcher.command.first())
+            .map(|p| p.rsplit('/').next().unwrap_or(p).to_owned())
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| tr("Bureau").into());
+        Menu {
+            title,
+            entries: vec![
+                command(tr("Lancer"), Command::DesktopLaunch(i)),
+                command(tr("Retirer du bureau"), Command::DesktopRemove(i)),
+            ],
+        }
     }
 
     /// Opens a menu under the pointer: its title bar centred on `pos`, the
@@ -1111,6 +1166,29 @@ impl Waystep {
             Command::RowRemove(row, k) => {
                 self.remove_from_row(row, k);
             }
+            Command::DesktopLaunch(i) => {
+                if let Some(icon) = self.desktop_icons().get(i) {
+                    crate::spawn(&icon.launcher.command);
+                }
+            }
+            Command::DesktopRemove(i) => {
+                self.remove_desktop_icon(i);
+            }
+            // Deliberate creation of a desktop icon: from a dock tile or a
+            // row icon, always by an explicit menu entry. Dragging a
+            // running application's icon on the desktop does nothing (its
+            // appicon already belongs to the app and cannot outlive it,
+            // just as in Window Maker).
+            Command::DesktopFromTile(i) => {
+                if let Some(l) = self.dock.get(i).and_then(|t| t.launcher.clone()) {
+                    self.add_desktop_icon(l, self.default_desktop_pos());
+                }
+            }
+            Command::DesktopFromRow(row, k) => {
+                if let Some(l) = self.row_item_launcher(row, k) {
+                    self.add_desktop_icon(l, self.default_desktop_pos());
+                }
+            }
             Command::RowKeep(k) => {
                 if let Some(l) = self.row_item_launcher(crate::rows::Row::Clip, k) {
                     let n = self.clip_launchers().len();
@@ -1125,19 +1203,37 @@ impl Waystep {
             // operations that can fail: the `?` operator returns the first
             // error, and a single `if let Err` logs it.
             Command::Theme(name) => {
-                if let Some(theme) = waystep_render::Theme::built_in(&name) {
-                    self.set_theme(theme);
+                if waystep_render::Theme::built_in(&name).is_some() {
                     self.config.theme = name.clone();
                     if let Some(path) = self.config_path() {
                         let saved = waystep_config::ConfigEditor::open(&path).and_then(|mut e| {
-                            e.set_strings("theme", &[name])?;
+                            e.set_strings("theme", std::slice::from_ref(&name))?;
                             e.save()
                         });
                         if let Err(err) = saved {
                             tracing::warn!(%err, "thème non retenu dans la configuration");
                         }
                     }
+                    // The Window Maker layer (`wm-theme`), when the
+                    // configuration has one, stays applied over the newly
+                    // chosen built-in theme (same rule as on reload).
+                    let wm = self.config.wm_theme.clone();
+                    self.set_theme(crate::state::theme_from_config(&name, wm.as_deref()));
                 }
+            }
+            Command::WmThemeOff => {
+                self.config.wm_theme = None;
+                if let Some(path) = self.config_path() {
+                    let saved = waystep_config::ConfigEditor::open(&path).and_then(|mut e| {
+                        e.remove("wm-theme", None);
+                        e.save()
+                    });
+                    if let Err(err) = saved {
+                        tracing::warn!(%err, "thème Window Maker non retiré de la configuration");
+                    }
+                }
+                let name = self.config.theme.clone();
+                self.set_theme(crate::state::theme_from_config(&name, None));
             }
             Command::TileSettings(i) => {
                 // Position of the tile's launcher among the dock launchers

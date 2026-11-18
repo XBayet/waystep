@@ -86,6 +86,30 @@ use crate::{
     CalloopData,
 };
 
+/// Effective theme from the configuration: the built-in theme `builtin`,
+/// on top of which the Window Maker layer `wm` (a `Name.themed` directory
+/// or a `.style` file) is loaded when set.
+///
+/// One single function for the three paths that apply a theme —
+/// startup, configuration reload (`ipc.rs`), menu Thèmes (`menu.rs`) —
+/// so that the three agree: the layer always sits over the *current*
+/// built-in theme, never over NeXT. An unreadable layer is not an
+/// error: the built-in theme is kept (warning in the log), the session
+/// stays usable.
+pub fn theme_from_config(builtin: &str, wm: Option<&str>) -> Theme {
+    let base = Theme::built_in(builtin).unwrap_or_default();
+    let Some(path) = wm else {
+        return base;
+    };
+    match waystep_render::wmtheme::load_over(&base, std::path::Path::new(path)) {
+        Some(t) => t,
+        None => {
+            tracing::warn!(path, "thème Window Maker illisible, thème intégré conservé");
+            base
+        }
+    }
+}
+
 /// The complete compositor state, passed to every loop handler.
 ///
 /// All fields are `pub`: the many modules that extend `Waystep` access them
@@ -380,7 +404,7 @@ impl Waystep {
         let dock = Waystep::build_dock(&config.dock);
         let dockapp_commands = config.dockapps.clone();
         let icons = waystep_render::icon::IconFinder::new(config.icon_theme.as_deref());
-        let theme = Theme::built_in(&config.theme).unwrap_or_default();
+        let theme = theme_from_config(&config.theme, config.wm_theme.as_deref());
 
         // Step 4: assembly. `start_time,` is shorthand for
         // `start_time: start_time,`. `binds` is computed before `config` is

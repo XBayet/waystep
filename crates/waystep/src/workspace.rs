@@ -55,6 +55,53 @@ pub struct Workspace {
     pub focus: Option<Window>,
     /// Launchers retained by the Clip on this workspace.
     pub clip: Vec<waystep_config::Launcher>,
+    /// Persistent desktop icons of this workspace (launchers dropped on
+    /// the desktop). Only the current workspace's icons are displayed.
+    pub icons: Vec<DesktopIconState>,
+}
+
+/// A persistent desktop icon, as live data in the compositor.
+///
+/// The configuration's plain [`waystep_config::DesktopIcon`] plus what
+/// rendering and dragging need: the position as a Smithay point and the
+/// pixmap cache of the drawn tile (see `shell::Cached`). The icon
+/// survives the application it launches and the session: it is written
+/// to `state.kdl` (block `icons`) by `persist_state` (`dock.rs`).
+pub struct DesktopIconState {
+    /// What the icon launches (and how it is drawn).
+    pub launcher: waystep_config::Launcher,
+    /// Top left corner of the icon, in global logical coordinates.
+    pub at: Point<i32, Logical>,
+    /// Rendered tile for the current scale; `None` until first drawn.
+    pub cache: Option<crate::shell::Cached<f64>>,
+}
+
+impl DesktopIconState {
+    /// Plain data written to `state.kdl`: the launcher flattened into the
+    /// configuration type, with the position.
+    pub fn recorded(&self) -> waystep_config::DesktopIcon {
+        waystep_config::DesktopIcon {
+            command: self.launcher.command.clone(),
+            icon: self.launcher.icon.clone(),
+            app_id: self.launcher.app_id.clone(),
+            x: self.at.x,
+            y: self.at.y,
+        }
+    }
+
+    /// Restores an icon read from `state.kdl`.
+    pub fn from_recorded(d: &waystep_config::DesktopIcon) -> Self {
+        DesktopIconState {
+            launcher: waystep_config::Launcher {
+                command: d.command.clone(),
+                icon: d.icon.clone(),
+                app_id: d.app_id.clone(),
+                drawer: None,
+            },
+            at: (d.x, d.y).into(),
+            cache: None,
+        }
+    }
 }
 
 impl Workspace {
@@ -66,6 +113,7 @@ impl Workspace {
             windows: Vec::new(),
             focus: None,
             clip: Vec::new(),
+            icons: Vec::new(),
         }
     }
 }
