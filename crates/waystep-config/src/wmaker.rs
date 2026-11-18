@@ -533,6 +533,15 @@ fn menu_entry(item: &[Plist], depth: usize, im: &mut Import) -> Option<String> {
         }
         ("EXIT" | "SHUTDOWN", _) => item("quit".into()),
         ("WORKSPACE_MENU", _) => Some(format!("{indent}workspaces\n")),
+        // Pipe menu: the program prints a property-list menu.
+        ("OPEN_PLMENU", Some(cmd)) => {
+            let args: Vec<String> = command(cmd, false).iter().map(|a| quote(a)).collect();
+            Some(format!(
+                "{indent}pipe {} {}\n",
+                quote(title),
+                args.join(" ")
+            ))
+        }
         ("WINDOWS_MENU", _) => Some(format!("{indent}windows\n")),
         (other, _) => {
             im.skipped
@@ -540,6 +549,25 @@ fn menu_entry(item: &[Plist], depth: usize, im: &mut Import) -> Option<String> {
             None
         }
     }
+}
+
+/// Entries of a property-list menu printed by a pipe menu's program
+/// (`OPEN_PLMENU`): the same translation as the root menu import, read
+/// back as Waystep menu items. Entries without an equivalent are left out.
+pub fn plmenu_items(text: &str) -> Result<Vec<crate::MenuItem>, ConfigError> {
+    let menu = plist::parse(text).map_err(|e| crate::invalid("plmenu", e.to_string()))?;
+    let Plist::Array(items) = menu else {
+        return Err(crate::invalid("plmenu", "a menu (array) is expected"));
+    };
+    let mut im = Import::default();
+    let mut body = String::new();
+    // The first element is the menu's title, the rest its entries.
+    for item in items.iter().skip(1) {
+        if let Some(item) = item.as_array() {
+            body += &menu_entry(item, 0, &mut im).unwrap_or_default();
+        }
+    }
+    crate::parse_menu_fragment(&body)
 }
 
 /// Translates `WMRootMenu` into a complete `menu` node.
@@ -886,6 +914,27 @@ impl Import {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// OPEN_PLMENU entries become pipe menus; a plmenu printed by such a
+    /// program reads back as menu items.
+    #[test]
+    fn plmenu_pipes() {
+        let mut im = Import::default();
+        let line = menu_entry(
+            &[
+                Plist::String("Recent".into()),
+                Plist::String("OPEN_PLMENU".into()),
+                Plist::String("recent-files --plmenu".into()),
+            ],
+            1,
+            &mut im,
+        )
+        .unwrap();
+        assert_eq!(line, "    pipe Recent recent-files --plmenu\n");
+        let items =
+            plmenu_items(r#"("Recent", ("Notes", EXEC, "foot"), ("Gone", INFO_PANEL))"#).unwrap();
+        assert_eq!(items.len(), 1);
+    }
 
     /// Creates a temporary directory containing the given files (name,
     /// contents). The name includes the process ID so as not to collide
