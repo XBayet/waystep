@@ -915,6 +915,7 @@ impl Waystep {
     pub fn refit_windows(&mut self) {
         self.arrange_layers();
         self.place_x11_dockapps();
+        self.clamp_desktop_icons();
         let windows: Vec<Window> = self
             .space
             .elements()

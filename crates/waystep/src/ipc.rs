@@ -460,7 +460,10 @@ impl Waystep {
                 self.switch_workspace(last);
             }
             let removed: Vec<Workspace> = self.workspaces.drain(names.len()..).collect();
-            for ws in removed {
+            for mut ws in removed {
+                // Its desktop icons are kept on the last remaining
+                // workspace (persistent launchers are never lost).
+                self.workspaces[last].icons.append(&mut ws.icons);
                 if last == self.current_workspace {
                     for (w, loc) in ws.windows {
                         self.space.map_element(w, loc, false);

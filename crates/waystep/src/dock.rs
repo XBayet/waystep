@@ -154,6 +154,9 @@ impl Waystep {
                 .map(crate::workspace::DesktopIconState::from_recorded)
                 .collect();
         }
+        // A hand-edited `state.kdl`, or a session closed on a larger
+        // screen, may leave icons off the visible area.
+        self.clamp_desktop_icons();
         self.clip_collapsed = state.clip_collapsed;
         if state.workspace < self.workspaces.len() {
             self.switch_workspace(state.workspace);
@@ -448,6 +451,31 @@ impl Waystep {
         };
         icon.at = at;
         self.persist_state();
+    }
+
+    /// Brings every desktop icon (all workspaces) back inside the visible
+    /// area of the primary output. Called after `state.kdl` is loaded and
+    /// whenever the usable area changes (`refit_windows`). Only the
+    /// positions in memory change; the file follows at the next save.
+    pub fn clamp_desktop_icons(&mut self) {
+        if self.dock_zone().is_none() {
+            return;
+        }
+        let positions: Vec<Vec<Point<i32, Logical>>> = self
+            .workspaces
+            .iter()
+            .map(|ws| {
+                ws.icons
+                    .iter()
+                    .map(|i| self.clamp_desktop_pos(i.at))
+                    .collect()
+            })
+            .collect();
+        for (ws, at) in self.workspaces.iter_mut().zip(positions) {
+            for (icon, at) in ws.icons.iter_mut().zip(at) {
+                icon.at = at;
+            }
+        }
     }
 
     /// Bounds a drop position inside the visible area of the primary
