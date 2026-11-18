@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Export of Waystep's settings as Window Maker files — the reverse of
 //! [`crate::wmaker`], which reads them.
 //!
@@ -110,6 +111,7 @@ fn build_state(config: &Config, state: &State, export: &mut Export) -> String {
         tiles.push(dock_tile(
             &launcher.window_id(),
             &command_string(&launcher.command),
+            0,
             row,
             false,
         ));
@@ -126,6 +128,7 @@ fn build_state(config: &Config, state: &State, export: &mut Export) -> String {
         tiles.push(dock_tile(
             &format!("{prog}.DockApp"),
             &command_string(command),
+            0,
             row,
             true,
         ));
@@ -152,10 +155,14 @@ fn build_state(config: &Config, state: &State, export: &mut Export) -> String {
                     if launcher.drawer.is_some() || launcher.command.is_empty() {
                         continue;
                     }
+                    // Slot (j+1, 0): the Clip's own icon holds (0,0)
+                    // (Window Maker's `dock.c`, `mainIconCreate`), the
+                    // attachments fill the slots to its right.
                     items.push(dock_tile(
                         &launcher.window_id(),
                         &command_string(&launcher.command),
-                        j as i32,
+                        j as i32 + 1,
+                        0,
                         false,
                     ));
                 }
@@ -184,17 +191,24 @@ fn build_state(config: &Config, state: &State, export: &mut Export) -> String {
 /// (`Logo.WMDock`, command `-`): the import skips it, the export writes it
 /// back so that Window Maker recognizes the file as one of its own.
 fn logo() -> Plist {
-    dock_tile("Logo.WMDock", "-", 0, false)
+    dock_tile("Logo.WMDock", "-", 0, 0, false)
 }
 
 /// One dock (or Clip) tile: `Name`, `Command`, `Position "col,row"`, plus
 /// `AutoLaunch` for dock-apps and `Lock` everywhere (Window Maker then
 /// refuses to remove the tile by mistake; the import ignores `Lock`).
-fn dock_tile(name: &str, command: &str, row: i32, autolaunch: bool) -> Plist {
+///
+/// The column is passed explicitly because the Clip's slots start at
+/// column 1: its own icon occupies cell (0,0) (Window Maker's `dock.c`,
+/// `mainIconCreate` sets `xindex = 0; yindex = 0` on the Clip icon), so
+/// the first attachment must sit next to it or the two would collide
+/// (`wDockRestoreState` reads each attachment's `Position` as
+/// `xindex,yindex` slots).
+fn dock_tile(name: &str, command: &str, col: i32, row: i32, autolaunch: bool) -> Plist {
     let mut pairs = vec![
         ("Name".to_owned(), Plist::String(name.to_owned())),
         ("Command".to_owned(), Plist::String(command.to_owned())),
-        ("Position".to_owned(), Plist::String(format!("0,{row}"))),
+        ("Position".to_owned(), Plist::String(format!("{col},{row}"))),
     ];
     if autolaunch {
         pairs.push(("AutoLaunch".to_owned(), Plist::String("Yes".to_owned())));
@@ -416,18 +430,37 @@ fn tile_name(t: &Plist) -> Option<&str> {
     key_str(t, "Name")
 }
 
-/// Merge of two tile lists (dock, Clip): old tiles kept — with fresh
-/// values for those whose name matches — fresh tiles appended.
+/// Merge of two tile lists (dock, Clip): each fresh tile replaces the
+/// first *not yet consumed* old tile of the same name, and consumes it;
+/// fresh tiles without a free match are appended.
+///
+/// The consumed-once rule matters when the same program appears several
+/// times with different arguments (two `foot` launchers, say): the names
+/// being equal, a naive first-match merge would collapse both fresh
+/// tiles onto the first old tile, silently dropping the second one and
+/// its command. Matching positionally — first free match, in order —
+/// pairs the i-th occurrence with the i-th one, so each command
+/// survives in its own tile.
 ///
 /// Returns the merged list and the ranks of the *appended* tiles, whose
-/// position may need fixing (see `merge_state`).
+/// position may need fixing (see `repair_positions`).
 fn merge_tiles(old: &[Plist], fresh: &[Plist]) -> (Vec<Plist>, Vec<usize>) {
     let mut out = old.to_vec();
     let mut appended = Vec::new();
+    let mut consumed = vec![false; old.len()];
     for f in fresh {
-        let pos = tile_name(f).and_then(|n| out.iter().position(|t| tile_name(t) == Some(n)));
+        let pos = tile_name(f).and_then(|n| {
+            // Only the old tiles are match targets: `out` also holds the
+            // fresh tiles appended so far, which must never absorb a
+            // later fresh tile.
+            out.iter()
+                .take(old.len())
+                .enumerate()
+                .position(|(i, t)| !consumed[i] && tile_name(t) == Some(n))
+        });
         match pos {
             Some(i) => {
+                consumed[i] = true;
                 let base = out[i].clone();
                 out[i] = merge_dict(&base, f);
             }
@@ -438,6 +471,54 @@ fn merge_tiles(old: &[Plist], fresh: &[Plist]) -> (Vec<Plist>, Vec<usize>) {
         }
     }
     (out, appended)
+}
+
+/// Positions of the appended tiles repaired in place.
+///
+/// An appended tile whose exported cell is free keeps it; otherwise it
+/// lands on the first free cell of a scan order that matches what the
+/// fresh files describe: below the used cells of the dock's single
+/// column, or to the right of the Clip's own icon (which holds (0,0),
+/// Window Maker's `dock.c` `mainIconCreate`), then downwards. Existing
+/// tiles are never moved — Window Maker keeps their cells as-is.
+fn repair_positions(tiles: &mut [Plist], appended: &[usize], clip: bool) {
+    let mut used: Vec<(i64, i64)> = tiles
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !appended.contains(i))
+        .filter_map(|(_, t)| position_of(t))
+        .collect();
+    for &i in appended {
+        let Some(t) = tiles.get_mut(i) else {
+            continue;
+        };
+        match position_of(t) {
+            Some(p) if !used.contains(&p) => used.push(p),
+            _ => {
+                let p = if clip {
+                    // The Clip: slots (1,0), (2,0), … along the top row,
+                    // then the same columns of the next row.
+                    let mut p = (1, 0);
+                    while used.contains(&p) {
+                        p.0 += 1;
+                        if p.0 > used.len() as i64 + 2 {
+                            p = (1, p.1 + 1); // next row, column 1
+                        }
+                    }
+                    p
+                } else {
+                    // The dock: one column, first free row below.
+                    let mut row = used.iter().map(|(_, r)| *r).max().unwrap_or(0) + 1;
+                    while used.contains(&(0, row)) {
+                        row += 1;
+                    }
+                    (0, row)
+                };
+                set_position(t, p.0, p.1);
+                used.push(p);
+            }
+        }
+    }
 }
 
 /// The `Applications` array of the dock dict (`Dock = {Applications = (…); }`).
@@ -519,34 +600,7 @@ fn merge_dock(old: Option<&Plist>, fresh: &Plist) -> Plist {
     };
     if let (Some(oa), Some(fa)) = (old.and_then(dock_apps), dock_apps(fresh)) {
         let (mut tiles, appended) = merge_tiles(oa, fa);
-        // The existing tiles keep their cells. An appended tile whose
-        // own position is free keeps it; otherwise it lands on the first
-        // free row of the first column, below the used cells (the
-        // Waystep dock is one column; Window Maker reflows its own tiles
-        // as needed). The `used` set grows as tiles are placed, so that
-        // two appended tiles never share a cell.
-        let mut used: Vec<(i64, i64)> = tiles
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| !appended.contains(i))
-            .filter_map(|(_, t)| position_of(t))
-            .collect();
-        for &i in &appended {
-            let Some(t) = tiles.get_mut(i) else {
-                continue;
-            };
-            match position_of(t) {
-                Some(p) if !used.contains(&p) => used.push(p),
-                _ => {
-                    let mut row = used.iter().map(|(_, r)| *r).max().unwrap_or(0) + 1;
-                    while used.contains(&(0, row)) {
-                        row += 1;
-                    }
-                    set_position(t, 0, row);
-                    used.push((0, row));
-                }
-            }
-        }
+        repair_positions(&mut tiles, &appended, false);
         if let Plist::Dict(d) = &mut out {
             if let Some(slot) = d.iter_mut().rev().find(|(k, _)| k == "Applications") {
                 slot.1 = Plist::Array(tiles);
@@ -556,37 +610,62 @@ fn merge_dock(old: Option<&Plist>, fresh: &Plist) -> Plist {
     out
 }
 
-/// Merge of the `Workspaces` section: matched by `Name`, the Clip of a
-/// matched workspace merged tile by tile (the icons kept by the user in
-/// Window Maker survive), unmatched workspaces kept or appended.
+/// Merge of the `Workspaces` section.
+///
+/// Window Maker identifies workspaces by their *rank* in the array, not
+/// by their name: a renamed workspace keeps its icons because it is
+/// still the same index (`Workspaces` is read positionally in
+/// `wdefaults.c`/`workspace.c`). Matching by name — the first attempt —
+/// would append a renamed workspace after the existing ones instead of
+/// updating it, and its Clip icons would land on the wrong workspace.
+/// So the i-th fresh workspace merges into the i-th existing one; the
+/// existing workspaces beyond the fresh ones are kept untouched at the
+/// end (they belong to Window Maker, Waystep knows nothing about them).
+///
+/// Inside a workspace, the Clip's dict is merged as a whole: Waystep
+/// only manages its `Applications` array, and every other key the user
+/// set in Window Maker (`AutoCollapse = Yes`, `Lowered = No`,
+/// `AutoAttractIcons`, the Clip icon's own `Position`, …) must survive.
 fn merge_workspaces(old: &[Plist], fresh: &[Plist]) -> Vec<Plist> {
-    let mut out = old.to_vec();
-    for f in fresh {
-        let pos =
-            key_str(f, "Name").and_then(|n| out.iter().position(|w| key_str(w, "Name") == Some(n)));
-        match pos {
-            Some(i) => {
-                let base = out[i].clone();
-                let mut merged = merge_dict(&base, f);
-                let (oc, fc) = (key_dict(&base, "Clip"), key_dict(f, "Clip"));
-                if let (Some(oc), Some(fc)) = (oc, fc) {
-                    if let (Some(oa), Some(fa)) = (clip_apps(oc), clip_apps(fc)) {
-                        let (tiles, _) = merge_tiles(oa, fa);
-                        let clip =
-                            Plist::Dict(vec![("Applications".to_owned(), Plist::Array(tiles))]);
-                        if let Plist::Dict(d) = &mut merged {
-                            if let Some(slot) = d.iter_mut().rev().find(|(k, _)| k == "Clip") {
-                                slot.1 = clip;
-                            }
-                        }
-                    }
-                }
-                out[i] = merged;
-            }
+    let mut out: Vec<Plist> = Vec::with_capacity(old.len().max(fresh.len()));
+    for (i, f) in fresh.iter().enumerate() {
+        match old.get(i) {
+            Some(o) => out.push(merge_workspace(o, f)),
             None => out.push(f.clone()),
         }
     }
+    // Workspaces Waystep does not know (fewer fresh than old): kept.
+    out.extend(old[fresh.len().min(old.len())..].iter().cloned());
     out
+}
+
+/// Merge of one workspace: the old workspace as the base (nothing of
+/// Window Maker's is lost), Waystep's fresh keys (a name, a Clip with
+/// its `Applications`) overlaid, the Clip's tile list merged.
+fn merge_workspace(old: &Plist, fresh: &Plist) -> Plist {
+    let mut merged = merge_dict(old, fresh);
+    if let (Some(oc), Some(fc)) = (key_dict(old, "Clip"), key_dict(fresh, "Clip")) {
+        // `merge_dict` already keeps the Clip's own settings (the fresh
+        // Clip only carries `Applications`); the tile lists are merged
+        // positionally too, so that Window Maker's icons survive next to
+        // Waystep's.
+        let mut clip = merge_dict(oc, fc);
+        if let (Some(oa), Some(fa)) = (clip_apps(oc), clip_apps(fc)) {
+            let (mut tiles, appended) = merge_tiles(oa, fa);
+            repair_positions(&mut tiles, &appended, true);
+            if let Plist::Dict(d) = &mut clip {
+                if let Some(slot) = d.iter_mut().rev().find(|(k, _)| k == "Applications") {
+                    slot.1 = Plist::Array(tiles);
+                }
+            }
+        }
+        if let Plist::Dict(d) = &mut merged {
+            if let Some(slot) = d.iter_mut().rev().find(|(k, _)| k == "Clip") {
+                slot.1 = clip;
+            }
+        }
+    }
+    merged
 }
 
 /// The dictionary value of one key of a dictionary.
@@ -797,8 +876,11 @@ mod tests {
     }
 
     /// The existing files are merged, not replaced: an application icon
-    /// (`Icon` of a WMWindowAttributes block, of a WMState tile) and a
-    /// dock tile unknown to Waystep survive the export.
+    /// (`Icon` of a WMWindowAttributes block, of a WMState tile), a dock
+    /// tile unknown to Waystep, the Clip settings of each workspace
+    /// (`AutoCollapse`, `Lowered`) and the workspaces matched by rank (a
+    /// workspace renamed in Waystep keeps its rank's Clip icons instead
+    /// of being added a new one) survive the export.
     #[test]
     fn export_merges_with_existing_files() {
         let dir = temp_dir("merge");
@@ -813,10 +895,15 @@ mod tests {
             dir.join("WMState"),
             "{ Dock = { Applications = ( {Name = Logo.WMDock; Command = -; Position = \"0,0\"; }, \
               {Name = xeyes.XEyes; Command = xeyes; Position = \"1,0\"; Icon = \"xeyes.xpm\"; } ); }; \
-              Workspaces = ( {Name = Main; Clip = {Applications = (); }; } ); }",
+              Workspaces = ( {Name = Main; Clip = {Applications = (); AutoCollapse = Yes; Lowered = No; }; }, \
+              {Name = Web; Clip = {Applications = ( {Name = gimp.Gimp; Command = gimp; Position = \"2,0\"; } ); }; } ); }",
         )
         .unwrap();
-        let (config, state) = (config(), state());
+        let (mut config, state) = (config(), state());
+        // The second workspace was renamed on the Waystep side: the
+        // merge must match by rank, not by name (Window Maker reads the
+        // `Workspaces` array positionally).
+        config.workspaces[1] = "Dev".to_owned();
         write(&dir, &build(&config, &state)).unwrap();
         let wm_state =
             plist::parse(&std::fs::read_to_string(dir.join("WMState")).unwrap()).unwrap();
@@ -839,7 +926,161 @@ mod tests {
         // an existing tile (xeyes sits on column 1 there).
         let xterm = apps.iter().find(|t| tile_name(t) == Some("xterm")).unwrap();
         assert_eq!(position_of(xterm), Some((0, 1)));
+        // Workspaces matched by rank: exactly two, the renamed second
+        // one in place of Web — three (Main, Web, Dev) would betray a
+        // name-based merge.
+        let workspaces = array_items(key_dict(&wm_state, "Workspaces").unwrap()).unwrap();
+        assert_eq!(workspaces.len(), 2);
+        let names: Vec<_> = workspaces.iter().map(|w| key_str(w, "Name")).collect();
+        assert_eq!(names, vec![Some("Main"), Some("Dev")]);
+        // The Clip settings of the first workspace survive the merge:
+        // only its `Applications` array is Waystep's business.
+        let clip = key_dict(&workspaces[0], "Clip").unwrap();
+        assert_eq!(key_str(clip, "AutoCollapse"), Some("Yes"));
+        assert_eq!(key_str(clip, "Lowered"), Some("No"));
+        // The renamed second workspace inherited the icon kept by the
+        // old Web workspace at the same rank, next to Waystep's own. The
+        // first attachment sits on (1,0): the Clip's own icon holds
+        // (0,0), they must not collide.
+        let clip = key_dict(&workspaces[1], "Clip").unwrap();
+        let icons = clip_apps(clip).unwrap();
+        assert!(icons.iter().any(|t| tile_name(t) == Some("gimp.Gimp")));
+        let firefox = icons
+            .iter()
+            .find(|t| tile_name(t) == Some("firefox"))
+            .unwrap();
+        assert_eq!(position_of(firefox), Some((1, 0)));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A minimal tile for the merge tests.
+    fn tile(name: &str, command: &str) -> Plist {
+        Plist::Dict(vec![
+            ("Name".to_owned(), Plist::String(name.to_owned())),
+            ("Command".to_owned(), Plist::String(command.to_owned())),
+        ])
+    }
+
+    /// Two launchers of the same program (same `Name`, different
+    /// arguments) must not collapse onto the same old tile: the merge is
+    /// positional, each fresh occurrence consumes the first old
+    /// occurrence not taken yet, so both commands survive.
+    #[test]
+    fn merge_tiles_matches_duplicates_positionally() {
+        let old = vec![tile("foot", "foot -e htop"), tile("foot", "foot -e btop")];
+        let fresh = vec![
+            tile("foot", "foot -e btop --password"),
+            tile("foot", "foot -f font=x"),
+        ];
+        let (out, appended) = merge_tiles(&old, &fresh);
+        assert!(appended.is_empty());
+        // The i-th fresh launcher replaced the i-th old tile: four
+        // would mean an append, two with the same Command would mean a
+        // crush.
+        let commands: Vec<_> = out.iter().map(|t| key_str(t, "Command")).collect();
+        assert_eq!(
+            commands,
+            vec![Some("foot -e btop --password"), Some("foot -f font=x"),]
+        );
+    }
+
+    /// A workspace renamed in Waystep keeps the icons of the old
+    /// workspace at the same rank — the merge is by rank, as Window
+    /// Maker reads its `Workspaces` array positionally.
+    #[test]
+    fn merge_workspaces_matches_by_rank() {
+        let old = vec![
+            Plist::Dict(vec![
+                ("Name".to_owned(), Plist::String("Main".to_owned())),
+                (
+                    "Clip".to_owned(),
+                    Plist::Dict(vec![("Applications".to_owned(), Plist::Array(vec![]))]),
+                ),
+            ]),
+            Plist::Dict(vec![
+                ("Name".to_owned(), Plist::String("Web".to_owned())),
+                (
+                    "Clip".to_owned(),
+                    Plist::Dict(vec![(
+                        "Applications".to_owned(),
+                        Plist::Array(vec![tile("gimp.Gimp", "gimp")]),
+                    )]),
+                ),
+            ]),
+        ];
+        // One fresh workspace only, renamed and with its own icon: it
+        // must absorb the old first workspace, and Web must be kept
+        // untouched afterwards.
+        let fresh = vec![Plist::Dict(vec![
+            ("Name".to_owned(), Plist::String("Dev".to_owned())),
+            (
+                "Clip".to_owned(),
+                Plist::Dict(vec![(
+                    "Applications".to_owned(),
+                    Plist::Array(vec![tile("firefox.Firefox", "firefox")]),
+                )]),
+            ),
+        ])];
+        let out = merge_workspaces(&old, &fresh);
+        // Three workspaces would betray a name-based merge (Main, Web,
+        // Dev): by rank, Dev takes Main's place.
+        assert_eq!(out.len(), 2);
+        let names: Vec<_> = out.iter().map(|w| key_str(w, "Name")).collect();
+        assert_eq!(names, vec![Some("Dev"), Some("Web")]);
+        let clip = key_dict(&out[0], "Clip").unwrap();
+        let icons = clip_apps(clip).unwrap();
+        assert!(icons
+            .iter()
+            .any(|t| tile_name(t) == Some("firefox.Firefox")));
+        // The untouched Web workspace keeps its own icons.
+        let clip = key_dict(&out[1], "Clip").unwrap();
+        let icons = clip_apps(clip).unwrap();
+        assert!(icons.iter().any(|t| tile_name(t) == Some("gimp.Gimp")));
+    }
+
+    /// The Clip settings and the extra keys of a workspace survive the
+    /// merge: only `Name` and the Clip's `Applications` are Waystep's.
+    #[test]
+    fn merge_workspace_keeps_clip_settings() {
+        let old = Plist::Dict(vec![
+            ("Name".to_owned(), Plist::String("Main".to_owned())),
+            (
+                "Clip".to_owned(),
+                Plist::Dict(vec![
+                    ("Applications".to_owned(), Plist::Array(vec![])),
+                    ("AutoCollapse".to_owned(), Plist::String("Yes".to_owned())),
+                    ("Lowered".to_owned(), Plist::String("No".to_owned())),
+                    (
+                        "AutoAttractIcons".to_owned(),
+                        Plist::String("Yes".to_owned()),
+                    ),
+                    ("Position".to_owned(), Plist::String("45,45".to_owned())),
+                ]),
+            ),
+            ("UserEquality".to_owned(), Plist::String("Yes".to_owned())),
+        ]);
+        let fresh = Plist::Dict(vec![
+            ("Name".to_owned(), Plist::String("Renamed".to_owned())),
+            (
+                "Clip".to_owned(),
+                Plist::Dict(vec![("Applications".to_owned(), Plist::Array(vec![]))]),
+            ),
+        ]);
+        let merged = merge_workspace(&old, &fresh);
+        assert_eq!(key_str(&merged, "Name"), Some("Renamed"));
+        let clip = key_dict(&merged, "Clip").unwrap();
+        for (key, value) in [
+            ("AutoCollapse", "Yes"),
+            ("Lowered", "No"),
+            ("AutoAttractIcons", "Yes"),
+        ] {
+            assert_eq!(key_str(clip, key), Some(value), "{key} lost");
+        }
+        // The Clip icon's own position is kept (Window Maker stores it
+        // in pixels there, see `dock.c` `wClipRestoreState`).
+        assert_eq!(key_str(clip, "Position"), Some("45,45"));
+        // Any other key of the workspace too.
+        assert_eq!(key_str(&merged, "UserEquality"), Some("Yes"));
     }
 
     /// What has no equivalent (drawers, custom icons) is reported, not
