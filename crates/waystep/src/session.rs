@@ -33,13 +33,95 @@
 use smithay::{
     desktop::Window,
     reexports::wayland_server::Resource,
-    utils::{Logical, Point, Rectangle},
+    utils::{Logical, Point, Rectangle, Size},
 };
 
 use crate::{shell, Waystep};
 use waystep_config::session::{Session, SessionApp};
 
 impl Waystep {
+    /// Leaves Waystep: optionally writes the session first, then stops
+    /// the event loop. The "default" path (a shortcut, a bind `quit`):
+    /// the `Exit` menu entry, for its part, asks and overrides.
+    pub fn quit(&mut self) {
+        if self.config.save_session_on_exit {
+            self.save_session();
+        }
+        self.loop_signal.stop();
+    }
+
+    /// Restores the saved session (`session.kdl`, written by "Save
+    /// Session" or by an exit with saving). Called once, at startup,
+    /// after the persistent state is loaded: one process per entry,
+    /// each one tagged so that its window can be put back where it was
+    /// (`apply_restore`, called when the window is first displayed).
+    ///
+    /// A missing file starts an empty session; a corrupt file is
+    /// reported and ignored (the session waits, the compositor still
+    /// starts).
+    pub fn restore_session(&mut self) {
+        let Some(config) = self.config_path() else {
+            return;
+        };
+        let path = Session::path_for(&config);
+        let Ok(session) = Session::load(&path) else {
+            tracing::warn!("session illisible, ignorée");
+            return;
+        };
+        if session.apps.is_empty() {
+            return;
+        }
+        tracing::info!(
+            count = session.apps.len(),
+            "restauration de la session ({})",
+            path.display()
+        );
+        for app in session.apps {
+            if let Some(pid) = crate::spawn(&app.command) {
+                self.pending_restore.push((pid, app));
+            } else {
+                tracing::warn!(command = ?app.command, "session : lancement impossible");
+            }
+        }
+    }
+
+    /// Puts a newly displayed window back where its saved session entry
+    /// says — matched by the pid of its Wayland client (the pid recorded
+    /// when the process was spawned). Workspace, position, size, and
+    /// the miniaturized state; the saved workspace is approximate in
+    /// Window Maker too (an application may open several windows).
+    ///
+    /// Called from the first-content commit (`handlers/compositor.rs`),
+    /// right after the normal placement: `relocate` moves the window,
+    /// `move_to_workspace` files it away if the saved workspace is not
+    /// the current one.
+    pub fn apply_restore(&mut self, window: &Window) {
+        let Some(pid) = pid_of(window) else {
+            return;
+        };
+        let Some(idx) = self.pending_restore.iter().position(|(p, _)| *p == pid) else {
+            return;
+        };
+        let (_, app) = self.pending_restore.remove(idx);
+        let serial = smithay::utils::SERIAL_COUNTER.next_serial();
+        if app.x != 0 || app.y != 0 {
+            self.relocate(window, Point::new(app.x, app.y));
+        }
+        // A zero size in the file means "keep the application's own".
+        if app.width > 0 && app.height > 0 {
+            restore_size(self, window, app.width, app.height);
+        }
+        if app.workspace != self.current_workspace {
+            self.move_to_workspace(window, app.workspace);
+        }
+        // Iconified when saved: only possible on the workspace being
+        // displayed (a window already filed on another workspace is
+        // hidden until its workspace is visited).
+        if app.miniaturized && self.workspace_of(window) == Some(self.current_workspace) {
+            self.miniaturize(window, serial);
+        }
+    }
+
     /// Miniaturizes every window of the current workspace (Window
     /// Maker's "Iconify All").
     ///
@@ -243,6 +325,32 @@ fn session_entry(
         width: geometry.size.w,
         height: geometry.size.h,
     })
+}
+
+/// Wayland pid of the client that owns the window (`None`: X11 window
+/// behind Xwayland, or the client already left).
+fn pid_of(window: &Window) -> Option<u32> {
+    let surface = shell::toplevel_surface(window)?;
+    let client = surface.client()?;
+    Some(client.pid())
+}
+
+/// Asks a client to take the given size, as the resize grab does: an X11
+/// window is resized at once, a Wayland one receives a `configure` (best
+/// effort, the application may refuse or clamp to its own limits).
+fn restore_size(state: &mut Waystep, window: &Window, width: i32, height: i32) {
+    let size = smithay::utils::Size::from((width, height));
+    if let Some(x) = window.x11_surface() {
+        let loc = state
+            .space
+            .element_location(window)
+            .unwrap_or_else(|| Point::new(0, 0));
+        let _ = x.configure(Rectangle::new(loc, size));
+        state.space.map_element(window.clone(), loc, true);
+    } else if let Some(xdg) = window.toplevel() {
+        xdg.with_pending_state(|s| s.size = Some(size));
+        xdg.send_pending_configure();
+    }
 }
 
 /// Command line of the client that owns the window, from `/proc`.

@@ -436,6 +436,29 @@ sleep 2
 if kill -0 "$WS" 2>/dev/null; then ko "Session → Exit → Save session and exit"; kill "$WS"; else ok "Session → Exit → Save session and exit"; fi
 WS=""
 
+# --- Session restore on startup --------------------------------------------
+# Where Window Maker restarts the saved applications: a window is open,
+# the session saved by the menu, Waystep quit by the shortcut (without
+# saving: the entry of the menu stays), Waystep restarted with the same
+# configuration — the saved application is re-launched.
+echo "== Restauration de session"
+rm -f "$OUT/session.kdl"
+KEEP_STATE=1 start "$OUT/menu.kdl" -c true
+client save window --title Restaurée --color 5050c0
+expect_line "fenêtre de la session ouverte" save "^configure "
+sleep 1
+xdotool mousemove 600 400 click 3; sleep 1
+xdotool mousemove 630 521; sleep 1
+click 700 521
+sleep 1
+if grep -q waystep-testclient "$OUT/session.kdl"; then ok "Save Session enregistre l'application"; else ko "Save Session enregistre l'application"; fi
+stop
+KEEP_STATE=1 start "$OUT/menu.kdl" -c true
+expect_line "la session est restaurée : application relancée" save "^configure "
+sleep 1
+stop
+rm -f "$OUT/session.kdl"
+
 # --- Workspaces and Clip -----------------------------------------------------
 # Three named workspaces. The workspace is switched by shortcut, by the Clip
 # arrows (tile under the dock logo), by the window list and by the

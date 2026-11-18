@@ -153,6 +153,11 @@ pub struct Waystep {
     pub suppressed_keys: HashSet<Keycode>,
     /// Newly created windows that will receive focus when first shown.
     pub pending_focus: Vec<WlSurface>,
+    /// Applications of the saved session, waiting for their window to
+    /// appear: pid of the launched process, then what to restore
+    /// (position, size, workspace, miniaturized). Consumed by the first
+    /// display of each window (`crate::session`).
+    pub pending_restore: Vec<(u32, waystep_config::session::SessionApp)>,
 
     pub theme: Theme,
     pub text: TextRenderer,
@@ -432,6 +437,7 @@ impl Waystep {
             config,
             suppressed_keys: HashSet::new(),
             pending_focus: Vec::new(),
+            pending_restore: Vec::new(),
 
             theme,
             text: TextRenderer::new(),

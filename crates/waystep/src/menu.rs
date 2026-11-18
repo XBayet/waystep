@@ -1298,11 +1298,12 @@ impl Waystep {
                 }
             }
             Command::Exit { save } => {
+                // The submenu is an explicit choice: it overrides the
+                // `save-session-on-exit` preference (which applies to the
+                // `quit` shortcut only).
                 if save {
                     self.save_session();
                 }
-                // Same as the `quit` shortcut; the session, if wanted, is
-                // already written.
                 self.loop_signal.stop();
             }
             Command::TileSettings(i) => {
