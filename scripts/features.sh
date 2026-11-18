@@ -1548,4 +1548,37 @@ check "client isolé : connecté par le bac à sable" ok "$(echo "$SANDBOXED" | 
 check "… aucun protocole sensible visible" 0 "$(echo "$SANDBOXED" | grep -cE "global ($SENSITIVE)$")"
 stop
 
+# --- Lock keys: event stream, toggle-lock, cnslock ---------------------------
+# The compositor publishes Num/Caps/Scroll Lock on its event stream
+# (`event locks …`, sent at subscription then at each change) and
+# switches a lock on `waystep msg toggle-lock`, which the cnslock
+# dock-app uses for its clicks.
+echo "== Verrous du clavier (event locks, toggle-lock)"
+start "$OUT/dock.kdl" -c true
+SOCK="$XDG_RUNTIME_DIR/waystep-$(socket).sock"
+python3 -c '
+import socket, sys, time
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.sendall(b"events\n")
+s.settimeout(6); data = b""; end = time.time() + 6
+while time.time() < end:
+    try:
+        chunk = s.recv(4096)
+    except socket.timeout:
+        break
+    if not chunk:
+        break
+    data += chunk
+open(sys.argv[2], "wb").write(data)
+' "$SOCK" "$OUT/locks.log" &
+SUB=$!
+sleep 1
+WAYLAND_DISPLAY=$(socket) "$BIN" msg toggle-lock caps >/dev/null
+sleep 0.5
+WAYLAND_DISPLAY=$(socket) "$BIN" msg toggle-lock caps >/dev/null
+check "toggle-lock : verrou inconnu refusé" 1 "$(WAYLAND_DISPLAY=$(socket) "$BIN" msg toggle-lock shift >/dev/null 2>&1; echo $?)"
+wait $SUB
+check "abonnement : état des verrous envoyé d'emblée" "event locks num=0 caps=0 scroll=0" "$(sed -n 2p "$OUT/locks.log")"
+check "toggle-lock caps : Caps Lock allumé puis éteint" "caps=1 caps=0" "$(grep -o 'caps=[01]' "$OUT/locks.log" | sed -n '2,3p' | tr '\n' ' ' | sed 's/ $//')"
+stop
+
 exit $fail

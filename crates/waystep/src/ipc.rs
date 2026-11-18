@@ -146,6 +146,29 @@ pub fn emit(event: &str) {
     sinks.retain_mut(|(_, s)| writeln!(s, "event {event}").is_ok());
 }
 
+/// The `locks` event: `locks num=1 caps=0 scroll=0` (an LED the keymap
+/// does not have counts as off).
+pub fn locks_event(leds: smithay::input::keyboard::LedState) -> String {
+    let bit = |on: Option<bool>| u8::from(on == Some(true));
+    format!(
+        "locks num={} caps={} scroll={}",
+        bit(leds.num),
+        bit(leds.caps),
+        bit(leds.scroll)
+    )
+}
+
+/// Evdev code of a lock key named in `toggle-lock` (`num`, `caps`,
+/// `scroll`).
+fn lock_key(name: &str) -> Option<u32> {
+    match name {
+        "num" => Some(69),    // KEY_NUMLOCK
+        "caps" => Some(58),   // KEY_CAPSLOCK
+        "scroll" => Some(70), // KEY_SCROLLLOCK
+        _ => None,
+    }
+}
+
 /// Opens the command socket and adds it to the event loop.
 ///
 /// Failure is not fatal: Waystep works without a command channel, it is
@@ -281,6 +304,12 @@ impl Waystep {
                                 subscriber = true;
                                 subscribed.store(true, Ordering::Relaxed);
                                 let _ = writeln!(stream, "ok événements");
+                                // The current lock state at once: a new
+                                // subscriber must not wait for a change.
+                                if let Some(k) = state.seat.get_keyboard() {
+                                    let _ =
+                                        writeln!(stream, "event {}", locks_event(k.led_state()));
+                                }
                                 Ok(PostAction::Continue)
                             }
                             None => {
@@ -348,9 +377,42 @@ impl Waystep {
             },
             // `env!` reads the package version at compile time.
             "version" => format!("ok {}", env!("CARGO_PKG_VERSION")),
+            // `toggle-lock caps`: the lock key is pressed and released as
+            // if typed, so the keymap, the focused client and the lamps
+            // all see an ordinary Caps Lock press.
+            cmd if cmd.starts_with("toggle-lock ") => {
+                match lock_key(cmd["toggle-lock ".len()..].trim()) {
+                    Some(code) => {
+                        self.press_lock_key(code);
+                        "ok".to_owned()
+                    }
+                    None => "erreur verrou inconnu (num, caps, scroll)".to_owned(),
+                }
+            }
             other => format!("erreur commande inconnue « {other} »"),
         };
         let _ = writeln!(stream, "{reply}");
+    }
+
+    /// Presses and releases one key (evdev `code`) through the seat's
+    /// keyboard, as a physical key would.
+    fn press_lock_key(&mut self, code: u32) {
+        use smithay::backend::input::KeyState;
+        use smithay::input::keyboard::FilterResult;
+        let Some(keyboard) = self.seat.get_keyboard() else {
+            return;
+        };
+        // xkb keycodes are the evdev codes shifted by 8.
+        let keycode = smithay::input::keyboard::Keycode::new(code + 8);
+        let time = smithay::utils::Clock::<smithay::utils::Monotonic>::new()
+            .now()
+            .as_millis();
+        for key_state in [KeyState::Pressed, KeyState::Released] {
+            let serial = smithay::utils::SERIAL_COUNTER.next_serial();
+            keyboard.input::<(), _>(self, keycode, key_state, serial, time, |_, _, _| {
+                FilterResult::Forward
+            });
+        }
     }
 
     /// Configuration file in use (the one given with `--config`, otherwise

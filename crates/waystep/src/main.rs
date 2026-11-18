@@ -147,7 +147,7 @@ Options :
       --check-config     Vérifie la configuration et quitte
 
   waystep msg <commande> Envoie une commande à la session en cours
-                         (reload, config-path, version)
+                         (reload, config-path, version, toggle-lock num|caps|scroll)
   -h, --help             Affiche cette aide
   -V, --version          Affiche la version";
 
@@ -477,7 +477,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.first().map(String::as_str) == Some("msg") {
         let command = args[1..].join(" ");
         if command.is_empty() {
-            eprintln!("usage : waystep msg reload|config-path|version");
+            eprintln!("usage : waystep msg reload|config-path|version|toggle-lock VERROU");
             std::process::exit(2);
         }
         match ipc::send(&command) {

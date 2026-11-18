@@ -445,16 +445,16 @@ impl Lang {
         }
     }
 
-    /// No keyboard LED readable (cnslock dock-app): no evdev device
-    /// found at all, or none readable — the tile says it in the locale.
-    pub fn no_keyboard(self) -> &'static str {
+    /// The compositor is not reachable (cnslock dock-app): the lock
+    /// state comes from Waystep's command socket.
+    pub fn no_waystep(self) -> &'static str {
         match self {
-            Lang::Fr => "aucun clavier", // no /dev/input/event* readable
-            Lang::En => "no keyboard",
-            Lang::De => "keine Tastatur",
-            Lang::It => "nessuna tastiera",
-            Lang::Es => "sin teclado",
-            Lang::Pt => "sem teclado",
+            Lang::Fr => "pas de Waystep",
+            Lang::En => "no Waystep",
+            Lang::De => "kein Waystep",
+            Lang::It => "Waystep assente",
+            Lang::Es => "sin Waystep",
+            Lang::Pt => "sem Waystep",
         }
     }
 

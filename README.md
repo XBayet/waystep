@@ -54,6 +54,7 @@ waystep-prefs set output.HDMI-A-1.transform 90
 waystep-prefs set keyboard.layout fr,us
 waystep-prefs set locale.lang fr_FR.UTF-8
 waystep msg reload                      # reload waystep.kdl after manual edits
+waystep msg toggle-lock caps            # switch Caps Lock (also num, scroll)
 ```
 
 ## Run
@@ -225,7 +226,7 @@ Original Rust rewrites with vector rendering, inspired by useful dockapps from [
 | `waystep-docker` | SNI system tray: application icons in a horizontal row, registration order | | docker |
 | `waystep-wmsystemtray [--columns N]` | SNI system tray: icons in a vertical grid (two columns by default) | | wmsystemtray |
 | `waystep-wmsystray` | Compact SNI system tray: icons shrink so they all fit | | wmsystray |
-| `waystep-cnslock` | Keyboard lock LEDs (Num, Caps, Scroll), watched by evdev events — a thread blocks on each `/dev/input/eventN`, replacements live in `/sys/class/leds/`; left click on a lamp toggles it (needs privileges) | | cnslock |
+| `waystep-cnslock` | Keyboard lock LEDs (Num, Caps, Scroll), followed through the compositor's event stream (`event locks …`, no privilege needed) | Toggle the clicked lock (`waystep msg toggle-lock caps`) | cnslock |
 
 The month grid in `waystep-date` is designed for HiDPI; at 1× it remains legible but is small. `waystep-battery` and `waystep-temp` have only been checked with test data (the development machine has no battery or sensor).
 

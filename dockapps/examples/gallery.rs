@@ -367,7 +367,7 @@ fn main() {
         },
         lang,
     );
-    let mut cnslock_empty = CnsLock::no_keyboard(lang);
+    let mut cnslock_empty = CnsLock::disconnected(lang);
     for key in [
         waystep_dockapps::calc::Button::D(1),
         waystep_dockapps::calc::Button::D(2),

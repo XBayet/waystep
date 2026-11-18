@@ -181,6 +181,9 @@ pub struct UdevData {
     loop_handle: LoopHandle<'static, CalloopData>,
     /// False while another virtual console is shown: nothing is rendered.
     active: bool,
+    /// Keyboards plugged in: their Num/Caps/Scroll lamps follow the
+    /// seat's lock state (see [`update_leds`]).
+    keyboards: Vec<input::Device>,
     /// Scheduled render of each screen (only one at a time: otherwise every
     /// mode or console change would add another one) and its due time.
     scheduled: Rc<RefCell<HashMap<crtc::Handle, (RegistrationToken, Instant)>>>,
@@ -334,8 +337,26 @@ pub fn init_udev(
         .insert_source(
             LibinputInputBackend::new(libinput.clone()),
             |mut event, _, data| {
-                if let InputEvent::DeviceAdded { device } = &mut event {
-                    configure_device(device);
+                match &mut event {
+                    InputEvent::DeviceAdded { device } => {
+                        configure_device(device);
+                        if device.has_capability(DeviceCapability::Keyboard) {
+                            if let Some(udev) = data.udev.as_mut() {
+                                udev.keyboards.push(device.clone());
+                            }
+                            // A keyboard plugged in shows the current locks.
+                            let leds = data.seat.get_keyboard().map(|k| k.led_state());
+                            if let Some(leds) = leds {
+                                update_leds(data, leds);
+                            }
+                        }
+                    }
+                    InputEvent::DeviceRemoved { device } => {
+                        if let Some(udev) = data.udev.as_mut() {
+                            udev.keyboards.retain(|k| k != device);
+                        }
+                    }
+                    _ => {}
                 }
                 data.process_input_event(event);
                 wake(data);
@@ -425,10 +446,34 @@ pub fn init_udev(
         idle: HashSet::new(),
         loop_handle: handle,
         active: true,
+        keyboards: Vec::new(),
     });
     device_changed(data);
     std::env::set_var("WAYLAND_DISPLAY", &data.socket_name);
     Ok(())
+}
+
+/// Lights the Num/Caps/Scroll lamps of every keyboard as the seat's lock
+/// state says (libinput writes the LED events to the devices). Without
+/// this, the physical lamps would never change under Waystep. Does
+/// nothing in the nested (winit) backend.
+pub fn update_leds(state: &mut Waystep, leds: smithay::input::keyboard::LedState) {
+    let Some(udev) = state.udev.as_mut() else {
+        return;
+    };
+    let mut flags = input::Led::empty();
+    if leds.num == Some(true) {
+        flags |= input::Led::NUMLOCK;
+    }
+    if leds.caps == Some(true) {
+        flags |= input::Led::CAPSLOCK;
+    }
+    if leds.scroll == Some(true) {
+        flags |= input::Led::SCROLLLOCK;
+    }
+    for keyboard in &mut udev.keyboards {
+        keyboard.led_update(flags);
+    }
 }
 
 /// Default device settings: tap-to-click on touchpads.
