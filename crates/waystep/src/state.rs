@@ -169,15 +169,21 @@ pub struct Waystep {
     pub emulated_icons: std::collections::HashMap<String, waystep_render::Pixmap>,
     /// Dock tiles, in order.
     pub dock: Vec<DockTile>,
-    /// Wallpapers already decoded and scaled to the output's physical
-    /// size (`backdrop` configuration), keyed by (workspace index, width,
-    /// height, scale — as the raw `f64` bits, since a `f64` cannot be a
-    /// hash key). Software rendering makes decoding and resampling a big
-    /// wallpaper expensive: the image is kept until the workspace
-    /// changes, the output resizes, or the configuration touches the
-    /// backdrops (`invalidate_backdrops`).
+    /// Wallpapers already decoded and scaled to an output's physical size
+    /// (`backdrop` configuration), keyed by image path, width, height and
+    /// scale (`render::BackdropKey`); `None` while being decoded, or when
+    /// the file could not be read. Cleared when the configuration touches
+    /// the backdrops (`invalidate_backdrops`).
     pub backdrops:
-        std::collections::HashMap<(usize, i32, i32, u64), Option<crate::shell::Cached<()>>>,
+        std::collections::HashMap<crate::render::BackdropKey, Option<crate::shell::Cached<()>>>,
+    /// Channel through which the decoding threads hand the wallpapers back
+    /// (created on first use, `render::decode_backdrop`).
+    pub backdrop_tx: Option<
+        smithay::reexports::calloop::channel::Sender<(
+            crate::render::BackdropKey,
+            Option<waystep_render::Pixmap>,
+        )>,
+    >,
     /// Miniaturized windows (their icon at the bottom of the screen).
     pub miniaturized: Vec<Miniaturized>,
     /// Last click (instant and target), to recognize a double-click.
@@ -484,6 +490,7 @@ impl Waystep {
             state_path: None,
             dockapp_slots: std::collections::HashMap::new(),
             backdrops: std::collections::HashMap::new(),
+            backdrop_tx: None,
             emulated_icons: std::collections::HashMap::new(),
             cursor_status: smithay::input::pointer::CursorImageStatus::default_named(),
             cursors: crate::cursor::CursorCache::default(),

@@ -1168,6 +1168,64 @@ fn windows_page(p: &Rc<Prefs>) -> gtk::Widget {
         });
     });
 
+    // Wallpaper (`backdrop`, Window Maker's `wmsetbg`): the image shown
+    // behind every workspace that has no wallpaper of its own; one per
+    // workspace is set in the configuration (`backdrop N "path"`) or with
+    // `waystep msg set-backdrop N path`. Empty field: no wallpaper.
+    let global = config
+        .backdrops
+        .iter()
+        .rev()
+        .find(|b| b.workspace.is_none())
+        .map(|b| b.path.clone())
+        .unwrap_or_default();
+    let wall = adw::EntryRow::builder()
+        .title(tr("Wallpaper"))
+        .text(global)
+        .show_apply_button(true)
+        .build();
+    let choose = gtk::Button::from_icon_name("document-open-symbolic");
+    choose.set_valign(gtk::Align::Center);
+    choose.set_tooltip_text(Some(tr("Choose an image file…")));
+    choose.add_css_class("flat");
+    wall.add_suffix(&choose);
+    g.add(&wall);
+    let hint = gtk::Label::new(Some(tr(
+        "Image for every workspace (PNG, JPEG, SVG, XPM…), scaled to cover the screen; empty for none. One per workspace: backdrop N \"path\" in the configuration.",
+    )));
+    hint.add_css_class("dim-label");
+    hint.set_xalign(0.0);
+    hint.set_wrap(true);
+    g.add(&hint);
+    let pc = p.clone();
+    wall.connect_apply(move |row| {
+        let text = row.text().trim().to_owned();
+        pc.commit(|e| e.set_backdrop(None, (!text.is_empty()).then_some(text.as_str())));
+    });
+    let row = wall.clone();
+    choose.connect_clicked(move |button| {
+        let dialog = gtk::FileDialog::builder()
+            .title(tr("Wallpaper"))
+            .modal(true)
+            .build();
+        let filter = gtk::FileFilter::new();
+        filter.set_name(Some(tr("Images")));
+        filter.add_pixbuf_formats();
+        filter.add_suffix("svg");
+        filter.add_suffix("xpm");
+        let filters = gio::ListStore::new::<gtk::FileFilter>();
+        filters.append(&filter);
+        dialog.set_filters(Some(&filters));
+        let row = row.clone();
+        let window = button.root().and_downcast::<gtk::Window>();
+        dialog.open(window.as_ref(), gio::Cancellable::NONE, move |result| {
+            if let Some(path) = result.ok().and_then(|f| f.path()) {
+                row.set_text(&path.to_string_lossy());
+                row.emit_by_name::<()>("apply", &[]);
+            }
+        });
+    });
+
     // Placement and edge snapping.
     let g = group(tr("New windows"), None);
     let placement = combo(

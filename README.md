@@ -156,7 +156,10 @@ dock {
 
 // Wallpapers (the equivalent of `wmsetbg`): one image for all the
 // workspaces, or per workspace (number written from 1). The image is
-// scaled to cover the output, centered (PNG, JPEG, TIFF, XPM or SVG).
+// scaled to cover the output, centered (PNG, JPEG, TIFF, XPM or SVG),
+// decoded in the background; `~/` is the home directory. Also set from
+// waystep-prefs (Windows & Workspaces page: the image for every
+// workspace) or `waystep msg set-backdrop [N] path|off`.
 backdrop "/usr/share/backgrounds/default.png"
 backdrop 2 "/usr/share/backgrounds/web.png"
 

@@ -1713,7 +1713,9 @@ check "workspace 2 backdrop: green" "srgb(58,125,68)" "$(pixel 191-backdrop-ws2 
 xdotool key Ctrl+Alt+1; sleep 1
 shot 192-backdrop-ws1
 check "back to workspace 1: red" "srgb(255,0,0)" "$(pixel 192-backdrop-ws1 640 200)"
-# IPC `set-backdrop N path`: applied right away, kept in the file.
+# IPC `set-backdrop N path`, on workspace 2 itself: applied right away,
+# kept in the file.
+xdotool key Ctrl+Alt+2; sleep 1
 WAYLAND_DISPLAY=$(socket) "$BIN" msg set-backdrop 2 "$OUT/wall-blue.png" >/dev/null
 sleep 1
 shot 193-backdrop-ipc
