@@ -1016,11 +1016,37 @@ KEEP_STATE=1 start "$OUT/dock.kdl" -c true
 shot 122-redemarre
 expect_fg "redémarrage : deux lanceurs, d'après state.kdl" 122-redemarre 1248 224
 check "redémarrage : bureau « Deux » rétabli" 1 "$(sed 's/\x1b\[[0-9;]*m//g' "$OUT/waystep-dock.log" | grep -c 'bureau index=1 name=Deux')"
+# Desktop icons: right click on foot → "Poser sur le bureau" (last entry,
+# after "Retirer du dock"; foot is the 4th tile since the reorder), then
+# move, double-click launch, persistence.
+xdotool mousemove 1248 224 click 3; sleep 1
+click 1190 325
+check "menu de tuile : Poser sur le bureau (state.kdl)" 1 "$(grep -c '^ *icon "\?foot\b' "$STATE" 2>/dev/null)"
+check "… la tuile reste dans le dock" "waystep-testclient foot" "$(launchers)"
+icon_xy() { grep '^ *icon "\?foot\b' "$STATE" | sed -n 's/.* x=\(-\?[0-9]*\) y=\(-\?[0-9]*\).*/\1 \2/p'; }
+read -r IX IY <<<"$(icon_xy)"
+shot 123a-icone-bureau
+expect_fg "icône de bureau affichée" 123a-icone-bureau $((IX+32)) $((IY+32))
+drag $((IX+32)) $((IY+32)) 400 300
+read -r JX JY <<<"$(icon_xy)"
+check "icône de bureau déplacée (state.kdl)" oui "$( [ "$JX $JY" != "$IX $IY" ] && [ $((JX+32-400)) -le 2 ] && [ $((400-JX-32)) -le 2 ] && echo oui || echo "non ($IX,$IY → $JX,$JY)")"
+shot 123b-icone-deplacee
+expect_fg "… dessinée à sa nouvelle place" 123b-icone-deplacee 400 300
+FOOTS=$(pgrep -cx foot)
+dclick 400 300; sleep 1
+check "double-clic sur l'icône de bureau : lance foot" $((FOOTS+1)) "$(pgrep -cx foot)"
+pkill -nx foot
+# Persistence across a restart, at the same place.
+stop
+KEEP_STATE=1 start "$OUT/dock.kdl" -c true
+shot 123c-icone-redemarre
+expect_fg "redémarrage : icône de bureau rétablie" 123c-icone-redemarre 400 300
+check "… à la même place dans state.kdl" "$JX $JY" "$(icon_xy)"
 # Tile dropped outside the dock: removed.
 drag 1248 160 600 400
 check "tuile lâchée hors du dock : retirée" "foot" "$(launchers)"
 # Right click → "Retirer du dock" (Remove from dock, 4th entry, after Launch,
-# New drawer and Settings…).
+# New drawer and Settings…; "Poser sur le bureau" comes after it).
 xdotool mousemove 1248 160 click 3; sleep 1
 shot 124-menu-tuile
 click 1190 241

@@ -16,7 +16,7 @@ A Wayland compositor written in Rust, in the spirit of Window Maker: a dock, app
 | Window Maker | `waystep import-wmaker` imports `~/GNUstep/Defaults` settings, including placement, focus, edge resistance, linked workspaces, shortcuts, root menu, dock, Clip, workspace names, and per-application attributes (`WMWindowAttributes`). Import is automatic on first launch if no configuration exists; the Window Maker files are never modified. |
 | Sounds | `waystep-wssound` ("Waystep sound", after Window Maker's `wmsound`): a daemon that plays a WAV for each session event, configured in Window Maker's own `~/GNUstep/Defaults/WMSound` file (keys `AppStart`, `Iconify`, `DeIconify`, `Maximize`, `WindowShade`, `WorkspaceChange`, `Shutdown`…, search path `SoundPath`). The compositor broadcasts its events on the command socket (a client that sends `events` receives `event <name>` lines); sounds are played by an external player (`paplay`, `pw-play` or `aplay`). |
 | Security | `wp-security-context-v1`: sandboxed applications (Flatpak) cannot access session locking, screen capture or configuration, layer-shell, task bars, or dockapps. Non-sandboxed applications are trusted, like in niri. |
-| Appicons | One appicon per running application without a dock tile. Double-click to raise; right-click for launch, hide/show, hide others, pin to dock, or close windows. Drag appicons to the dock, Clip, or a drawer. Minimized windows appear as appicons. |
+| Appicons | One appicon per running application without a dock tile. Double-click to raise; right-click for launch, hide/show, hide others, pin to dock, or close windows. Drag appicons to the dock, Clip, or a drawer. Minimized windows appear as appicons. An appicon dragged onto the desktop returns to its place in the appicon row (Window Maker would leave it where it was dropped); Window Maker has no persistent desktop launchers (launchers live only in the dock and the Clip). Persistent **desktop icons** are a Waystep extension: launchers pinned through the **Pin to desktop** menu entry of a dock tile or a Clip/drawer icon (or an `icons` block in `state.kdl`, per workspace), which survive the application and the session (removing a workspace moves its icons to the last remaining one); double-click relaunches, right-click offers Launch and Remove from desktop, and they can be dragged back onto the dock, the Clip or a drawer. |
 | Layer shell | `wlr-layer-shell` supports panels (e.g. waybar) with exclusive zones, wallpapers (swaybg), notifications, and launchers (fuzzel, wofi) with exclusive keyboard input. Panels can also provide window menus. |
 | Session | `ext-session-lock` (e.g. swaylock): nothing else is displayed or receives input while locked; shortcuts are disabled, and the screen stays hidden if the locker exits. Also supports `ext-idle-notify` (swayidle), idle inhibition, and `wlr-screencopy` (grim), including zones; capture is denied while locked. Foreign toplevel management lets panels activate, close, minimize, maximize, or fullscreen windows. Output management supports per-screen modes, rotation, scale, and position. |
 | XWayland | X11 applications are managed like native windows, with decorations, placement, keyboard focus, maximize/fullscreen, workspaces, task bars, and X11 menus. The clipboard and the primary selection (select, then middle-click) are shared both ways between X11 and Wayland applications; an X11 application can only read what was copied in a Wayland one while an X11 window has the keyboard focus. Original Window Maker dockapps (e.g. wmclock) can run in the dock. |
@@ -157,6 +157,18 @@ output "HDMI-A-1" { mode "1920x1080"; transform "90"; position x=2048 y=0; }
 ```
 
 The `dock` block in `waystep.kdl` is used only to populate the dock the first time. After that, `state.kdl` (beside `waystep.kdl`, written by Waystep and the Dock page in `waystep-prefs`) is authoritative, like Window Maker's `WMState`. A launcher can specify `app-id="…"` (Wayland app_id or X11 class) for its running indicator.
+
+The persistent desktop icons are saved in the same file, in an `icons` block with one `workspace` sub-block per workspace:
+
+```kdl
+icons {
+    workspace {
+        icon "foot" "-e" "htop" icon="utilities-terminal" app-id="foot" x=120 y=560;
+    }
+}
+```
+
+The position (`x`, `y`) is the top left corner of the icon, in global coordinates; the block is only written when at least one icon exists.
 
 ```sh
 waystep import-wmaker --dry-run   # show what would be written

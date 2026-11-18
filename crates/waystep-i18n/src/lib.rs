@@ -464,6 +464,16 @@ const TABLE: &[Row] = &[
         ["Launch", "Starten", "Avvia", "Iniciar", "Iniciar"],
     ),
     (
+        "Poser sur le bureau",
+        [
+            "Pin to desktop",
+            "Auf den Schreibtisch legen",
+            "Posa sulla scrivania",
+            "Poner en el escritorio",
+            "Colocar na área de trabalho",
+        ],
+    ),
+    (
         "Retirer du dock",
         [
             "Remove from dock",
@@ -473,7 +483,27 @@ const TABLE: &[Row] = &[
             "Remover do dock",
         ],
     ),
+    (
+        "Retirer du bureau",
+        [
+            "Remove from desktop",
+            "Vom Schreibtisch entfernen",
+            "Rimuovi dalla scrivania",
+            "Quitar del escritorio",
+            "Remover da área de trabalho",
+        ],
+    ),
     ("Dock", ["Dock", "Dock", "Dock", "Dock", "Dock"]),
+    (
+        "Bureau",
+        [
+            "Desktop",
+            "Schreibtisch",
+            "Scrivania",
+            "Escritorio",
+            "Área de trabalho",
+        ],
+    ),
     (
         "Thème Window Maker",
         [

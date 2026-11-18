@@ -677,6 +677,12 @@ where
                 .find(|m| &m.window == w)
                 .and_then(|m| m.cache.as_ref())
                 .and_then(|c| element(renderer, c, drag.at, output_loc, (tile, tile), scale)),
+            crate::dock::DragSource::Desktop(i) => state
+                .workspaces
+                .get(state.current_workspace)
+                .and_then(|w| w.icons.get(*i))
+                .and_then(|d| d.cache.as_ref())
+                .and_then(|c| element(renderer, c, drag.at, output_loc, (tile, tile), scale)),
         };
         elements.extend(dragged);
     }
@@ -941,6 +947,52 @@ where
             focused.as_ref(),
             &mut elements,
         );
+    }
+    // Persistent desktop icons, behind the windows and in front of the
+    // backdrop: same drawing as the miniaturized appicons (key = the
+    // scale alone), at the position the user left them. Same order here
+    // as in `target_at` (`shell.rs`), which hit-tests them between the
+    // windows and the bottom layer.
+    if primary {
+        let ws = state.current_workspace;
+        let count = state.workspaces.get(ws).map_or(0, |w| w.icons.len());
+        for i in 0..count {
+            let stale = state
+                .workspaces
+                .get(ws)
+                .and_then(|w| w.icons.get(i))
+                .and_then(|d| d.cache.as_ref())
+                .is_none_or(|c| c.key != scale);
+            if stale {
+                let (icon, fallback) = {
+                    let d = &state.workspaces[ws].icons[i];
+                    (d.launcher.icon.clone(), d.launcher.window_id())
+                };
+                let p = tile_pixmap(state, TileSource::App { icon, fallback }, scale);
+                if let Some(d) = state
+                    .workspaces
+                    .get_mut(ws)
+                    .and_then(|w| w.icons.get_mut(i))
+                {
+                    d.cache = Some(cached(scale, &p));
+                }
+            }
+            let cache = state
+                .workspaces
+                .get(ws)
+                .and_then(|w| w.icons.get(i))
+                .and_then(|d| d.cache.as_ref());
+            if let (Some(rect), Some(c)) = (state.desktop_icon_rect(i), cache) {
+                elements.extend(element(
+                    renderer,
+                    c,
+                    rect.loc,
+                    output_loc,
+                    (tile, tile),
+                    scale,
+                ));
+            }
+        }
     }
     layer_elements(state, renderer, output, Layer::Bottom, scale, &mut elements);
     layer_elements(

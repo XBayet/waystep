@@ -387,6 +387,10 @@ impl Waystep {
                 label: tr("Lancer").into(),
                 kind: EntryKind::Command(Command::RowLaunch(row, k)),
             });
+            entries.push(Entry {
+                label: tr("Poser sur le bureau").into(),
+                kind: EntryKind::Command(Command::DesktopFromRow(row, k)),
+            });
         }
         if !id.is_empty() && !self.app_windows(&id).is_empty() {
             entries.extend(self.app_entries(&id, matches!(item, RowItem::Launcher(_))));

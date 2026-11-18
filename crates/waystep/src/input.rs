@@ -269,6 +269,7 @@ impl Waystep {
                 Some(menu) => menu,
                 None => return false,
             },
+            (BTN_RIGHT, Target::DesktopIcon(i)) => self.desktop_icon_menu(i),
             (BTN_RIGHT, Target::App(j)) => match self.app_icon_menu(j) {
                 Some(menu) => menu,
                 None => return false,
