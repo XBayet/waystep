@@ -445,6 +445,19 @@ impl Lang {
         }
     }
 
+    /// No keyboard LED readable (cnslock dock-app): no evdev device
+    /// found at all, or none readable — the tile says it in the locale.
+    pub fn no_keyboard(self) -> &'static str {
+        match self {
+            Lang::Fr => "aucun clavier", // no /dev/input/event* readable
+            Lang::En => "no keyboard",
+            Lang::De => "keine Tastatur",
+            Lang::It => "nessuna tastiera",
+            Lang::Es => "sin teclado",
+            Lang::Pt => "sem teclado",
+        }
+    }
+
     /// No quote available (fortune dock-app).
     pub fn no_fortune(self) -> &'static str {
         match self {
