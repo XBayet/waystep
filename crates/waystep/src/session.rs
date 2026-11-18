@@ -14,10 +14,11 @@
 //! it was miniaturized.
 //!
 //! The command line of a live window comes from the kernel:
-//! `/proc/<pid>/cmdline`, split on the null bytes. This works for
-//! Wayland clients; for X11 clients the pid seen through the Wayland
-//! connection is Xwayland's own, so those entries are dropped rather
-//! than restoring an Xwayland command line later.
+//! `/proc/<pid>/cmdline`, split on the null bytes. The pid comes from the
+//! Wayland connection's credentials for a Wayland client, and from the
+//! `_NET_WM_PID` property for an X11 client. An X11 window without that
+//! property would only give Xwayland's own pid: such entries (command
+//! line `Xwayland …`) are dropped rather than restoring an Xwayland.
 //!
 //! Restoring happens at startup (see the session management step): this
 //! module only *writes*.
@@ -59,27 +60,20 @@ impl Waystep {
         }
     }
 
-    /// Miniaturizes the other windows of the focused application
-    /// (Window Maker's "Hide Others"): they keep their position on the
-    /// workspace, they are restored by clicking their icons.
+    /// Hides every application but the focused one (Window Maker's
+    /// "Hide Others"): the same operation as the "Hide others" entry of
+    /// an appicon's menu (`appicons.rs`), applied to the application of
+    /// the focused window. The hidden applications come back through
+    /// their appicons.
     pub fn hide_others(&mut self) {
         let Some(focused) = self.focused_window() else {
             return;
         };
-        let (_, app_id) = shell::title_and_app_id(&focused);
-        if app_id.is_empty() {
+        let id = crate::dock::window_id(&focused);
+        if id.is_empty() {
             return;
         }
-        let windows: Vec<Window> = self
-            .space
-            .elements()
-            .filter(|w| *w != &focused)
-            .filter(|w| shell::title_and_app_id(w).1.eq_ignore_ascii_case(&app_id))
-            .cloned()
-            .collect();
-        for w in windows {
-            self.miniaturize(&w, smithay::utils::SERIAL_COUNTER.next_serial());
-        }
+        self.app_op(crate::appicons::AppOp::HideOthers, &id);
     }
 
     /// Sorts the icons of the miniaturized windows alphabetically, which
@@ -116,9 +110,9 @@ impl Waystep {
             return;
         };
         match Session::clear(&path) {
-            Ok(true) => tracing::info!("session effacée ({})", path.display()),
+            Ok(true) => tracing::info!("session cleared ({})", path.display()),
             Ok(false) => {}
-            Err(err) => tracing::warn!(%err, "session non effacée"),
+            Err(err) => tracing::warn!(%err, "session not cleared"),
         }
     }
 
@@ -200,8 +194,8 @@ impl Waystep {
         };
         let path = Session::path_for(&config);
         match session.save(&path) {
-            Ok(()) => tracing::info!("session sauvegardée ({})", path.display()),
-            Err(err) => tracing::warn!(%err, "session non sauvegardée"),
+            Ok(()) => tracing::info!("session saved ({})", path.display()),
+            Err(err) => tracing::warn!(%err, "session not saved"),
         }
     }
 }
