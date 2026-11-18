@@ -21,7 +21,7 @@ A Wayland compositor written in Rust, in the spirit of Window Maker: a dock, app
 | Session | `ext-session-lock` (e.g. swaylock): nothing else is displayed or receives input while locked; shortcuts are disabled, and the screen stays hidden if the locker exits. Also supports `ext-idle-notify` (swayidle), idle inhibition, and `wlr-screencopy` (grim), including zones; capture is denied while locked. Foreign toplevel management lets panels activate, close, minimize, maximize, or fullscreen windows. Output management supports per-screen modes, rotation, scale, and position. |
 | XWayland | X11 applications are managed like native windows, with decorations, placement, keyboard focus, maximize/fullscreen, workspaces, task bars, and X11 menus. The clipboard and the primary selection (select, then middle-click) are shared both ways between X11 and Wayland applications; an X11 application can only read what was copied in a Wayland one while an X11 window has the keyboard focus. Original Window Maker dockapps (e.g. wmclock) can run in the dock. |
 | Preferences | `waystep-prefs`, equivalent to WPrefs.app, is available from the root menu. Configure displays, keyboard and XKB, Waystep/application languages, printers, placement, workspaces, dock, terminal, icon and appearance themes, and XWayland. Changes are saved to `waystep.kdl` (comments preserved) and applied immediately; display changes are automatically reverted after 15 seconds unless confirmed. |
-| Dockapps | `waystep-dockapp-v1` protocol, `waystep-dockapp` SDK, and 39 included dockapps (see below). |
+| Dockapps | `waystep-dockapp-v1` protocol, `waystep-dockapp` SDK, and 40 included dockapps (see below). |
 | System tray | StatusNotifierItem (SNI) host over DBus: the three tray dockapps (`waystep-docker`, `waystep-wmsystemtray`, `waystep-wmsystray`) show icons published by applications (mail, chat, network…); "Passive" items are hidden, and if another SNI host already owns the watcher name the second dockapp falls back to read-only mode |
 | Themes | NeXT (default), Enlightenment DR16 brushed metal, and palettes inspired by Fedora, Debian, Ubuntu, Linux Mint, Manjaro, and Arch Linux. The header tile displays the installed distribution's logo when available. Choose in the root menu or `waystep-prefs`; changes apply immediately. **Window Maker themes**: `wm-theme "/path/Name.themed"` in the configuration loads a Window Maker theme pack (or a `.style` file) over the built-in theme — title bars, menus and dock tiles take the style's colors; textures are reduced to their representative color (average), fonts and the root background are ignored. `~/` is expanded; the theme appears checked in the root menu's Themes submenu, and choosing it removes the layer. |
 | Keyboard | Configurable XKB layout and repeat settings. |
@@ -54,6 +54,7 @@ waystep-prefs set output.HDMI-A-1.transform 90
 waystep-prefs set keyboard.layout fr,us
 waystep-prefs set locale.lang fr_FR.UTF-8
 waystep msg reload                      # reload waystep.kdl after manual edits
+waystep msg toggle-lock caps            # switch Caps Lock (also num, scroll)
 ```
 
 ## Run
@@ -225,6 +226,7 @@ Original Rust rewrites with vector rendering, inspired by useful dockapps from [
 | `waystep-docker` | SNI system tray: application icons in a horizontal row, registration order | | docker |
 | `waystep-wmsystemtray [--columns N]` | SNI system tray: icons in a vertical grid (two columns by default) | | wmsystemtray |
 | `waystep-wmsystray` | Compact SNI system tray: icons shrink so they all fit | | wmsystray |
+| `waystep-cnslock` | Keyboard lock LEDs (Num, Caps, Scroll), followed through the compositor's event stream (`event locks …`, no privilege needed) | Toggle the clicked lock (`waystep msg toggle-lock caps`) | cnslock |
 
 The month grid in `waystep-date` is designed for HiDPI; at 1× it remains legible but is small. `waystep-battery` and `waystep-temp` have only been checked with test data (the development machine has no battery or sensor).
 
@@ -268,7 +270,7 @@ Smoke-test dependencies: Xvfb, xdotool, foot, ImageMagick. `features.sh` additio
 | `waystep-render` | Window frames, tiles, and icons (tiny-skia, cosmic-text, resvg) | GPL-3.0-or-later |
 | `waystep-protocols` | Bindings for `waystep-dockapp-v1` | MIT |
 | `waystep-dockapp` | Dockapp SDK and shared widgets | GPL-3.0-or-later |
-| `waystep-dockapps` (`dockapps/`) | 39 included dockapps | GPL-3.0-or-later |
+| `waystep-dockapps` (`dockapps/`) | 40 included dockapps | GPL-3.0-or-later |
 | `waystep-wssound` | Event sounds, `WMSound`-compatible | GPL-3.0-or-later |
 
 ## Known limitations

@@ -45,6 +45,7 @@ pub mod fortune;
 pub mod gauge;
 pub mod globe;
 pub mod i18n;
+pub mod leds;
 pub mod life;
 pub mod mail;
 pub mod matrix;

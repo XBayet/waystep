@@ -121,6 +121,18 @@ impl SeatHandler for Waystep {
         &mut self.seat_state
     }
 
+    /// Num, Caps or Scroll Lock changed (a key, or `msg toggle-lock`):
+    /// the physical lamps follow, and the event-stream subscribers (the
+    /// `waystep-cnslock` dock-app) receive `event locks …`.
+    fn led_state_changed(
+        &mut self,
+        _seat: &Seat<Self>,
+        led_state: smithay::input::keyboard::LedState,
+    ) {
+        crate::udev::update_leds(self, led_state);
+        crate::ipc::emit(&crate::ipc::locks_event(led_state));
+    }
+
     /// A client asks for a cursor image (or to hide it): we remember it, and
     /// the renderer will draw it at the pointer position.
     fn cursor_image(

@@ -445,6 +445,19 @@ impl Lang {
         }
     }
 
+    /// The compositor is not reachable (cnslock dock-app): the lock
+    /// state comes from Waystep's command socket.
+    pub fn no_waystep(self) -> &'static str {
+        match self {
+            Lang::Fr => "pas de Waystep",
+            Lang::En => "no Waystep",
+            Lang::De => "kein Waystep",
+            Lang::It => "Waystep assente",
+            Lang::Es => "sin Waystep",
+            Lang::Pt => "sem Waystep",
+        }
+    }
+
     /// No quote available (fortune dock-app).
     pub fn no_fortune(self) -> &'static str {
         match self {

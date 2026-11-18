@@ -48,6 +48,7 @@ use waystep_dockapps::{
     fortune::Fortune,
     gauge::Gauge,
     globe::Globe,
+    leds::{CnsLock, LedSet},
     life::Life,
     mail::{Mail, MailCounts},
     matrix::Matrix,
@@ -357,6 +358,16 @@ fn main() {
     ];
     let tray_host = TrayHost::preset(tray_icons.clone(), lang);
     let mut tray_text = TextRenderer::new();
+    // Keyboard lock LEDs (cnslock): Num and Caps on, Scroll off.
+    let mut cnslock = CnsLock::preset(
+        LedSet {
+            num: true,
+            caps: true,
+            scroll: false,
+        },
+        lang,
+    );
+    let mut cnslock_empty = CnsLock::disconnected(lang);
     for key in [
         waystep_dockapps::calc::Button::D(1),
         waystep_dockapps::calc::Button::D(2),
@@ -438,6 +449,8 @@ fn main() {
         shot(&mut |p| fishtime.draw_at(p, scale, moment));
         shot(&mut |p| fortune.draw(p, scale));
         shot(&mut |p| bubble.draw(p, scale));
+        shot(&mut |p| cnslock.draw(p, scale));
+        shot(&mut |p| cnslock_empty.draw(p, scale));
         shot(&mut |p| wave.draw(p, scale));
         shot(&mut |p| life.draw(p, scale));
         shot(&mut |p| matrix.draw(p, scale));
