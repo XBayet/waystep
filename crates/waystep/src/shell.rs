@@ -732,6 +732,14 @@ impl Waystep {
         }
         let mut data = window_data(window).borrow_mut();
         data.shaded = !data.shaded;
+        let shaded = data.shaded;
+        drop(data);
+        // Event for the sound daemon (wssound).
+        crate::ipc::emit(if shaded {
+            "window-shade"
+        } else {
+            "window-unshade"
+        });
     }
 
     /// A fullscreen window does not move. A maximized or snapped window being
@@ -767,6 +775,8 @@ impl Waystep {
             self.focus_window(next.as_ref(), serial);
         }
         self.refresh_pointer_focus();
+        // Event for the sound daemon (wssound).
+        crate::ipc::emit("iconify");
     }
 
     /// Restores miniaturized window `index` to its original position and
@@ -778,6 +788,8 @@ impl Waystep {
         let m = self.miniaturized.remove(index);
         self.space.map_element(m.window.clone(), m.location, true);
         self.focus_window(Some(&m.window), serial);
+        // Event for the sound daemon (wssound).
+        crate::ipc::emit("deiconify");
     }
 
     /// Removes the appicons of closed windows and the dock-apps whose surface

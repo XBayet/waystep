@@ -505,6 +505,16 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
+        "Thème Window Maker",
+        [
+            "Window Maker theme",
+            "Window-Maker-Thema",
+            "Tema Window Maker",
+            "Tema Window Maker",
+            "Tema Window Maker",
+        ],
+    ),
+    (
         "Réglages…",
         [
             "Settings…",

@@ -131,6 +131,9 @@ pub enum Command {
     RenameWorkspace(usize),
     /// Theme chosen in the menu: applied and saved in the configuration.
     Theme(String),
+    /// Removes the Window Maker theme layer (`wm-theme` of the
+    /// configuration): back to the built-in theme alone.
+    WmThemeOff,
 }
 
 /// Kind of entry: command to run, submenu (contents already built, opened
@@ -467,20 +470,39 @@ impl Waystep {
             .collect()
     }
 
-    /// Built-in themes; the one in use is checked.
+    /// Built-in themes; the one in use is checked. A Window Maker theme
+    /// (`wm-theme` in the configuration) gets its own entry: selecting it
+    /// re-applies it over the currently chosen built-in theme — and
+    /// selecting a built-in theme keeps the layer (it is charged over the
+    /// built-in one, see `theme_from_config`).
     pub fn themes_menu(&self) -> Menu {
+        let mut entries: Vec<Entry> = waystep_config::THEMES
+            .iter()
+            .map(|(name, label)| {
+                toggle(
+                    tr(label),
+                    self.config.theme == *name,
+                    Command::Theme((*name).into()),
+                )
+            })
+            .collect();
+        if let Some(path) = &self.config.wm_theme {
+            // Only the file name in the label: the path rarely fits.
+            let file = std::path::Path::new(path)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.clone());
+            // Checked while loaded; choosing it removes the layer (the
+            // path is set again in waystep-prefs).
+            entries.push(toggle(
+                &format!("{} ({file})", tr("Thème Window Maker")),
+                true,
+                Command::WmThemeOff,
+            ));
+        }
         Menu {
             title: tr("Thèmes").into(),
-            entries: waystep_config::THEMES
-                .iter()
-                .map(|(name, label)| {
-                    toggle(
-                        tr(label),
-                        self.config.theme == *name,
-                        Command::Theme((*name).into()),
-                    )
-                })
-                .collect(),
+            entries,
         }
     }
 
@@ -1181,19 +1203,37 @@ impl Waystep {
             // operations that can fail: the `?` operator returns the first
             // error, and a single `if let Err` logs it.
             Command::Theme(name) => {
-                if let Some(theme) = waystep_render::Theme::built_in(&name) {
-                    self.set_theme(theme);
+                if waystep_render::Theme::built_in(&name).is_some() {
                     self.config.theme = name.clone();
                     if let Some(path) = self.config_path() {
                         let saved = waystep_config::ConfigEditor::open(&path).and_then(|mut e| {
-                            e.set_strings("theme", &[name])?;
+                            e.set_strings("theme", std::slice::from_ref(&name))?;
                             e.save()
                         });
                         if let Err(err) = saved {
                             tracing::warn!(%err, "thème non retenu dans la configuration");
                         }
                     }
+                    // The Window Maker layer (`wm-theme`), when the
+                    // configuration has one, stays applied over the newly
+                    // chosen built-in theme (same rule as on reload).
+                    let wm = self.config.wm_theme.clone();
+                    self.set_theme(crate::state::theme_from_config(&name, wm.as_deref()));
                 }
+            }
+            Command::WmThemeOff => {
+                self.config.wm_theme = None;
+                if let Some(path) = self.config_path() {
+                    let saved = waystep_config::ConfigEditor::open(&path).and_then(|mut e| {
+                        e.remove("wm-theme", None);
+                        e.save()
+                    });
+                    if let Err(err) = saved {
+                        tracing::warn!(%err, "thème Window Maker non retiré de la configuration");
+                    }
+                }
+                let name = self.config.theme.clone();
+                self.set_theme(crate::state::theme_from_config(&name, None));
             }
             Command::TileSettings(i) => {
                 // Position of the tile's launcher among the dock launchers

@@ -260,6 +260,9 @@ pub fn spawn(cmd: &[String]) -> Option<u32> {
             std::thread::spawn(move || {
                 let _ = child.wait();
             });
+            // Event for the sound daemon (wssound) and any other
+            // subscriber of the event stream.
+            crate::ipc::emit("app-start");
             Some(pid)
         }
         Err(err) => {
@@ -550,7 +553,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let _ = data.display_handle.flush_clients();
     })?;
 
-    // Step 8: end of session, the command channel socket is removed.
+    // Step 8: end of session, the sound of shutdown, then the command
+    // channel socket is removed.
+    crate::ipc::emit("shutdown");
     if let Some(path) = data.ipc_path.take() {
         let _ = std::fs::remove_file(path);
     }

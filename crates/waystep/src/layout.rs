@@ -638,6 +638,9 @@ impl Waystep {
             self.restore_geometry(window);
         }
         self.refresh_pointer_focus();
+        // Event for the sound daemon (wssound); the axis maximization goes
+        // through here too.
+        crate::ipc::emit(if on { "maximize" } else { "unmaximize" });
     }
 
     /// Maximizes a window along one axis, or restores it (Window Maker's
