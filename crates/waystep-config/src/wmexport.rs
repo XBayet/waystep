@@ -16,8 +16,16 @@
 //! Both files are *merged*, not replaced: what Waystep manages is
 //! rewritten, what the existing files hold beyond it — the icon of each
 //! application, the settings of the user's dock and Clip — is kept. For
-//! a key both sides set, Waystep's wins; tiles and application blocks
-//! are matched by name.
+//! a key both sides set, Waystep's wins. Application blocks are matched
+//! by name; dock and Clip tiles by name, the i-th occurrence of a name
+//! with the i-th one (`merge_tiles`); workspaces by rank
+//! (`merge_workspaces`).
+//!
+//! The merge is **additive**, by design: a tile removed from Waystep's
+//! dock or Clip, or a workspace removed in Waystep, is *not* removed
+//! from the Window Maker files — it stays there as Window Maker had it.
+//! Only additions and changes are exported; deletions are to be made in
+//! Window Maker itself.
 //!
 //! What has no Window Maker equivalent (drawers, custom icon names,
 //! themes…) is not written: it is listed in [`Export::skipped`] and shown
