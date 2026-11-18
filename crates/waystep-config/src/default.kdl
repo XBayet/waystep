@@ -78,7 +78,9 @@ workspaces 4
 // Root menu (right click on the desktop; middle click: window list).
 // item "label" { action; } with the shortcut actions; submenu "label" { … };
 // applications: installed applications by category; windows: the windows;
-// workspaces: the workspaces; themes: the themes (applied at once).
+// workspaces: the workspaces; themes: the themes (applied at once);
+// arrange-icons, iconify-all, hide-others: window operations, like Window
+// Maker's menu; save-session, clear-session, restart, exit: session.
 menu "Waystep" {
     item "Terminal" { terminal; }
     applications
@@ -89,7 +91,10 @@ menu "Waystep" {
         item "Preferences" { spawn "waystep-prefs"; }
     }
     submenu "Session" {
-        item "Exit Waystep" { quit; }
+        save-session
+        clear-session
+        restart
+        exit
     }
 }
 

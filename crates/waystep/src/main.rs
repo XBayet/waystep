@@ -108,6 +108,7 @@ mod outputs;
 mod render;
 mod rows;
 mod screencopy;
+mod session;
 mod shell;
 mod state;
 mod switcher;
