@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/waystep", "crates/waystep-config", "crates/waystep-i18n", "crates/waystep-prefs", "crates/waystep-render", "crates/waystep-protocols", "crates/waystep-dockapp", "dockapps", "tools/testclient"]
+members = ["crates/waystep", "crates/waystep-config", "crates/waystep-i18n", "crates/waystep-prefs", "crates/waystep-render", "crates/waystep-protocols", "crates/waystep-dockapp", "crates/waystep-wssound", "dockapps", "tools/testclient"]
 
 [workspace.package]
 version = "0.1.0"
