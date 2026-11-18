@@ -1002,6 +1002,11 @@ where
             }
         }
     }
+    // Wallpaper of the workspace (the `backdrop` configuration), at the
+    // very back: behind the desktop icons, the windows and even the
+    // layer-shell surfaces — a client that places itself at
+    // `Layer::Background` (a Wallpaper protocol client) draws in front.
+    backdrop_element(state, renderer, out_geo, output_loc, scale, &mut elements);
     layer_elements(state, renderer, output, Layer::Bottom, scale, &mut elements);
     layer_elements(
         state,
@@ -1012,6 +1017,71 @@ where
         &mut elements,
     );
     elements
+}
+
+/// Element of the workspace's wallpaper (equivalent of `wmsetbg`).
+///
+/// The configuration names an image file per workspace
+/// (`config.backdrop_of`); it is decoded, scaled to *cover* the output
+/// and kept in `state.backdrops` keyed by workspace, physical size and
+/// scale: re-decoding a photo of several megapixels on every frame would
+/// stall the compositor. The result covers the whole output exactly, so
+/// the element's position is the output's corner itself. `None` (a file
+/// that has disappeared, a decode error) is also cached: a broken file
+/// must not be re-read on every frame, only on the next configuration
+/// change (`invalidate_backdrops`, `ipc.rs`).
+///
+/// Adds nothing when no wallpaper is configured for the workspace — the
+/// plain background colour then shows (the backends clear with it).
+#[allow(clippy::too_many_arguments)]
+fn backdrop_element<R>(
+    state: &mut Waystep,
+    renderer: &mut R,
+    out_geo: smithay::utils::Rectangle<i32, smithay::utils::Logical>,
+    output_loc: Point<i32, Logical>,
+    scale: f64,
+    elements: &mut Vec<WaystepElement<R>>,
+) where
+    R: Renderer + ImportAll + ImportMem,
+    R::TextureId: Send + Clone + 'static,
+{
+    // The path is cloned first: `state.config` is read while
+    // `state.backdrops` is about to be written, and Rust forbids the two
+    // borrows of the same structure at the same time (one `&mut`, several
+    // `&`).
+    let Some(path) = state
+        .config
+        .backdrop_of(state.current_workspace)
+        .map(str::to_owned)
+    else {
+        return;
+    };
+    // Target size in physical pixels: the pixmap is drawn 1 for 1
+    // (logical size given to Smithay, pixels = logical × scale). `max(1)`
+    // guards against a degenerate geometry.
+    let phys = out_geo.size.to_physical(scale);
+    let (pw, ph) = (phys.w.max(1) as u32, phys.h.max(1) as u32);
+    let key = (state.current_workspace, phys.w, phys.h, scale);
+    // Decode only if this exact size of this workspace is not cached
+    // already. `Option<Option<…>>`: the outer one is the HashMap's
+    // presence, the inner one success or failure of the decoding.
+    if !state.backdrops.contains_key(&key) {
+        let decoded = waystep_render::icon::open_image(std::path::Path::new(&path))
+            .and_then(|p| waystep_render::icon::cover(&p, pw, ph))
+            .map(|p| cached((), &p));
+        state.backdrops.insert(key, decoded);
+    }
+    // Whatever the outcome, borrow the entry back and finish the frame.
+    if let Some(Some(cache)) = state.backdrops.get(&key) {
+        elements.extend(element(
+            renderer,
+            cache,
+            output_loc,
+            output_loc,
+            (out_geo.size.w, out_geo.size.h),
+            scale,
+        ));
+    }
 }
 
 /// Elements of the layer-shell surfaces of one level, front to back.

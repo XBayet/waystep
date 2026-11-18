@@ -124,6 +124,8 @@ pub struct Config {
     /// stopping. The menu keeps asking (its `Exit` submenu offers the
     /// two choices explicitly).
     pub save_session_on_exit: bool,
+    /// Desktop wallpapers ([`Backdrop`]), in file order.
+    pub backdrops: Vec<Backdrop>,
     /// Per-application attributes (Window Maker's "Attributes" inspector),
     /// in file order.
     pub apps: Vec<AppAttributes>,
@@ -131,6 +133,37 @@ pub struct Config {
     pub language: Language,
     /// Locale passed to the programs launched by Waystep.
     pub locale: Locale,
+}
+
+/// Desktop wallpaper of a workspace (Window Maker's per-workspace
+/// backdrops, the domain of `wmsetbg`).
+///
+/// The path points to an image file (PNG, XPM, SVG, JPEG or TIFF—however
+/// the `image` crate is configured); it is scaled to *cover* the output,
+/// like `wmsetbg -c` (centered, cropped). A wall without its own entry
+/// uses the `backdrop` node without a number; without any, the plain
+/// background colour.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Backdrop {
+    /// Workspace concerned (from 0; written from 1). `None`: all the
+    /// workspaces that have no entry of their own.
+    pub workspace: Option<usize>,
+    /// Image file path.
+    pub path: String,
+}
+
+impl Config {
+    /// Wallpaper configured for workspace `ws`, if any: the per-workspace
+    /// entry first (the last one written wins), then the one without a
+    /// workspace number.
+    pub fn backdrop_of(&self, ws: usize) -> Option<&str> {
+        self.backdrops
+            .iter()
+            .rev()
+            .find(|b| b.workspace == Some(ws))
+            .or_else(|| self.backdrops.iter().rev().find(|b| b.workspace.is_none()))
+            .map(|b| b.path.as_str())
+    }
 }
 
 /// Attributes of one application, applied to each of its windows when it
@@ -1018,6 +1051,7 @@ impl Config {
         // Not to be confused with `Config::default()`, which parses the
         // embedded configuration (and calls this function).
         let mut config = Config {
+            backdrops: Vec::new(),
             terminal: vec!["foot".to_owned()],
             autostart: Vec::new(),
             binds: Vec::new(),
@@ -1100,6 +1134,57 @@ impl Config {
                 }
                 "keyboard" => config.keyboard = parse_keyboard(node)?,
                 "icon-theme" => config.icon_theme = Some(single_string(node)?),
+                "backdrop" => {
+                    // `backdrop "path"` (all the workspaces), or
+                    // `backdrop N "path"` for workspace N (written from 1).
+                    let args: Vec<_> = node
+                        .entries()
+                        .iter()
+                        .filter(|e| e.name().is_none())
+                        .collect();
+                    let (first, path) = match args.as_slice() {
+                        [p] => (None, p),
+                        [n, p] => (Some(*n), p),
+                        _ => {
+                            return Err(invalid(
+                                "backdrop",
+                                "backdrop [workspace] \"image path\" expected",
+                            ))
+                        }
+                    };
+                    let workspace = match first.map(|e| e.value()) {
+                        None => None,
+                        Some(KdlValue::Integer(i)) => {
+                            // Same range as the `workspace` attribute of the
+                            // `app` blocks.
+                            if !(1..=64).contains(i) {
+                                return Err(invalid(
+                                    "backdrop",
+                                    "workspace number between 1 and 64 expected",
+                                ));
+                            }
+                            Some(*i as usize - 1)
+                        }
+                        Some(_) => {
+                            return Err(invalid(
+                                "backdrop",
+                                "a workspace number is expected",
+                            ))
+                        }
+                    };
+                    match path.value() {
+                        KdlValue::String(p) if !p.trim().is_empty() => {
+                            // A second setting for the same workspace
+                            // replaces the first (last wins, everywhere else).
+                            config.backdrops.retain(|b| b.workspace != workspace);
+                            config.backdrops.push(Backdrop {
+                                workspace,
+                                path: p.clone(),
+                            });
+                        }
+                        _ => return Err(invalid("backdrop", "an image path is expected")),
+                    }
+                }
                 // Theme: the name must appear in `THEMES`; the error
                 // message lists the allowed names.
                 "theme" => {
@@ -2121,6 +2206,51 @@ mod tests {
         assert!(Config::parse("hot-corners { middle { quit; }; }").is_err());
         assert!(Config::parse(r#"focus-mode "auto""#).is_err());
         assert!(!Config::parse("edge-snapping #false").unwrap().edge_snapping);
+    }
+
+    /// Wallpapers: with or without a workspace number, replacement of a
+    /// scope (last wins), rejection of anything malformed, and lookup by
+    /// `backdrop_of` (the workspace entry in front of the global one).
+    #[test]
+    fn backdrops() {
+        assert!(Config::parse("").unwrap().backdrops.is_empty());
+        let c = Config::parse(
+            r#"backdrop "/global.png"
+               backdrop 1 "/first.png"
+               backdrop 2 "/second.png""#,
+        )
+        .unwrap();
+        assert_eq!(
+            c.backdrops,
+            [
+                Backdrop {
+                    workspace: None,
+                    path: "/global.png".into()
+                },
+                Backdrop {
+                    workspace: Some(0),
+                    path: "/first.png".into()
+                },
+                Backdrop {
+                    workspace: Some(1),
+                    path: "/second.png".into()
+                }
+            ]
+        );
+        assert_eq!(c.backdrop_of(0), Some("/first.png"));
+        assert_eq!(c.backdrop_of(1), Some("/second.png"));
+        assert_eq!(c.backdrop_of(2), Some("/global.png"));
+        // A second setting for the same workspace replaces the first.
+        let c = Config::parse(r#"backdrop 1 "a.png"; backdrop 1 "b.png""#).unwrap();
+        assert_eq!(c.backdrops.len(), 1);
+        assert_eq!(c.backdrop_of(0), Some("b.png"));
+        // Out of range, wrong types, empty paths: refused.
+        assert!(Config::parse(r#"backdrop 65 "x.png""#).is_err());
+        assert!(Config::parse(r#"backdrop 0 "x.png""#).is_err());
+        assert!(Config::parse(r#"backdrop "a" "b.png""#).is_err());
+        assert!(Config::parse(r#"backdrop 1"#).is_err());
+        assert!(Config::parse(r#"backdrop 1 """#).is_err());
+        assert!(Config::parse(r#"backdrop"#).is_err());
     }
 
     #[test]
