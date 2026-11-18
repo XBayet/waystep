@@ -124,9 +124,9 @@ pub enum Command {
     RenameWorkspace(usize),
     /// Theme chosen in the menu: applied and saved in the configuration.
     Theme(String),
-    /// Re-applies the Window Maker theme (`wm-theme` of the
-    /// configuration) over the current built-in theme.
-    WmTheme,
+    /// Removes the Window Maker theme layer (`wm-theme` of the
+    /// configuration): back to the built-in theme alone.
+    WmThemeOff,
 }
 
 /// Kind of entry: command to run, submenu (contents already built, opened
@@ -485,9 +485,12 @@ impl Waystep {
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| path.clone());
-            entries.push(command(
-                format!("{} ({file})", tr("Thème Window Maker")),
-                Command::WmTheme,
+            // Checked while loaded; choosing it removes the layer (the
+            // path is set again in waystep-prefs).
+            entries.push(toggle(
+                &format!("{} ({file})", tr("Thème Window Maker")),
+                true,
+                Command::WmThemeOff,
             ));
         }
         Menu {
@@ -1162,10 +1165,19 @@ impl Waystep {
                     self.set_theme(crate::state::theme_from_config(&name, wm.as_deref()));
                 }
             }
-            Command::WmTheme => {
+            Command::WmThemeOff => {
+                self.config.wm_theme = None;
+                if let Some(path) = self.config_path() {
+                    let saved = waystep_config::ConfigEditor::open(&path).and_then(|mut e| {
+                        e.remove("wm-theme", None);
+                        e.save()
+                    });
+                    if let Err(err) = saved {
+                        tracing::warn!(%err, "thème Window Maker non retiré de la configuration");
+                    }
+                }
                 let name = self.config.theme.clone();
-                let wm = self.config.wm_theme.clone();
-                self.set_theme(crate::state::theme_from_config(&name, wm.as_deref()));
+                self.set_theme(crate::state::theme_from_config(&name, None));
             }
             Command::TileSettings(i) => {
                 // Position of the tile's launcher among the dock launchers

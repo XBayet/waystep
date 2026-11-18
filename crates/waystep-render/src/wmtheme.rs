@@ -55,6 +55,16 @@ pub fn load(path: &Path) -> Option<Theme> {
 /// adding `wm-theme` gives an Ubuntu theme dressed with the style's
 /// colors, not a NeXT one with a few Ubuntu remnants).
 pub fn load_over(base: &Theme, path: &Path) -> Option<Theme> {
+    // `~/…` written in the configuration: the home directory, as a shell
+    // would expand it (the configuration is not read by a shell).
+    let expanded;
+    let path = match (path.strip_prefix("~"), std::env::var_os("HOME")) {
+        (Ok(rest), Some(home)) => {
+            expanded = Path::new(&home).join(rest);
+            expanded.as_path()
+        }
+        _ => path,
+    };
     // A directory is a theme pack: read `<dir>/style`. A file is read as
     // is; images are then resolved relative to its directory.
     let (dir, text) = if path.is_dir() {
@@ -138,6 +148,14 @@ pub fn from_style(style: &Plist, dir: &Path, base: &Theme) -> Theme {
     theme.menu_text = readable(theme.menu_text, theme.widget);
     theme.menu_disabled_text = readable(theme.menu_disabled_text, theme.widget);
     theme.menu_highlight_text = readable(theme.menu_highlight_text, theme.menu_highlight);
+    // The glyphs (workspace number of the Clip, arrows, title bar
+    // buttons) are drawn in one color over two kinds of backgrounds: the
+    // dock tiles (`IconBack`) and the raised widgets (`MenuTextBack`). It
+    // must read on all of them.
+    theme.glyph = readable_on(
+        theme.glyph,
+        &[theme.tile_top, theme.tile_bottom, theme.widget],
+    );
     theme
 }
 
@@ -190,7 +208,33 @@ fn texture(value: &Plist, dir: &Path) -> Option<Texture> {
         // fallback) / (cpixmap, file, fallback). The fallback color is
         // used for the areas the pixmap does not cover; here it is also
         // the fallback when the image cannot be loaded.
-        "tpixmap" | "spixmap" | "cpixmap" | "thgradient" | "tvgradient" => {
+        // Pixmap over a gradient: (thgradient, file, opacity, color1,
+        // color2). The image is laid over the gradient with the given
+        // opacity (0–255): the representative color blends the two.
+        "thgradient" | "tvgradient" | "tdgradient" => {
+            let file = args.get(1)?.as_str()?;
+            let opacity = args
+                .get(2)
+                .and_then(Plist::as_str)
+                .and_then(|o| o.trim().parse::<u8>().ok())
+                .unwrap_or(255);
+            let colors: Vec<Rgba> = args
+                .iter()
+                .skip(3)
+                .filter_map(Plist::as_str)
+                .filter_map(parse_color)
+                .collect();
+            let gradient = (!colors.is_empty()).then(|| average(colors.iter().copied()));
+            Some(Texture::Pixmap(
+                match (image_average(dir, file), gradient) {
+                    (Some(img), Some(grad)) => blend(img, grad, opacity),
+                    (Some(img), None) => img,
+                    (None, Some(grad)) => grad,
+                    (None, None) => Rgba::rgb(170, 170, 170),
+                },
+            ))
+        }
+        "tpixmap" | "spixmap" | "cpixmap" => {
             let file = args.get(1)?.as_str()?;
             let fallback = args
                 .get(2)
@@ -229,14 +273,25 @@ pub fn parse_color(s: &str) -> Option<Rgba> {
             _ => None,
         };
     }
-    // `rgb:rr/gg/bb`, the X11 numeric form.
+    // `rgb:r/g/b`, the X11 numeric form: 1 to 4 hexadecimal digits per
+    // component (`rgb:ff/00/00` and `rgb:ffff/0000/0000` are the same
+    // red), each scaled to 0–255.
     if let Some(rest) = s.strip_prefix("rgb:") {
         let parts: Vec<&str> = rest.split('/').collect();
         if parts.len() == 3 {
-            let r = u8::from_str_radix(parts[0], 16).ok()?;
-            let g = u8::from_str_radix(parts[1], 16).ok()?;
-            let b = u8::from_str_radix(parts[2], 16).ok()?;
-            return Some(Rgba::rgb(r, g, b));
+            let channel = |p: &str| -> Option<u8> {
+                if p.is_empty() || p.len() > 4 {
+                    return None;
+                }
+                let v = u32::from_str_radix(p, 16).ok()?;
+                let max = (1u32 << (4 * p.len())) - 1;
+                Some(((v * 255 + max / 2) / max) as u8)
+            };
+            return Some(Rgba::rgb(
+                channel(parts[0])?,
+                channel(parts[1])?,
+                channel(parts[2])?,
+            ));
         }
         return None;
     }
@@ -389,6 +444,40 @@ fn readable(text: Rgba, bg: Rgba) -> Rgba {
     }
 }
 
+/// A color readable over every background of `bgs`: kept when it reaches
+/// a 3:1 contrast with each, otherwise black or white, whichever has the
+/// best *worst* contrast over them.
+fn readable_on(text: Rgba, bgs: &[Rgba]) -> Rgba {
+    let worst = |c: Rgba| {
+        bgs.iter()
+            .map(|&b| contrast(c, b))
+            .fold(f64::INFINITY, f64::min)
+    };
+    if worst(text) >= 3.0 {
+        return text;
+    }
+    let black = Rgba::rgb(0, 0, 0);
+    let white = Rgba::rgb(255, 255, 255);
+    if worst(black) >= worst(white) {
+        black
+    } else {
+        white
+    }
+}
+
+/// `top` laid over `bottom` with an opacity of `alpha` (0–255).
+fn blend(top: Rgba, bottom: Rgba, alpha: u8) -> Rgba {
+    let mix = |t: u8, b: u8| {
+        ((u32::from(t) * u32::from(alpha) + u32::from(b) * (255 - u32::from(alpha)) + 127) / 255)
+            as u8
+    };
+    Rgba::rgb(
+        mix(top.0, bottom.0),
+        mix(top.1, bottom.1),
+        mix(top.2, bottom.2),
+    )
+}
+
 /// Average of a list of colors (per channel; alpha forced opaque).
 ///
 /// `u64` intermediates avoid overflowing when summing 255s: a 4 000 ×
@@ -432,6 +521,12 @@ static char * tile_xpm[] = {
         assert_eq!(parse_color("#000000"), Some(Rgba::rgb(0, 0, 0)));
         assert_eq!(parse_color("#fff"), Some(Rgba::rgb(255, 255, 255)));
         assert_eq!(parse_color("rgb:80/80/80"), Some(Rgba::rgb(128, 128, 128)));
+        assert_eq!(
+            parse_color("rgb:ffff/0000/8080"),
+            Some(Rgba::rgb(255, 0, 128))
+        );
+        assert_eq!(parse_color("rgb:f/0/8"), Some(Rgba::rgb(255, 0, 136)));
+        assert_eq!(parse_color("rgb:fffff/0/0"), None);
         assert_eq!(parse_color("gray40"), Some(Rgba::rgb(102, 102, 102)));
         assert_eq!(parse_color("grey100"), Some(Rgba::rgb(255, 255, 255)));
         // Unknown name: None, the caller keeps the built-in value.
@@ -534,6 +629,49 @@ static char * tile_xpm[] = {
         let s = style("{ FTitleBack = (solid, pasune_couleur); }");
         let t = from_style(&s, Path::new(""), &Theme::default());
         assert_eq!(t.title_focused, Theme::default().title_focused);
+    }
+
+    /// Dark dock tiles: the glyph (Clip number) turns white, since black
+    /// would not read on them.
+    #[test]
+    fn glyphs_stay_readable_on_dark_tiles() {
+        let s = style("{ IconBack = (solid, \"#202020\"); }");
+        let t = from_style(&s, Path::new(""), &Theme::default());
+        assert_eq!(t.glyph, Rgba::rgb(255, 255, 255));
+        // Light tiles of the default theme: the black glyph is kept.
+        let t = from_style(&style("{ }"), Path::new(""), &Theme::default());
+        assert_eq!(t.glyph, Theme::default().glyph);
+    }
+
+    /// A textured gradient blends its image with its gradient colors;
+    /// without the image, the gradient alone stands for it.
+    #[test]
+    fn textured_gradients_use_their_colors() {
+        let dir = PathBuf::new();
+        let t = texture(
+            &style("(thgradient, \"absent.xpm\", 128, \"#000000\", \"#ffffff\")"),
+            &dir,
+        )
+        .unwrap();
+        assert_eq!(t.representative(), Rgba::rgb(127, 127, 127));
+        assert_eq!(
+            blend(Rgba::rgb(255, 255, 255), Rgba::rgb(0, 0, 0), 128),
+            Rgba::rgb(128, 128, 128)
+        );
+    }
+
+    /// `~/…` is the home directory.
+    #[test]
+    fn tilde_is_expanded() {
+        let Some(home) = std::env::var_os("HOME") else {
+            return;
+        };
+        let dir = Path::new(&home).join(".waystep-wmtheme-tilde-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("style"), "{ FTitleBack = (solid, red); }").unwrap();
+        let t = load(Path::new("~/.waystep-wmtheme-tilde-test"));
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(t.unwrap().title_focused, Rgba::rgb(255, 0, 0));
     }
 
     /// The readability rule only rewrites the texts that need it, and
