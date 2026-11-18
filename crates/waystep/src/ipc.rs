@@ -509,11 +509,15 @@ impl Waystep {
             }
         }
 
-        // Theme: only if it changed and is known.
-        if config.theme != self.config.theme {
-            if let Some(theme) = waystep_render::Theme::built_in(&config.theme) {
-                self.set_theme(theme);
-            }
+        // Theme: the built-in one, dressed with the Window Maker layer
+        // (`wm-theme`) when the configuration sets one. Recomputed when
+        // either changes: changing the built-in theme while a WM layer is
+        // loaded must NOT drop it (it is a layer over the built-in
+        // theme), and adding or removing `wm-theme` applies at once.
+        if config.theme != self.config.theme || config.wm_theme != self.config.wm_theme {
+            let name = config.theme.clone();
+            let wm = config.wm_theme.clone();
+            self.set_theme(crate::state::theme_from_config(&name, wm.as_deref()));
         }
 
         // Final step: the new configuration replaces the old one, the

@@ -85,6 +85,11 @@ pub struct Config {
     pub icon_theme: Option<String>,
     /// Built-in appearance theme: `next` (default) or `brushed-metal`.
     pub theme: String,
+    /// Window Maker theme to load over the built-in one: a `Name.themed`
+    /// directory (containing a `style` file and its images) or a `.style`
+    /// file. Keys the style sets override the built-in colors; the rest is
+    /// unchanged. See `waystep_render::wmtheme`.
+    pub wm_theme: Option<String>,
     /// Placement of new windows.
     pub placement: Placement,
     /// Root menu (right click on the desktop).
@@ -935,6 +940,7 @@ impl Config {
             outputs: Vec::new(),
             keyboard: Keyboard::default(),
             icon_theme: None,
+            wm_theme: None,
             theme: "next".to_owned(),
             placement: Placement::default(),
             menu: Menu::default(),
@@ -1022,6 +1028,10 @@ impl Config {
                         }
                     }
                 }
+                // Window Maker theme: a filesystem path, no validation
+                // here (a missing file is reported at startup, and the
+                // built-in theme keeps the session usable).
+                "wm-theme" => config.wm_theme = Some(single_string(node)?),
                 "workspaces" => config.workspaces = parse_workspaces(node)?,
                 "language" => {
                     config.language = match single_string(node)?.as_str() {

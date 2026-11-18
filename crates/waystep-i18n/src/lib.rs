@@ -475,6 +475,16 @@ const TABLE: &[Row] = &[
     ),
     ("Dock", ["Dock", "Dock", "Dock", "Dock", "Dock"]),
     (
+        "Thème Window Maker",
+        [
+            "Window Maker theme",
+            "Window-Maker-Thema",
+            "Tema Window Maker",
+            "Tema Window Maker",
+            "Tema Window Maker",
+        ],
+    ),
+    (
         "Réglages…",
         [
             "Settings…",
