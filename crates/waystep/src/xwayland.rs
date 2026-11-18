@@ -152,7 +152,9 @@ fn net_wm_icon(
         if w == 0 || h == 0 || pixels > rest.len() {
             break; // malformed or truncated: we keep what we have found.
         }
-        if best.is_none_or(|(bw, bh, _)| w * h > bw * bh) {
+        if best
+            .is_none_or(|(bw, bh, _)| u64::from(w) * u64::from(h) > u64::from(bw) * u64::from(bh))
+        {
             best = Some((w, h, &rest[2..pixels]));
         }
         rest = &rest[pixels..];

@@ -137,8 +137,8 @@ pub enum Command {
     /// Miniaturizes every window of the current workspace (Window
     /// Maker's "Iconify All"): `crate::session`.
     IconifyAll,
-    /// Miniaturizes the other windows of the focused application (Window
-    /// Maker's "Hide Others"): `crate::session`.
+    /// Hides every application but the focused one (Window Maker's
+    /// "Hide Others"): `crate::session`.
     HideOthers,
     /// Sorts the icons of the miniaturized windows (Window Maker's
     /// "Arrange Icons"): `crate::session`.
@@ -1294,7 +1294,7 @@ impl Waystep {
                 // dies with the process), so the equivalent is a full
                 // re-read of the configuration, like `waystep msg reload`.
                 if let Err(err) = self.reload_config() {
-                    tracing::warn!("restart : rechargement en échec ({err})");
+                    tracing::warn!(%err, "restart: configuration reload failed");
                 }
             }
             Command::Exit { save } => {

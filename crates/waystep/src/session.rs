@@ -14,10 +14,11 @@
 //! it was miniaturized.
 //!
 //! The command line of a live window comes from the kernel:
-//! `/proc/<pid>/cmdline`, split on the null bytes. This works for
-//! Wayland clients; for X11 clients the pid seen through the Wayland
-//! connection is Xwayland's own, so those entries are dropped rather
-//! than restoring an Xwayland command line later.
+//! `/proc/<pid>/cmdline`, split on the null bytes. The pid comes from the
+//! Wayland connection's credentials for a Wayland client, and from the
+//! `_NET_WM_PID` property for an X11 client. An X11 window without that
+//! property would only give Xwayland's own pid: such entries (command
+//! line `Xwayland …`) are dropped rather than restoring an Xwayland.
 //!
 //! Restoring happens at startup (see the session management step): this
 //! module only *writes*.
@@ -51,38 +52,54 @@ impl Waystep {
     }
 
     /// Restores the saved session (`session.kdl`, written by "Save
-    /// Session" or by an exit with saving). Called once, at startup,
-    /// after the persistent state is loaded: one process per entry,
-    /// each one tagged so that its window can be put back where it was
-    /// (`apply_restore`, called when the window is first displayed).
+    /// Session" or by an exit with saving). Called once, with the startup
+    /// programs (`launch_startup_programs`, once XWayland is ready): one
+    /// process per distinct command line, each one tagged with the saved
+    /// placements of its windows, in order, so that they can be put back
+    /// where they were (`apply_restore`, called when a window is first
+    /// displayed). An application saved with three windows is launched
+    /// once, not three times.
     ///
-    /// A missing file starts an empty session; a corrupt file is
-    /// reported and ignored (the session waits, the compositor still
-    /// starts).
-    pub fn restore_session(&mut self) {
+    /// Returns the number of applications launched. A missing file starts
+    /// an empty session; a corrupt file is reported and ignored (the
+    /// compositor still starts).
+    ///
+    /// Known limit: a launcher that hands over to another process (a
+    /// shell script that `exec`s is fine, one that forks and exits is
+    /// not; single-instance applications that pass the request to a
+    /// running instance) gives windows whose pid is not the one launched:
+    /// they open, but where the placement policy puts them.
+    pub fn restore_session(&mut self) -> usize {
         let Some(config) = self.config_path() else {
-            return;
+            return 0;
         };
         let path = Session::path_for(&config);
-        let Ok(session) = Session::load(&path) else {
-            tracing::warn!("session illisible, ignorée");
-            return;
+        let session = match Session::load(&path) {
+            Ok(s) => s,
+            Err(err) => {
+                tracing::warn!(%err, "unreadable session, ignored");
+                return 0;
+            }
         };
-        if session.apps.is_empty() {
-            return;
+        let groups = group_by_command(session.apps);
+        if groups.is_empty() {
+            return 0;
         }
         tracing::info!(
-            count = session.apps.len(),
-            "restauration de la session ({})",
+            count = groups.len(),
+            "restoring the session ({})",
             path.display()
         );
-        for app in session.apps {
-            if let Some(pid) = crate::spawn(&app.command) {
-                self.pending_restore.push((pid, app));
+        let mut launched = 0;
+        for (command, placements) in groups {
+            if let Some(pid) = crate::spawn(&command) {
+                self.pending_restore.push((pid, placements));
+                launched += 1;
             } else {
-                tracing::warn!(command = ?app.command, "session : lancement impossible");
+                tracing::warn!(?command, "session: cannot launch");
             }
         }
+        launched
     }
 
     /// Puts a newly displayed window back where its saved session entry
@@ -102,7 +119,12 @@ impl Waystep {
         let Some(idx) = self.pending_restore.iter().position(|(p, _)| *p == pid) else {
             return;
         };
-        let (_, app) = self.pending_restore.remove(idx);
+        // The next saved window of that process; the entry goes once all
+        // its windows are placed.
+        let app = self.pending_restore[idx].1.remove(0);
+        if self.pending_restore[idx].1.is_empty() {
+            self.pending_restore.remove(idx);
+        }
         let serial = smithay::utils::SERIAL_COUNTER.next_serial();
         if app.x != 0 || app.y != 0 {
             self.relocate(window, Point::new(app.x, app.y));
@@ -141,27 +163,20 @@ impl Waystep {
         }
     }
 
-    /// Miniaturizes the other windows of the focused application
-    /// (Window Maker's "Hide Others"): they keep their position on the
-    /// workspace, they are restored by clicking their icons.
+    /// Hides every application but the focused one (Window Maker's
+    /// "Hide Others"): the same operation as the "Hide others" entry of
+    /// an appicon's menu (`appicons.rs`), applied to the application of
+    /// the focused window. The hidden applications come back through
+    /// their appicons.
     pub fn hide_others(&mut self) {
         let Some(focused) = self.focused_window() else {
             return;
         };
-        let (_, app_id) = shell::title_and_app_id(&focused);
-        if app_id.is_empty() {
+        let id = crate::dock::window_id(&focused);
+        if id.is_empty() {
             return;
         }
-        let windows: Vec<Window> = self
-            .space
-            .elements()
-            .filter(|w| *w != &focused)
-            .filter(|w| shell::title_and_app_id(w).1.eq_ignore_ascii_case(&app_id))
-            .cloned()
-            .collect();
-        for w in windows {
-            self.miniaturize(&w, smithay::utils::SERIAL_COUNTER.next_serial());
-        }
+        self.app_op(crate::appicons::AppOp::HideOthers, &id);
     }
 
     /// Sorts the icons of the miniaturized windows alphabetically, which
@@ -198,9 +213,9 @@ impl Waystep {
             return;
         };
         match Session::clear(&path) {
-            Ok(true) => tracing::info!("session effacée ({})", path.display()),
+            Ok(true) => tracing::info!("session cleared ({})", path.display()),
             Ok(false) => {}
-            Err(err) => tracing::warn!(%err, "session non effacée"),
+            Err(err) => tracing::warn!(%err, "session not cleared"),
         }
     }
 
@@ -282,8 +297,8 @@ impl Waystep {
         };
         let path = Session::path_for(&config);
         match session.save(&path) {
-            Ok(()) => tracing::info!("session sauvegardée ({})", path.display()),
-            Err(err) => tracing::warn!(%err, "session non sauvegardée"),
+            Ok(()) => tracing::info!("session saved ({})", path.display()),
+            Err(err) => tracing::warn!(%err, "session not saved"),
         }
     }
 }
@@ -325,6 +340,19 @@ fn session_entry(
         width: geometry.size.w,
         height: geometry.size.h,
     })
+}
+
+/// Saved entries grouped by command line, in order of first appearance:
+/// one launch per distinct command, with the placements of its windows.
+pub fn group_by_command(apps: Vec<SessionApp>) -> Vec<(Vec<String>, Vec<SessionApp>)> {
+    let mut groups: Vec<(Vec<String>, Vec<SessionApp>)> = Vec::new();
+    for app in apps {
+        match groups.iter_mut().find(|(c, _)| *c == app.command) {
+            Some((_, placements)) => placements.push(app),
+            None => groups.push((app.command.clone(), vec![app])),
+        }
+    }
+    groups
 }
 
 /// Asks a client to take the given size, as the resize grab does: an X11
@@ -385,4 +413,42 @@ fn pid_of(
     let surface = shell::toplevel_surface(window)?;
     let client = surface.client()?;
     client.get_credentials(display).ok().map(|c| c.pid as u32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app(cmd: &str, x: i32) -> SessionApp {
+        SessionApp {
+            command: cmd.split(' ').map(str::to_owned).collect(),
+            x,
+            ..Default::default()
+        }
+    }
+
+    /// Three windows of one application: one launch, three placements in
+    /// order; a different command line is another launch.
+    #[test]
+    fn one_launch_per_command() {
+        let groups = group_by_command(vec![
+            app("foot", 1),
+            app("firefox", 2),
+            app("foot", 3),
+            app("foot -e htop", 4),
+            app("foot", 5),
+        ]);
+        let summary: Vec<(String, Vec<i32>)> = groups
+            .iter()
+            .map(|(c, p)| (c.join(" "), p.iter().map(|a| a.x).collect()))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("foot".to_owned(), vec![1, 3, 5]),
+                ("firefox".to_owned(), vec![2]),
+                ("foot -e htop".to_owned(), vec![4]),
+            ]
+        );
+    }
 }

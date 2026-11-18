@@ -437,26 +437,37 @@ if kill -0 "$WS" 2>/dev/null; then ko "Session → Exit → Save session and exi
 WS=""
 
 # --- Session restore on startup --------------------------------------------
-# Where Window Maker restarts the saved applications: a window is open,
-# the session saved by the menu, Waystep quit by the shortcut (without
-# saving: the entry of the menu stays), Waystep restarted with the same
-# configuration — the saved application is re-launched.
-echo "== Restauration de session"
+# Where Window Maker restarts the saved applications: a window is open and
+# moved, the session saved by the menu, Waystep quit by the shortcut
+# (without saving: the saved file stays as it is), Waystep restarted with
+# the same configuration — the saved application is re-launched and put
+# back where it was. (The re-launched process writes to Waystep's log, not
+# to client-save.log: the check is on screen.)
+echo "== Session restore"
 rm -f "$OUT/session.kdl"
 KEEP_STATE=1 start "$OUT/menu.kdl" -c true
-client save window --title Restaurée --color 5050c0
-expect_line "fenêtre de la session ouverte" save "^configure "
+client save window --title Restored --color 5050c0
+expect_line "session window open" save "^configure "
 sleep 1
+SESSION_BLUE="srgb(80,80,192)"
+# Alt+drag by (0, +400): away from the place smart placement gives, and
+# clear of the root menu opened at (600,400).
+xdotool keydown alt; drag 100 100 100 500; xdotool keyup alt
+shot 70a-session-moved
+check "window moved before saving" "$SESSION_BLUE" "$(pixel 70a-session-moved 50 470)"
 xdotool mousemove 600 400 click 3; sleep 1
 xdotool mousemove 630 521; sleep 1
 click 700 521
 sleep 1
-if grep -q waystep-testclient "$OUT/session.kdl"; then ok "Save Session enregistre l'application"; else ko "Save Session enregistre l'application"; fi
+check "Save Session writes the application" 1 "$(grep -c 'waystep-testclient' "$OUT/session.kdl" 2>/dev/null)"
 stop
 KEEP_STATE=1 start "$OUT/menu.kdl" -c true
-expect_line "la session est restaurée : application relancée" save "^configure "
-sleep 1
+sleep 3
+shot 70b-session-restored
+check "session restored: application launched again, at its place" "$SESSION_BLUE" "$(pixel 70b-session-restored 50 470)"
+check "… not where a new window would open" "$BG" "$(pixel 70b-session-restored 60 60)"
 stop
+pkill -f -- '--title Restored' 2>/dev/null
 rm -f "$OUT/session.kdl"
 
 # --- Workspaces and Clip -----------------------------------------------------
@@ -1311,12 +1322,13 @@ KDL
 start "$OUT/attrs2.kdl" -c true
 client atb window --color 3a7d44
 wait_line atb "^configure" 5 >/dev/null; sleep 1
-shot 183-sans-boutons
-check "no-resizebar : rien sous le contenu" "$BG" "$(pixel 183-sans-boutons 100 274)"
+shot 183-no-buttons
+check "no-resizebar: nothing below the content" "$BG" "$(pixel 183-no-buttons 100 274)"
 : >"$OUT/client-atb.log"
 xdotool mousemove 336 59 click 1; sleep 1
-shot 184-clic-sans-bouton
-check "no-titlebar-buttons : le clic sur la case du bouton ferme-pas" "$GREEN" "$(pixel 184-clic-sans-bouton 100 150)"
+shot 184-click-no-button
+check "no-titlebar-buttons: a click where the close button was does not close" "$GREEN" "$(pixel 184-click-no-button 100 150)"
+stop
 # full-maximize: the window covers the whole host window (1280 wide),
 # not just the usable area (1216, the dock column left out).
 sed -i 's/    no-titlebar-buttons/    full-maximize/; /    no-resizebar/d' "$OUT/attrs2.kdl"
@@ -1324,9 +1336,9 @@ start "$OUT/attrs2.kdl" -c true
 client atm window --color 3a7d44
 wait_line atm "^configure" 5 >/dev/null; sleep 1
 xdotool key --clearmodifiers ctrl+alt+m
-expect_line "full-maximize : toute la sortie" atm "^configure 1280 770 maximized=true"
+expect_line "full-maximize: the whole output" atm "^configure 1280 770 maximized=true"
 sleep 1
-shot 185-plein-max
+shot 185-full-max
 stop
 # start-hidden (like StartMiniaturized): the window is iconified as soon
 # as it appears; only its appicon remains, at the bottom-left slot (0–64,
@@ -1335,10 +1347,10 @@ sed -i 's/    full-maximize/    start-hidden/' "$OUT/attrs2.kdl"
 start "$OUT/attrs2.kdl" -c true
 client ath window --color 3a7d44
 wait_line ath "^configure" 5 >/dev/null; sleep 1
-shot 186-cachee
-not_bg() { [ "$(pixel "$1" "$2" "$3")" = "$BG" ] && echo bg || echo autre; }
-check "start-hidden : la fenêtre ne s'affiche pas" "$BG" "$(pixel 186-cachee 100 150)"
-check "start-hidden : son appicon est en bas à gauche" autre "$(not_bg 186-cachee 32 768)"
+shot 186-hidden
+not_bg() { [ "$(pixel "$1" "$2" "$3")" = "$BG" ] && echo bg || echo other; }
+check "start-hidden: the window is not shown" "$BG" "$(pixel 186-hidden 100 150)"
+check "start-hidden: its appicon is at the bottom left" other "$(not_bg 186-hidden 32 768)"
 stop
 # Window menu → Options: "Always on top", then "Remember for this
 # application" writes the app block. Options is the 7th entry of the window

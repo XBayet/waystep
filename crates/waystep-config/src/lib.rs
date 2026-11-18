@@ -207,10 +207,12 @@ pub struct AppAttributes {
     /// Maximized windows cover the whole output, ignoring the dock and
     /// the layer-shell bars (`FullMaximize`).
     pub full_maximize: bool,
-    /// When the application provides no icon (no `icon` attribute, nothing
-    /// in the icon theme), Waystep builds the appicon from the window
-    /// itself (`EmulateAppIcon`): for an X11 window, its `_NET_WM_ICON`
-    /// property, the standard way icon-less X11 applications ship one.
+    /// `EmulateAppIcon`. In Window Maker, it gives an appicon to an
+    /// application that does not provide one; Waystep already gives one to
+    /// every application, so the flag means here: when nothing else gives
+    /// an icon (no `icon` attribute, nothing in the icon theme), build it
+    /// from the window itself — for an X11 window, its `_NET_WM_ICON`
+    /// property.
     pub emulate_app_icon: bool,
     /// Icon name used for the appicons of this application.
     pub icon: Option<String>,
@@ -429,8 +431,8 @@ pub enum MenuItem {
     /// Miniaturizes every window of the current workspace (Window
     /// Maker's "Iconify All").
     IconifyAll,
-    /// Miniaturizes the other windows of the focused application
-    /// (Window Maker's "Hide Others").
+    /// Hides every application but the focused one (Window Maker's
+    /// "Hide Others").
     HideOthers,
     /// Saves the running applications as the session to restore at
     /// startup (`session.kdl`).

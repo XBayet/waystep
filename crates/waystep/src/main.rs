@@ -617,10 +617,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     data.startup = Some(cli.command.clone());
     data.config_file = cli.config.clone();
     data.load_persisted_state();
-    // Saved session (Window Maker's restore): re-launches the saved
-    // applications; their windows find their way back through
-    // `apply_restore` at their first display.
-    data.restore_session();
     ipc::listen(&mut event_loop, &mut data);
     let xwayland_available = std::env::var_os("PATH")
         .is_some_and(|path| std::env::split_paths(&path).any(|d| d.join("Xwayland").is_file()));
