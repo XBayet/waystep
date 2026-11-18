@@ -168,7 +168,7 @@ impl Dispatch<WaystepDockappManagerV1, ()> for Waystep {
                 if compositor::give_role(&surface, ROLE).is_err() {
                     manager.post_error(
                         waystep_dockapp_manager_v1::Error::Role,
-                        "la surface a déjà un rôle",
+                        "the surface already has a role",
                     );
                     return;
                 }
@@ -190,7 +190,7 @@ impl Dispatch<WaystepDockappManagerV1, ()> for Waystep {
                     .ok()
                     .and_then(|c| state.dockapp_slots.get(&(c.pid as u32)).copied())
                     .unwrap_or(usize::MAX);
-                tracing::info!(%app_id, slot, "dock-app connectée");
+                tracing::info!(%app_id, slot, "dock-app connected");
                 state.dockapps.push(DockApp {
                     source: DockAppSource::Native { resource, surface },
                     app_id,
@@ -232,7 +232,7 @@ impl Dispatch<WaystepDockappV1, ()> for Waystep {
         state.dockapps.retain(|d| {
             let keep = !matches!(&d.source, DockAppSource::Native { resource: r, .. } if r.id() == resource.id());
             if !keep {
-                tracing::info!(app_id = %d.app_id, "dock-app retirée");
+                tracing::info!(app_id = %d.app_id, "dock-app removed");
             }
             keep
         });

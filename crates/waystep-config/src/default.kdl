@@ -84,12 +84,12 @@ menu "Waystep" {
     applications
     windows
     workspaces
-    submenu "Réglages" {
+    submenu "Settings" {
         themes
-        item "Préférences" { spawn "waystep-prefs"; }
+        item "Preferences" { spawn "waystep-prefs"; }
     }
     submenu "Session" {
-        item "Quitter Waystep" { quit; }
+        item "Exit Waystep" { quit; }
     }
 }
 

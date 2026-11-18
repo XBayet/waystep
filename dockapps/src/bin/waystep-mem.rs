@@ -12,7 +12,7 @@ use waystep_dockapps::{launch, monitors::Memory, sources::Sys};
 fn main() {
     launch(
         "waystep-mem",
-        "mémoire et swap utilisés.",
+        "memory and swap used.",
         "waystep-mem",
         |_, _| Memory::new(Sys::default()),
     );

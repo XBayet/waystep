@@ -133,7 +133,7 @@ impl Waystep {
             }
             Action::Close => match self.focused_window() {
                 Some(w) => crate::shell::close_window(&w),
-                None => tracing::debug!("close : aucune fenêtre n'a le focus"),
+                None => tracing::debug!("close: no window has the focus"),
             },
             Action::Quit => self.loop_signal.stop(),
             Action::Maximize => {

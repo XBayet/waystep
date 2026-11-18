@@ -198,12 +198,12 @@ mod tests {
 
     #[test]
     fn parse_fortunes_splits_on_percent_lines() {
-        let entries = parse_fortunes("Première phrase.\n%\nDeuxième,\nsur deux lignes.\n%\n");
+        let entries = parse_fortunes("First sentence.\n%\nSecond,\non two lines.\n%\n");
         assert_eq!(
             entries,
             vec![
-                "Première phrase.".to_owned(),
-                "Deuxième,\nsur deux lignes.".to_owned()
+                "First sentence.".to_owned(),
+                "Second,\non two lines.".to_owned()
             ]
         );
         assert!(parse_fortunes("").is_empty());
@@ -232,9 +232,9 @@ mod tests {
 
     #[test]
     fn without_entries_the_fallback_is_shown() {
-        let mut f = Fortune::new(Some("/chemin/inexistant".into()), Lang::Fr);
+        let mut f = Fortune::new(Some("/path/that/does/not/exist".into()), Lang::En);
         assert_eq!(f.current(), None);
         assert!(!f.advance());
-        assert_eq!(f.lines(), vec!["pas de fortune"]);
+        assert_eq!(f.lines(), vec!["no fortune"]);
     }
 }

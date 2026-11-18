@@ -346,7 +346,7 @@ mod tests {
     /// sampling does not ask for a redraw.
     #[test]
     fn without_cpufreq_there_is_no_sensor() {
-        let sys = fixture("cpufreq-vide", &[("proc/stat", "cpu 1 0 0 1\n")]);
+        let sys = fixture("cpufreq-empty", &[("proc/stat", "cpu 1 0 0 1\n")]);
         let mut app = CpuFreq::new(sys);
         assert!(!app.sample());
         assert_eq!(app.freqs, None);

@@ -13,7 +13,7 @@ use waystep_dockapps::{launch, monitors::Cpu, sources::Sys};
 fn main() {
     launch(
         "waystep-cpu",
-        "occupation du processeur ; un clic affiche une jauge par cœur.",
+        "CPU usage; a click shows one gauge per core.",
         "waystep-cpu",
         |_, _| Cpu::new(Sys::default()),
     );

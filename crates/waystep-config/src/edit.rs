@@ -147,7 +147,7 @@ impl ConfigEditor {
             .nodes()
             .first()
             .cloned()
-            .expect("fragment KDL d'un seul nœud");
+            .expect("KDL fragment of a single node");
         // Step 2: find the node to replace, then borrow the node list for
         // writing. The order matters: `find` borrows `self` for reading,
         // which is impossible while `nodes` (a mutable borrow) is alive.
@@ -221,7 +221,7 @@ impl ConfigEditor {
             .nodes()
             .first()
             .map(|n| n.name().value().to_owned())
-            .ok_or_else(|| crate::invalid("fragment", "un nœud KDL est attendu"))?;
+            .ok_or_else(|| crate::invalid("fragment", "a KDL node is expected"))?;
         self.put(&name, first_arg, snippet)
     }
 
@@ -301,7 +301,7 @@ impl ConfigEditor {
         }
         // Step 3: access the block's children (`ensure_children` creates
         // the `{ }` part if the node had none).
-        let i = self.find(block, None).expect("bloc présent");
+        let i = self.find(block, None).expect("block present");
         let binds = &mut self.doc.nodes_mut()[i];
         let children = binds.ensure_children();
         let nodes = children.nodes_mut();
@@ -647,7 +647,7 @@ mod tests {
     #[test]
     fn keeps_comments_and_replaces_in_place() {
         let mut e = editor(
-            "// mon terminal\nterminal \"foot\"\n\n// mes écrans\noutput \"DP-1\" { scale 2.0; }\n",
+            "// my terminal\nterminal \"foot\"\n\n// my screens\noutput \"DP-1\" { scale 2.0; }\n",
         );
         e.set_strings("terminal", &["alacritty".into()]).unwrap();
         e.set_output(&OutputConfig {
@@ -663,8 +663,8 @@ mod tests {
         })
         .unwrap();
         let text = e.text();
-        assert!(text.contains("// mon terminal\nterminal"), "{text}");
-        assert!(text.contains("// mes écrans\noutput"), "{text}");
+        assert!(text.contains("// my terminal\nterminal"), "{text}");
+        assert!(text.contains("// my screens\noutput"), "{text}");
         let c = e.config().unwrap();
         assert_eq!(c.terminal, ["alacritty"]);
         let dp = c.output("DP-1").unwrap();
@@ -754,12 +754,12 @@ mod tests {
     /// the `binds` block if it is missing.
     #[test]
     fn binds_are_merged() {
-        let mut e = editor("// mes raccourcis\nbinds {\n    \"Super+Q\" { close; }\n    \"Alt+1\" { workspace 3; }\n}\n");
+        let mut e = editor("// my shortcuts\nbinds {\n    \"Super+Q\" { close; }\n    \"Alt+1\" { workspace 3; }\n}\n");
         e.set_bind("Alt+1", "workspace 1").unwrap();
         e.set_bind("Alt+Ctrl+Right", "workspace-next").unwrap();
         let c = e.config().unwrap();
         assert_eq!(c.binds.len(), 3);
-        assert!(e.text().contains("// mes raccourcis"));
+        assert!(e.text().contains("// my shortcuts"));
         assert!(
             e.text()
                 .contains("    Alt+Ctrl+Right { workspace-next; }\n}"),
@@ -813,7 +813,7 @@ mod tests {
         locale.set("paper", Some("fr_FR.UTF-8".into()));
         e.set_locale(&locale).unwrap();
         e.set_language(Language::En).unwrap();
-        e.set_workspaces(&["Un".into(), "Deux".into()]).unwrap();
+        e.set_workspaces(&["One".into(), "Two".into()]).unwrap();
         e.set_bool("xwayland", false).unwrap();
         e.set_placement(Placement::Center).unwrap();
         e.set_dock(
@@ -834,7 +834,7 @@ mod tests {
             [("LANG", "fr_FR.UTF-8"), ("LC_PAPER", "fr_FR.UTF-8")]
         );
         assert_eq!(c.language, Language::En);
-        assert_eq!(c.workspaces, ["Un", "Deux"]);
+        assert_eq!(c.workspaces, ["One", "Two"]);
         assert!(!c.xwayland);
         assert_eq!(c.placement, Placement::Center);
         assert_eq!(c.dock[0].command, ["firefox", "--new-window"]);

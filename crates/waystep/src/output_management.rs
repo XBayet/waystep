@@ -302,7 +302,7 @@ impl Waystep {
         if pending.used {
             config.post_error(
                 zwlr_output_configuration_v1::Error::AlreadyUsed,
-                "configuration déjà appliquée ou testée",
+                "configuration already applied or tested",
             );
             return;
         }
@@ -320,7 +320,7 @@ impl Waystep {
         {
             config.post_error(
                 zwlr_output_configuration_v1::Error::UnconfiguredHead,
-                "toutes les sorties doivent être activées ou désactivées",
+                "all outputs must be enabled or disabled",
             );
             return;
         }
@@ -332,7 +332,7 @@ impl Waystep {
             let Some(conf) = conf else {
                 tracing::info!(
                     output = output.name(),
-                    "extinction d'un écran : non prise en charge"
+                    "turning an output off: not supported"
                 );
                 config.failed();
                 return;
@@ -345,7 +345,7 @@ impl Waystep {
                     if !crate::outputs::is_nested(output) {
                         tracing::info!(
                             output = output.name(),
-                            "mode personnalisé : non pris en charge sur un vrai écran"
+                            "custom mode: not supported on a real output"
                         );
                         config.failed();
                         return;
@@ -383,7 +383,7 @@ impl Waystep {
             for (output, mode, transform, scale, position) in changes {
                 if let Some((mode, custom)) = mode {
                     if !self.set_output_mode(&output, mode, custom) {
-                        tracing::warn!(output = output.name(), ?mode, "changement de mode refusé");
+                        tracing::warn!(output = output.name(), ?mode, "mode change refused");
                         config.failed();
                         self.output_management_refresh();
                         return;
@@ -405,7 +405,7 @@ impl Waystep {
                     ?transform,
                     ?scale,
                     ?position,
-                    "sortie réglée"
+                    "output configured"
                 );
             }
             // Open menus referred to the old geometry.
@@ -589,7 +589,7 @@ impl Dispatch<ZwlrOutputConfigurationV1, ConfigData, Waystep> for Waystep {
                     data_init.init(id, (data.clone(), usize::MAX));
                     config.post_error(
                         zwlr_output_configuration_v1::Error::AlreadyConfiguredHead,
-                        "sortie déjà configurée",
+                        "output already configured",
                     );
                     return;
                 }
@@ -607,7 +607,7 @@ impl Dispatch<ZwlrOutputConfigurationV1, ConfigData, Waystep> for Waystep {
                 if pending.heads.iter().any(|(o, _)| *o == output) {
                     config.post_error(
                         zwlr_output_configuration_v1::Error::AlreadyConfiguredHead,
-                        "sortie déjà configurée",
+                        "output already configured",
                     );
                     return;
                 }
@@ -643,7 +643,7 @@ impl Dispatch<ZwlrOutputConfigurationHeadV1, ConfigHeadData, Waystep> for Wayste
         // Small local closure for the "setting already given" error, shared
         // by every branch.
         let already = |res: &ZwlrOutputConfigurationHeadV1| {
-            res.post_error(Error::AlreadySet, "réglage déjà donné");
+            res.post_error(Error::AlreadySet, "setting already given");
         };
         match request {
             Request::SetMode { mode } => {
@@ -652,7 +652,7 @@ impl Dispatch<ZwlrOutputConfigurationHeadV1, ConfigHeadData, Waystep> for Wayste
                 }
                 match mode.data::<(Output, Mode)>() {
                     Some((_, m)) => conf.mode = Some(*m),
-                    None => res.post_error(Error::InvalidMode, "mode inconnu"),
+                    None => res.post_error(Error::InvalidMode, "unknown mode"),
                 }
             }
             Request::SetCustomMode {
@@ -664,7 +664,7 @@ impl Dispatch<ZwlrOutputConfigurationHeadV1, ConfigHeadData, Waystep> for Wayste
                     return already(res);
                 }
                 if width <= 0 || height <= 0 || refresh < 0 {
-                    return res.post_error(Error::InvalidCustomMode, "mode invalide");
+                    return res.post_error(Error::InvalidCustomMode, "invalid mode");
                 }
                 conf.custom_mode = Some((width, height, refresh));
             }
@@ -683,7 +683,7 @@ impl Dispatch<ZwlrOutputConfigurationHeadV1, ConfigHeadData, Waystep> for Wayste
                 match transform {
                     WEnum::Value(t) => conf.transform = Some(t.into()),
                     WEnum::Unknown(_) => {
-                        res.post_error(Error::InvalidTransform, "rotation inconnue")
+                        res.post_error(Error::InvalidTransform, "unknown rotation")
                     }
                 }
             }
@@ -692,7 +692,7 @@ impl Dispatch<ZwlrOutputConfigurationHeadV1, ConfigHeadData, Waystep> for Wayste
                     return already(res);
                 }
                 if scale <= 0.0 {
-                    return res.post_error(Error::InvalidScale, "échelle invalide");
+                    return res.post_error(Error::InvalidScale, "invalid scale");
                 }
                 conf.scale = Some(scale);
             }

@@ -16,7 +16,7 @@ pub use waystep_i18n::{tr, workspace_name};
 ///
 /// The compositor's environment variables are inherited by every program it
 /// launches. In `Auto` mode, the language follows the configured locale,
-/// then the environment, and French as a last resort.
+/// then the environment, and English as a last resort.
 pub fn apply(config: &Config) {
     for (var, value) in config.locale.variables() {
         std::env::set_var(var, value);
@@ -34,7 +34,7 @@ pub fn apply(config: &Config) {
             .as_deref()
             .and_then(waystep_i18n::from_locale)
             .or_else(waystep_i18n::from_env)
-            .unwrap_or(Lang::Fr),
+            .unwrap_or(Lang::En),
     };
     waystep_i18n::set(lang);
 }

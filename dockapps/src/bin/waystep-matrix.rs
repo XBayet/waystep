@@ -12,7 +12,7 @@ use waystep_dockapps::{launch, matrix::Matrix};
 fn main() {
     launch(
         "waystep-matrix",
-        "pluie numérique de glyphes qui tombent en colonnes ; un clic relance les colonnes.",
+        "digital rain of glyphs falling in columns; a click restarts the columns.",
         "waystep-matrix",
         |_, _| Matrix::new(),
     );

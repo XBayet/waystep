@@ -435,8 +435,8 @@ mod tests {
         assert_eq!(sky_from_code(0), Sky::Clear);
         assert_eq!(sky_from_code(2), Sky::Partly);
         assert_eq!(sky_from_code(3), Sky::Cloudy);
-        assert_eq!(sky_from_code(45), Sky::Fog, "brouillard");
-        assert_eq!(sky_from_code(48), Sky::Fog, "givre en brouillard");
+        assert_eq!(sky_from_code(45), Sky::Fog, "fog");
+        assert_eq!(sky_from_code(48), Sky::Fog, "rime as fog");
         assert_eq!(sky_from_code(63), Sky::Rain);
         assert_eq!(sky_from_code(73), Sky::Snow);
         assert_eq!(sky_from_code(95), Sky::Storm);

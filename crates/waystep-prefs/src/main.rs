@@ -30,7 +30,7 @@ fn main() -> std::process::ExitCode {
     if let [flag, n] = args.as_slice() {
         if flag == "--launcher" {
             let Ok(index) = n.parse::<usize>() else {
-                eprintln!("--launcher : numéro de lanceur attendu");
+                eprintln!("--launcher: launcher number expected");
                 return std::process::ExitCode::FAILURE;
             };
             let code = launcher::run(index);

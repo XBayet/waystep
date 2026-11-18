@@ -15,8 +15,8 @@ use waystep_dockapps::{
 fn main() {
     launch(
         "waystep-sun",
-        "lever et coucher du Soleil du jour, sur un arc de ciel.",
-        "waystep-sun [--lat DEGRÉS] [--lon DEGRÉS]",
+        "today's sunrise and sunset, on an arc of sky.",
+        "waystep-sun [--lat DEGREES] [--lon DEGREES]",
         |args, _| SunApp::new(place_from_args(args)),
     );
 }

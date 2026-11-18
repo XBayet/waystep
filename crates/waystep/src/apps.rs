@@ -85,22 +85,22 @@ impl App {
 /// Constant array of pairs (`&[(…)]`: a slice of tuples), walked in order;
 /// several categories may share a label.
 const CATEGORIES: &[(&str, &str)] = &[
-    ("AudioVideo", "Multimédia"),
-    ("Audio", "Multimédia"),
-    ("Video", "Multimédia"),
-    ("Development", "Développement"),
-    ("Education", "Éducation"),
-    ("Game", "Jeux"),
-    ("Graphics", "Graphisme"),
+    ("AudioVideo", "Multimedia"),
+    ("Audio", "Multimedia"),
+    ("Video", "Multimedia"),
+    ("Development", "Development"),
+    ("Education", "Education"),
+    ("Game", "Games"),
+    ("Graphics", "Graphics"),
     ("Network", "Internet"),
-    ("Office", "Bureautique"),
-    ("Science", "Sciences"),
-    ("Settings", "Réglages"),
-    ("System", "Système"),
-    ("Utility", "Accessoires"),
+    ("Office", "Office"),
+    ("Science", "Science"),
+    ("Settings", "Settings"),
+    ("System", "System"),
+    ("Utility", "Accessories"),
 ];
 /// Label of applications without a recognized main category.
-const OTHER: &str = "Autres";
+const OTHER: &str = "Other";
 
 /// `applications/` folders in order of priority ($XDG_DATA_HOME first).
 ///
@@ -169,10 +169,10 @@ pub fn scan(dirs: &[PathBuf], locale: Option<&str>) -> Vec<App> {
     apps
 }
 
-/// Applications grouped by category (alphabetical order, "Autres" last).
+/// Applications grouped by category (alphabetical order, "Other" last).
 ///
 /// The sort key is the pair ("is it Autres?", label): since `false` sorts
-/// before `true`, "Autres" comes after every other category, and a
+/// before `true`, "Other" comes after every other category, and a
 /// `BTreeMap` keeps its keys sorted. Labels are ordered by their UTF-8
 /// bytes (an accented initial sorts after the unaccented letters).
 /// Applications keep the order of the list received.
@@ -460,7 +460,7 @@ Exec=gedit --new-window
         let app = parse_desktop(text, Some("fr_FR")).unwrap();
         assert_eq!(app.name, "Éditeur de texte");
         assert_eq!(app.exec, ["gedit"]);
-        assert_eq!(app.category, "Accessoires");
+        assert_eq!(app.category, "Accessories");
         assert!(!app.terminal);
         assert_eq!(parse_desktop(text, Some("fr_CA")).unwrap().name, "Éditeur");
         assert_eq!(parse_desktop(text, None).unwrap().name, "Text Editor");
@@ -476,12 +476,12 @@ Exec=gedit --new-window
         let term = "[Desktop Entry]\nType=Application\nName=htop\nExec=htop\nTerminal=true\nCategories=Monitor;\n";
         let htop = parse_desktop(term, None).unwrap();
         assert!(htop.terminal);
-        assert_eq!(htop.category, "Autres");
+        assert_eq!(htop.category, "Other");
     }
 
     /// Ensures that the higher-priority folder masks the same identifier in a
     /// lower-priority folder, that subfolders are walked, that sorting by
-    /// name ignores case, and that "Autres" comes last.
+    /// name ignores case, and that "Other" comes last.
     #[test]
     fn scan_dedupes_and_groups() {
         let tmp = std::env::temp_dir().join(format!("waystep-apps-{}", std::process::id()));
@@ -494,9 +494,9 @@ Exec=gedit --new-window
             )
         };
         std::fs::write(high.join("a.desktop"), entry("Alpha", "Game")).unwrap();
-        std::fs::write(low.join("a.desktop"), entry("Alpha (ignoré)", "Game")).unwrap();
+        std::fs::write(low.join("a.desktop"), entry("Alpha (ignored)", "Game")).unwrap();
         std::fs::write(high.join("sub/b.desktop"), entry("beta", "Office")).unwrap();
-        std::fs::write(low.join("c.desktop"), entry("Gamma", "Rien")).unwrap();
+        std::fs::write(low.join("c.desktop"), entry("Gamma", "Nothing")).unwrap();
         let apps = scan(&[high, low], None);
         let names: Vec<_> = apps.iter().map(|a| a.name.as_str()).collect();
         assert_eq!(names, ["Alpha", "beta", "Gamma"]);
@@ -504,7 +504,7 @@ Exec=gedit --new-window
             .into_iter()
             .map(|(c, a)| (c, a.len()))
             .collect();
-        assert_eq!(groups, [("Bureautique", 1), ("Jeux", 1), ("Autres", 1)]);
+        assert_eq!(groups, [("Games", 1), ("Office", 1), ("Other", 1)]);
         std::fs::remove_dir_all(tmp).unwrap();
     }
 }

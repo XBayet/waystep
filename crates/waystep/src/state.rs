@@ -104,7 +104,7 @@ pub fn theme_from_config(builtin: &str, wm: Option<&str>) -> Theme {
     match waystep_render::wmtheme::load_over(&base, std::path::Path::new(path)) {
         Some(t) => t,
         None => {
-            tracing::warn!(path, "thème Window Maker illisible, thème intégré conservé");
+            tracing::warn!(path, "unreadable Window Maker theme, built-in theme kept");
             base
         }
     }
@@ -379,9 +379,9 @@ impl Waystep {
         };
         if let Err(err) = seat.add_keyboard(xkb, kb.repeat_delay, kb.repeat_rate) {
             tracing::error!(?err, layout = %kb.layout, variant = %kb.variant,
-                "disposition de clavier invalide, disposition par défaut utilisée");
+                "invalid keyboard layout, default layout used");
             seat.add_keyboard(Default::default(), kb.repeat_delay, kb.repeat_rate)
-                .expect("la disposition de clavier par défaut doit se charger");
+                .expect("the default keyboard layout must load");
         }
 
         // Notify clients that we have a pointer (mouse)
@@ -522,7 +522,7 @@ impl Waystep {
                     .display_handle
                     .insert_client(client_stream, Arc::new(ClientState::default()))
                 {
-                    tracing::warn!(%err, "client Wayland refusé");
+                    tracing::warn!(%err, "Wayland client refused");
                 }
             })
             .expect("Failed to init the wayland event source.");
@@ -542,7 +542,7 @@ impl Waystep {
                     // Safety: we don't drop the display
                     unsafe {
                         if let Err(err) = display.get_mut().dispatch_clients(state) {
-                            tracing::warn!(%err, "lecture des requêtes des clients");
+                            tracing::warn!(%err, "reading client requests");
                         }
                     }
                     // A client request may have changed the display.

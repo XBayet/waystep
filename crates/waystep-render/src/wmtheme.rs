@@ -612,7 +612,7 @@ static char * tile_xpm[] = {
     /// brushed (base theme) while the tiles take the style's color.
     #[test]
     fn a_style_loads_over_its_base_theme() {
-        let base = Theme::built_in("brushed-metal").expect("thème intégré");
+        let base = Theme::built_in("brushed-metal").expect("built-in theme");
         let s = style("{ IconBack = (solid, black); }");
         let t = from_style(&s, Path::new(""), &base);
         assert_eq!(t.tile_top, Rgba::rgb(0, 0, 0));
@@ -624,7 +624,7 @@ static char * tile_xpm[] = {
     fn a_malformed_theme_keeps_the_default() {
         // A directory without a style file, an unusable texture: nothing
         // panics, the caller keeps its theme.
-        assert_eq!(load(Path::new("/emplacement-factice")), None);
+        assert_eq!(load(Path::new("/fake-location")), None);
         // A texture whose color name is unknown: the key is ignored.
         let s = style("{ FTitleBack = (solid, pasune_couleur); }");
         let t = from_style(&s, Path::new(""), &Theme::default());

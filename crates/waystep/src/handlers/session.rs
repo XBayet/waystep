@@ -75,7 +75,7 @@ impl SessionLockHandler for Waystep {
     /// confirmation (`locker.lock()`) waits until each screen has been
     /// redrawn without the desktop (see [`Waystep::confirm_lock`]).
     fn lock(&mut self, confirmation: SessionLocker) {
-        tracing::info!("session verrouillée");
+        tracing::info!("session locked");
         // Step 1: switch to locked mode, forgetting the surfaces of a
         // previous lock.
         self.lock.locked = true;
@@ -106,7 +106,7 @@ impl SessionLockHandler for Waystep {
     /// The lock client has validated the password: everything comes back,
     /// and the keyboard goes to the topmost window.
     fn unlock(&mut self) {
-        tracing::info!("session déverrouillée");
+        tracing::info!("session unlocked");
         self.lock = Lock::default();
         // `elements()` walks the windows from back to front; `next_back()`
         // therefore takes the topmost one.

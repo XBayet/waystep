@@ -142,7 +142,7 @@ pub enum Command {
 pub enum EntryKind {
     Command(Command),
     Submenu(Menu),
-    /// Greyed-out entry ("Aucune fenêtre"…).
+    /// Greyed-out entry ("No windows"…).
     Disabled,
 }
 
@@ -356,7 +356,7 @@ fn toggle(label: &str, on: bool, cmd: Command) -> Entry {
     command(format!("{}{label}", if on { "✓ " } else { "" }), cmd)
 }
 
-/// Entries of a window's "Ancrer" (snap) submenu (current zone greyed out).
+/// Entries of a window's "Snap" (snap) submenu (current zone greyed out).
 fn snap_entries(
     window: &Window,
     current: Option<SnapZone>,
@@ -364,28 +364,28 @@ fn snap_entries(
 ) -> Vec<Entry> {
     use crate::layout::MaxAxis;
     let zones = [
-        ("Moitié gauche", SnapZone::Left),
-        ("Moitié droite", SnapZone::Right),
-        ("Moitié haute", SnapZone::Top),
-        ("Moitié basse", SnapZone::Bottom),
-        ("Quart haut gauche", SnapZone::TopLeft),
-        ("Quart haut droit", SnapZone::TopRight),
-        ("Quart bas gauche", SnapZone::BottomLeft),
-        ("Quart bas droit", SnapZone::BottomRight),
+        ("Left half", SnapZone::Left),
+        ("Right half", SnapZone::Right),
+        ("Top half", SnapZone::Top),
+        ("Bottom half", SnapZone::Bottom),
+        ("Top-left quarter", SnapZone::TopLeft),
+        ("Top-right quarter", SnapZone::TopRight),
+        ("Bottom-left quarter", SnapZone::BottomLeft),
+        ("Bottom-right quarter", SnapZone::BottomRight),
     ];
     // Each zone becomes an entry; the zone where the window is already
-    // snapped is greyed out. "Libérer" (release) only appears if it is
+    // snapped is greyed out. "Unsnap" (release) only appears if it is
     // snapped.
     // First the partial maximizations (Window Maker's "Other
     // maximization"), checked when active; then the snap zones.
     let mut entries: Vec<Entry> = [
         (
-            "Maximiser verticalement",
+            "Maximize vertically",
             MaxAxis::Vertical,
             WindowOp::MaximizeVertical,
         ),
         (
-            "Maximiser horizontalement",
+            "Maximize horizontally",
             MaxAxis::Horizontal,
             WindowOp::MaximizeHorizontal,
         ),
@@ -408,7 +408,7 @@ fn snap_entries(
         },
     }));
     if current.is_some() {
-        entries.push(command(tr("Libérer"), Command::Snap(window.clone(), None)));
+        entries.push(command(tr("Unsnap"), Command::Snap(window.clone(), None)));
     }
     entries
 }
@@ -455,15 +455,15 @@ impl Waystep {
                     kind: EntryKind::Submenu(applications_menu()),
                 },
                 MenuItem::Windows => Entry {
-                    label: tr("Fenêtres").into(),
+                    label: tr("Windows").into(),
                     kind: EntryKind::Submenu(self.window_list_menu()),
                 },
                 MenuItem::Workspaces => Entry {
-                    label: tr("Bureaux").into(),
+                    label: tr("Workspaces").into(),
                     kind: EntryKind::Submenu(self.workspaces_menu()),
                 },
                 MenuItem::Themes => Entry {
-                    label: tr("Thèmes").into(),
+                    label: tr("Themes").into(),
                     kind: EntryKind::Submenu(self.themes_menu()),
                 },
             })
@@ -495,13 +495,13 @@ impl Waystep {
             // Checked while loaded; choosing it removes the layer (the
             // path is set again in waystep-prefs).
             entries.push(toggle(
-                &format!("{} ({file})", tr("Thème Window Maker")),
+                &format!("{} ({file})", tr("Window Maker theme")),
                 true,
                 Command::WmThemeOff,
             ));
         }
         Menu {
-            title: tr("Thèmes").into(),
+            title: tr("Themes").into(),
             entries,
         }
     }
@@ -509,7 +509,7 @@ impl Waystep {
     /// List of windows, from topmost to bottommost, then the miniaturized
     /// windows.
     pub fn window_list_menu(&self) -> Menu {
-        // Label of a window: title, otherwise app_id, otherwise "(sans titre)".
+        // Label of a window: title, otherwise app_id, otherwise "(untitled)".
         // The `match` on a pair of booleans covers the four cases; `_`
         // accepts any value.
         let label = |w: &Window| {
@@ -517,7 +517,7 @@ impl Waystep {
             match (title.is_empty(), app_id.is_empty()) {
                 (false, _) => title,
                 (true, false) => app_id,
-                (true, true) => tr("(sans titre)").into(),
+                (true, true) => tr("(untitled)").into(),
             }
         };
         // Windows of the current workspace, from the top of the stack down.
@@ -554,19 +554,19 @@ impl Waystep {
                 .filter(|m| listed(&m.window))
                 .map(|m| {
                     command(
-                        format!("{} {}", label(&m.window), tr("(miniaturisée)")),
+                        format!("{} {}", label(&m.window), tr("(miniaturized)")),
                         Command::Focus(m.window.clone()),
                     )
                 }),
         );
         if entries.is_empty() {
             entries.push(Entry {
-                label: tr("Aucune fenêtre").into(),
+                label: tr("No windows").into(),
                 kind: EntryKind::Disabled,
             });
         }
         Menu {
-            title: tr("Fenêtres").into(),
+            title: tr("Windows").into(),
             entries,
         }
     }
@@ -592,14 +592,14 @@ impl Waystep {
         // Clip options, after the workspaces.
         entries.push(command(
             tr(if self.clip_collapsed {
-                "Déplier les icônes"
+                "Expand icons"
             } else {
-                "Replier les icônes"
+                "Collapse icons"
             }),
             Command::ToggleClipCollapsed,
         ));
         entries.push(toggle(
-            tr("Attirer les icônes"),
+            tr("Autoattract icons"),
             self.config.clip_attract,
             Command::ToggleClipAttract,
         ));
@@ -617,20 +617,20 @@ impl Waystep {
         };
         entries.push(can(
             n < crate::workspaces_edit::MAX_WORKSPACES,
-            "Nouveau bureau",
+            "New workspace",
             Command::AddWorkspace,
         ));
         entries.push(can(
             n > 1,
-            "Supprimer le dernier bureau",
+            "Remove last workspace",
             Command::RemoveLastWorkspace,
         ));
         entries.push(command(
-            tr("Renommer le bureau…"),
+            tr("Rename workspace…"),
             Command::RenameWorkspace(self.current_workspace),
         ));
         Menu {
-            title: tr("Bureaux").into(),
+            title: tr("Workspaces").into(),
             entries,
         }
     }
@@ -645,36 +645,36 @@ impl Waystep {
         let op = |label: &str, op| command(tr(label), Command::Window(op, window.clone()));
         Menu {
             title: if title.is_empty() {
-                tr("Fenêtre").into()
+                tr("Window").into()
             } else {
                 title
             },
             entries: vec![
                 op(
                     if data.maximized {
-                        "Restaurer"
+                        "Unmaximize"
                     } else {
-                        "Maximiser"
+                        "Maximize"
                     },
                     WindowOp::Maximize,
                 ),
                 op(
                     if data.fullscreen.is_some() {
-                        "Quitter le plein écran"
+                        "Leave fullscreen"
                     } else {
-                        "Plein écran"
+                        "Fullscreen"
                     },
                     WindowOp::Fullscreen,
                 ),
-                op("Miniaturiser", WindowOp::Miniaturize),
+                op("Miniaturize", WindowOp::Miniaturize),
                 op(
-                    if data.shaded { "Dérouler" } else { "Enrouler" },
+                    if data.shaded { "Unshade" } else { "Shade" },
                     WindowOp::Shade,
                 ),
                 Entry {
-                    label: tr("Déplacer vers").into(),
+                    label: tr("Move to").into(),
                     kind: EntryKind::Submenu(Menu {
-                        title: tr("Déplacer vers").into(),
+                        title: tr("Move to").into(),
                         entries: self
                             .workspaces
                             .iter()
@@ -691,9 +691,9 @@ impl Waystep {
                     }),
                 },
                 Entry {
-                    label: tr("Ancrer").into(),
+                    label: tr("Snap").into(),
                     kind: EntryKind::Submenu(Menu {
-                        title: tr("Ancrer").into(),
+                        title: tr("Snap").into(),
                         entries: snap_entries(window, data.snap, data.axis_max),
                     }),
                 },
@@ -703,42 +703,42 @@ impl Waystep {
                         title: tr("Options").into(),
                         entries: vec![
                             toggle(
-                                tr("Toujours au-dessus"),
+                                tr("Always on top"),
                                 data.stacking > 0,
                                 Command::Window(WindowOp::KeepOnTop, window.clone()),
                             ),
                             toggle(
-                                tr("Toujours en dessous"),
+                                tr("Always at bottom"),
                                 data.stacking < 0,
                                 Command::Window(WindowOp::KeepAtBottom, window.clone()),
                             ),
                             toggle(
-                                tr("Sur tous les bureaux"),
+                                tr("On all workspaces"),
                                 data.omnipresent,
                                 Command::Window(WindowOp::Omnipresent, window.clone()),
                             ),
                             toggle(
-                                tr("Sans barre de titre"),
+                                tr("No titlebar"),
                                 data.no_titlebar,
                                 Command::Window(WindowOp::NoTitlebar, window.clone()),
                             ),
                             toggle(
-                                tr("Hors de la liste des fenêtres"),
+                                tr("Skip window list"),
                                 data.skip_window_list,
                                 Command::Window(WindowOp::SkipWindowList, window.clone()),
                             ),
                             command(
-                                tr("Retenir pour cette application"),
+                                tr("Remember for this application"),
                                 Command::Window(WindowOp::RememberAttributes, window.clone()),
                             ),
                             if self.attributes_of(window).is_some() {
                                 command(
-                                    tr("Oublier les attributs de l'application"),
+                                    tr("Forget application attributes"),
                                     Command::Window(WindowOp::ForgetAttributes, window.clone()),
                                 )
                             } else {
                                 Entry {
-                                    label: tr("Oublier les attributs de l'application").into(),
+                                    label: tr("Forget application attributes").into(),
                                     kind: EntryKind::Disabled,
                                 }
                             },
@@ -747,18 +747,15 @@ impl Waystep {
                 },
                 if self.is_docked(window) {
                     Entry {
-                        label: tr("Garder dans le dock").into(),
+                        label: tr("Keep in dock").into(),
                         kind: EntryKind::Disabled,
                     }
                 } else {
-                    command(
-                        tr("Garder dans le dock"),
-                        Command::KeepInDock(window.clone()),
-                    )
+                    command(tr("Keep in dock"), Command::KeepInDock(window.clone()))
                 },
-                op("Déplacer / redimensionner", WindowOp::MoveResize),
-                op("Fermer", WindowOp::Close),
-                op("Tuer l'application", WindowOp::Kill),
+                op("Move / resize", WindowOp::MoveResize),
+                op("Close", WindowOp::Close),
+                op("Kill application", WindowOp::Kill),
             ],
         }
     }
@@ -772,17 +769,17 @@ impl Waystep {
     pub fn dock_tile_menu(&self, i: usize) -> Menu {
         if let Some(d) = self.drawer_of(i) {
             let label = if self.open_drawer == Some(i) {
-                "Fermer le tiroir"
+                "Close drawer"
             } else {
-                "Ouvrir le tiroir"
+                "Open drawer"
             };
             return Menu {
                 title: d.name.clone(),
                 entries: vec![
                     command(tr(label), Command::ToggleDrawer(i)),
-                    command(tr("Nouveau tiroir"), Command::NewDrawer(i)),
-                    command(tr("Réglages…"), Command::TileSettings(i)),
-                    command(tr("Retirer du dock"), Command::RemoveTile(i)),
+                    command(tr("New drawer"), Command::NewDrawer(i)),
+                    command(tr("Settings…"), Command::TileSettings(i)),
+                    command(tr("Remove from dock"), Command::RemoveTile(i)),
                 ],
             };
         }
@@ -793,7 +790,7 @@ impl Waystep {
             .and_then(|l| l.command.first())
             .map(|p| p.rsplit('/').next().unwrap_or(p).to_owned())
             .unwrap_or_else(|| tr("Dock").into());
-        let mut entries = vec![command(tr("Lancer"), Command::LaunchTile(i))];
+        let mut entries = vec![command(tr("Launch"), Command::LaunchTile(i))];
         // Running application: its entries (Hide, Hide others…).
         if let Some(id) = self
             .dock
@@ -804,15 +801,12 @@ impl Waystep {
         {
             entries.extend(self.app_entries(&id, true));
         }
-        entries.push(command(tr("Nouveau tiroir"), Command::NewDrawer(i)));
-        entries.push(command(tr("Réglages…"), Command::TileSettings(i)));
-        entries.push(command(tr("Retirer du dock"), Command::RemoveTile(i)));
+        entries.push(command(tr("New drawer"), Command::NewDrawer(i)));
+        entries.push(command(tr("Settings…"), Command::TileSettings(i)));
+        entries.push(command(tr("Remove from dock"), Command::RemoveTile(i)));
         // Last entry: the tile menu is read top down, and the delete
         // actions would not keep a stable place otherwise.
-        entries.push(command(
-            tr("Poser sur le bureau"),
-            Command::DesktopFromTile(i),
-        ));
+        entries.push(command(tr("Pin to desktop"), Command::DesktopFromTile(i)));
         Menu { title, entries }
     }
 
@@ -826,12 +820,12 @@ impl Waystep {
             .and_then(|d| d.launcher.command.first())
             .map(|p| p.rsplit('/').next().unwrap_or(p).to_owned())
             .filter(|t| !t.is_empty())
-            .unwrap_or_else(|| tr("Bureau").into());
+            .unwrap_or_else(|| tr("Desktop").into());
         Menu {
             title,
             entries: vec![
-                command(tr("Lancer"), Command::DesktopLaunch(i)),
-                command(tr("Retirer du bureau"), Command::DesktopRemove(i)),
+                command(tr("Launch"), Command::DesktopLaunch(i)),
+                command(tr("Remove from desktop"), Command::DesktopRemove(i)),
             ],
         }
     }
@@ -848,7 +842,7 @@ impl Waystep {
         let th = self.theme.title_height.round() as i32;
         let loc = Point::<i32, Logical>::from((pos.x as i32 - w / 2, pos.y as i32 - th / 2));
         let rect = self.clamp_rect(Rectangle::new(loc, (w, h).into()), pos);
-        tracing::debug!(?rect, rows, "menu ouvert");
+        tracing::debug!(?rect, rows, "menu open");
         self.menus = vec![OpenMenu::new(menu, rect, rows)];
         self.menu_autoscroll = None;
     }
@@ -1211,7 +1205,7 @@ impl Waystep {
                             e.save()
                         });
                         if let Err(err) = saved {
-                            tracing::warn!(%err, "thème non retenu dans la configuration");
+                            tracing::warn!(%err, "theme not saved in the configuration");
                         }
                     }
                     // The Window Maker layer (`wm-theme`), when the
@@ -1229,7 +1223,7 @@ impl Waystep {
                         e.save()
                     });
                     if let Err(err) = saved {
-                        tracing::warn!(%err, "thème Window Maker non retiré de la configuration");
+                        tracing::warn!(%err, "Window Maker theme not removed from the configuration");
                     }
                 }
                 let name = self.config.theme.clone();
@@ -1312,7 +1306,7 @@ impl Waystep {
                         // asked to close.
                         if let Some(t) = window.toplevel() {
                             t.xdg_toplevel()
-                                .post_error(0u32, "connexion coupée depuis le menu de fenêtre");
+                                .post_error(0u32, "connection cut from the window menu");
                         } else {
                             crate::shell::close_window(&window);
                         }
@@ -1417,7 +1411,7 @@ fn applications_menu() -> Menu {
         .collect();
     if entries.is_empty() {
         entries.push(Entry {
-            label: tr("Aucune application").into(),
+            label: tr("No applications").into(),
             kind: EntryKind::Disabled,
         });
     }

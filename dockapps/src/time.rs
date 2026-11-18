@@ -438,10 +438,10 @@ mod tests {
                     .any(|size| text.fit(s, size * scale as f32, bold, w) == s)
             };
             for long in ["MERCREDI", "VENDREDI", "WEDNESDAY"] {
-                assert!(fits_some(&mut text, long, true), "{long} à {scale}");
+                assert!(fits_some(&mut text, long, true), "{long} at {scale}");
             }
             for month in ["SEPTEMBRE", "DÉCEMBRE", "SEPTEMBER"] {
-                assert!(fits_some(&mut text, month, false), "{month} à {scale}");
+                assert!(fits_some(&mut text, month, false), "{month} at {scale}");
             }
         }
     }
@@ -455,10 +455,10 @@ mod tests {
         // 3:00:30: hour hand to the right, minute hand up, second hand down.
         clock.draw_at(&mut p, 2.0, at(2026, 11, 5, 3, 0, 30));
         let lit = |x: u32, y: u32| rgb(&p, x, y) != (24, 28, 34);
-        assert!(lit(64 + 16, 64), "petite aiguille vers 3 h");
-        assert!(lit(64, 64 - 30), "grande aiguille vers 12 h");
-        assert!(lit(64, 64 + 36), "trotteuse vers 6 h");
-        assert!(!lit(64 - 20, 64), "rien vers 9 h");
+        assert!(lit(64 + 16, 64), "hour hand near 3");
+        assert!(lit(64, 64 - 30), "minute hand near 12");
+        assert!(lit(64, 64 + 36), "second hand near 6");
+        assert!(!lit(64 - 20, 64), "nothing near 9");
     }
 
     /// Ensures that `tick` does not ask for a redraw as long as the shown
@@ -466,7 +466,7 @@ mod tests {
     #[test]
     fn digital_clock_redraws_once_per_minute() {
         let mut clock = Clock::new(false, Lang::Fr);
-        assert!(clock.tick(), "premier dessin");
+        assert!(clock.tick(), "first drawing");
         let mut p = canvas(1.0);
         clock.draw(&mut p, 1.0);
         // Right after a draw, the minute has not changed (unless we straddle
@@ -476,7 +476,7 @@ mod tests {
             assert!(!clock.tick());
         }
         clock.analog = true;
-        assert!(clock.tick(), "les aiguilles bougent chaque seconde");
+        assert!(clock.tick(), "the hands move every second");
     }
 
     /// Month grids of 6 rows (November 2026) and of 4 rows (February 2027),

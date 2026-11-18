@@ -355,8 +355,8 @@ mod tests {
         let (rise, set) = rise_set(NaiveDate::from_ymd_opt(2026, 3, 20).unwrap(), paris()).unwrap();
         let r = rise.num_seconds_from_midnight() as f64 / 3600.0;
         let s = set.num_seconds_from_midnight() as f64 / 3600.0;
-        assert!((r - 5.9).abs() < 0.3, "lever {r} h");
-        assert!((s - 18.1).abs() < 0.3, "coucher {s} h");
+        assert!((r - 5.9).abs() < 0.3, "sunrise {r} h");
+        assert!((s - 18.1).abs() < 0.3, "sunset {s} h");
     }
 
     /// Normal day (sunrise < sunset) and day straddling midnight (`r > s`,
@@ -372,10 +372,13 @@ mod tests {
         // Sunset 00:30, sunrise 23:00: day from 23:00 to 00:30 (via midnight).
         let r = 23.0 * 3600.0;
         let s = 0.5 * 3600.0;
-        assert!(is_day(r, r, s), "au lever");
-        assert!(is_day(0.0, r, s), "minuit");
-        assert!(is_day(s, r, s), "au coucher");
-        assert!(!is_day(12.0 * 3600.0, r, s), "plein jour de nuit au milieu");
+        assert!(is_day(r, r, s), "at sunrise");
+        assert!(is_day(0.0, r, s), "midnight");
+        assert!(is_day(s, r, s), "at sunset");
+        assert!(
+            !is_day(12.0 * 3600.0, r, s),
+            "broad daylight at night in the middle"
+        );
     }
 
     /// In Nouméa (UTC+11), local morning falls in full daylight.
@@ -393,9 +396,15 @@ mod tests {
             11 * 3600,
         )
         .unwrap();
-        assert!(set > rise, "lever {rise} s avant coucher {set} s en local");
-        assert!((rise..=set).contains(&(10 * 3600)), "10 h locales : jour");
-        assert!(!(rise..=set).contains(&(23 * 3600)), "23 h locales : nuit");
+        assert!(
+            set > rise,
+            "sunrise {rise} s before sunset {set} s in local time"
+        );
+        assert!((rise..=set).contains(&(10 * 3600)), "10 h local time: day");
+        assert!(
+            !(rise..=set).contains(&(23 * 3600)),
+            "23 h local time: night"
+        );
     }
 
     #[test]

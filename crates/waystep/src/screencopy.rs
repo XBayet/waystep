@@ -238,7 +238,7 @@ impl FrameData {
     fn failed() -> Self {
         FrameData {
             output: Output::new(
-                "invalide".into(),
+                "invalid".into(),
                 smithay::output::PhysicalProperties {
                     size: (0, 0).into(),
                     subpixel: smithay::output::Subpixel::Unknown,
@@ -275,7 +275,7 @@ impl Dispatch<ZwlrScreencopyFrameV1, FrameData, Waystep> for Waystep {
         if data.used.swap(true, Ordering::SeqCst) {
             frame.post_error(
                 zwlr_screencopy_frame_v1::Error::AlreadyUsed,
-                "copie déjà demandée pour cette capture",
+                "copy already requested for this capture",
             );
             return;
         }
@@ -293,7 +293,7 @@ impl Dispatch<ZwlrScreencopyFrameV1, FrameData, Waystep> for Waystep {
         if !valid {
             frame.post_error(
                 zwlr_screencopy_frame_v1::Error::InvalidBuffer,
-                "tampon attendu : wl_shm XRGB8888 à la taille annoncée",
+                "buffer expected: wl_shm XRGB8888 at the advertised size",
             );
             return;
         }
@@ -340,7 +340,7 @@ pub fn process(state: &mut Waystep, renderer: &mut GlesRenderer, output: &Output
     let pixels = match capture(state, renderer, output, cursor) {
         Ok(p) => p,
         Err(err) => {
-            tracing::warn!(%err, "capture d'écran impossible");
+            tracing::warn!(%err, "screen capture failed");
             for copy in copies {
                 copy.frame.failed();
             }
@@ -393,7 +393,7 @@ fn capture(
     cursor: bool,
 ) -> Result<Pixels, String> {
     // Step 1: texture the size of the output.
-    let size = output_size(output).ok_or("sortie sans mode")?;
+    let size = output_size(output).ok_or("output without a mode")?;
     let scale = output.current_scale().fractional_scale();
     let buffer_size: Size<i32, BufferCoord> = (size.w, size.h).into();
     let mut texture: GlesTexture =

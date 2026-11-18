@@ -13,7 +13,7 @@ use waystep_dockapps::{binclock::BinClock, launch};
 fn main() {
     launch(
         "waystep-binclock",
-        "horloge binaire ; un clic bascule entre colonnes (un chiffre par colonne) et rangées (binaire pur).",
+        "binary clock; a click switches between columns (one digit per column) and rows (pure binary).",
         "waystep-binclock [--horizontal]",
         |args, _| BinClock::new(args.iter().any(|a| a == "--horizontal")),
     );

@@ -101,8 +101,8 @@ impl Dispatch<WpSecurityContextV1, ()> for State {
 /// relaunches this program. `::<State>` ("turbofish") spells out the
 /// generic parameter that the compiler cannot infer.
 pub fn print_globals() {
-    let conn = Connection::connect_to_env().expect("connexion Wayland");
-    let (globals, _queue) = registry_queue_init::<State>(&conn).expect("registre");
+    let conn = Connection::connect_to_env().expect("Wayland connection");
+    let (globals, _queue) = registry_queue_init::<State>(&conn).expect("registry");
     for g in globals.contents().clone_list() {
         println!("global {}", g.interface);
     }
@@ -117,8 +117,8 @@ pub fn run_sandboxed() {
     // Step 1: ordinary connection and binding of the context manager
     // (exactly version 1). Missing: the compositor does not support the
     // protocol.
-    let conn = Connection::connect_to_env().expect("connexion Wayland");
-    let (globals, mut queue) = registry_queue_init::<State>(&conn).expect("registre");
+    let conn = Connection::connect_to_env().expect("Wayland connection");
+    let (globals, mut queue) = registry_queue_init::<State>(&conn).expect("registry");
     let qh = queue.handle();
     let Ok(manager) = globals.bind::<WpSecurityContextManagerV1, _, _>(&qh, 1..=1, ()) else {
         println!("error no-security-context");
@@ -129,28 +129,27 @@ pub fn run_sandboxed() {
     let dir = std::env::var("XDG_RUNTIME_DIR").expect("XDG_RUNTIME_DIR");
     let path = format!("{dir}/waystep-sandbox-{}.sock", std::process::id());
     let _ = std::fs::remove_file(&path);
-    let listener = std::os::unix::net::UnixListener::bind(&path).expect("socket du bac à sable");
+    let listener = std::os::unix::net::UnixListener::bind(&path).expect("sandbox socket");
     // Step 3: hand the socket to the compositor with its metadata, then
     // `commit` to activate the context. The `roundtrip` waits until the
     // compositor has processed these requests before launching the client.
     // Closing `close_write` (once the isolated client is done) closes the
     // context.
-    let (close_read, close_write) =
-        std::os::unix::net::UnixStream::pair().expect("paire de sockets");
+    let (close_read, close_write) = std::os::unix::net::UnixStream::pair().expect("socket pair");
     let context = manager.create_listener(listener.as_fd(), close_read.as_fd(), &qh, ());
     context.set_sandbox_engine("org.waystep.test".into());
     context.set_app_id("org.waystep.Sandboxed".into());
     context.commit();
-    queue.roundtrip(&mut State).expect("aller-retour");
+    queue.roundtrip(&mut State).expect("roundtrip");
     // Step 4: relaunch this same executable as `globals`, connected to the
     // sandbox socket (an absolute path is accepted in `WAYLAND_DISPLAY`).
     // `status()` waits for the child process to finish.
-    let exe = std::env::current_exe().expect("exécutable");
+    let exe = std::env::current_exe().expect("executable");
     let status = std::process::Command::new(exe)
         .arg("globals")
         .env("WAYLAND_DISPLAY", &path)
         .status()
-        .expect("client isolé");
+        .expect("sandboxed client");
     // Step 5: cleanup. `drop` releases the value right away (here, it closes
     // the descriptor) instead of waiting for the end of the scope;
     // `process::exit` would not run the remaining destructors.

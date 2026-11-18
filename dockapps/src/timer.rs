@@ -293,7 +293,7 @@ mod tests {
         assert!(!t.running());
         assert_eq!(t.measured().as_secs(), 5);
         t.on_click(0.0, 0.0, 0x111);
-        assert_eq!(t.measured(), Duration::ZERO, "remise à zéro au clic droit");
+        assert_eq!(t.measured(), Duration::ZERO, "reset on right click");
     }
 
     /// Ensures that an overrun countdown stops exactly on the limit, and no

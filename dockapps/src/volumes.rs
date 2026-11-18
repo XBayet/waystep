@@ -298,7 +298,7 @@ impl Vmgr {
         });
         Vmgr {
             text: TextRenderer::new(),
-            sys: Sys::at("/emplacement-factice"),
+            sys: Sys::at("/fake-location"),
             config: None,
             extra: Vec::new(),
             fixed: Some(items.clone()),
@@ -590,7 +590,7 @@ mod tests {
         let added = add_entry(text, "nas", "//nouveau");
         assert!(
             added.contains("nas=//nouveau") && !added.contains("//ancien"),
-            "l'entrée existante est remplacée"
+            "the existing entry is replaced"
         );
         assert!(added.contains("# commenté") && added.contains("sauvegardes=/mnt/backup"));
 
@@ -601,7 +601,7 @@ mod tests {
         assert_eq!(removed, "");
         let removed = remove_entry(text, "nas");
         assert!(!removed.contains("nas=") || removed.contains("sauvegardes"));
-        assert!(removed.contains("# commenté"), "les commentaires restent");
+        assert!(removed.contains("# commenté"), "comments stay");
     }
 
     #[test]
@@ -626,16 +626,13 @@ mod tests {
             },
         ];
         let rows = rows(&vols, &custom, |t| (t == "/").then_some(0.62));
-        assert_eq!(rows.len(), 5, "/home monté n'est pas doublé");
+        assert_eq!(rows.len(), 5, "/home mounted is not doubled");
         assert_eq!(rows[0].name, "/");
         assert_eq!(rows[0].kind, Kind::Block);
         assert_eq!(rows[0].fraction, Some(0.62));
         assert!(rows[0].mounted);
         assert_eq!(rows[1].name, "/home");
-        assert_eq!(
-            rows[1].fraction, None,
-            "pas de mesure sans occupation réelle"
-        );
+        assert_eq!(rows[1].fraction, None, "no gauge without real usage");
         assert_eq!(rows[2].name, "/dev/sdb1");
         assert!(!rows[2].mounted);
         assert_eq!(rows[3].name, "sauvegardes");
@@ -658,7 +655,7 @@ mod tests {
         assert_eq!(
             custom_args("-/chemin/étrange", false),
             vec!["mount", "--", "-/chemin/étrange"],
-            "un chemin en tiret n'est pas pris pour une option"
+            "a path starting with a dash is not taken for an option"
         );
     }
 
@@ -677,23 +674,19 @@ mod tests {
         // First click: selection, no toggle.
         app.last_click = Some(Instant::now() - Duration::from_millis(500));
         app.on_click(0.0, 12.0, 0x110);
-        assert!(app.expanded(), "un clic isolé ne bascule pas");
+        assert!(app.expanded(), "a single click does not toggle");
         assert_eq!(app.selected(), 0);
 
         // Second click soon after: folds.
         app.last_click = Some(Instant::now());
         app.on_click(0.0, 12.0, 0x110);
-        assert!(!app.expanded(), "double clic : replié");
+        assert!(!app.expanded(), "double click: folded");
 
         // Next double click: unfolds again.
         app.last_click = Some(Instant::now());
         app.on_click(0.0, 12.0, 0x110);
-        assert!(app.expanded(), "double clic : déplié");
-        assert_eq!(
-            app.row_at(22.0),
-            Some(1),
-            "le volume personnalisé est listé"
-        );
+        assert!(app.expanded(), "double click: unfolded");
+        assert_eq!(app.row_at(22.0), Some(1), "the custom volume is listed");
     }
 
     #[test]
@@ -708,12 +701,12 @@ mod tests {
         );
         app.expanded = false;
         app.on_click(0.0, 0.0, 0x110);
-        assert!(!app.expanded(), "un clic isolé ne déplie pas");
+        assert!(!app.expanded(), "a single click does not unfold");
         app.last_click = Some(Instant::now());
         app.on_click(0.0, 0.0, 0x110);
         assert!(
             app.expanded(),
-            "le double clic déplie même depuis l'état replié"
+            "double click unfolds even from the folded state"
         );
     }
 

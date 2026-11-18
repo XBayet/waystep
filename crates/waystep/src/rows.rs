@@ -337,7 +337,7 @@ impl Waystep {
             Launcher {
                 icon: Some("folder".into()),
                 drawer: Some(Drawer {
-                    name: format!("{} {n}", crate::i18n::tr("Tiroir")),
+                    name: format!("{} {n}", crate::i18n::tr("Drawer")),
                     items: Vec::new(),
                 }),
                 ..Default::default()
@@ -370,8 +370,8 @@ impl Waystep {
 
     /// Menu of a row icon (right click).
     ///
-    /// Entries: "Lancer" (launch) for a launcher, application entries if it
-    /// is running (see `appicons.rs`), then removal or "Garder dans le Clip"
+    /// Entries: "Launch" (launch) for a launcher, application entries if it
+    /// is running (see `appicons.rs`), then removal or "Keep in Clip"
     /// (keep in the Clip) depending on the kind of icon. The title is the
     /// program's name or the attracted application's identifier.
     /// `let tr = crate::i18n::tr;` stores a function in a variable, to
@@ -384,11 +384,11 @@ impl Waystep {
         let mut entries = Vec::new();
         if let RowItem::Launcher(_) = &item {
             entries.push(Entry {
-                label: tr("Lancer").into(),
+                label: tr("Launch").into(),
                 kind: EntryKind::Command(Command::RowLaunch(row, k)),
             });
             entries.push(Entry {
-                label: tr("Poser sur le bureau").into(),
+                label: tr("Pin to desktop").into(),
                 kind: EntryKind::Command(Command::DesktopFromRow(row, k)),
             });
         }
@@ -397,15 +397,15 @@ impl Waystep {
         }
         match (&item, row) {
             (RowItem::Launcher(_), Row::Clip) => entries.push(Entry {
-                label: tr("Retirer du Clip").into(),
+                label: tr("Remove from Clip").into(),
                 kind: EntryKind::Command(Command::RowRemove(row, k)),
             }),
             (RowItem::Launcher(_), Row::Drawer(_)) => entries.push(Entry {
-                label: tr("Retirer du tiroir").into(),
+                label: tr("Remove from drawer").into(),
                 kind: EntryKind::Command(Command::RowRemove(row, k)),
             }),
             (RowItem::Attracted(_), _) => entries.push(Entry {
-                label: tr("Garder dans le Clip").into(),
+                label: tr("Keep in Clip").into(),
                 kind: EntryKind::Command(Command::RowKeep(k)),
             }),
         }

@@ -185,7 +185,7 @@ pub fn listen(event_loop: &mut EventLoop<'static, CalloopData>, state: &mut Ways
     let listener = match UnixListener::bind(&path) {
         Ok(l) => l,
         Err(err) => {
-            tracing::warn!(%err, path = %path.display(), "canal de commande indisponible");
+            tracing::warn!(%err, path = %path.display(), "command channel unavailable");
             return;
         }
     };
@@ -218,9 +218,9 @@ pub fn listen(event_loop: &mut EventLoop<'static, CalloopData>, state: &mut Ways
         },
     );
     if let Err(err) = inserted {
-        tracing::warn!(%err, "canal de commande");
+        tracing::warn!(%err, "command channel");
     } else {
-        tracing::info!(path = %path.display(), "canal de commande");
+        tracing::info!(path = %path.display(), "command channel");
     }
 }
 
@@ -238,9 +238,9 @@ pub fn send(command: &str) -> Result<String, String> {
             let display = std::env::var("WAYLAND_DISPLAY").ok()?;
             socket_path(&display)
         })
-        .ok_or("WAYSTEP_SOCKET et WAYLAND_DISPLAY absents : Waystep tourne-t-il ?")?;
+        .ok_or("WAYSTEP_SOCKET and WAYLAND_DISPLAY missing: is Waystep running?")?;
     let mut stream = UnixStream::connect(&path)
-        .map_err(|e| format!("connexion à {} impossible : {e}", path.display()))?;
+        .map_err(|e| format!("cannot connect to {}: {e}", path.display()))?;
     stream
         .set_read_timeout(Some(Duration::from_secs(10)))
         .map_err(|e| e.to_string())?;
@@ -303,7 +303,7 @@ impl Waystep {
                                 sink_id = Some(id);
                                 subscriber = true;
                                 subscribed.store(true, Ordering::Relaxed);
-                                let _ = writeln!(stream, "ok événements");
+                                let _ = writeln!(stream, "ok events");
                                 // The current lock state at once: a new
                                 // subscriber must not wait for a change.
                                 if let Some(k) = state.seat.get_keyboard() {
@@ -313,7 +313,7 @@ impl Waystep {
                                 Ok(PostAction::Continue)
                             }
                             None => {
-                                let _ = writeln!(stream, "erreur trop d'abonnés");
+                                let _ = writeln!(stream, "error too many subscribers");
                                 Ok(PostAction::Remove)
                             }
                         }
@@ -356,7 +356,7 @@ impl Waystep {
                     },
                 );
             }
-            Err(err) => tracing::warn!(%err, "connexion au canal de commande"),
+            Err(err) => tracing::warn!(%err, "command channel connection"),
         }
     }
 
@@ -368,12 +368,12 @@ impl Waystep {
     fn serve(&mut self, stream: &mut UnixStream, line: &str) {
         let reply = match line.trim() {
             "reload" => match self.reload_config() {
-                Ok(()) => "ok configuration rechargée".to_owned(),
-                Err(e) => format!("erreur {e}"),
+                Ok(()) => "ok configuration reloaded".to_owned(),
+                Err(e) => format!("error {e}"),
             },
             "config-path" => match self.config_path() {
                 Some(p) => format!("ok {}", p.display()),
-                None => "erreur aucun chemin de configuration".to_owned(),
+                None => "error no configuration path".to_owned(),
             },
             // `env!` reads the package version at compile time.
             "version" => format!("ok {}", env!("CARGO_PKG_VERSION")),
@@ -386,10 +386,10 @@ impl Waystep {
                         self.press_lock_key(code);
                         "ok".to_owned()
                     }
-                    None => "erreur verrou inconnu (num, caps, scroll)".to_owned(),
+                    None => "error unknown lock (num, caps, scroll)".to_owned(),
                 }
             }
-            other => format!("erreur commande inconnue « {other} »"),
+            other => format!("error unknown command \"{other}\""),
         };
         let _ = writeln!(stream, "{reply}");
     }
@@ -512,7 +512,7 @@ impl Waystep {
                 };
                 keyboard
                     .set_xkb_config(self, xkb)
-                    .map_err(|e| format!("disposition clavier refusée : {e:?}"))?;
+                    .map_err(|e| format!("keyboard layout refused: {e:?}"))?;
                 keyboard.change_repeat_info(kb.repeat_rate, kb.repeat_delay);
             }
         }
@@ -563,7 +563,7 @@ impl Waystep {
                 };
                 let same_size = output.current_mode().is_some_and(|c| c.size == mode.size);
                 if !same_size && !self.set_output_mode(&output, mode, false) {
-                    tracing::warn!(output = output.name(), ?m, "mode configuré refusé");
+                    tracing::warn!(output = output.name(), ?m, "configured mode refused");
                 }
             }
             if let Some(t) = conf.transform {
@@ -605,7 +605,7 @@ impl Waystep {
         self.close_menus();
         self.full_redraw = self.full_redraw.max(2);
         self.output_management_refresh();
-        tracing::info!("configuration rechargée");
+        tracing::info!("configuration reloaded");
         Ok(())
     }
 

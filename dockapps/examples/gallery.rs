@@ -192,8 +192,8 @@ fn main() {
     let mut mem = Memory::new(sys.clone());
     let mut disk = Disk::new(vec![PathBuf::from("/")], lang);
     let mut battery = BatteryApp::new(sys.clone(), lang);
-    let mut no_battery = BatteryApp::new(Sys::at(root.join("vide")), lang);
-    let mut no_temp = Temperature::new(Sys::at(root.join("vide")), lang);
+    let mut no_battery = BatteryApp::new(Sys::at(root.join("empty")), lang);
+    let mut no_temp = Temperature::new(Sys::at(root.join("empty")), lang);
     let mut moon = MoonApp::new();
     let mut sun = SunApp::new(Place::default());
     let mut mixer = Mixer::preset(Volume {
@@ -259,8 +259,8 @@ fn main() {
     let mut fishtime = FishTime::new();
     let mut fortune = Fortune::preset(
         vec![
-            "Un programme ne se corrige pas, il se réécrit.".into(),
-            "Toute technologie suffisamment avancée se confond avec la magie.".into(),
+            "A program is not fixed, it is rewritten.".into(),
+            "Any sufficiently advanced technology is indistinguishable from magic.".into(),
         ],
         lang,
     );
@@ -343,16 +343,16 @@ fn main() {
     let tray_icons = vec![
         TrayIcon {
             id: "org.example.mail/org/MailItem".into(),
-            title: "Courriel".into(),
+            title: "Email".into(),
             status: TrayStatus::Active,
-            tooltip: Some("3 non lus".into()),
+            tooltip: Some("3 unread".into()),
             icon: Some(flat_icon([255, 60, 120, 220])),
         },
         TrayIcon {
             id: "org.example.chat/org/ChatItem".into(),
-            title: "Messagerie".into(),
+            title: "Mail".into(),
             status: TrayStatus::NeedsAttention,
-            tooltip: Some("nouveau message".into()),
+            tooltip: Some("new message".into()),
             icon: Some(flat_icon([255, 240, 170, 40])),
         },
     ];

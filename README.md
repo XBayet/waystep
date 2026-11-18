@@ -173,10 +173,10 @@ The position (`x`, `y`) is the top left corner of the icon, in global coordinate
 
 ```sh
 waystep import-wmaker --dry-run   # show what would be written
-waystep import-wmaker             # writes waystep.kdl (backs up the old file as .avant-import) and state.kdl
+waystep import-wmaker             # writes waystep.kdl (backs up the old file as .before-import) and state.kdl
 
 waystep export-wmaker --dry-run   # show the WMState / WMWindowAttributes texts
-waystep export-wmaker             # writes them into ~/GNUstep/Defaults (merges with existing files, keeps a .avant-export backup; what Waystep does not manage — per-app icons, dock tiles — is preserved)
+waystep export-wmaker             # writes them into ~/GNUstep/Defaults (merges with existing files, keeps a .before-export backup; what Waystep does not manage — per-app icons, dock tiles — is preserved)
 ```
 
 Without a `keyboard` block, the layout comes from `XKB_DEFAULT_LAYOUT` and `XKB_DEFAULT_VARIANT`, or defaults to `us`. In nested mode, the host session may intercept some `Super` shortcuts; use `Ctrl+Alt` combinations instead.

@@ -134,7 +134,7 @@ pub fn start(event_loop: &mut EventLoop<'static, CalloopData>, state: &mut Wayst
     let (xwayland, client) = match spawned {
         Ok(x) => x,
         Err(err) => {
-            tracing::warn!(%err, "XWayland n'a pas pu être lancé");
+            tracing::warn!(%err, "XWayland could not be started");
             state.launch_startup_programs();
             return;
         }
@@ -159,14 +159,14 @@ pub fn start(event_loop: &mut EventLoop<'static, CalloopData>, state: &mut Wayst
                             &format!(":{display_number}"),
                         ))
                         .map(|(c, _)| c)
-                        .map_err(|err| tracing::warn!(%err, "connexion X11 de lecture"))
+                        .map_err(|err| tracing::warn!(%err, "X11 reading connection"))
                         .ok();
                         std::env::set_var("DISPLAY", format!(":{display_number}"));
-                        tracing::info!(display_number, "XWayland prêt");
+                        tracing::info!(display_number, "XWayland ready");
                     }
-                    Err(err) => tracing::warn!(%err, "gestionnaire X11 impossible"),
+                    Err(err) => tracing::warn!(%err, "cannot start the X11 window manager"),
                 },
-                XWaylandEvent::Error => tracing::warn!("XWayland s'est arrêté au démarrage"),
+                XWaylandEvent::Error => tracing::warn!("XWayland stopped while starting"),
             }
             data.launch_startup_programs();
         });
@@ -267,7 +267,7 @@ impl Waystep {
             .and_then(|p| self.dockapp_slots.get(&p).copied())
             .unwrap_or(usize::MAX);
         let app_id = main.class();
-        tracing::info!(%app_id, slot, "dock-app X11 connectée");
+        tracing::info!(%app_id, slot, "X11 dock-app connected");
         let _ = icon.set_mapped(true);
         self.dockapps.push(DockApp {
             source: DockAppSource::X11 { main, icon },
@@ -354,7 +354,7 @@ impl XwmHandler for Waystep {
     /// the `Option` is empty; Smithay only calls these methods once the WM is
     /// started, so this case should not happen.
     fn xwm_state(&mut self, _: XwmId) -> &mut X11Wm {
-        self.xstate.wm.as_mut().expect("gestionnaire X11 démarré")
+        self.xstate.wm.as_mut().expect("X11 window manager started")
     }
 
     fn new_window(&mut self, _: XwmId, window: X11Surface) {
@@ -373,7 +373,7 @@ impl XwmHandler for Waystep {
     /// the X11 side and given the focus.
     fn map_window_request(&mut self, _: XwmId, window: X11Surface) {
         crate::udev::wake(self);
-        tracing::debug!(id = window.window_id(), class = %window.class(), "fenêtre X11 à afficher");
+        tracing::debug!(id = window.window_id(), class = %window.class(), "X11 window to show");
         if let Some(icon) = self.legacy_dockapp_icon(&window) {
             self.add_legacy_dockapp(window, icon);
             return;
@@ -601,7 +601,7 @@ impl XwmHandler for Waystep {
         let focus = self.seat.get_keyboard().and_then(|k| k.current_focus());
         let allowed =
             matches!(focus, Some(crate::focus::FocusTarget::X11(s)) if s.xwm_id() == Some(xwm));
-        tracing::debug!(?selection, allowed, "lecture de la sélection par X11");
+        tracing::debug!(?selection, allowed, "selection read by X11");
         allowed
     }
 
@@ -627,7 +627,7 @@ impl XwmHandler for Waystep {
                 .map_err(|e| e.to_string()),
         };
         if let Err(err) = result {
-            tracing::warn!(%err, ?selection, "sélection Wayland illisible depuis X11");
+            tracing::warn!(%err, ?selection, "Wayland selection unreadable from X11");
         }
     }
 
@@ -675,7 +675,7 @@ impl XwmHandler for Waystep {
     /// topmost remaining managed window.
     fn disconnected(&mut self, _: XwmId) {
         crate::udev::wake(self);
-        tracing::warn!("XWayland déconnecté");
+        tracing::warn!("XWayland disconnected");
         self.xstate = XState::default();
         // X11 windows and dock-apps: dead with the server, removed right away
         // (otherwise their tiles and frames would stay on screen).

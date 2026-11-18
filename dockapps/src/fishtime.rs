@@ -174,13 +174,13 @@ mod tests {
             let mut prev = fish_position(0, lane);
             for ms in (100..20_000).step_by(100) {
                 let (x, right) = fish_position(ms, lane);
-                assert!((LEFT..=RIGHT).contains(&x), "lane {lane} ms {ms} : {x}");
+                assert!((LEFT..=RIGHT).contains(&x), "lane {lane} ms {ms}: {x}");
                 let (px, pright) = prev;
                 if pright == right {
                     if right {
-                        assert!(x >= px, "recul en allant à droite, ms {ms}");
+                        assert!(x >= px, "moving back when going right, ms {ms}");
                     } else {
-                        assert!(x <= px, "avance en revenant, ms {ms}");
+                        assert!(x <= px, "moving forward when coming back, ms {ms}");
                     }
                 }
                 prev = (x, right);

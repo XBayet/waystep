@@ -91,13 +91,13 @@ pub fn parse(status: &str, default: &str) -> Vec<Printer> {
         .filter_map(|rest| {
             let (name, tail) = rest.split_once(' ')?;
             let state = if tail.contains("disabled") {
-                "désactivée"
+                "disabled"
             } else if tail.starts_with("is idle") {
-                "prête"
+                "idle"
             } else if tail.starts_with("now printing") {
-                "en cours d'impression"
+                "printing"
             } else {
-                "état inconnu"
+                "unknown state"
             };
             Some(Printer {
                 name: name.to_owned(),
@@ -118,7 +118,7 @@ pub fn set_default(name: &str) -> Result<(), String> {
     let out = Command::new("lpoptions")
         .args(["-d", name])
         .output()
-        .map_err(|e| format!("lpoptions : {e}"))?;
+        .map_err(|e| format!("lpoptions: {e}"))?;
     if out.status.success() {
         Ok(())
     } else {
@@ -146,7 +146,7 @@ pub fn open_manager() -> Result<&'static str, String> {
             return Ok(cmd);
         }
     }
-    Err("ni system-config-printer ni xdg-open ne sont disponibles".into())
+    Err("neither system-config-printer nor xdg-open is available".into())
 }
 
 /// Tests of the `lpstat` parsing, on hand-written outputs.
@@ -164,8 +164,8 @@ mod tests {
                       printer Couleur now printing Couleur-12.  enabled since …\n";
         let p = parse(status, "system default destination: Couleur\n");
         assert_eq!(p.len(), 3);
-        assert_eq!(p[0].status, "prête");
-        assert_eq!(p[1].status, "désactivée");
+        assert_eq!(p[0].status, "idle");
+        assert_eq!(p[1].status, "disabled");
         assert!(p[2].default && !p[0].default);
         assert!(parse("", "no system default destination\n").is_empty());
     }

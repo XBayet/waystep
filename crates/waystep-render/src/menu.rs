@@ -258,7 +258,7 @@ mod tests {
             title: "Waystep".into(),
             entries: (0..n)
                 .map(|i| MenuEntryView {
-                    label: format!("Entrée {i}"),
+                    label: format!("Entry {i}"),
                     submenu: i == 0,
                     disabled: false,
                     scroll: None,

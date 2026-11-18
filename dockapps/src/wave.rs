@@ -222,7 +222,7 @@ mod tests {
         let mut app = Wave::new(sys, None);
         assert!(
             (app.quality - 62.0 / 70.0).abs() < 0.01,
-            "première interface par défaut"
+            "first interface by default"
         );
         assert!(app.next_iface());
         assert_eq!(app.iface.as_deref(), Some("wlan1"));

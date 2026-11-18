@@ -17,8 +17,8 @@ use waystep_dockapps::{
 fn main() {
     launch(
         "waystep-tz",
-        "heure de plusieurs fuseaux à décalage fixe (UTC, New York, Tokyo par défaut).",
-        "waystep-tz [--zone \"Nom=décalage\"]…",
+        "time in several fixed-offset zones (UTC, New York, Tokyo by default).",
+        "waystep-tz [--zone \"Name=offset\"]…",
         |args, _| Tz::new(zones_from_args(args)),
     );
 }

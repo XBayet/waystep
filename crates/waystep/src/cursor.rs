@@ -120,7 +120,7 @@ fn load_xcursor(name: &str, size_px: u32) -> Option<CursorImage> {
 /// then stroked in white. The hotspot is the tip of the arrow.
 fn fallback_arrow(size_px: u32) -> CursorImage {
     let s = size_px.max(8) as f32;
-    let mut p = Pixmap::new(size_px.max(8), size_px.max(8)).expect("taille valide");
+    let mut p = Pixmap::new(size_px.max(8), size_px.max(8)).expect("valid size");
     let mut pb = PathBuilder::new();
     pb.move_to(0.08 * s, 0.04 * s);
     pb.line_to(0.08 * s, 0.80 * s);
@@ -175,7 +175,7 @@ mod tests {
     fn always_returns_an_image() {
         let mut cache = CursorCache::default();
         for size in [24, 36, 48] {
-            let img = cache.get("un-curseur-qui-n-existe-pas", size);
+            let img = cache.get("a-cursor-that-does-not-exist", size);
             assert!(img.size.0 >= 8 && img.size.1 >= 8);
             assert!(img.hotspot.0 < img.size.0 && img.hotspot.1 < img.size.1);
         }

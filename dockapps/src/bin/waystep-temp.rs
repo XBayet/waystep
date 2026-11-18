@@ -12,7 +12,7 @@ use waystep_dockapps::{launch, monitors::Temperature, sources::Sys};
 fn main() {
     launch(
         "waystep-temp",
-        "température du processeur.",
+        "CPU temperature.",
         "waystep-temp",
         |_, lang| Temperature::new(Sys::default(), lang),
     );

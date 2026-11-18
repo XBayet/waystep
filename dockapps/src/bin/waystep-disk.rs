@@ -14,8 +14,8 @@ use waystep_dockapps::{launch, monitors::Disk};
 fn main() {
     launch(
         "waystep-disk",
-        "occupation des disques ; un clic passe au point de montage suivant.",
-        "waystep-disk [POINT_DE_MONTAGE…]   (par défaut : / et /home)",
+        "disk usage; a click goes to the next mount point.",
+        "waystep-disk [MOUNT_POINT…]   (default: / and /home)",
         |args, lang| Disk::new(args.iter().map(std::path::PathBuf::from).collect(), lang),
     );
 }

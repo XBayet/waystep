@@ -457,20 +457,16 @@ mod tests {
         for name in Theme::NAMES {
             let t = Theme::built_in(name).unwrap();
             let pairs = [
-                ("titre actif", t.title_focused, t.title_focused_text),
-                ("titre inactif", t.title_unfocused, t.title_unfocused_text),
+                ("active title", t.title_focused, t.title_focused_text),
+                ("inactive title", t.title_unfocused, t.title_unfocused_text),
                 ("menu", t.widget, t.menu_text),
-                (
-                    "entrée en évidence",
-                    t.menu_highlight,
-                    t.menu_highlight_text,
-                ),
-                ("glyphes", t.widget, t.glyph),
+                ("highlighted entry", t.menu_highlight, t.menu_highlight_text),
+                ("glyphs", t.widget, t.glyph),
                 ("Clip", t.tile_top, t.glyph),
             ];
             for (what, bg, fg) in pairs {
                 let c = contrast(bg, fg);
-                assert!(c >= 3.0, "{name} : {what} illisible ({c:.2})");
+                assert!(c >= 3.0, "{name}: {what} unreadable ({c:.2})");
             }
         }
     }

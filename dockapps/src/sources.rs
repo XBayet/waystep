@@ -593,7 +593,7 @@ mod tests {
                 .unwrap();
         assert_eq!(m.used_fraction(), 0.5);
         assert_eq!(m.swap_fraction(), None);
-        assert_eq!(parse_meminfo("n'importe quoi"), None);
+        assert_eq!(parse_meminfo("garbage"), None);
     }
 
     #[test]
@@ -713,7 +713,7 @@ mod tests {
         let d = disk_usage(Path::new("/")).unwrap();
         assert!(d.used + d.available > 0);
         assert!((0.0..=1.0).contains(&d.used_fraction()));
-        assert_eq!(disk_usage(Path::new("/chemin/qui/n/existe/pas")), None);
+        assert_eq!(disk_usage(Path::new("/path/that/does/not/exist")), None);
         assert_eq!(
             DiskUsage {
                 used: 0,

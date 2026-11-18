@@ -12,7 +12,7 @@ use waystep_dockapps::{calc::Calc, launch};
 fn main() {
     launch(
         "waystep-calc",
-        "calculatrice à quatre opérations ; un clic sur l'afficheur remet à zéro.",
+        "four-operation calculator; a click on the display clears it.",
         "waystep-calc",
         |_, _| Calc::new(),
     );

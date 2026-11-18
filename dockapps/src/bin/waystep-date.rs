@@ -16,7 +16,7 @@ use waystep_dockapps::{launch, time::Date};
 fn main() {
     launch(
         "waystep-date",
-        "éphéméride ; un clic affiche la grille du mois.",
+        "calendar page; a click shows the month grid.",
         "waystep-date [--month]",
         |args, lang| {
             let mut date = Date::new(lang);

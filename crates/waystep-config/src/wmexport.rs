@@ -105,7 +105,7 @@ fn build_state(config: &Config, state: &State, export: &mut Export) -> String {
         // left out, its contents too.
         if let Some(drawer) = &launcher.drawer {
             export.skipped.push(format!(
-                "tiroir « {} » du dock : pas d'équivalent dans WMState",
+                "dock drawer \"{}\": no equivalent in WMState",
                 drawer.name
             ));
             continue;
@@ -145,7 +145,7 @@ fn build_state(config: &Config, state: &State, export: &mut Export) -> String {
     }
     if icons > 0 {
         export.skipped.push(format!(
-            "{icons} icône(s) personnalisée(s) du dock : Window Maker prend l'icône des attributs d'application"
+            "{icons} custom dock icon(s): Window Maker takes the icon from the application attributes"
         ));
     }
 
@@ -291,7 +291,7 @@ fn build_attributes(config: &Config, export: &mut Export) -> String {
     for a in &config.apps {
         if a.icon.is_some() {
             export.skipped.push(format!(
-                "icône de {} : Window Maker attend un fichier XPM dans WMWindowAttributes",
+                "icon of {}: Window Maker expects an XPM file in WMWindowAttributes",
                 a.id
             ));
         }
@@ -326,7 +326,7 @@ fn build_attributes(config: &Config, export: &mut Export) -> String {
 
 /// Writes the two files into `dir` (created if needed) and returns their
 /// paths. Backing up the previous files is the caller's job (`main.rs`
-/// copies them to `*.avant-export` first).
+/// copies them to `*.before-export` first).
 ///
 /// The writing is a *merge* (see [`merged_text`]): what Waystep manages
 /// is rewritten, what the existing file holds beyond it (application
@@ -712,14 +712,14 @@ impl Export {
     /// Summary shown to the user, in the style of the import's report.
     pub fn report(&self) -> String {
         let mut r = format!(
-            "dock : {} lanceur(s), {} dock-app(s)\n",
+            "dock: {} launcher(s), {} dock-app(s)\n",
             self.launchers, self.dockapps
         );
         if self.apps > 0 {
-            r += &format!("attributs de {} application(s)\n", self.apps);
+            r += &format!("attributes of {} application(s)\n", self.apps);
         }
         for s in &self.skipped {
-            r += &format!("non exporté : {s}\n");
+            r += &format!("not exported: {s}\n");
         }
         r
     }
@@ -1100,7 +1100,7 @@ mod tests {
             command: vec!["xterm".to_owned()],
             icon: Some("terminal".to_owned()),
             drawer: Some(Drawer {
-                name: "Terminaux".to_owned(),
+                name: "Terminals".to_owned(),
                 items: vec![],
             }),
             ..Default::default()
@@ -1115,8 +1115,8 @@ mod tests {
             ..state()
         };
         let export = build(&config, &state);
-        assert!(export.skipped.iter().any(|s| s.contains("tiroir")));
-        assert!(export.skipped.iter().any(|s| s.contains("icône")));
+        assert!(export.skipped.iter().any(|s| s.contains("drawer")));
+        assert!(export.skipped.iter().any(|s| s.contains("icon")));
         // The drawer's launcher is not in the dock: only the dock-app is
         // left, next to the logo.
         assert_eq!(export.launchers, 0);

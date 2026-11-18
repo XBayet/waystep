@@ -202,7 +202,7 @@ fn import_window_attributes(d: &Plist, im: &mut Import) {
     }
     if icons > 0 {
         im.skipped.push(format!(
-            "{icons} icône(s) d'application (fichiers d'image Window Maker) : à choisir avec icon dans les blocs app"
+            "{icons} application icon(s) (Window Maker image files): choose them with icon in the app blocks"
         ));
     }
 }
@@ -304,7 +304,7 @@ fn import_defaults(d: &Plist, im: &mut Import) {
             "center" => Some(Placement::Center),
             other => {
                 im.skipped.push(format!(
-                    "WindowPlacement = {other} : pas d'équivalent, placement intelligent gardé"
+                    "WindowPlacement = {other}: no equivalent, smart placement kept"
                 ));
                 None
             }
@@ -332,10 +332,10 @@ fn import_defaults(d: &Plist, im: &mut Import) {
             (Some(action), Some(combo)) => im.binds.push((combo, action)),
             (Some(_), None) => im
                 .skipped
-                .push(format!("{key} = {combo} : modificateur sans équivalent")),
+                .push(format!("{key} = {combo}: modifier without equivalent")),
             (None, _) => im
                 .skipped
-                .push(format!("{key} = {combo} : action sans équivalent")),
+                .push(format!("{key} = {combo}: action without equivalent")),
         }
     }
 }
@@ -353,7 +353,7 @@ fn import_settings(d: &Plist, im: &mut Import) {
             "sloppy" | "semiauto" | "auto" => im.settings.push("focus-mode \"sloppy\"".into()),
             other => im
                 .skipped
-                .push(format!("FocusMode = {other} : valeur inconnue")),
+                .push(format!("FocusMode = {other}: unknown value")),
         }
     }
     // Integer of a key (plists only have strings). `parse::<i64>()` states
@@ -381,7 +381,7 @@ fn import_settings(d: &Plist, im: &mut Import) {
     }
     if d.str_of("HotCorners").is_some() || d.get("HotCornerActions").is_some() {
         im.skipped.push(
-            "coins actifs : leurs actions (commandes) ne sont pas reprises, à régler dans \
+            "hot corners: their actions (commands) are not imported, set them in \
              hot-corners"
                 .into(),
         );
@@ -496,7 +496,7 @@ fn menu_entry(item: &[Plist], depth: usize, im: &mut Import) -> Option<String> {
     match (kind, param) {
         ("EXEC" | "SHEXEC", Some(cmd)) if cmd.contains('%') => {
             im.skipped.push(format!(
-                "menu « {title} » : « {cmd} » demande une saisie ou la sélection (%…)"
+                "menu \"{title}\": \"{cmd}\" asks for input or the selection (%…)"
             ));
             None
         }
@@ -513,7 +513,7 @@ fn menu_entry(item: &[Plist], depth: usize, im: &mut Import) -> Option<String> {
         ("WINDOWS_MENU", _) => Some(format!("{indent}windows\n")),
         (other, _) => {
             im.skipped
-                .push(format!("menu « {title} » : {other} sans équivalent"));
+                .push(format!("menu \"{title}\": {other} without equivalent"));
             None
         }
     }
@@ -549,7 +549,7 @@ fn import_menu(menu: &Plist, dir: &Path, im: &mut Import) -> Result<(), ConfigEr
                 }
                 _ => {
                     im.skipped.push(format!(
-                        "menu racine {} : seul le format liste de propriétés est lu",
+                        "root menu {}: only the property list format is read",
                         path.display()
                     ));
                     return Ok(());
@@ -780,48 +780,48 @@ impl Import {
     pub fn report(&self) -> String {
         let mut r = String::new();
         for p in &self.read {
-            r += &format!("lu : {}\n", p.display());
+            r += &format!("read: {}\n", p.display());
         }
         if self.placement.is_some() {
-            r += "placement des fenêtres repris\n";
+            r += "window placement imported\n";
         }
         if !self.binds.is_empty() {
-            r += &format!("{} raccourci(s) repris\n", self.binds.len());
+            r += &format!("{} shortcut(s) imported\n", self.binds.len());
         }
         for s in &self.settings {
-            r += &format!("réglage : {s}\n");
+            r += &format!("setting: {s}\n");
         }
         if let Some(c) = &self.clip {
             r += &format!(
-                "Clip : {} icône(s) retenue(s)\n",
+                "Clip: {} icon(s) kept\n",
                 c.iter().map(Vec::len).sum::<usize>()
             );
         }
         if !self.apps.is_empty() {
-            r += &format!("attributs de {} application(s) repris\n", self.apps.len());
+            r += &format!(
+                "attributes of {} application(s) imported\n",
+                self.apps.len()
+            );
         }
         if self.menu.is_some() {
-            r += "menu racine repris\n";
+            r += "root menu imported\n";
         }
         if let Some(w) = &self.workspaces {
-            r += &format!("{} bureau(x) : {}\n", w.len(), w.join(", "));
+            r += &format!("{} workspace(s): {}\n", w.len(), w.join(", "));
         }
         if let Some(l) = &self.launchers {
-            r += &format!("dock : {} lanceur(s)", l.len());
+            r += &format!("dock: {} launcher(s)", l.len());
             if let Some(d) = &self.dockapps {
                 r += &format!(", {} dock-app(s)", d.len());
             }
             r += "\n";
         }
         if !self.autostart.is_empty() {
-            r += &format!(
-                "{} programme(s) lancé(s) au démarrage\n",
-                self.autostart.len()
-            );
+            r += &format!("{} program(s) launched at startup\n", self.autostart.len());
         }
-        r += "thèmes (.themed, styles) : pas encore pris en charge par Waystep\n";
+        r += "themes (.themed, styles): not supported by the import yet\n";
         for s in &self.skipped {
-            r += &format!("non repris : {s}\n");
+            r += &format!("not imported: {s}\n");
         }
         r
     }
@@ -968,7 +968,7 @@ mod tests {
         assert_eq!(ff.workspace, Some(1));
         // Nothing set for gimp: no block.
         assert!(config.app_attributes(["gimp"]).is_none());
-        assert!(im.skipped.iter().any(|s| s.contains("icône")));
+        assert!(im.skipped.iter().any(|s| s.contains("icon")));
         assert_eq!(config.menu.title, "Applications");
         assert_eq!(config.workspaces.len(), 2);
         assert_eq!(config.autostart, [vec!["firefox".to_owned()]]);

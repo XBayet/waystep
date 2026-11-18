@@ -180,7 +180,7 @@ impl Waystep {
             e.save()
         });
         if let Err(err) = saved {
-            tracing::warn!(%err, id = %a.id, "attributs non retenus dans la configuration");
+            tracing::warn!(%err, id = %a.id, "attributes not saved in the configuration");
         }
     }
 }

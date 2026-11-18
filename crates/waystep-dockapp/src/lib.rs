@@ -162,16 +162,16 @@ pub trait DockApp {
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// No Wayland socket, or connection refused.
-    #[error("connexion au compositeur impossible : {0}")]
+    #[error("cannot connect to the compositor: {0}")]
     Connect(#[from] wayland_client::ConnectError),
     /// The initial registry roundtrip failed.
-    #[error("registre Wayland illisible : {0}")]
+    #[error("unreadable Wayland registry: {0}")]
     Registry(#[from] wayland_client::globals::GlobalError),
     /// A required global (named in the field) is not advertised.
-    #[error("le compositeur n'expose pas {0} (ce n'est pas Waystep ?)")]
+    #[error("the compositor does not expose {0} (is it Waystep?)")]
     MissingGlobal(&'static str),
     /// Failure of the event loop or of the shared memory pool.
-    #[error("boucle d'événements : {0}")]
+    #[error("event loop: {0}")]
     EventLoop(String),
 }
 
@@ -237,7 +237,7 @@ impl<A: DockApp> State<A> {
             self.pool
                 .create_buffer(pw as i32, ph as i32, stride, wl_shm::Format::Argb8888)
         else {
-            tracing::warn!("tampon partagé indisponible");
+            tracing::warn!("shared buffer unavailable");
             return;
         };
         // tiny-skia: premultiplied RGBA; wl_shm ARGB8888: bytes B, G, R, A.

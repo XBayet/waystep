@@ -185,7 +185,7 @@ mod tests {
         assert_eq!(fraction(0.40, 0.0, 4.0), 0.1);
         assert_eq!(fraction(-5.0, 0.0, 4.0), 0.0);
         assert_eq!(fraction(9.0, 0.0, 4.0), 1.0);
-        assert_eq!(fraction(1.0, 1.0, 1.0), 0.0, "bornes inversées");
+        assert_eq!(fraction(1.0, 1.0, 1.0), 0.0, "bounds swapped");
     }
 
     #[test]
@@ -193,12 +193,12 @@ mod tests {
         let (xl, _) = needle(0.0);
         let (xm, ym) = needle(0.5);
         let (xr, _) = needle(1.0);
-        assert!((xl - (CX - R)).abs() < 0.01, "0 à gauche");
+        assert!((xl - (CX - R)).abs() < 0.01, "0 on the left");
         assert!(
             (xm - CX).abs() < 0.01 && (ym - (CY - R)).abs() < 0.01,
-            "0,5 en haut"
+            "0.5 at the top"
         );
-        assert!((xr - (CX + R)).abs() < 0.01, "1 à droite");
+        assert!((xr - (CX + R)).abs() < 0.01, "1 on the right");
     }
 
     #[test]

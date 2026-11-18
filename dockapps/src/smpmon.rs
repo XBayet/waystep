@@ -189,7 +189,7 @@ mod tests {
             &[("proc/stat", STAT0), ("proc/meminfo", MEMINFO)],
         );
         let mut app = SmpMon::new(sys);
-        assert!(app.cores.iter().all(|&c| c == 0.0), "premier relevé");
+        assert!(app.cores.iter().all(|&c| c == 0.0), "first reading");
         app.sys = fixture(
             "smpmon1",
             &[("proc/stat", STAT1), ("proc/meminfo", MEMINFO)],
@@ -219,7 +219,7 @@ mod tests {
             assert_eq!(
                 rgb(&p, x, y),
                 (color::INK.0, color::INK.1, color::INK.2),
-                "barre mémoire, scale {scale}"
+                "memory bar, scale {scale}"
             );
         }
     }

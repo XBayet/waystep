@@ -301,13 +301,13 @@ mod tests {
             assert_eq!(
                 rgb(&full, (32.0 * s) as u32, (24.0 * s) as u32),
                 rgb_of(LIGHT),
-                "pleine lune, scale {scale}"
+                "full moon, scale {scale}"
             );
             let new = moon_pixmap(0.0, scale);
             assert_eq!(
                 rgb(&new, (32.0 * s) as u32, (24.0 * s) as u32),
                 rgb_of(SKY),
-                "nouvelle lune, scale {scale}"
+                "new moon, scale {scale}"
             );
             // First quarter: right half lit, left half dark.
             let quarter = moon_pixmap(0.25, scale);

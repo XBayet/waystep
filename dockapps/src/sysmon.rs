@@ -289,7 +289,7 @@ mod tests {
         let mem = app.mem.unwrap();
         assert!((mem.used_fraction() - 0.631_25).abs() < 0.01);
         assert_eq!(app.load, Some([0.40, 0.90, 0.70]));
-        assert_eq!(app.intr_rate, None, "premier relevé : pas de taux");
+        assert_eq!(app.intr_rate, None, "first reading: no rate");
     }
 
     // The reference instant is artificially moved back by 2 s to cross the

@@ -125,9 +125,9 @@ impl State {
                 "workspace" => match node.entries() {
                     [e] if e.name().is_none() => match e.value() {
                         KdlValue::Integer(i) if *i >= 0 => state.workspace = *i as usize,
-                        _ => return Err(invalid("workspace", "un entier positif est attendu")),
+                        _ => return Err(invalid("workspace", "a positive integer is expected")),
                     },
-                    _ => return Err(invalid("workspace", "un entier positif est attendu")),
+                    _ => return Err(invalid("workspace", "a positive integer is expected")),
                 },
                 // `clip collapsed=#true { workspace { launcher …; } … }`:
                 // one child block per workspace, in order; the names of the
@@ -207,9 +207,9 @@ impl State {
         // of a line continues the string literal on the next line,
         // removing the indentation of the source code.
         let mut text = String::from(
-            "// Écrit par Waystep : contenu du dock et bureau courant. Modifiable\n\
-             // à la main quand Waystep ne tourne pas ; le dock d'ici prime sur\n\
-             // celui de waystep.kdl.\n",
+            "// Written by Waystep: dock content and current workspace. Can be edited\n\
+             // by hand while Waystep is not running; the dock here takes precedence\n\
+             // over the one in waystep.kdl.\n",
         );
         if self.dock.is_some() || self.dockapps.is_some() {
             text += &dock_node(
@@ -283,7 +283,7 @@ mod tests {
                 vec![Launcher {
                     icon: Some("folder".into()),
                     drawer: Some(crate::Drawer {
-                        name: "Outils".into(),
+                        name: "Tools".into(),
                         items: vec![Launcher {
                             command: vec!["gimp".into()],
                             ..Default::default()

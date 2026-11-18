@@ -199,7 +199,7 @@ impl SelectionHandler for Waystep {
     ) {
         if let Some(xwm) = self.xstate.wm.as_mut() {
             if let Err(err) = xwm.new_selection(ty, source.map(|s| s.mime_types())) {
-                tracing::warn!(?err, ?ty, "sélection non transmise à X11");
+                tracing::warn!(?err, ?ty, "selection not passed to X11");
             }
         }
     }
@@ -217,7 +217,7 @@ impl SelectionHandler for Waystep {
     ) {
         if let Some(xwm) = self.xstate.wm.as_mut() {
             if let Err(err) = xwm.send_selection(ty, mime_type, fd, self.loop_handle.clone()) {
-                tracing::warn!(?err, ?ty, "sélection X11 illisible");
+                tracing::warn!(?err, ?ty, "unreadable X11 selection");
             }
         }
     }

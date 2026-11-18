@@ -1,18 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Translations of Waystep's user interface. French is the source language:
-//! `tr("Fenêtres")` returns "Windows", "Fenster", "Finestre", "Ventanas" or
-//! "Janelas" depending on the chosen language, and the original text for any
-//! unknown string (user labels…).
+//! Translations of Waystep's user interface. English is the source
+//! language: `tr("Windows")` returns "Fenêtres", "Fenster", "Finestre",
+//! "Ventanas" or "Janelas" depending on the chosen language, and the
+//! original text for any unknown string (user labels…).
 //!
 //! # Role in the whole
 //!
-//! Waystep's code writes its texts directly in French and passes them
+//! Waystep's code writes its texts directly in English and passes them
 //! through [`tr`] when displaying them. There are no external translation
 //! files: all translations live in the `TABLE` table, compiled into the
-//! executable. The compositor (module `i18n` of the `waystep` crate) chooses
-//! the language at startup and on every configuration reload with [`set`]:
-//! either the language forced by the configuration, or the one derived from
-//! the locale ([`from_locale`], [`from_env`]), French by default.
+//! executable. The compositor (module `i18n` of the `waystep` crate) and
+//! `waystep-prefs` choose the language at startup (and the compositor on
+//! every configuration reload) with [`set`]: either the language forced by
+//! the configuration, or the one derived from the locale ([`from_locale`],
+//! [`from_env`]), English by default.
+//!
+//! Texts written by earlier versions, whose source language was French
+//! (menu labels and workspace names saved in a configuration), are still
+//! recognized: [`tr`] also looks them up in the French column.
 //!
 //! # Rust notions met here
 //!
@@ -24,7 +29,7 @@
 //! - **Converting an `enum` to an integer** (`lang as u8`): each variant of
 //!   an `enum` without data has a number, assigned in declaration order
 //!   starting from 0.
-//! - **Lifetime elision**: `fn tr(fr: &str) -> &str` does not spell out a
+//! - **Lifetime elision**: `fn tr(text: &str) -> &str` does not spell out a
 //!   lifetime; the compiler assumes the result may live as long as the
 //!   argument. That holds here: the function returns either the argument or
 //!   a `'static` text from the table, which lives longer.
@@ -33,15 +38,15 @@
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
-/// Interface languages. `Fr` is the source language: its texts are the keys
-/// of the table and do not need to be translated there.
+/// Interface languages. `En` is the source language: its texts are the
+/// keys of the table and do not need to be translated there.
 ///
 /// The order of the variants matters: it fixes the number stored by [`set`]
-/// and read back by [`current`].
+/// and read back by [`current`] (0, the default, is English).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lang {
-    Fr,
     En,
+    Fr,
     De,
     It,
     Es,
@@ -49,12 +54,12 @@ pub enum Lang {
 }
 
 impl Lang {
-    /// Translation column in the table (0: English…), `None` for the source
+    /// Translation column in the table (0: French…), `None` for the source
     /// language.
     fn column(self) -> Option<usize> {
         match self {
-            Lang::Fr => None,
-            Lang::En => Some(0),
+            Lang::En => None,
+            Lang::Fr => Some(0),
             Lang::De => Some(1),
             Lang::It => Some(2),
             Lang::Es => Some(3),
@@ -63,7 +68,7 @@ impl Lang {
     }
 }
 
-/// Current language, as the number of the [`Lang`] variant (0: French).
+/// Current language, as the number of the [`Lang`] variant (0: English).
 /// Global to the program: every call to [`tr`] uses it.
 static CURRENT: AtomicU8 = AtomicU8::new(0);
 
@@ -71,22 +76,22 @@ static CURRENT: AtomicU8 = AtomicU8::new(0);
 ///
 /// `Ordering::Relaxed`: no ordering guarantee with respect to other memory
 /// accesses is requested; only the value of the language itself matters.
-/// Texts already displayed are not retranslated: it is up to the compositor
-/// to redraw them.
+/// Texts already displayed are not retranslated: it is up to the caller to
+/// redraw them.
 pub fn set(lang: Lang) {
     CURRENT.store(lang as u8, Ordering::Relaxed);
 }
 
 /// Current language. An unknown number (impossible when going through
-/// [`set`]) falls back to French.
+/// [`set`]) falls back to English.
 pub fn current() -> Lang {
     match CURRENT.load(Ordering::Relaxed) {
-        1 => Lang::En,
+        1 => Lang::Fr,
         2 => Lang::De,
         3 => Lang::It,
         4 => Lang::Es,
         5 => Lang::Pt,
-        _ => Lang::Fr,
+        _ => Lang::En,
     }
 }
 
@@ -130,52 +135,60 @@ pub fn from_env() -> Option<Lang> {
         .and_then(|v| from_locale(&v))
 }
 
-/// Translation of a French interface text. An empty cell falls back to
-/// English.
+/// Translation of an English interface text.
 ///
-/// In French, the text is returned as is, without any lookup. Otherwise the
-/// row whose key is exactly `fr` is looked up; a text missing from the table
-/// (a workspace name or a label chosen by the user, for example) is
-/// returned as is. The lookup scans the whole table, which stays fast for a
-/// few hundred rows.
-pub fn tr(fr: &str) -> &str {
-    match current() {
-        Lang::Fr => fr,
-        lang => translate(fr, lang).unwrap_or(fr),
-    }
+/// The row whose key is exactly `text` is looked up; failing that, the row
+/// whose *French* cell is `text` (a label saved by an earlier, French-source
+/// version). A text missing from the table (a workspace name or a label
+/// chosen by the user, for example) is returned as is. An empty cell falls
+/// back to English. The lookup scans the whole table, which stays fast for
+/// a few hundred rows.
+pub fn tr(text: &str) -> &str {
+    translate(text, current()).unwrap_or(text)
 }
 
-/// Looks up the translation of `fr` in `lang`. `None` if the language is
-/// French or if the text is not in the table: the two `?` stop the function
-/// as soon as a step yields nothing.
-fn translate(fr: &str, lang: Lang) -> Option<&'static str> {
-    let col = lang.column()?;
-    let row = TABLE.iter().find(|(f, _)| *f == fr)?.1;
+/// Looks up the translation of `text` in `lang`; `None` if the text is not
+/// in the table (as an English key or a French cell).
+fn translate(text: &str, lang: Lang) -> Option<&'static str> {
+    let (key, row) = TABLE
+        .iter()
+        .find(|(k, _)| *k == text)
+        .or_else(|| TABLE.iter().find(|(_, r)| r[0] == text))?;
+    let Some(col) = lang.column() else {
+        return Some(key);
+    };
     let cell = row[col];
-    if cell.is_empty() {
-        Some(row[0])
-    } else {
-        Some(cell)
-    }
+    Some(if cell.is_empty() { key } else { cell })
 }
 
-/// Name of a workspace: the default names ("Bureau 3") follow the language.
+/// Default name of workspace `n` (counted from 1): "Workspace 3" — the
+/// form [`workspace_name`] translates.
+pub fn default_workspace_name(n: usize) -> String {
+    format!("Workspace {n}")
+}
+
+/// Name of a workspace: the default names ("Workspace 3") follow the
+/// language.
 ///
-/// Only names of the exact form "Bureau" + space + digits are translated; a
-/// name chosen by the user ("Web") is returned as is. The number does not go
-/// through the table, hence a dedicated function rather than a call to
-/// [`tr`]. `let ... else` leaves the function when the pattern does not
-/// match.
+/// Only names of the exact form "Workspace" + space + digits are
+/// translated (and "Bureau" + digits, the default of earlier, French-source
+/// versions); a name chosen by the user ("Web") is returned as is. The
+/// number does not go through the table, hence a dedicated function rather
+/// than a call to [`tr`]. `let ... else` leaves the function when the
+/// pattern does not match.
 pub fn workspace_name(name: &str) -> String {
-    let Some(n) = name.strip_prefix("Bureau ") else {
+    let Some(n) = name
+        .strip_prefix("Workspace ")
+        .or_else(|| name.strip_prefix("Bureau "))
+    else {
         return name.to_owned();
     };
     if n.is_empty() || !n.chars().all(|c| c.is_ascii_digit()) {
         return name.to_owned();
     }
     match current() {
-        Lang::Fr => name.to_owned(),
-        Lang::En => format!("Desktop {n}"),
+        Lang::En => format!("Workspace {n}"),
+        Lang::Fr => format!("Bureau {n}"),
         Lang::De => format!("Arbeitsfläche {n}"),
         Lang::It => format!("Scrivania {n}"),
         Lang::Es => format!("Escritorio {n}"),
@@ -183,18 +196,19 @@ pub fn workspace_name(name: &str) -> String {
     }
 }
 
-/// Translations of a French text: [English, German, Italian, Spanish,
-/// Portuguese]. French, the source language, is the key.
+/// Translations of an English text: [French, German, Italian, Spanish,
+/// Portuguese]. English, the source language, is the key.
 type Row = (&'static str, [&'static str; 5]);
 
 /// Translation table, grouped by topic (compositor menus, application
 /// categories, preferences tool…).
 ///
-/// Each row maps a French text, exactly as written in the code calling
+/// Each row maps an English text, exactly as written in the code calling
 /// [`tr`], to its five translations in the order of [`Row`]. To add a
 /// translatable text, add a row here with the very same key (punctuation
 /// and capitalization included); the tests check that no key appears twice
-/// and that no cell is empty.
+/// and that the French cell is filled in (an empty cell in another
+/// language falls back to English).
 ///
 /// `&[Row]` is a slice: the length does not have to be written in the type,
 /// unlike an array `[Row; N]`. Being a `const`, the table is fully built at
@@ -216,9 +230,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Aucune application",
+        "No applications",
         [
-            "No applications",
+            "Aucune application",
             "Keine Anwendungen",
             "Nessuna applicazione",
             "Ninguna aplicación",
@@ -226,17 +240,17 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Fenêtres",
-        ["Windows", "Fenster", "Finestre", "Ventanas", "Janelas"],
+        "Windows",
+        ["Fenêtres", "Fenster", "Finestre", "Ventanas", "Janelas"],
     ),
     (
-        "Fenêtre",
-        ["Window", "Fenster", "Finestra", "Ventana", "Janela"],
+        "Window",
+        ["Fenêtre", "Fenster", "Finestra", "Ventana", "Janela"],
     ),
     (
-        "Aucune fenêtre",
+        "No windows",
         [
-            "No windows",
+            "Aucune fenêtre",
             "Keine Fenster",
             "Nessuna finestra",
             "Ninguna ventana",
@@ -244,9 +258,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "(sans titre)",
+        "(untitled)",
         [
-            "(untitled)",
+            "(sans titre)",
             "(unbenannt)",
             "(senza titolo)",
             "(sin título)",
@@ -254,9 +268,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "(miniaturisée)",
+        "(miniaturized)",
         [
-            "(miniaturized)",
+            "(miniaturisée)",
             "(miniaturisiert)",
             "(miniaturizzata)",
             "(miniaturizada)",
@@ -264,9 +278,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Bureaux",
+        "Workspaces",
         [
-            "Workspaces",
+            "Bureaux",
             "Arbeitsflächen",
             "Aree di lavoro",
             "Escritorios",
@@ -278,9 +292,9 @@ const TABLE: &[Row] = &[
         ["Session", "Sitzung", "Sessione", "Sesión", "Sessão"],
     ),
     (
-        "Quitter Waystep",
+        "Exit Waystep",
         [
-            "Exit Waystep",
+            "Quitter Waystep",
             "Waystep beenden",
             "Esci da Waystep",
             "Salir de Waystep",
@@ -288,9 +302,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Maximiser",
+        "Maximize",
         [
-            "Maximize",
+            "Maximiser",
             "Maximieren",
             "Ingrandisci",
             "Maximizar",
@@ -298,9 +312,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Restaurer",
+        "Unmaximize",
         [
-            "Unmaximize",
+            "Restaurer",
             "Wiederherstellen",
             "Ripristina",
             "Restaurar",
@@ -308,9 +322,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Plein écran",
+        "Fullscreen",
         [
-            "Fullscreen",
+            "Plein écran",
             "Vollbild",
             "Schermo intero",
             "Pantalla completa",
@@ -318,9 +332,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Quitter le plein écran",
+        "Leave fullscreen",
         [
-            "Leave fullscreen",
+            "Quitter le plein écran",
             "Vollbild verlassen",
             "Esci da schermo intero",
             "Salir de pantalla completa",
@@ -328,9 +342,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Miniaturiser",
+        "Miniaturize",
         [
-            "Miniaturize",
+            "Miniaturiser",
             "Miniaturisieren",
             "Miniaturizza",
             "Miniaturizar",
@@ -338,13 +352,13 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Enrouler",
-        ["Shade", "Einrollen", "Arrotola", "Enrollar", "Enrolar"],
+        "Shade",
+        ["Enrouler", "Einrollen", "Arrotola", "Enrollar", "Enrolar"],
     ),
     (
-        "Dérouler",
+        "Unshade",
         [
-            "Unshade",
+            "Dérouler",
             "Ausrollen",
             "Srotola",
             "Desenrollar",
@@ -352,9 +366,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Déplacer vers",
+        "Move to",
         [
-            "Move to",
+            "Déplacer vers",
             "Verschieben nach",
             "Sposta in",
             "Mover a",
@@ -362,13 +376,13 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Ancrer",
-        ["Snap", "Einrasten", "Aggancia", "Anclar", "Ancorar"],
+        "Snap",
+        ["Ancrer", "Einrasten", "Aggancia", "Anclar", "Ancorar"],
     ),
     (
-        "Moitié gauche",
+        "Left half",
         [
-            "Left half",
+            "Moitié gauche",
             "Linke Hälfte",
             "Metà sinistra",
             "Mitad izquierda",
@@ -376,9 +390,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Moitié droite",
+        "Right half",
         [
-            "Right half",
+            "Moitié droite",
             "Rechte Hälfte",
             "Metà destra",
             "Mitad derecha",
@@ -386,9 +400,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Moitié haute",
+        "Top half",
         [
-            "Top half",
+            "Moitié haute",
             "Obere Hälfte",
             "Metà superiore",
             "Mitad superior",
@@ -396,9 +410,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Moitié basse",
+        "Bottom half",
         [
-            "Bottom half",
+            "Moitié basse",
             "Untere Hälfte",
             "Metà inferiore",
             "Mitad inferior",
@@ -406,9 +420,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Quart haut gauche",
+        "Top-left quarter",
         [
-            "Top-left quarter",
+            "Quart haut gauche",
             "Oben links",
             "Quarto in alto a sinistra",
             "Cuarto superior izquierdo",
@@ -416,9 +430,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Quart haut droit",
+        "Top-right quarter",
         [
-            "Top-right quarter",
+            "Quart haut droit",
             "Oben rechts",
             "Quarto in alto a destra",
             "Cuarto superior derecho",
@@ -426,9 +440,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Quart bas gauche",
+        "Bottom-left quarter",
         [
-            "Bottom-left quarter",
+            "Quart bas gauche",
             "Unten links",
             "Quarto in basso a sinistra",
             "Cuarto inferior izquierdo",
@@ -436,9 +450,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Quart bas droit",
+        "Bottom-right quarter",
         [
-            "Bottom-right quarter",
+            "Quart bas droit",
             "Unten rechts",
             "Quarto in basso a destra",
             "Cuarto inferior derecho",
@@ -446,13 +460,13 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Libérer",
-        ["Unsnap", "Lösen", "Rilascia", "Soltar", "Soltar"],
+        "Unsnap",
+        ["Libérer", "Lösen", "Rilascia", "Soltar", "Soltar"],
     ),
     (
-        "Garder dans le dock",
+        "Keep in dock",
         [
-            "Keep in dock",
+            "Garder dans le dock",
             "Im Dock behalten",
             "Mantieni nel dock",
             "Mantener en el dock",
@@ -460,13 +474,13 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Lancer",
-        ["Launch", "Starten", "Avvia", "Iniciar", "Iniciar"],
+        "Launch",
+        ["Lancer", "Starten", "Avvia", "Iniciar", "Iniciar"],
     ),
     (
-        "Poser sur le bureau",
+        "Pin to desktop",
         [
-            "Pin to desktop",
+            "Poser sur le bureau",
             "Auf den Schreibtisch legen",
             "Posa sulla scrivania",
             "Poner en el escritorio",
@@ -474,9 +488,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Retirer du dock",
+        "Remove from dock",
         [
-            "Remove from dock",
+            "Retirer du dock",
             "Aus dem Dock entfernen",
             "Rimuovi dal dock",
             "Quitar del dock",
@@ -484,9 +498,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Retirer du bureau",
+        "Remove from desktop",
         [
-            "Remove from desktop",
+            "Retirer du bureau",
             "Vom Schreibtisch entfernen",
             "Rimuovi dalla scrivania",
             "Quitar del escritorio",
@@ -495,9 +509,9 @@ const TABLE: &[Row] = &[
     ),
     ("Dock", ["Dock", "Dock", "Dock", "Dock", "Dock"]),
     (
-        "Bureau",
+        "Desktop",
         [
-            "Desktop",
+            "Bureau",
             "Schreibtisch",
             "Scrivania",
             "Escritorio",
@@ -505,9 +519,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Thème Window Maker",
+        "Window Maker theme",
         [
-            "Window Maker theme",
+            "Thème Window Maker",
             "Window-Maker-Thema",
             "Tema Window Maker",
             "Tema Window Maker",
@@ -515,9 +529,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Réglages…",
+        "Settings…",
         [
-            "Settings…",
+            "Réglages…",
             "Einstellungen…",
             "Impostazioni…",
             "Ajustes…",
@@ -525,9 +539,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Nouveau bureau",
+        "New workspace",
         [
-            "New workspace",
+            "Nouveau bureau",
             "Neue Arbeitsfläche",
             "Nuovo desktop",
             "Nuevo escritorio",
@@ -535,9 +549,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Supprimer le dernier bureau",
+        "Remove last workspace",
         [
-            "Remove last workspace",
+            "Supprimer le dernier bureau",
             "Letzte Arbeitsfläche entfernen",
             "Rimuovi l'ultimo desktop",
             "Eliminar el último escritorio",
@@ -545,9 +559,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Renommer le bureau…",
+        "Rename workspace…",
         [
-            "Rename workspace…",
+            "Renommer le bureau…",
             "Arbeitsfläche umbenennen…",
             "Rinomina il desktop…",
             "Renombrar el escritorio…",
@@ -555,9 +569,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Nom du bureau",
+        "Workspace name",
         [
-            "Workspace name",
+            "Nom du bureau",
             "Name der Arbeitsfläche",
             "Nome del desktop",
             "Nombre del escritorio",
@@ -565,9 +579,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Déplacer / redimensionner",
+        "Move / resize",
         [
-            "Move / resize",
+            "Déplacer / redimensionner",
             "Verschieben / Größe ändern",
             "Sposta / ridimensiona",
             "Mover / redimensionar",
@@ -575,9 +589,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Maximiser verticalement",
+        "Maximize vertically",
         [
-            "Maximize vertically",
+            "Maximiser verticalement",
             "Vertikal maximieren",
             "Massimizza verticalmente",
             "Maximizar verticalmente",
@@ -585,9 +599,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Maximiser horizontalement",
+        "Maximize horizontally",
         [
-            "Maximize horizontally",
+            "Maximiser horizontalement",
             "Horizontal maximieren",
             "Massimizza orizzontalmente",
             "Maximizar horizontalmente",
@@ -595,9 +609,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Sans barre de titre",
+        "No titlebar",
         [
-            "No titlebar",
+            "Sans barre de titre",
             "Ohne Titelleiste",
             "Senza barra del titolo",
             "Sin barra de título",
@@ -605,9 +619,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Hors de la liste des fenêtres",
+        "Skip window list",
         [
-            "Skip window list",
+            "Hors de la liste des fenêtres",
             "Nicht in der Fensterliste",
             "Escludi dall'elenco finestre",
             "Fuera de la lista de ventanas",
@@ -615,9 +629,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Retenir pour cette application",
+        "Remember for this application",
         [
-            "Remember for this application",
+            "Retenir pour cette application",
             "Für diese Anwendung merken",
             "Ricorda per questa applicazione",
             "Recordar para esta aplicación",
@@ -625,20 +639,20 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Oublier les attributs de l'application",
+        "Forget application attributes",
         [
-            "Forget application attributes",
+            "Oublier les attributs de l'application",
             "Anwendungsattribute vergessen",
             "Dimentica gli attributi dell'applicazione",
             "Olvidar los atributos de la aplicación",
             "Esquecer os atributos da aplicação",
         ],
     ),
-    ("Thèmes", ["Themes", "Themen", "Temi", "Temas", "Temas"]),
+    ("Themes", ["Thèmes", "Themen", "Temi", "Temas", "Temas"]),
     (
-        "Métal brossé (Enlightenment)",
+        "Brushed metal (Enlightenment)",
         [
-            "Brushed metal (Enlightenment)",
+            "Métal brossé (Enlightenment)",
             "Gebürstetes Metall (Enlightenment)",
             "Metallo spazzolato (Enlightenment)",
             "Metal cepillado (Enlightenment)",
@@ -650,9 +664,9 @@ const TABLE: &[Row] = &[
         ["Options", "Optionen", "Opzioni", "Opciones", "Opções"],
     ),
     (
-        "Toujours au-dessus",
+        "Always on top",
         [
-            "Always on top",
+            "Toujours au-dessus",
             "Immer im Vordergrund",
             "Sempre in primo piano",
             "Siempre encima",
@@ -660,9 +674,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Toujours en dessous",
+        "Always at bottom",
         [
-            "Always at bottom",
+            "Toujours en dessous",
             "Immer im Hintergrund",
             "Sempre sotto",
             "Siempre debajo",
@@ -670,9 +684,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Sur tous les bureaux",
+        "On all workspaces",
         [
-            "On all workspaces",
+            "Sur tous les bureaux",
             "Auf allen Arbeitsflächen",
             "Su tutti i desktop",
             "En todos los escritorios",
@@ -680,17 +694,17 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Montrer",
-        ["Unhide", "Zeigen", "Mostra", "Mostrar", "Mostrar"],
+        "Unhide",
+        ["Montrer", "Zeigen", "Mostra", "Mostrar", "Mostrar"],
     ),
     (
-        "Cacher",
-        ["Hide", "Verbergen", "Nascondi", "Ocultar", "Ocultar"],
+        "Hide",
+        ["Cacher", "Verbergen", "Nascondi", "Ocultar", "Ocultar"],
     ),
     (
-        "Cacher les autres",
+        "Hide others",
         [
-            "Hide others",
+            "Cacher les autres",
             "Andere verbergen",
             "Nascondi le altre",
             "Ocultar las demás",
@@ -698,9 +712,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Fermer les fenêtres",
+        "Close windows",
         [
-            "Close windows",
+            "Fermer les fenêtres",
             "Fenster schließen",
             "Chiudi le finestre",
             "Cerrar las ventanas",
@@ -708,9 +722,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Retirer du Clip",
+        "Remove from Clip",
         [
-            "Remove from Clip",
+            "Retirer du Clip",
             "Aus dem Clip entfernen",
             "Rimuovi dal Clip",
             "Quitar del Clip",
@@ -718,9 +732,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Garder dans le Clip",
+        "Keep in Clip",
         [
-            "Keep in Clip",
+            "Garder dans le Clip",
             "Im Clip behalten",
             "Mantieni nel Clip",
             "Mantener en el Clip",
@@ -728,9 +742,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Retirer du tiroir",
+        "Remove from drawer",
         [
-            "Remove from drawer",
+            "Retirer du tiroir",
             "Aus der Schublade entfernen",
             "Rimuovi dal cassetto",
             "Quitar del cajón",
@@ -738,13 +752,13 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Tiroir",
-        ["Drawer", "Schublade", "Cassetto", "Cajón", "Gaveta"],
+        "Drawer",
+        ["Tiroir", "Schublade", "Cassetto", "Cajón", "Gaveta"],
     ),
     (
-        "Nouveau tiroir",
+        "New drawer",
         [
-            "New drawer",
+            "Nouveau tiroir",
             "Neue Schublade",
             "Nuovo cassetto",
             "Nuevo cajón",
@@ -752,9 +766,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Ouvrir le tiroir",
+        "Open drawer",
         [
-            "Open drawer",
+            "Ouvrir le tiroir",
             "Schublade öffnen",
             "Apri il cassetto",
             "Abrir el cajón",
@@ -762,9 +776,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Fermer le tiroir",
+        "Close drawer",
         [
-            "Close drawer",
+            "Fermer le tiroir",
             "Schublade schließen",
             "Chiudi il cassetto",
             "Cerrar el cajón",
@@ -772,9 +786,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Replier les icônes",
+        "Collapse icons",
         [
-            "Collapse icons",
+            "Replier les icônes",
             "Symbole einklappen",
             "Comprimi le icone",
             "Plegar los iconos",
@@ -782,9 +796,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Déplier les icônes",
+        "Expand icons",
         [
-            "Expand icons",
+            "Déplier les icônes",
             "Symbole ausklappen",
             "Espandi le icone",
             "Desplegar los iconos",
@@ -792,9 +806,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Attirer les icônes",
+        "Autoattract icons",
         [
-            "Autoattract icons",
+            "Attirer les icônes",
             "Symbole anziehen",
             "Attira le icone",
             "Atraer los iconos",
@@ -802,13 +816,13 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Fermer",
-        ["Close", "Schließen", "Chiudi", "Cerrar", "Fechar"],
+        "Close",
+        ["Fermer", "Schließen", "Chiudi", "Cerrar", "Fechar"],
     ),
     (
-        "Tuer l'application",
+        "Kill application",
         [
-            "Kill application",
+            "Tuer l'application",
             "Anwendung beenden (erzwingen)",
             "Termina applicazione",
             "Forzar cierre",
@@ -816,9 +830,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Préférences",
+        "Preferences",
         [
-            "Preferences",
+            "Préférences",
             "Einstellungen",
             "Preferenze",
             "Preferencias",
@@ -827,9 +841,9 @@ const TABLE: &[Row] = &[
     ),
     // Application categories
     (
-        "Multimédia",
+        "Multimedia",
         [
-            "Multimedia",
+            "Multimédia",
             "Multimedia",
             "Multimedia",
             "Multimedia",
@@ -837,9 +851,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Développement",
+        "Development",
         [
-            "Development",
+            "Développement",
             "Entwicklung",
             "Sviluppo",
             "Desarrollo",
@@ -847,36 +861,42 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Éducation",
+        "Education",
         [
-            "Education",
+            "Éducation",
             "Bildung",
             "Istruzione",
             "Educación",
             "Educação",
         ],
     ),
-    ("Jeux", ["Games", "Spiele", "Giochi", "Juegos", "Jogos"]),
+    ("Games", ["Jeux", "Spiele", "Giochi", "Juegos", "Jogos"]),
     (
-        "Graphisme",
-        ["Graphics", "Grafik", "Grafica", "Gráficos", "Gráficos"],
+        "Graphics",
+        ["Graphisme", "Grafik", "Grafica", "Gráficos", "Gráficos"],
     ),
     (
         "Internet",
         ["Internet", "Internet", "Internet", "Internet", "Internet"],
     ),
     (
-        "Bureautique",
-        ["Office", "Büro", "Ufficio", "Oficina", "Escritório"],
+        "Office",
+        ["Bureautique", "Büro", "Ufficio", "Oficina", "Escritório"],
     ),
     (
-        "Sciences",
-        ["Science", "Wissenschaft", "Scienze", "Ciencias", "Ciências"],
-    ),
-    (
-        "Réglages",
+        "Science",
         [
-            "Settings",
+            "Sciences",
+            "Wissenschaft",
+            "Scienze",
+            "Ciencias",
+            "Ciências",
+        ],
+    ),
+    (
+        "Settings",
+        [
+            "Réglages",
             "Einstellungen",
             "Impostazioni",
             "Ajustes",
@@ -884,25 +904,25 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Système",
-        ["System", "System", "Sistema", "Sistema", "Sistema"],
+        "System",
+        ["Système", "System", "Sistema", "Sistema", "Sistema"],
     ),
     (
-        "Accessoires",
+        "Accessories",
         [
-            "Accessories",
+            "Accessoires",
             "Zubehör",
             "Accessori",
             "Accesorios",
             "Acessórios",
         ],
     ),
-    ("Autres", ["Other", "Andere", "Altro", "Outras", "Outras"]),
+    ("Other", ["Autres", "Andere", "Altro", "Outras", "Outras"]),
     // Preferences tool
     (
-        "Préférences de Waystep",
+        "Waystep Preferences",
         [
-            "Waystep Preferences",
+            "Préférences de Waystep",
             "Waystep-Einstellungen",
             "Preferenze di Waystep",
             "Preferencias de Waystep",
@@ -910,17 +930,17 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Écrans",
-        ["Displays", "Bildschirme", "Schermi", "Pantallas", "Ecrãs"],
+        "Displays",
+        ["Écrans", "Bildschirme", "Schermi", "Pantallas", "Ecrãs"],
     ),
     (
-        "Clavier",
-        ["Keyboard", "Tastatur", "Tastiera", "Teclado", "Teclado"],
+        "Keyboard",
+        ["Clavier", "Tastatur", "Tastiera", "Teclado", "Teclado"],
     ),
     (
-        "Langue et région",
+        "Language & Region",
         [
-            "Language & Region",
+            "Langue et région",
             "Sprache & Region",
             "Lingua e regione",
             "Idioma y región",
@@ -928,9 +948,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Imprimantes",
+        "Printers",
         [
-            "Printers",
+            "Imprimantes",
             "Drucker",
             "Stampanti",
             "Impresoras",
@@ -938,9 +958,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Bureaux et fenêtres",
+        "Workspaces & Windows",
         [
-            "Workspaces & Windows",
+            "Bureaux et fenêtres",
             "Arbeitsflächen & Fenster",
             "Aree di lavoro e finestre",
             "Escritorios y ventanas",
@@ -948,17 +968,17 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Appliquer",
-        ["Apply", "Anwenden", "Applica", "Aplicar", "Aplicar"],
+        "Apply",
+        ["Appliquer", "Anwenden", "Applica", "Aplicar", "Aplicar"],
     ),
     (
-        "Enregistrer",
-        ["Save", "Speichern", "Salva", "Guardar", "Guardar"],
+        "Save",
+        ["Enregistrer", "Speichern", "Salva", "Guardar", "Guardar"],
     ),
     (
-        "Annuler",
+        "Revert",
         [
-            "Revert",
+            "Annuler",
             "Zurücksetzen",
             "Ripristina",
             "Revertir",
@@ -966,9 +986,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Résolution",
+        "Resolution",
         [
-            "Resolution",
+            "Résolution",
             "Auflösung",
             "Risoluzione",
             "Resolución",
@@ -980,17 +1000,17 @@ const TABLE: &[Row] = &[
         ["Rotation", "Drehung", "Rotazione", "Rotación", "Rotação"],
     ),
     (
-        "Échelle",
-        ["Scale", "Skalierung", "Scala", "Escala", "Escala"],
+        "Scale",
+        ["Échelle", "Skalierung", "Scala", "Escala", "Escala"],
     ),
     (
         "Position",
         ["Position", "Position", "Posizione", "Posición", "Posição"],
     ),
     (
-        "Paysage",
+        "Landscape",
         [
-            "Landscape",
+            "Paysage",
             "Querformat",
             "Orizzontale",
             "Horizontal",
@@ -1008,9 +1028,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Paysage retourné",
+        "Landscape (flipped)",
         [
-            "Landscape (flipped)",
+            "Paysage retourné",
             "Querformat (gedreht)",
             "Orizzontale (capovolto)",
             "Horizontal (invertido)",
@@ -1018,9 +1038,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Portrait retourné",
+        "Portrait (flipped)",
         [
-            "Portrait (flipped)",
+            "Portrait retourné",
             "Hochformat (gedreht)",
             "Verticale (capovolto)",
             "Vertical (invertido)",
@@ -1028,9 +1048,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Disposition",
+        "Layout",
         [
-            "Layout",
+            "Disposition",
             "Belegung",
             "Disposizione",
             "Disposición",
@@ -1038,13 +1058,13 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Variante",
-        ["Variant", "Variante", "Variante", "Variante", "Variante"],
+        "Variant",
+        ["Variante", "Variante", "Variante", "Variante", "Variante"],
     ),
     (
-        "Options XKB",
+        "XKB options",
         [
-            "XKB options",
+            "Options XKB",
             "XKB-Optionen",
             "Opzioni XKB",
             "Opciones XKB",
@@ -1052,9 +1072,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Délai de répétition (ms)",
+        "Repeat delay (ms)",
         [
-            "Repeat delay (ms)",
+            "Délai de répétition (ms)",
             "Wiederholungsverzögerung (ms)",
             "Ritardo di ripetizione (ms)",
             "Retardo de repetición (ms)",
@@ -1062,9 +1082,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Vitesse de répétition (/s)",
+        "Repeat rate (/s)",
         [
-            "Repeat rate (/s)",
+            "Vitesse de répétition (/s)",
             "Wiederholungsrate (/s)",
             "Velocità di ripetizione (/s)",
             "Velocidad de repetición (/s)",
@@ -1072,9 +1092,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Zone d'essai",
+        "Test area",
         [
-            "Test area",
+            "Zone d'essai",
             "Testbereich",
             "Area di prova",
             "Área de prueba",
@@ -1082,9 +1102,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Langue de Waystep",
+        "Waystep language",
         [
-            "Waystep language",
+            "Langue de Waystep",
             "Waystep-Sprache",
             "Lingua di Waystep",
             "Idioma de Waystep",
@@ -1092,9 +1112,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Automatique (d'après la locale)",
+        "Automatic (from locale)",
         [
-            "Automatic (from locale)",
+            "Automatique (d'après la locale)",
             "Automatisch (nach Locale)",
             "Automatico (dalla locale)",
             "Automático (según la locale)",
@@ -1102,9 +1122,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Locale de session",
+        "Session locale",
         [
-            "Session locale",
+            "Locale de session",
             "Sitzungs-Locale",
             "Locale di sessione",
             "Locale de sesión",
@@ -1112,9 +1132,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Langue des applications",
+        "Applications language",
         [
-            "Applications language",
+            "Langue des applications",
             "Sprache der Anwendungen",
             "Lingua delle applicazioni",
             "Idioma de las aplicaciones",
@@ -1122,9 +1142,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Dates et heures",
+        "Dates and times",
         [
-            "Dates and times",
+            "Dates et heures",
             "Datum und Uhrzeit",
             "Date e ore",
             "Fecha y hora",
@@ -1132,18 +1152,18 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Nombres",
-        ["Numbers", "Zahlen", "Numeri", "Números", "Números"],
+        "Numbers",
+        ["Nombres", "Zahlen", "Numeri", "Números", "Números"],
     ),
     (
-        "Monnaie",
-        ["Currency", "Währung", "Valuta", "Moneda", "Moeda"],
+        "Currency",
+        ["Monnaie", "Währung", "Valuta", "Moneda", "Moeda"],
     ),
-    ("Papier", ["Paper", "Papier", "Carta", "Papel", "Papel"]),
+    ("Paper", ["Papier", "Papier", "Carta", "Papel", "Papel"]),
     (
-        "Unités de mesure",
+        "Measurement units",
         [
-            "Measurement units",
+            "Unités de mesure",
             "Maßeinheiten",
             "Unità di misura",
             "Unidades de medida",
@@ -1151,9 +1171,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Identique à la langue",
+        "Same as language",
         [
-            "Same as language",
+            "Identique à la langue",
             "Wie Sprache",
             "Come la lingua",
             "Igual que el idioma",
@@ -1161,9 +1181,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Imprimante par défaut",
+        "Default printer",
         [
-            "Default printer",
+            "Imprimante par défaut",
             "Standarddrucker",
             "Stampante predefinita",
             "Impresora predeterminada",
@@ -1171,9 +1191,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Définir par défaut",
+        "Set as default",
         [
-            "Set as default",
+            "Définir par défaut",
             "Als Standard festlegen",
             "Imposta come predefinita",
             "Establecer como predeterminada",
@@ -1181,9 +1201,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Page de test",
+        "Test page",
         [
-            "Test page",
+            "Page de test",
             "Testseite",
             "Pagina di prova",
             "Página de prueba",
@@ -1191,9 +1211,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Ajouter ou gérer…",
+        "Add or manage…",
         [
-            "Add or manage…",
+            "Ajouter ou gérer…",
             "Hinzufügen oder verwalten …",
             "Aggiungi o gestisci…",
             "Añadir o gestionar…",
@@ -1201,9 +1221,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Actualiser",
+        "Refresh",
         [
-            "Refresh",
+            "Actualiser",
             "Aktualisieren",
             "Aggiorna",
             "Actualizar",
@@ -1211,9 +1231,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Aucune imprimante",
+        "No printers",
         [
-            "No printers",
+            "Aucune imprimante",
             "Keine Drucker",
             "Nessuna stampante",
             "Ninguna impresora",
@@ -1221,9 +1241,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "CUPS n'est pas installé",
+        "CUPS is not installed",
         [
-            "CUPS is not installed",
+            "CUPS n'est pas installé",
             "CUPS ist nicht installiert",
             "CUPS non è installato",
             "CUPS no está instalado",
@@ -1231,9 +1251,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Noms des bureaux",
+        "Workspace names",
         [
-            "Workspace names",
+            "Noms des bureaux",
             "Namen der Arbeitsflächen",
             "Nomi delle aree di lavoro",
             "Nombres de los escritorios",
@@ -1241,9 +1261,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Ajouter un bureau",
+        "Add workspace",
         [
-            "Add workspace",
+            "Ajouter un bureau",
             "Arbeitsfläche hinzufügen",
             "Aggiungi area di lavoro",
             "Añadir escritorio",
@@ -1251,9 +1271,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Retirer le dernier",
+        "Remove last",
         [
-            "Remove last",
+            "Retirer le dernier",
             "Letzten entfernen",
             "Rimuovi l'ultimo",
             "Quitar el último",
@@ -1261,9 +1281,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Placement des nouvelles fenêtres",
+        "New window placement",
         [
-            "New window placement",
+            "Placement des nouvelles fenêtres",
             "Platzierung neuer Fenster",
             "Posizionamento delle nuove finestre",
             "Ubicación de las ventanas nuevas",
@@ -1271,9 +1291,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Intelligent",
+        "Smart",
         [
-            "Smart",
+            "Intelligent",
             "Intelligent",
             "Intelligente",
             "Inteligente",
@@ -1281,9 +1301,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "En cascade",
+        "Cascade",
         [
-            "Cascade",
+            "En cascade",
             "Kaskadiert",
             "A cascata",
             "En cascada",
@@ -1291,13 +1311,13 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Centré",
-        ["Centered", "Zentriert", "Centrato", "Centrado", "Centrado"],
+        "Centered",
+        ["Centré", "Zentriert", "Centrato", "Centrado", "Centrado"],
     ),
     (
-        "Enregistré et appliqué",
+        "Saved and applied",
         [
-            "Saved and applied",
+            "Enregistré et appliqué",
             "Gespeichert und angewendet",
             "Salvato e applicato",
             "Guardado y aplicado",
@@ -1305,9 +1325,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Appliqué (non enregistré)",
+        "Applied (not saved)",
         [
-            "Applied (not saved)",
+            "Appliqué (non enregistré)",
             "Angewendet (nicht gespeichert)",
             "Applicato (non salvato)",
             "Aplicado (sin guardar)",
@@ -1315,9 +1335,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Waystep ne répond pas",
+        "Waystep is not responding",
         [
-            "Waystep is not responding",
+            "Waystep ne répond pas",
             "Waystep antwortet nicht",
             "Waystep non risponde",
             "Waystep no responde",
@@ -1352,54 +1372,60 @@ mod tests {
         assert_eq!(keys.len(), n);
     }
 
-    /// Every cell is filled in: the English fallback of `translate` remains
-    /// a safety net, not an expected behavior.
+    /// The French cell is always filled in (French is the second language
+    /// the project is maintained in); the other languages may fall back to
+    /// English, which `translate` handles.
     #[test]
-    fn table_is_fully_translated() {
-        for (fr, row) in TABLE {
-            for (i, cell) in row.iter().enumerate() {
-                assert!(!cell.is_empty(), "« {fr} » : colonne {i} vide");
-            }
+    fn table_has_french() {
+        for (en, row) in TABLE {
+            assert!(!row[0].is_empty(), "\"{en}\": no French translation");
         }
     }
 
-    /// Translation into each language, and unknown text returned as is.
+    /// Translation into each language, French-source labels of earlier
+    /// versions, and unknown text returned as is.
     #[test]
     fn translate_and_fallback() {
         let _lang = LANG.lock().unwrap_or_else(|e| e.into_inner());
+        set(Lang::Fr);
+        assert_eq!(tr("Windows"), "Fenêtres");
+        assert_eq!(tr("My label"), "My label");
+        set(Lang::De);
+        assert_eq!(tr("Windows"), "Fenster");
+        assert_eq!(tr("Close"), "Schließen");
+        set(Lang::It);
+        assert_eq!(tr("Windows"), "Finestre");
+        set(Lang::Es);
+        assert_eq!(tr("Windows"), "Ventanas");
+        set(Lang::Pt);
+        assert_eq!(tr("Windows"), "Janelas");
         set(Lang::En);
+        assert_eq!(tr("Windows"), "Windows");
+        // A French label saved by an earlier version.
         assert_eq!(tr("Fenêtres"), "Windows");
-        assert_eq!(tr("Mon libellé"), "Mon libellé");
         set(Lang::De);
         assert_eq!(tr("Fenêtres"), "Fenster");
-        assert_eq!(tr("Fermer"), "Schließen");
-        set(Lang::It);
-        assert_eq!(tr("Fenêtres"), "Finestre");
-        set(Lang::Es);
-        assert_eq!(tr("Fenêtres"), "Ventanas");
-        set(Lang::Pt);
-        assert_eq!(tr("Fenêtres"), "Janelas");
-        assert_eq!(tr("Mon libellé"), "Mon libellé");
-        set(Lang::Fr);
-        assert_eq!(tr("Fenêtres"), "Fenêtres");
     }
 
     #[test]
     fn workspace_names() {
         let _lang = LANG.lock().unwrap_or_else(|e| e.into_inner());
-        set(Lang::En);
-        assert_eq!(workspace_name("Bureau 3"), "Desktop 3");
-        set(Lang::De);
-        assert_eq!(workspace_name("Bureau 3"), "Arbeitsfläche 3");
-        set(Lang::It);
-        assert_eq!(workspace_name("Bureau 3"), "Scrivania 3");
-        set(Lang::Es);
-        assert_eq!(workspace_name("Bureau 3"), "Escritorio 3");
-        set(Lang::Pt);
-        assert_eq!(workspace_name("Bureau 3"), "Área de trabalho 3");
-        assert_eq!(workspace_name("Web"), "Web");
         set(Lang::Fr);
-        assert_eq!(workspace_name("Bureau 3"), "Bureau 3");
+        assert_eq!(workspace_name("Workspace 3"), "Bureau 3");
+        set(Lang::De);
+        assert_eq!(workspace_name("Workspace 3"), "Arbeitsfläche 3");
+        set(Lang::It);
+        assert_eq!(workspace_name("Workspace 3"), "Scrivania 3");
+        set(Lang::Es);
+        assert_eq!(workspace_name("Workspace 3"), "Escritorio 3");
+        set(Lang::Pt);
+        assert_eq!(workspace_name("Workspace 3"), "Área de trabalho 3");
+        assert_eq!(workspace_name("Web"), "Web");
+        set(Lang::En);
+        assert_eq!(workspace_name("Workspace 3"), "Workspace 3");
+        // Default name of an earlier, French-source version.
+        assert_eq!(workspace_name("Bureau 3"), "Workspace 3");
+        assert_eq!(default_workspace_name(2), "Workspace 2");
     }
 
     /// Region, encoding and modifier ignored; unsupported language →

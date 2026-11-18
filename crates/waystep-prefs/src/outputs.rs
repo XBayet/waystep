@@ -147,8 +147,7 @@ impl Client {
     /// the screens (first `done` event).
     fn connect() -> Result<Client, String> {
         // Step 1: connect to the socket named by `WAYLAND_DISPLAY`.
-        let conn =
-            Connection::connect_to_env().map_err(|e| format!("pas de session Wayland : {e}"))?;
+        let conn = Connection::connect_to_env().map_err(|e| format!("no Wayland session: {e}"))?;
         // Step 2: read the registry. The compositor announces its "globals"
         // there, the entry points of each protocol it supports. `::<State>`
         // spells out the generic parameter (the state type).
@@ -160,7 +159,7 @@ impl Client {
         // (this is not specific to Waystep).
         let manager: ZwlrOutputManagerV1 = globals
             .bind(&qh, 1..=4, ())
-            .map_err(|_| "le compositeur ne permet pas de régler les écrans".to_owned())?;
+            .map_err(|_| "the compositor does not allow configuring outputs".to_owned())?;
         // Step 4: process events until `done`, which provides the serial.
         // In the meantime the heads and their modes arrive, dispatched to
         // the `Dispatch` implementations further down.
@@ -476,10 +475,10 @@ impl Dispatch<ZwlrOutputConfigurationV1, ()> for State {
         state.result = Some(match event {
             zwlr_output_configuration_v1::Event::Succeeded => Ok(()),
             zwlr_output_configuration_v1::Event::Failed => {
-                Err("réglage refusé par l'écran (mode non pris en charge ?)".into())
+                Err("setting refused by the output (unsupported mode?)".into())
             }
             zwlr_output_configuration_v1::Event::Cancelled => {
-                Err("les écrans ont changé entre-temps : réessayez".into())
+                Err("the outputs changed in the meantime: try again".into())
             }
             _ => return,
         });

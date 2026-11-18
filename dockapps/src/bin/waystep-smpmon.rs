@@ -13,7 +13,7 @@ use waystep_dockapps::{launch, smpmon::SmpMon, sources::Sys};
 fn main() {
     launch(
         "waystep-smpmon",
-        "une jauge verticale par cœur, mémoire et swap en bas.",
+        "a vertical gauge per core, memory and swap at the bottom.",
         "waystep-smpmon",
         |_, _| SmpMon::new(Sys::default()),
     );

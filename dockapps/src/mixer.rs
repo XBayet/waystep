@@ -349,7 +349,7 @@ mod tests {
         assert_eq!(parse_pactl_volume(out), Some(70));
         assert_eq!(parse_pactl_mute("Mute: no\n"), Some(false));
         assert_eq!(parse_pactl_mute("Mute: yes\n"), Some(true));
-        assert_eq!(parse_pactl_volume("pas de pourcent"), None);
+        assert_eq!(parse_pactl_volume("no percent"), None);
     }
 
     #[test]

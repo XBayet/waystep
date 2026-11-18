@@ -115,11 +115,11 @@ impl smithay::wayland::security_context::SecurityContextHandler for Waystep {
                     .display_handle
                     .insert_client(stream, std::sync::Arc::new(data))
                 {
-                    tracing::warn!(%err, "client isolé refusé");
+                    tracing::warn!(%err, "sandboxed client refused");
                 }
             });
         if let Err(err) = inserted {
-            tracing::warn!(%err, "contexte de sécurité");
+            tracing::warn!(%err, "security context");
         }
     }
 }

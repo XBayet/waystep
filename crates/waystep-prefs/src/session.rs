@@ -52,9 +52,9 @@ pub fn send(command: &str) -> Result<String, String> {
     // Step 1: connect. `ok_or` turns an `Option` into a `Result` so the
     // absence can be propagated with `?`; `map_err` converts the system
     // error into a message. The `?` returns the `Err` to the caller.
-    let path = socket().ok_or("Waystep ne semble pas lancé (WAYSTEP_SOCKET absent)")?;
+    let path = socket().ok_or("Waystep does not seem to be running (WAYSTEP_SOCKET missing)")?;
     let mut stream = UnixStream::connect(&path)
-        .map_err(|e| format!("Waystep injoignable ({}) : {e}", path.display()))?;
+        .map_err(|e| format!("Waystep unreachable ({}): {e}", path.display()))?;
     // Step 2: bound the wait for the reply, so the interface does not
     // freeze if the compositor does not answer.
     stream
@@ -72,7 +72,7 @@ pub fn send(command: &str) -> Result<String, String> {
     let reply = reply.trim_end();
     match reply.strip_prefix("ok") {
         Some(rest) => Ok(rest.trim().to_owned()),
-        None => Err(reply.trim_start_matches("erreur").trim().to_owned()),
+        None => Err(reply.trim_start_matches("error").trim().to_owned()),
     }
 }
 

@@ -901,8 +901,8 @@ mod tests {
 
     #[test]
     fn ids_accept_integers_and_strings() {
-        let s: OwnedValue = Value::from("mon-icone").try_to_owned().unwrap();
-        assert_eq!(parse_id(&s), "mon-icone");
+        let s: OwnedValue = Value::from("my-icon").try_to_owned().unwrap();
+        assert_eq!(parse_id(&s), "my-icon");
         let i: OwnedValue = Value::from(42_i32).try_to_owned().unwrap();
         assert_eq!(parse_id(&i), "42");
     }
@@ -941,16 +941,16 @@ mod tests {
                 .append_field(Value::Array(Array::new(
                     &Signature::try_from("iiay").unwrap(),
                 )))
-                .append_field(Value::from("Titre"))
+                .append_field(Value::from("Title"))
                 .append_field(Value::from(description))
                 .build()
                 .unwrap()
         };
-        let v = Value::Structure(tooltip("Une description"));
-        assert_eq!(parse_tooltip(&v), Some("Une description".into()));
+        let v = Value::Structure(tooltip("A description"));
+        assert_eq!(parse_tooltip(&v), Some("A description".into()));
         // Empty description: fall back to the title.
         let v = Value::Structure(tooltip(""));
-        assert_eq!(parse_tooltip(&v), Some("Titre".into()));
+        assert_eq!(parse_tooltip(&v), Some("Title".into()));
     }
 
     #[test]

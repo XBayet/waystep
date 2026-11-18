@@ -283,17 +283,14 @@ mod tests {
                 .enumerate()
                 .filter(|(i, &t)| *i as u8 != t)
                 .count();
-            assert!(
-                displaced >= 8,
-                "grille {k} : seulement {displaced} tuiles déplacées"
-            );
+            assert!(displaced >= 8, "grid {k}: only {displaced} tiles moved");
         }
     }
 
     #[test]
     fn two_seeds_give_different_boards() {
         assert_ne!(shuffle(SOLVED, 1, 200), shuffle(SOLVED, 2, 200));
-        assert_eq!(shuffle(SOLVED, 0, 0), SOLVED, "zéro coup : grille résolue");
+        assert_eq!(shuffle(SOLVED, 0, 0), SOLVED, "zero moves: solved grid");
     }
 
     #[test]

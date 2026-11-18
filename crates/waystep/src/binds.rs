@@ -46,7 +46,7 @@ pub fn compile(binds: &[Bind]) -> Vec<CompiledBind> {
                 action: b.action.clone(),
             }),
             None => {
-                tracing::warn!(key = %b.key, "touche inconnue de XKB, raccourci ignoré");
+                tracing::warn!(key = %b.key, "key unknown to XKB, shortcut ignored");
                 None
             }
         })

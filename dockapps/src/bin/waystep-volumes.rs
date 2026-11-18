@@ -100,12 +100,12 @@ fn main() {
     // configuration directory if needed, and exits.
     if let Some(entry) = add {
         let Some((name, target)) = entry.split_once('=') else {
-            eprintln!("--add attend nom=chemin (ex. --add nas=//serveur/partage)");
+            eprintln!("--add expects name=path (e.g. --add nas=//server/share)");
             std::process::exit(2);
         };
         let (name, target) = (name.trim(), target.trim());
         if name.is_empty() || target.is_empty() || name.contains('=') || name.starts_with('#') {
-            eprintln!("--add : le nom et le chemin doivent être non vides (et le nom ne pas contenir « = » ni commencer par « # »)");
+            eprintln!("--add: the name and the path must not be empty (and the name must not contain \"=\" nor start with \"#\")");
             std::process::exit(2);
         }
         let text = std::fs::read_to_string(&path).unwrap_or_default();
@@ -114,9 +114,9 @@ fn main() {
             let _ = std::fs::create_dir_all(dir);
         }
         match std::fs::write(&path, &new) {
-            Ok(()) => println!("volume « {name} » ajouté dans {}", path.display()),
+            Ok(()) => println!("volume \"{name}\" added to {}", path.display()),
             Err(err) => {
-                eprintln!("écriture impossible ({}) : {err}", path.display());
+                eprintln!("cannot write ({}): {err}", path.display());
                 std::process::exit(1);
             }
         }
@@ -130,7 +130,7 @@ fn main() {
         if new != text {
             let _ = std::fs::write(&path, &new);
         }
-        println!("volume « {name} » retiré (s'il était présent)");
+        println!("volume \"{name}\" removed (if it was there)");
         return;
     }
 
@@ -139,8 +139,8 @@ fn main() {
     // session volumes come from `--volume`.
     launch(
         "waystep-volumes",
-        "gestionnaire de volumes : double clic pour déplier la liste (taux de remplissage par volume), clic droit pour monter/démonter ; les volumes personnalisés (lecteur réseau…) sont gérés par --add/--remove/--list.",
-        "waystep-volumes [--volume nom=chemin]…",
+        "volume manager: double click to unfold the list (fill ratio per volume), right click to mount/unmount; custom volumes (network drive…) are managed with --add/--remove/--list.",
+        "waystep-volumes [--volume name=path]…",
         |args, _| Vmgr::new(Sys::default(), Some(config_path()), extra_from_args(args)),
     );
 }

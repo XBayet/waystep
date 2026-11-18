@@ -35,7 +35,7 @@ use waystep_dockapps::{launch, time::Clock};
 fn main() {
     launch(
         "waystep-clock",
-        "horloge ; un clic bascule entre chiffres et aiguilles.",
+        "clock; a click switches between digits and hands.",
         "waystep-clock [--analog]",
         |args, lang| Clock::new(args.iter().any(|a| a == "--analog"), lang),
     );

@@ -12,7 +12,7 @@ use waystep_dockapps::{fire::Fire, launch};
 fn main() {
     launch(
         "waystep-fire",
-        "feu animé, sans texte ni donnée externe.",
+        "animated fire, no text nor external data.",
         "waystep-fire",
         |_, _| Fire::new(),
     );

@@ -24,21 +24,21 @@ use waystep_prefs::{locales, outputs, printers, session, xkb};
 /// the text is embedded in the executable. The `\` right after the opening
 /// quote removes the first line break.
 pub const USAGE: &str = "\
-Usage :
-  waystep-prefs                       ouvre la fenêtre des préférences
+Usage:
+  waystep-prefs                       open the preferences window
   waystep-prefs list outputs|layouts|locales|printers
-  waystep-prefs set <réglage> <valeur…>   enregistre et applique aussitôt
-  waystep-prefs default-printer <nom>
+  waystep-prefs set <setting> <value…>    save and apply at once
+  waystep-prefs default-printer <name>
 
-Réglages :
+Settings:
   keyboard.layout fr[,us]   keyboard.variant oss   keyboard.options compose:ralt
   keyboard.repeat-delay 300  keyboard.repeat-rate 40
-  output.<nom>.mode 1920x1080[@60]   output.<nom>.transform normal|90|180|270
-  output.<nom>.scale 1.5             output.<nom>.position <x> <y>
+  output.<name>.mode 1920x1080[@60]  output.<name>.transform normal|90|180|270
+  output.<name>.scale 1.5            output.<name>.position <x> <y>
   language auto|fr|en|de|it|es|pt
                             locale.lang|time|numeric|monetary|paper|measurement <locale>
-  workspaces <nom…>         placement smart|cascade|center
-  terminal <commande…>      icon-theme <thème>
+  workspaces <name…>        placement smart|cascade|center
+  terminal <command…>       icon-theme <theme>
   theme next|brushed-metal|fedora|debian|ubuntu|mint|manjaro|arch
   xwayland true|false       edge-snapping true|false
   focus-mode click|sloppy   raise-delay <ms>     balloons true|false
@@ -80,7 +80,7 @@ fn list(what: &str) -> Result<(), String> {
             for h in outputs::list()? {
                 let current = h.current.map(|m| m.label()).unwrap_or_default();
                 println!(
-                    "{}\t{}\t{}\trotation {}\téchelle {}\tposition {},{}",
+                    "{}\t{}\t{}\trotation {}\tscale {}\tposition {},{}",
                     h.name,
                     h.description,
                     current,
@@ -95,7 +95,7 @@ fn list(what: &str) -> Result<(), String> {
                     println!(
                         "  {}{}",
                         m.label(),
-                        if m.preferred { " (préféré)" } else { "" }
+                        if m.preferred { " (preferred)" } else { "" }
                     );
                 }
             }
@@ -117,7 +117,7 @@ fn list(what: &str) -> Result<(), String> {
                     "{}\t{}{}",
                     p.name,
                     p.status,
-                    if p.default { "\t(défaut)" } else { "" }
+                    if p.default { "\t(default)" } else { "" }
                 );
             }
         }
@@ -134,7 +134,7 @@ fn list(what: &str) -> Result<(), String> {
 fn one<'a>(values: &'a [String], key: &str) -> Result<&'a str, String> {
     match values {
         [v] => Ok(v),
-        _ => Err(format!("{key} : une valeur attendue")),
+        _ => Err(format!("{key}: a value expected")),
     }
 }
 
@@ -146,7 +146,7 @@ fn one<'a>(values: &'a [String], key: &str) -> Result<&'a str, String> {
 /// inferred from the call site, or given with `number::<bool>`.
 fn number<T: std::str::FromStr>(v: &str, key: &str) -> Result<T, String> {
     v.parse()
-        .map_err(|_| format!("{key} : nombre attendu, pas « {v} »"))
+        .map_err(|_| format!("{key}: number expected, not \"{v}\""))
 }
 
 /// Changes a setting, saves the configuration and has it re-read.
@@ -161,7 +161,7 @@ pub fn set(key: &str, values: &[String]) -> Result<(), String> {
     // `ConfigEditor` edits the KDL document while keeping its comments;
     // `config()` gives a typed view of it (`Config`) used to start from
     // the existing values.
-    let path = session::config_path().ok_or("chemin de configuration introuvable")?;
+    let path = session::config_path().ok_or("configuration path not found")?;
     let mut editor = ConfigEditor::open(&path).map_err(|e| e.to_string())?;
     let config = editor.config().map_err(|e| e.to_string())?;
     // Closure reused by all the following `map_err`s: turns a
@@ -184,7 +184,7 @@ pub fn set(key: &str, values: &[String]) -> Result<(), String> {
                 "options" => kb.options = (!v.is_empty()).then(|| v.to_owned()),
                 "repeat-delay" => kb.repeat_delay = number(v, key)?,
                 "repeat-rate" => kb.repeat_rate = number(v, key)?,
-                _ => return Err(format!("réglage inconnu : {key}")),
+                _ => return Err(format!("unknown setting: {key}")),
             }
             editor.set_keyboard(&kb).map_err(err)?;
         }
@@ -196,7 +196,7 @@ pub fn set(key: &str, values: &[String]) -> Result<(), String> {
             let rest = &k["output.".len()..];
             let (name, field) = rest
                 .rsplit_once('.')
-                .ok_or("output.<nom>.<réglage> attendu")?;
+                .ok_or("output.<name>.<setting> expected")?;
             let mut out = config.output(name).cloned().unwrap_or(OutputConfig {
                 name: name.to_owned(),
                 scale: None,
@@ -212,9 +212,9 @@ pub fn set(key: &str, values: &[String]) -> Result<(), String> {
                 "scale" => out.scale = Some(number(one(values, key)?, key)?),
                 "position" => match values {
                     [x, y] => out.position = Some((number(x, key)?, number(y, key)?)),
-                    _ => return Err("position <x> <y> attendu".into()),
+                    _ => return Err("position <x> <y> expected".into()),
                 },
-                _ => return Err(format!("réglage inconnu : {key}")),
+                _ => return Err(format!("unknown setting: {key}")),
             }
             editor.set_output(&out).map_err(err)?;
         }
@@ -225,7 +225,7 @@ pub fn set(key: &str, values: &[String]) -> Result<(), String> {
             let mut locale = config.locale.clone();
             let field = &k["locale.".len()..];
             if !waystep_config::Locale::KEYS.contains(&field) {
-                return Err(format!("réglage inconnu : {key}"));
+                return Err(format!("unknown setting: {key}"));
             }
             let v = one(values, key)?;
             locale.set(field, (!v.is_empty()).then(|| v.to_owned()));
@@ -246,7 +246,7 @@ pub fn set(key: &str, values: &[String]) -> Result<(), String> {
                 "pt" => Language::Pt,
                 v => {
                     return Err(format!(
-                        "language : auto, fr, en, de, it, es ou pt, pas « {v} »"
+                        "language: auto, fr, en, de, it, es or pt, not \"{v}\""
                     ))
                 }
             })
@@ -258,7 +258,7 @@ pub fn set(key: &str, values: &[String]) -> Result<(), String> {
             let v = one(values, key)?;
             if !waystep_config::THEMES.iter().any(|(n, _)| *n == v) {
                 let names: Vec<&str> = waystep_config::THEMES.iter().map(|(n, _)| *n).collect();
-                return Err(format!("theme : {}, pas « {v} »", names.join(", ")));
+                return Err(format!("theme: {}, not \"{v}\"", names.join(", ")));
             }
             editor.set_strings("theme", &[v.to_owned()]).map_err(err)?;
         }
@@ -270,7 +270,7 @@ pub fn set(key: &str, values: &[String]) -> Result<(), String> {
                 "smart" => Placement::Smart,
                 "cascade" => Placement::Cascade,
                 "center" => Placement::Center,
-                v => return Err(format!("placement : smart, cascade ou center, pas « {v} »")),
+                v => return Err(format!("placement: smart, cascade or center, not \"{v}\"")),
             })
             .map_err(err)?,
         "terminal" => editor.set_strings("terminal", values).map_err(err)?,
@@ -279,7 +279,7 @@ pub fn set(key: &str, values: &[String]) -> Result<(), String> {
         "focus-mode" => {
             let v = one(values, key)?;
             if v != "click" && v != "sloppy" {
-                return Err(format!("focus-mode : click ou sloppy, pas « {v} »"));
+                return Err(format!("focus-mode: click or sloppy, not \"{v}\""));
             }
             editor.set_strings(key, &[v.to_owned()]).map_err(err)?;
         }
@@ -299,7 +299,7 @@ pub fn set(key: &str, values: &[String]) -> Result<(), String> {
         k if k.starts_with("hot-corner.") => {
             let corner = &k["hot-corner.".len()..];
             if !waystep_config::HotCorners::NAMES.contains(&corner) {
-                return Err(format!("coin inconnu : {corner}\n\n{USAGE}"));
+                return Err(format!("unknown corner: {corner}\n\n{USAGE}"));
             }
             let action = values.join(" ");
             let action = (action != "none").then_some(action);
@@ -311,7 +311,7 @@ pub fn set(key: &str, values: &[String]) -> Result<(), String> {
         "xwayland" | "edge-snapping" | "balloons" | "clip-attract" => editor
             .set_bool(key, number::<bool>(one(values, key)?, key)?)
             .map_err(err)?,
-        _ => return Err(format!("réglage inconnu : {key}\n\n{USAGE}")),
+        _ => return Err(format!("unknown setting: {key}\n\n{USAGE}")),
     }
     // Step 3: re-validate the edited document, then save it. Nothing
     // invalid is written (unknown action, out-of-range value).
@@ -321,9 +321,9 @@ pub fn set(key: &str, values: &[String]) -> Result<(), String> {
     // of the command: the setting is saved and will simply be applied at
     // the next start.
     match session::reload() {
-        Ok(()) => println!("{key} enregistré et appliqué"),
+        Ok(()) => println!("{key} saved and applied"),
         Err(e) => println!(
-            "{key} enregistré ({}) ; appliqué au prochain démarrage : {e}",
+            "{key} saved ({}); applied at next start: {e}",
             path.display()
         ),
     }

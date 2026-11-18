@@ -133,7 +133,7 @@ impl Waystep {
         let state = match State::load(&path) {
             Ok(state) => state,
             Err(err) => {
-                tracing::warn!(%err, "state.kdl illisible : dock de la configuration");
+                tracing::warn!(%err, "unreadable state.kdl: dock from the configuration");
                 State::default()
             }
         };
@@ -214,7 +214,7 @@ impl Waystep {
         };
         if state != previous {
             if let Err(err) = state.save(path) {
-                tracing::warn!(%err, "écriture de state.kdl");
+                tracing::warn!(%err, "writing state.kdl");
             }
         }
     }
@@ -328,7 +328,7 @@ impl Waystep {
             return;
         }
         let Some(launcher) = self.launcher_for(window) else {
-            tracing::warn!("commande de l'application introuvable : rien d'ancré");
+            tracing::warn!("application command not found: nothing docked");
             return;
         };
         let mut dock = self.launchers();
@@ -698,7 +698,7 @@ impl Waystep {
             // becomes a launcher — it still belongs to the application, and
             // disappears when the app exits. Persistent desktop icons are a
             // Waystep extension, created only from a dock tile, a drawer, a
-            // Clip icon's menu ("Poser sur le bureau"); they are not
+            // Clip icon's menu ("Pin to desktop"); they are not
             // created by dragging a running application's icon around,
             // which would pin a launcher at every drop by accident.
             (DragSource::AppIcon(_), None, None) => {}

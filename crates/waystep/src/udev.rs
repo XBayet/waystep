@@ -204,13 +204,13 @@ const IDLE_POLL: Duration = Duration::from_secs(1);
 /// carried by the variant.
 #[derive(Debug, thiserror::Error)]
 pub enum UdevError {
-    #[error("session libseat impossible (lancez Waystep depuis une console, seatd ou logind requis) : {0}")]
+    #[error("cannot open a libseat session (start Waystep from a console; seatd or logind required): {0}")]
     Session(String),
-    #[error("aucun GPU trouvé")]
+    #[error("no GPU found")]
     NoGpu,
-    #[error("ouverture du GPU {0} impossible : {1}")]
+    #[error("cannot open GPU {0}: {1}")]
     Open(PathBuf, String),
-    #[error("initialisation DRM/GBM/EGL : {0}")]
+    #[error("DRM/GBM/EGL initialization: {0}")]
     Init(String),
 }
 
@@ -331,7 +331,7 @@ pub fn init_udev(
         Libinput::new_with_udev::<LibinputSessionInterface<LibSeatSession>>(session.clone().into());
     libinput
         .udev_assign_seat(&seat)
-        .map_err(|()| init_err("libinput : siège introuvable"))?;
+        .map_err(|()| init_err("libinput: seat not found"))?;
     let handle = event_loop.handle();
     handle
         .insert_source(
@@ -370,7 +370,7 @@ pub fn init_udev(
     handle
         .insert_source(drm_notifier, |event, _, data| match event {
             DrmEvent::VBlank(crtc) => frame_finish(data, crtc),
-            DrmEvent::Error(err) => tracing::error!(?err, "erreur DRM"),
+            DrmEvent::Error(err) => tracing::error!(?err, "DRM error"),
         })
         .map_err(init_err)?;
 
@@ -386,19 +386,19 @@ pub fn init_udev(
             };
             match event {
                 SessionEvent::PauseSession => {
-                    tracing::info!("session suspendue");
+                    tracing::info!("session paused");
                     udev.active = false;
                     udev.libinput.suspend();
                     udev.manager.pause();
                 }
                 SessionEvent::ActivateSession => {
-                    tracing::info!("session reprise");
+                    tracing::info!("session resumed");
                     udev.active = true;
                     if let Err(err) = udev.libinput.resume() {
-                        tracing::error!(?err, "reprise de libinput");
+                        tracing::error!(?err, "resuming libinput");
                     }
                     if let Err(err) = udev.manager.activate(false) {
-                        tracing::error!(?err, "réactivation DRM");
+                        tracing::error!(?err, "DRM reactivation");
                     }
                     // The keys are first copied into a `Vec`: we cannot
                     // iterate over `udev.surfaces` (shared borrow) while
@@ -495,9 +495,9 @@ pub fn after_dispatch(state: &mut Waystep) {
     // Pattern on a pair: the branch only runs if both values are `Some`.
     // `take()` consumes the request so that it is handled only once.
     if let (Some(vt), Some(udev)) = (state.pending_vt.take(), state.udev.as_mut()) {
-        tracing::info!(vt, "changement de console virtuelle");
+        tracing::info!(vt, "virtual console switch");
         if let Err(err) = udev.session.change_vt(vt) {
-            tracing::warn!(?err, "changement de VT impossible");
+            tracing::warn!(?err, "cannot switch VT");
         }
     }
 }
@@ -536,7 +536,7 @@ fn device_changed(data: &mut CalloopData) {
     let events = match udev.scanner.scan_connectors(udev.manager.device()) {
         Ok(result) => result.into_iter().collect::<Vec<_>>(),
         Err(err) => {
-            tracing::warn!(?err, "lecture des connecteurs impossible");
+            tracing::warn!(?err, "cannot read the connectors");
             return;
         }
     };
@@ -585,12 +585,12 @@ fn connector_connected(data: &mut CalloopData, connector: connector::Info, crtc:
     let configured = conf.as_ref().and_then(|c| c.mode).and_then(|want| {
         let found = pick_mode(connector.modes(), want.width, want.height, want.refresh_mhz);
         if found.is_none() {
-            tracing::warn!(%name, ?want, "mode configuré inconnu de l'écran");
+            tracing::warn!(%name, ?want, "configured mode unknown to the output");
         }
         found
     });
     let Some(drm_mode) = configured.or(preferred) else {
-        tracing::warn!(%name, "aucun mode d'affichage");
+        tracing::warn!(%name, "no display mode");
         return;
     };
     // Step 3: scale (configured, otherwise derived from the density).
@@ -608,8 +608,8 @@ fn connector_connected(data: &mut CalloopData, connector: connector::Info, crtc:
         PhysicalProperties {
             size: (w_mm as i32, h_mm as i32).into(),
             subpixel: connector.subpixel().into(),
-            make: "Inconnu".into(),
-            model: "Inconnu".into(),
+            make: "Unknown".into(),
+            model: "Unknown".into(),
         },
     );
     let global = output.create_global::<Waystep>(&state.display_handle.clone());
@@ -650,7 +650,7 @@ fn connector_connected(data: &mut CalloopData, connector: connector::Info, crtc:
             .unwrap_or(Transform::Normal),
     );
     state.space.map_output(&output, position);
-    tracing::info!(%name, mode = ?drm_mode.size(), refresh = drm_mode.vrefresh(), scale, "écran connecté");
+    tracing::info!(%name, mode = ?drm_mode.size(), refresh = drm_mode.vrefresh(), scale, "output connected");
 
     // Step 6: hardware side. Fetch the CRTC's planes, then initialize the
     // DRM output (buffer allocation, mode setting).
@@ -689,7 +689,7 @@ fn connector_connected(data: &mut CalloopData, connector: connector::Info, crtc:
         Err(err) => {
             // Failure: remove the screen from the space along with its
             // global, so as not to leave a ghost screen to clients.
-            tracing::warn!(%name, ?err, "initialisation de l'écran impossible");
+            tracing::warn!(%name, ?err, "cannot initialize the output");
             state.space.unmap_output(&output);
             data.display_handle.remove_global::<Waystep>(global);
             return;
@@ -751,7 +751,7 @@ pub fn use_mode(state: &mut Waystep, output: &Output, mode: WlMode) -> bool {
             &DrmOutputRenderElements::default(),
         )
     {
-        tracing::warn!(?err, "changement de mode impossible");
+        tracing::warn!(?err, "cannot change mode");
         return false;
     }
     output.change_current_state(Some(WlMode::from(drm_mode)), None, None, None);
@@ -766,7 +766,7 @@ fn connector_disconnected(data: &mut CalloopData, _connector: connector::Info, c
         return;
     };
     if let Some(surface) = udev.surfaces.remove(&crtc) {
-        tracing::info!(name = %surface.output.name(), "écran déconnecté");
+        tracing::info!(name = %surface.output.name(), "output disconnected");
         // The bars and wallpapers of this screen are closed: their clients
         // recreate them on the remaining screens if they wish.
         // The `{ … }` block limits the lifetime of `map` (a lock on the
@@ -815,7 +815,7 @@ fn schedule_render(udev: &UdevData, crtc: crtc::Handle, delay: Duration) {
         Ok(token) => {
             udev.scheduled.borrow_mut().insert(crtc, (token, due));
         }
-        Err(err) => tracing::warn!(?err, "programmation du rendu"),
+        Err(err) => tracing::warn!(?err, "render scheduling"),
     }
 }
 
@@ -851,7 +851,7 @@ fn frame_finish(data: &mut CalloopData, crtc: crtc::Handle) {
         return;
     };
     if let Err(err) = surface.drm_output.frame_submitted() {
-        tracing::warn!(?err, "fin de trame");
+        tracing::warn!(?err, "end of frame");
     }
     if udev.active {
         schedule_render(udev, crtc, Duration::ZERO);
@@ -913,14 +913,14 @@ fn render_surface(data: &mut CalloopData, crtc: crtc::Handle) {
         Ok(result) if !result.is_empty => match surface.drm_output.queue_frame(()) {
             Ok(()) => true,
             Err(err) => {
-                tracing::warn!(?err, "envoi de la trame");
+                tracing::warn!(?err, "queuing the frame");
                 failed = true;
                 false
             }
         },
         Ok(_) => false,
         Err(err) => {
-            tracing::warn!(?err, "rendu de la trame");
+            tracing::warn!(?err, "rendering the frame");
             failed = true;
             false
         }

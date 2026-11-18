@@ -12,7 +12,7 @@ use waystep_dockapps::{fishtime::FishTime, launch};
 fn main() {
     launch(
         "waystep-fishtime",
-        "horloge analogique entourée de poissons qui nagent derrière le cadran.",
+        "analog clock surrounded by fish swimming behind the dial.",
         "waystep-fishtime",
         |_, _| FishTime::new(),
     );

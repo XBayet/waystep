@@ -66,7 +66,7 @@ impl DockApp for WmSysTray {
 fn main() {
     launch(
         "waystep-wmsystray",
-        "zone de notification SNI compacte : toutes les icônes des applications, réduites pour tenir dans la tuile.",
+        "compact SNI notification area: every application icon, shrunk to fit in the tile.",
         "waystep-wmsystray",
         |_args, lang| WmSysTray {
             host: TrayHost::new(lang),

@@ -1037,7 +1037,7 @@ mod tests {
         let info = "MemTotal: 16000000 kB\nMemAvailable: 4000000 kB\nSwapTotal: 8000000 kB\nSwapFree: 6000000 kB\n";
         let sys = fixture("mem", &[("proc/meminfo", info)]);
         let mut mem = Memory::new(sys.clone());
-        assert!(!mem.tick(), "rien n'a changé");
+        assert!(!mem.tick(), "nothing changed");
         // Variation invisible at 1 % precision: no redraw.
         std::fs::write(sys.path("proc/meminfo"), info.replace("4000000", "4000100")).unwrap();
         assert!(!mem.tick());
@@ -1158,7 +1158,7 @@ mod tests {
         let mut one = Disk::new(vec![PathBuf::from("/")], Lang::Fr);
         assert!(!one.on_click(0.0, 0.0, 0x110));
         // Nonexistent path: "—" display without panic.
-        let mut missing = Disk::new(vec![PathBuf::from("/n/existe/pas")], Lang::Fr);
+        let mut missing = Disk::new(vec![PathBuf::from("/does/not/exist")], Lang::Fr);
         assert!(missing.usage.is_none());
         for scale in SCALES {
             render(&mut d, scale);

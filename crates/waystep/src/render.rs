@@ -206,7 +206,7 @@ where
         Some(logical.into()),
         Kind::Unspecified,
     )
-    .map_err(|err| tracing::warn!(?err, "élément mémoire impossible"))
+    .map_err(|err| tracing::warn!(?err, "cannot create memory element"))
     .ok()
     .map(WaystepElement::Memory)
 }

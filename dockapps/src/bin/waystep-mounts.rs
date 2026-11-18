@@ -13,7 +13,7 @@ use waystep_dockapps::{launch, mounts::Mounts, sources::Sys};
 fn main() {
     launch(
         "waystep-mounts",
-        "volumes montés avec leur taux d'occupation et partitions à monter ; le dock se déroule au clic gauche, un clic droit sur un volume le monte ou le démonte.",
+        "mounted volumes with their usage and partitions to mount; the tile unfolds on a left click, a right click on a volume mounts or unmounts it.",
         "waystep-mounts",
         |_, _| Mounts::new(Sys::default()),
     );

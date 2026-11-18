@@ -13,7 +13,7 @@ use waystep_dockapps::{globe::Globe, launch};
 fn main() {
     launch(
         "waystep-globe",
-        "globe stylisé dont la frontière jour/nuit tourne avec l'heure et bascule avec les saisons.",
+        "stylized globe whose day/night line turns with the time and tilts with the seasons.",
         "waystep-globe",
         |_, _| Globe::new(),
     );

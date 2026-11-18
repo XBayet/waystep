@@ -276,7 +276,7 @@ mod tests {
         let many: Vec<String> = (0..9)
             .flat_map(|i| vec!["--host".to_string(), format!("h{i}:80")])
             .collect();
-        assert_eq!(hosts_from_args(&many).len(), 6, "six lumières au plus");
+        assert_eq!(hosts_from_args(&many).len(), 6, "six lights at most");
     }
 
     #[test]
@@ -317,12 +317,12 @@ mod tests {
             assert_eq!(
                 up,
                 (color::GREEN.0, color::GREEN.1, color::GREEN.2),
-                "lumière verte, scale {scale}"
+                "green light, scale {scale}"
             );
             assert_eq!(
                 down,
                 (color::RED.0, color::RED.1, color::RED.2),
-                "lumière rouge, scale {scale}"
+                "red light, scale {scale}"
             );
         }
     }

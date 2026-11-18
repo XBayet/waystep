@@ -187,7 +187,7 @@ mod tests {
         let mut red = 0;
         for i in 0..=20 {
             let c = flame(i as f32 / 20.0);
-            assert!(c.0 >= red, "rouge décroissant à {i}");
+            assert!(c.0 >= red, "red decreasing at {i}");
             red = c.0;
         }
     }
@@ -207,10 +207,7 @@ mod tests {
         }
         let bottom: f32 = (0..CELLS).map(|x| f.heat[(CELLS - 1) * CELLS + x]).sum();
         let top: f32 = (0..CELLS).map(|x| f.heat[x]).sum();
-        assert!(
-            bottom > top,
-            "base {bottom} pas plus chaude que le haut {top}"
-        );
+        assert!(bottom > top, "base {bottom} not hotter than top {top}");
     }
 
     #[test]
@@ -230,7 +227,7 @@ mod tests {
             f.draw_at(&mut p, scale, &heat);
             let s = scale as f32;
             let (bottom, top) = (rgb(&p, 32, 54), rgb(&p, 32, 8));
-            assert!(bottom.0 > top.0, "scale {scale} : {bottom:?} vs {top:?}");
+            assert!(bottom.0 > top.0, "scale {scale}: {bottom:?} vs {top:?}");
             let _ = s;
         }
     }

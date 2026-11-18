@@ -228,8 +228,8 @@ mod tests {
         let g0 = blinker();
         let g1 = step_grid(&g0);
         let g2 = step_grid(&g1);
-        assert_ne!(g1, g0, "le clignotant change à chaque pas");
-        assert_eq!(g2, g0, "et retrouve sa forme au second pas");
+        assert_ne!(g1, g0, "the blinker changes at each step");
+        assert_eq!(g2, g0, "and gets its shape back at the second step");
     }
 
     #[test]
@@ -249,7 +249,7 @@ mod tests {
         app.reseed();
         let alive = app.grid.iter().filter(|&&c| c).count();
         let ratio = alive as f32 / (CELLS * CELLS) as f32;
-        assert!((0.15..0.45).contains(&ratio), "densité {ratio}");
+        assert!((0.15..0.45).contains(&ratio), "density {ratio}");
     }
 
     #[test]
@@ -264,7 +264,7 @@ mod tests {
             assert_eq!(
                 rgb(&p, x, y),
                 (color::GREEN.0, color::GREEN.1, color::GREEN.2),
-                "cellule vivante, scale {scale}"
+                "live cell, scale {scale}"
             );
         }
     }

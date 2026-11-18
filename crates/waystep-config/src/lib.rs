@@ -311,13 +311,14 @@ impl Locale {
     }
 }
 
-/// Default workspaces: four of them, named "Bureau 1"…
+/// Default workspaces: four of them, named "Workspace 1"… (translated
+/// for display by `waystep_i18n::workspace_name`)
 ///
 /// The count is passed as an argument: 4 when the file says nothing, or
 /// the one from `workspaces 6`. `(1..=count)` is an inclusive range;
-/// `format!("Bureau {i}")` inserts the variable `i` into the text.
+/// `format!("Workspace {i}")` inserts the variable `i` into the text.
 pub fn default_workspaces(count: usize) -> Vec<String> {
-    (1..=count).map(|i| format!("Bureau {i}")).collect()
+    (1..=count).map(|i| format!("Workspace {i}")).collect()
 }
 
 /// Window Maker's root menu: right click on the desktop.
@@ -359,7 +360,7 @@ pub enum MenuItem {
 /// validate the `theme` node and to fill the "Themes" submenu.
 pub const THEMES: [(&str, &str); 8] = [
     ("next", "NeXT"),
-    ("brushed-metal", "Métal brossé (Enlightenment)"),
+    ("brushed-metal", "Brushed metal (Enlightenment)"),
     ("fedora", "Fedora"),
     ("debian", "Debian"),
     ("ubuntu", "Ubuntu"),
@@ -385,11 +386,11 @@ impl Default for Menu {
                 MenuItem::Windows,
                 MenuItem::Workspaces,
                 MenuItem::Submenu {
-                    label: "Réglages".into(),
+                    label: "Settings".into(),
                     items: vec![
                         MenuItem::Themes,
                         MenuItem::Action {
-                            label: "Préférences".into(),
+                            label: "Preferences".into(),
                             action: Action::Spawn(vec!["waystep-prefs".into()]),
                         },
                     ],
@@ -397,7 +398,7 @@ impl Default for Menu {
                 MenuItem::Submenu {
                     label: "Session".into(),
                     items: vec![MenuItem::Action {
-                        label: "Quitter Waystep".into(),
+                        label: "Exit Waystep".into(),
                         action: Action::Quit,
                     }],
                 },
@@ -571,10 +572,10 @@ impl std::str::FromStr for OutputMode {
         // once in a single statement.
         let (w, h) = size
             .split_once('x')
-            .ok_or_else(|| format!("`{s}` : LARGEURxHAUTEUR[@Hz] attendu"))?;
+            .ok_or_else(|| format!("`{s}`: WIDTHxHEIGHT[@Hz] expected"))?;
         let parse = |v: &str| v.trim().parse::<i32>().ok().filter(|v| *v > 0);
         let (Some(width), Some(height)) = (parse(w), parse(h)) else {
-            return Err(format!("`{s}` : dimensions invalides"));
+            return Err(format!("`{s}`: invalid dimensions"));
         };
         // Step 3: refresh rate in Hz (decimals allowed), converted to mHz;
         // 0 if absent (the compositor will pick the best one).
@@ -582,7 +583,7 @@ impl std::str::FromStr for OutputMode {
             None => 0,
             Some(r) => match r.trim().parse::<f64>() {
                 Ok(hz) if hz > 0.0 && hz < 1000.0 => (hz * 1000.0).round() as i32,
-                _ => return Err(format!("`{s}` : fréquence invalide")),
+                _ => return Err(format!("`{s}`: invalid refresh rate")),
             },
         };
         Ok(OutputMode {
@@ -627,7 +628,7 @@ impl std::str::FromStr for OutputTransform {
             "flipped-270" => OutputTransform::Flipped270,
             _ => {
                 return Err(format!(
-                    "`{s}` : normal, 90, 180, 270, flipped, flipped-90, flipped-180 ou flipped-270 attendu"
+                    "`{s}`: normal, 90, 180, 270, flipped, flipped-90, flipped-180 or flipped-270 expected"
                 ))
             }
         })
@@ -844,7 +845,7 @@ impl std::str::FromStr for SnapZone {
             .into_iter()
             .find(|z| z.name() == s)
             .ok_or_else(|| {
-                format!("zone d'ancrage inconnue « {s} » (left, right, top, bottom, top-left…)")
+                format!("unknown snap zone \"{s}\" (left, right, top, bottom, top-left…)")
             })
     }
 }
@@ -861,17 +862,17 @@ impl std::str::FromStr for SnapZone {
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     /// Unreadable file (permissions, disk…), with its path.
-    #[error("lecture de {path} impossible : {source}")]
+    #[error("cannot read {path}: {source}")]
     Io {
         path: PathBuf,
         source: std::io::Error,
     },
     /// Text that is not valid KDL (missing brace…).
-    #[error("syntaxe KDL invalide : {0}")]
+    #[error("invalid KDL syntax: {0}")]
     Syntax(#[from] kdl::KdlError),
     /// Valid KDL but wrong meaning: unknown node, wrong type, value out
     /// of bounds. `node` names the offending node.
-    #[error("nœud `{node}` : {message}")]
+    #[error("node `{node}`: {message}")]
     Invalid { node: String, message: String },
 }
 
@@ -895,7 +896,7 @@ pub(crate) fn invalid(node: &str, message: impl Into<String>) -> ConfigError {
 // and the `default_config_parses` test guarantees that it is valid.
 impl Default for Config {
     fn default() -> Self {
-        Config::parse(DEFAULT_CONFIG).expect("la configuration embarquée doit être valide")
+        Config::parse(DEFAULT_CONFIG).expect("the embedded configuration must be valid")
     }
 }
 
@@ -1048,7 +1049,7 @@ impl Config {
                             let names: Vec<&str> = THEMES.iter().map(|(n, _)| *n).collect();
                             return Err(invalid(
                                 name,
-                                format!("`{other}` : {} attendu", names.join(", ")),
+                                format!("`{other}`: {} expected", names.join(", ")),
                             ));
                         }
                     }
@@ -1070,7 +1071,7 @@ impl Config {
                         other => {
                             return Err(invalid(
                                 name,
-                                format!("`{other}` : auto, fr, en, de, it, es ou pt attendu"),
+                                format!("`{other}`: auto, fr, en, de, it, es or pt expected"),
                             ))
                         }
                     }
@@ -1085,7 +1086,7 @@ impl Config {
                         if !Locale::KEYS.contains(&key) {
                             return Err(invalid(
                                 key,
-                                "lang, time, numeric, monetary, paper ou measurement attendu",
+                                "lang, time, numeric, monetary, paper or measurement expected",
                             ));
                         }
                         config.locale.set(key, Some(single_string(child)?));
@@ -1100,7 +1101,7 @@ impl Config {
                         other => {
                             return Err(invalid(
                                 name,
-                                format!("`{other}` : click ou sloppy attendu"),
+                                format!("`{other}`: click or sloppy expected"),
                             ))
                         }
                     }
@@ -1141,12 +1142,12 @@ impl Config {
                         other => {
                             return Err(invalid(
                                 name,
-                                format!("`{other}` : smart, cascade ou center attendu"),
+                                format!("`{other}`: smart, cascade or center expected"),
                             ))
                         }
                     }
                 }
-                other => return Err(invalid(other, "nœud inconnu")),
+                other => return Err(invalid(other, "unknown node")),
             }
         }
         Ok(config)
@@ -1170,21 +1171,18 @@ pub(crate) fn command_args(node: &KdlNode) -> Result<Vec<String>, ConfigError> {
     let mut args = Vec::new();
     for entry in node.entries() {
         if entry.name().is_some() {
-            return Err(invalid(
-                name,
-                "les propriétés nommées ne sont pas prises en charge",
-            ));
+            return Err(invalid(name, "named properties are not supported"));
         }
         match entry.value() {
             KdlValue::String(s) if s.contains('\0') => {
-                return Err(invalid(name, "caractère nul interdit"))
+                return Err(invalid(name, "null character not allowed"))
             }
             KdlValue::String(s) => args.push(s.clone()),
-            _ => return Err(invalid(name, "chaque argument doit être une chaîne")),
+            _ => return Err(invalid(name, "every argument must be a string")),
         }
     }
     if args.first().is_none_or(|a| a.trim().is_empty()) {
-        return Err(invalid(name, "une commande est attendue"));
+        return Err(invalid(name, "a command is expected"));
     }
     Ok(args)
 }
@@ -1198,11 +1196,13 @@ fn single_string(node: &KdlNode) -> Result<String, ConfigError> {
     let name = node.name().value();
     match node.entries() {
         [entry] if entry.name().is_none() => match entry.value() {
-            KdlValue::String(s) if s.contains('\0') => Err(invalid(name, "caractère nul interdit")),
+            KdlValue::String(s) if s.contains('\0') => {
+                Err(invalid(name, "null character not allowed"))
+            }
             KdlValue::String(s) => Ok(s.clone()),
-            _ => Err(invalid(name, "une chaîne est attendue")),
+            _ => Err(invalid(name, "a string is expected")),
         },
-        _ => Err(invalid(name, "exactement une chaîne est attendue")),
+        _ => Err(invalid(name, "exactly one string is expected")),
     }
 }
 
@@ -1218,10 +1218,10 @@ fn single_int(node: &KdlNode, min: i32, max: i32) -> Result<i32, ConfigError> {
             KdlValue::Integer(i) if (min as i128..=max as i128).contains(i) => Ok(*i as i32),
             _ => Err(invalid(
                 name,
-                format!("un entier entre {min} et {max} est attendu"),
+                format!("an integer between {min} and {max} is expected"),
             )),
         },
-        _ => Err(invalid(name, "exactement un entier est attendu")),
+        _ => Err(invalid(name, "exactly one integer is expected")),
     }
 }
 
@@ -1236,7 +1236,7 @@ fn parse_keyboard(node: &KdlNode) -> Result<Keyboard, ConfigError> {
             "options" => kb.options = Some(single_string(child)?),
             "repeat-delay" => kb.repeat_delay = single_int(child, 100, 5000)?,
             "repeat-rate" => kb.repeat_rate = single_int(child, 1, 100)?,
-            other => return Err(invalid(other, "réglage de clavier inconnu")),
+            other => return Err(invalid(other, "unknown keyboard setting")),
         }
     }
     Ok(kb)
@@ -1261,20 +1261,17 @@ fn parse_drawer(node: &KdlNode) -> Result<Launcher, ConfigError> {
             _ => {
                 return Err(invalid(
                     "drawer",
-                    "drawer \"nom\" [icon=\"…\"] { launcher … } attendu",
+                    "drawer \"name\" [icon=\"…\"] { launcher … } expected",
                 ))
             }
         }
     }
     // Step 2: the name is mandatory, then the launchers of the block.
-    let name = name.ok_or_else(|| invalid("drawer", "un nom est attendu"))?;
+    let name = name.ok_or_else(|| invalid("drawer", "a name is expected"))?;
     let mut items = Vec::new();
     for item in node.children().map(|c| c.nodes()).unwrap_or_default() {
         if item.name().value() != "launcher" {
-            return Err(invalid(
-                "drawer",
-                "seuls des `launcher` vont dans un tiroir",
-            ));
+            return Err(invalid("drawer", "only `launcher` nodes go in a drawer"));
         }
         items.push(parse_launcher(item)?);
     }
@@ -1299,7 +1296,7 @@ pub(crate) fn parse_launcher(node: &KdlNode) -> Result<Launcher, ConfigError> {
     if name != "launcher" {
         return Err(invalid(
             name,
-            "seuls `launcher`, `drawer` et `dockapp` sont permis dans `dock`",
+            "only `launcher`, `drawer` and `dockapp` are allowed in `dock`",
         ));
     }
     // Same principle as for drawers: positional arguments for the command,
@@ -1312,20 +1309,20 @@ pub(crate) fn parse_launcher(node: &KdlNode) -> Result<Launcher, ConfigError> {
     for entry in node.entries() {
         match (entry.name().map(|n| n.value()), entry.value()) {
             (_, KdlValue::String(s)) if s.contains('\0') => {
-                return Err(invalid(name, "caractère nul interdit"))
+                return Err(invalid(name, "null character not allowed"))
             }
             (None, KdlValue::String(s)) => command.push(s.clone()),
             (Some("icon"), KdlValue::String(s)) => icon = Some(s.clone()),
             (Some("app-id"), KdlValue::String(s)) => app_id = Some(s.clone()),
-            (Some(other), _) => return Err(invalid(name, format!("propriété inconnue `{other}`"))),
-            _ => return Err(invalid(name, "chaque argument doit être une chaîne")),
+            (Some(other), _) => return Err(invalid(name, format!("unknown property `{other}`"))),
+            _ => return Err(invalid(name, "every argument must be a string")),
         }
     }
     if command.is_empty() {
-        return Err(invalid(name, "une commande est attendue"));
+        return Err(invalid(name, "a command is expected"));
     }
     if command[0].trim().is_empty() {
-        return Err(invalid(name, "une commande est attendue"));
+        return Err(invalid(name, "a command is expected"));
     }
     Ok(Launcher {
         command,
@@ -1344,25 +1341,25 @@ pub(crate) fn parse_launcher(node: &KdlNode) -> Result<Launcher, ConfigError> {
 pub(crate) fn parse_desktop_icon(node: &KdlNode) -> Result<DesktopIcon, ConfigError> {
     let name = node.name().value();
     if name != "icon" {
-        return Err(invalid(name, "seul `icon` est permis dans `icons`"));
+        return Err(invalid(name, "only `icon` is allowed in `icons`"));
     }
     let mut icon = DesktopIcon::default();
     for entry in node.entries() {
         match (entry.name().map(|n| n.value()), entry.value()) {
             (_, KdlValue::String(s)) if s.contains('\0') => {
-                return Err(invalid(name, "caractère nul interdit"))
+                return Err(invalid(name, "null character not allowed"))
             }
             (None, KdlValue::String(s)) => icon.command.push(s.clone()),
             (Some("icon"), KdlValue::String(s)) => icon.icon = Some(s.clone()),
             (Some("app-id"), KdlValue::String(s)) => icon.app_id = Some(s.clone()),
             (Some("x"), KdlValue::Integer(i)) => icon.x = *i as i32,
             (Some("y"), KdlValue::Integer(i)) => icon.y = *i as i32,
-            (Some(other), _) => return Err(invalid(name, format!("propriété inconnue `{other}`"))),
-            _ => return Err(invalid(name, "chaque argument doit être une chaîne")),
+            (Some(other), _) => return Err(invalid(name, format!("unknown property `{other}`"))),
+            _ => return Err(invalid(name, "every argument must be a string")),
         }
     }
     if icon.command.is_empty() || icon.command[0].trim().is_empty() {
-        return Err(invalid(name, "une commande est attendue"));
+        return Err(invalid(name, "a command is expected"));
     }
     Ok(icon)
 }
@@ -1380,11 +1377,11 @@ fn parse_output(node: &KdlNode) -> Result<OutputConfig, ConfigError> {
     let [entry] = node.entries() else {
         return Err(invalid(
             "output",
-            "un nom de sortie est attendu : output \"eDP-1\" { … }",
+            "an output name is expected: output \"eDP-1\" { … }",
         ));
     };
     let KdlValue::String(name) = entry.value() else {
-        return Err(invalid("output", "le nom de sortie doit être une chaîne"));
+        return Err(invalid("output", "the output name must be a string"));
     };
     let mut out = OutputConfig {
         name: name.clone(),
@@ -1400,10 +1397,10 @@ fn parse_output(node: &KdlNode) -> Result<OutputConfig, ConfigError> {
                 let scale = match child.entries().first().map(|e| e.value()) {
                     Some(KdlValue::Float(f)) => *f,
                     Some(KdlValue::Integer(i)) => *i as f64,
-                    _ => return Err(invalid("scale", "un nombre est attendu")),
+                    _ => return Err(invalid("scale", "a number is expected")),
                 };
                 if !(1.0..=4.0).contains(&scale) {
-                    return Err(invalid("scale", "valeur attendue entre 1.0 et 4.0"));
+                    return Err(invalid("scale", "value expected between 1.0 and 4.0"));
                 }
                 out.scale = Some(scale);
             }
@@ -1442,11 +1439,11 @@ fn parse_output(node: &KdlNode) -> Result<OutputConfig, ConfigError> {
                     }
                 }
                 let (Some(x), Some(y)) = (x, y) else {
-                    return Err(invalid("position", "position x=… y=… attendu"));
+                    return Err(invalid("position", "position x=… y=… expected"));
                 };
                 out.position = Some((x, y));
             }
-            other => return Err(invalid(other, "réglage de sortie inconnu")),
+            other => return Err(invalid(other, "unknown output setting")),
         }
     }
     Ok(out)
@@ -1463,7 +1460,7 @@ fn parse_bind(node: &KdlNode) -> Result<Bind, ConfigError> {
 
     let actions = node.children().map(|c| c.nodes()).unwrap_or_default();
     let [action] = actions else {
-        return Err(invalid(combo, "exactement une action est attendue"));
+        return Err(invalid(combo, "exactly one action is expected"));
     };
 
     let action = parse_action(action, combo)?;
@@ -1487,12 +1484,12 @@ fn parse_hot_corners(node: &KdlNode) -> Result<HotCorners, ConfigError> {
         let Some(corner) = HotCorners::NAMES.iter().position(|n| *n == name) else {
             return Err(invalid(
                 name,
-                "coin inconnu : top-left, top-right, bottom-left, bottom-right ou delay",
+                "unknown corner: top-left, top-right, bottom-left, bottom-right or delay",
             ));
         };
         let actions = child.children().map(|c| c.nodes()).unwrap_or_default();
         let [action] = actions else {
-            return Err(invalid(name, "exactement une action est attendue"));
+            return Err(invalid(name, "exactly one action is expected"));
         };
         hc.actions[corner] = Some(parse_action(action, name)?);
     }
@@ -1504,7 +1501,7 @@ fn parse_hot_corners(node: &KdlNode) -> Result<HotCorners, ConfigError> {
 fn parse_app(node: &KdlNode) -> Result<AppAttributes, ConfigError> {
     let id = single_string(node)?;
     if id.trim().is_empty() {
-        return Err(invalid("app", "identifiant d'application vide"));
+        return Err(invalid("app", "empty application identifier"));
     }
     let mut a = AppAttributes {
         id,
@@ -1534,9 +1531,9 @@ fn parse_app(node: &KdlNode) -> Result<AppAttributes, ConfigError> {
             other => {
                 return Err(invalid(
                     other,
-                    "attribut inconnu : no-titlebar, keep-on-top, keep-at-bottom, omnipresent, \
+                    "unknown attribute: no-titlebar, keep-on-top, keep-at-bottom, omnipresent, \
                      workspace, start-miniaturized, start-maximized, skip-window-list, \
-                     no-appicon ou icon",
+                     no-appicon or icon",
                 ))
             }
         }
@@ -1544,7 +1541,7 @@ fn parse_app(node: &KdlNode) -> Result<AppAttributes, ConfigError> {
     if a.keep_on_top && a.keep_at_bottom {
         return Err(invalid(
             "app",
-            "keep-on-top et keep-at-bottom ne vont pas ensemble",
+            "keep-on-top and keep-at-bottom do not go together",
         ));
     }
     Ok(a)
@@ -1555,9 +1552,9 @@ fn single_bool(node: &KdlNode) -> Result<bool, ConfigError> {
     match node.entries() {
         [e] if e.name().is_none() => match e.value() {
             KdlValue::Bool(b) => Ok(*b),
-            _ => Err(invalid(node.name().value(), "#true ou #false attendu")),
+            _ => Err(invalid(node.name().value(), "#true or #false expected")),
         },
-        _ => Err(invalid(node.name().value(), "#true ou #false attendu")),
+        _ => Err(invalid(node.name().value(), "#true or #false expected")),
     }
 }
 
@@ -1597,7 +1594,7 @@ fn parse_action(action: &KdlNode, context: &str) -> Result<Action, ConfigError> 
             Action::Snap(zone.parse().map_err(|e: String| invalid(context, e))?)
         }
         "restore" => Action::Restore,
-        other => return Err(invalid(context, format!("action inconnue `{other}`"))),
+        other => return Err(invalid(context, format!("unknown action `{other}`"))),
     })
 }
 
@@ -1615,7 +1612,7 @@ fn parse_workspaces(node: &KdlNode) -> Result<Vec<String>, ConfigError> {
     }
     let names = command_args(node)?;
     if names.len() > 32 {
-        return Err(invalid(name, "32 bureaux au plus"));
+        return Err(invalid(name, "32 workspaces at most"));
     }
     Ok(names)
 }
@@ -1633,7 +1630,7 @@ fn parse_menu_items(node: &KdlNode) -> Result<Vec<MenuItem>, ConfigError> {
                 let label = single_string(child)?;
                 let actions = child.children().map(|c| c.nodes()).unwrap_or_default();
                 let [action] = actions else {
-                    return Err(invalid(&label, "exactement une action est attendue"));
+                    return Err(invalid(&label, "exactly one action is expected"));
                 };
                 // `action` is read before `label` is moved into the
                 // structure: the order of the fields in the expression
@@ -1651,10 +1648,12 @@ fn parse_menu_items(node: &KdlNode) -> Result<Vec<MenuItem>, ConfigError> {
             "windows" => MenuItem::Windows,
             "workspaces" => MenuItem::Workspaces,
             "themes" => MenuItem::Themes,
-            other => return Err(invalid(
-                other,
-                "item, submenu, applications, windows, workspaces ou themes attendu dans un menu",
-            )),
+            other => {
+                return Err(invalid(
+                    other,
+                    "item, submenu, applications, windows, workspaces or themes expected in a menu",
+                ))
+            }
         });
     }
     Ok(items)
@@ -1670,7 +1669,7 @@ pub fn parse_combo(combo: &str) -> Result<(Modifiers, String), ConfigError> {
     let mut parts: Vec<&str> = combo.split('+').map(str::trim).collect();
     let key = parts.pop().filter(|k| !k.is_empty());
     let Some(key) = key else {
-        return Err(invalid(combo, "touche manquante"));
+        return Err(invalid(combo, "missing key"));
     };
 
     let mut mods = Modifiers::default();
@@ -1680,7 +1679,7 @@ pub fn parse_combo(combo: &str) -> Result<(Modifiers, String), ConfigError> {
             "ctrl" | "control" => mods.ctrl = true,
             "alt" | "mod1" => mods.alt = true,
             "shift" => mods.shift = true,
-            _ => return Err(invalid(combo, format!("modificateur inconnu `{m}`"))),
+            _ => return Err(invalid(combo, format!("unknown modifier `{m}`"))),
         }
     }
     Ok((mods, key.to_owned()))
@@ -1911,10 +1910,10 @@ mod tests {
         assert_eq!(Config::default().menu, Menu::default());
         let c = Config::parse(
             r#"
-            menu "Racine" {
-                item "Navigateur" { spawn "firefox" "--new-window"; }
-                submenu "Outils" {
-                    item "Moniteur" { spawn "foot" "htop"; }
+            menu "Root" {
+                item "Browser" { spawn "firefox" "--new-window"; }
+                submenu "Tools" {
+                    item "Monitor" { spawn "foot" "htop"; }
                     windows
                 }
                 applications
@@ -1922,19 +1921,19 @@ mod tests {
             "#,
         )
         .unwrap();
-        assert_eq!(c.menu.title, "Racine");
+        assert_eq!(c.menu.title, "Root");
         assert_eq!(
             c.menu.items,
             [
                 MenuItem::Action {
-                    label: "Navigateur".into(),
+                    label: "Browser".into(),
                     action: Action::Spawn(vec!["firefox".into(), "--new-window".into()]),
                 },
                 MenuItem::Submenu {
-                    label: "Outils".into(),
+                    label: "Tools".into(),
                     items: vec![
                         MenuItem::Action {
-                            label: "Moniteur".into(),
+                            label: "Monitor".into(),
                             action: Action::Spawn(vec!["foot".into(), "htop".into()]),
                         },
                         MenuItem::Windows,
@@ -1954,10 +1953,10 @@ mod tests {
     #[test]
     fn workspaces() {
         assert_eq!(Config::parse("").unwrap().workspaces.len(), 4);
-        assert_eq!(Config::parse("").unwrap().workspaces[0], "Bureau 1");
+        assert_eq!(Config::parse("").unwrap().workspaces[0], "Workspace 1");
         assert_eq!(
             Config::parse("workspaces 2").unwrap().workspaces,
-            ["Bureau 1", "Bureau 2"]
+            ["Workspace 1", "Workspace 2"]
         );
         assert_eq!(
             Config::parse(r#"workspaces "Principal" "Web""#)

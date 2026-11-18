@@ -124,7 +124,7 @@ impl IconFinder {
             _ => load_raster(&path, size_px),
         };
         if result.is_none() {
-            tracing::warn!(icon = %path.display(), "icône illisible");
+            tracing::warn!(icon = %path.display(), "unreadable icon");
         }
         result
     }

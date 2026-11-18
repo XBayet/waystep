@@ -383,7 +383,7 @@ pub fn handle_commit(popups: &mut PopupManager, space: &Space<Window>, surface: 
             PopupKind::Xdg(ref xdg) => {
                 if !xdg.is_initial_configure_sent() {
                     if let Err(err) = xdg.send_configure() {
-                        tracing::warn!(?err, "configure initial d'une popup");
+                        tracing::warn!(?err, "initial configure of a popup");
                     }
                 }
             }

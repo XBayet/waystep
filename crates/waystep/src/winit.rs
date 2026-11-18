@@ -92,7 +92,7 @@ pub fn init_winit(
             size: (0, 0).into(),
             subpixel: Subpixel::Unknown,
             make: "Waystep".into(),
-            model: "Imbriqué".into(),
+            model: "Nested".into(),
         },
     );
     // The `wl_output` global must exist as long as the output exists; its
@@ -123,7 +123,7 @@ pub fn init_winit(
     if let Some(m) = conf.as_ref().and_then(|c| c.mode) {
         state.winit_resize = Some((m.width, m.height).into());
     }
-    tracing::info!(scale, "sortie imbriquée");
+    tracing::info!(scale, "nested output");
 
     state.space.map_output(&output, (0, 0));
     state.full_redraw = FULL_REDRAWS;
@@ -206,7 +206,7 @@ impl Frames {
             let size =
                 smithay::reexports::winit::dpi::PhysicalSize::new(size.w as u32, size.h as u32);
             if let Some(now) = self.backend.window().request_inner_size(size) {
-                tracing::debug!(?now, "fenêtre hôte redimensionnée");
+                tracing::debug!(?now, "host window resized");
             }
         }
         // Step 2: update the compositor state before drawing.
@@ -251,21 +251,21 @@ impl Frames {
                     ) {
                         Ok(result) => result.damage.cloned(),
                         Err(err) => {
-                            tracing::warn!(?err, "rendu impossible");
+                            tracing::warn!(?err, "rendering failed");
                             None
                         }
                     }
                 }
             }
             Err(err) => {
-                tracing::warn!(?err, "surface de rendu indisponible");
+                tracing::warn!(?err, "render surface unavailable");
                 None
             }
         };
         // Step 5: present to the host, telling it which areas changed.
         if let Some(damage) = submitted {
             if let Err(err) = self.backend.submit(Some(&damage)) {
-                tracing::warn!(?err, "présentation de la trame impossible");
+                tracing::warn!(?err, "cannot present the frame");
             }
         }
 

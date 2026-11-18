@@ -12,7 +12,7 @@ use waystep_dockapps::{launch, puzzle::Puzzle};
 fn main() {
     launch(
         "waystep-puzzle",
-        "taquin 4×4 mélangé ; un clic sur une tuile voisine du trou la fait glisser.",
+        "shuffled 4×4 sliding puzzle; a click on a tile next to the hole slides it.",
         "waystep-puzzle",
         |_, _| Puzzle::new(),
     );

@@ -1509,11 +1509,11 @@ cat >"$GS/WMState" <<'EOF'
 }
 EOF
 printf 'terminal "foot"\n// à garder\nbinds {\n    "Ctrl+Alt+Q" { quit; }\n}\n' >"$OUT/import.kdl"
-rm -f "$OUT/state.kdl" "$OUT/import.kdl.avant-import"
+rm -f "$OUT/state.kdl" "$OUT/import.kdl.before-import"
 IMPORT=$("$BIN" import-wmaker --config "$OUT/import.kdl" "$GS" 2>&1)
 check "import-wmaker : réussi" 0 $?
 check "… configuration valide" ok "$("$BIN" --config "$OUT/import.kdl" --check-config >/dev/null 2>&1 && echo ok)"
-check "… sauvegarde de l'ancienne" 1 "$(ls "$OUT/import.kdl.avant-import" 2>/dev/null | wc -l)"
+check "… sauvegarde de l'ancienne" 1 "$(ls "$OUT/import.kdl.before-import" 2>/dev/null | wc -l)"
 check "… commentaires et raccourcis gardés" 2 "$(grep -c '// à garder\|Ctrl+Alt+Q' "$OUT/import.kdl")"
 check "… raccourcis repris" 2 "$(grep -c 'Alt+Ctrl+Right\|Alt+2' "$OUT/import.kdl")"
 check "… placement, bureaux, menu" 3 "$(grep -c '^placement center\|^workspaces Travail Web\|^menu "Mon menu"' "$OUT/import.kdl")"

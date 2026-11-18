@@ -209,7 +209,7 @@ fn parse_args() -> Result<Args, String> {
         Some("window") => {}
         Some("layer") => a.layer_mode = true,
         Some("lock") => a.lock_mode = true,
-        _ => return Err("usage : waystep-testclient window|layer|lock [options]".into()),
+        _ => return Err("usage: waystep-testclient window|layer|lock [options]".into()),
     }
     // Step 3: the options. `while let` loops as long as the pattern
     // `Some(opt)` matches, that is, as long as arguments remain.
@@ -218,7 +218,7 @@ fn parse_args() -> Result<Args, String> {
         // the option's value. It captures `it` by mutable borrow (it advances
         // the iterator), hence the `let mut`. `ok_or` turns a `None` (missing
         // value) into an explicit error.
-        let mut value = || it.next().ok_or(format!("{opt} attend une valeur"));
+        let mut value = || it.next().ok_or(format!("{opt} expects a value"));
         match opt.as_str() {
             "--title" => a.title = value()?,
             "--color" => a.color = u32::from_str_radix(&value()?, 16).map_err(|e| e.to_string())?,
@@ -239,7 +239,7 @@ fn parse_args() -> Result<Args, String> {
                     "bottom" => Layer::Bottom,
                     "top" => Layer::Top,
                     "overlay" => Layer::Overlay,
-                    other => return Err(format!("couche inconnue : {other}")),
+                    other => return Err(format!("unknown layer: {other}")),
                 })
             }
             // Edges accumulate: `|=` adds each bit to the set.
@@ -250,7 +250,7 @@ fn parse_args() -> Result<Args, String> {
                         "bottom" => Anchor::BOTTOM,
                         "left" => Anchor::LEFT,
                         "right" => Anchor::RIGHT,
-                        other => return Err(format!("bord inconnu : {other}")),
+                        other => return Err(format!("unknown edge: {other}")),
                     };
                 }
             }
@@ -260,10 +260,10 @@ fn parse_args() -> Result<Args, String> {
                     "none" => KeyboardInteractivity::None,
                     "exclusive" => KeyboardInteractivity::Exclusive,
                     "ondemand" => KeyboardInteractivity::OnDemand,
-                    other => return Err(format!("mode clavier inconnu : {other}")),
+                    other => return Err(format!("unknown keyboard mode: {other}")),
                 })
             }
-            other => return Err(format!("option inconnue : {other}")),
+            other => return Err(format!("unknown option: {other}")),
         }
     }
     Ok(a)
@@ -453,8 +453,8 @@ fn main() {
     // every object creation to say which queue its events will arrive in.
     // `expect` stops the program with this message if the `Result` is an
     // error: acceptable for a test tool.
-    let conn = Connection::connect_to_env().expect("connexion Wayland");
-    let (globals, queue) = registry_queue_init(&conn).expect("registre");
+    let conn = Connection::connect_to_env().expect("Wayland connection");
+    let (globals, queue) = registry_queue_init(&conn).expect("registry");
     let qh = queue.handle();
     let compositor = CompositorState::bind(&globals, &qh).expect("wl_compositor");
     let shm = Shm::bind(&globals, &qh).expect("wl_shm");
@@ -549,7 +549,7 @@ fn main() {
     // `App`'s `…Handler` methods. `conn` is moved into the source; a copy is
     // kept (cloning a connection shares the same underlying connection) to
     // query protocol errors.
-    let mut event_loop: EventLoop<App> = EventLoop::try_new().expect("boucle");
+    let mut event_loop: EventLoop<App> = EventLoop::try_new().expect("event loop");
     let watch = conn.clone();
     WaylandSource::new(conn, queue)
         .insert(event_loop.handle())

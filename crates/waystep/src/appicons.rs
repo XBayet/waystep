@@ -376,18 +376,18 @@ impl Waystep {
         };
         let mut entries = Vec::new();
         if !docked {
-            entries.push(cmd("Lancer", AppOp::Launch));
+            entries.push(cmd("Launch", AppOp::Launch));
         }
         entries.push(if self.is_hidden(id) {
-            cmd("Montrer", AppOp::Show)
+            cmd("Unhide", AppOp::Show)
         } else {
-            cmd("Cacher", AppOp::Hide)
+            cmd("Hide", AppOp::Hide)
         });
-        entries.push(cmd("Cacher les autres", AppOp::HideOthers));
+        entries.push(cmd("Hide others", AppOp::HideOthers));
         if !docked {
-            entries.push(cmd("Garder dans le dock", AppOp::KeepInDock));
+            entries.push(cmd("Keep in dock", AppOp::KeepInDock));
         }
-        entries.push(cmd("Fermer les fenêtres", AppOp::CloseAll));
+        entries.push(cmd("Close windows", AppOp::CloseAll));
         entries
     }
 

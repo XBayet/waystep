@@ -12,7 +12,7 @@ use waystep_dockapps::{launch, mixer::Mixer};
 fn main() {
     launch(
         "waystep-mixer",
-        "volume du système ; clic gauche pour couper, clic droit/milieu pour régler.",
+        "system volume; left click to mute, right/middle click to adjust.",
         "waystep-mixer",
         |_, _| Mixer::new(),
     );

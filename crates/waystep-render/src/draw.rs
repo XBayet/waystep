@@ -123,7 +123,7 @@ pub(crate) fn new_pixmap(w: u32, h: u32) -> Pixmap {
     // that a client can neither make tiny-skia panic nor claim gigabytes
     // (16384: the usual maximum texture size).
     const MAX: u32 = 16384;
-    Pixmap::new(w.clamp(1, MAX), h.clamp(1, MAX)).expect("taille de pixmap valide")
+    Pixmap::new(w.clamp(1, MAX), h.clamp(1, MAX)).expect("valid pixmap size")
 }
 
 /// Thickness of a 1 pt stroke in physical pixels.
@@ -621,7 +621,7 @@ mod tests {
         );
         let row = 11;
         let lit = (100..300).filter(|&x| pixel(&p, x, row).0 > 128).count();
-        assert!(lit > 0, "aucun pixel de texte au milieu de la barre");
+        assert!(lit > 0, "no text pixel in the middle of the bar");
     }
 
     #[test]

@@ -112,14 +112,14 @@ pub fn launch<A: waystep_dockapp::DockApp + 'static>(
     // connecting to the compositor. `{name}` inside `println!` inserts the
     // variable of the same name (formatting macro).
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("{name} : {about}\nUsage : {usage}");
+        println!("{name}: {about}\nUsage: {usage}");
         return;
     }
     // Step 3: build the application then hand it to the SDK, which only
     // returns when it closes. `run` returns a `Result` (success `Ok` or
     // error `Err`); `if let Err(err) = …` handles only the error case.
     if let Err(err) = waystep_dockapp::run(build(&args, Lang::from_env())) {
-        eprintln!("{name} : {err}");
+        eprintln!("{name}: {err}");
         std::process::exit(1);
     }
 }

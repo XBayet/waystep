@@ -17,8 +17,8 @@ use waystep_dockapps::{
 fn main() {
     launch(
         "waystep-weather",
-        "météo du jour (open-meteo) ; un clic rafraîchit les relevés.",
-        "waystep-weather [--lat DEGRÉS] [--lon DEGRÉS] [--city NOM]",
+        "today's weather (open-meteo); a click refreshes the readings.",
+        "waystep-weather [--lat DEGREES] [--lon DEGREES] [--city NAME]",
         |args, _| {
             let (lat, lon, city) = config_from_args(args);
             Weather::new(lat, lon, city)

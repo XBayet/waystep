@@ -36,15 +36,14 @@ use waystep_config::wmaker;
 use waystep_wssound::{event_key, find_player, SoundSet};
 
 const USAGE: &str = "\
-usage : waystep-wssound [--dir DOSSIER] [--socket CHEMIN] [--player CMD]
+usage: waystep-wssound [--dir DIRECTORY] [--socket PATH] [--player CMD]
 
-Joue les sons des événements de la session Waystep, réglés à la façon de
-Window Maker : le fichier WMSound du dossier DOSSIER (par défaut
-~/GNUstep/Defaults) associe une clé (AppStart, Iconify, WorkspaceChange,
-Shutdown…) à un fichier WAV, cherché dans les répertoires de SoundPath.
-Le lecteur (par défaut le premier trouvé parmi paplay, pw-play, aplay)
-reçoit le fichier WAV en argument. Sans WMSound, le démon refuse de
-tourner : aucun son n'est configuré.";
+Plays the sounds of Waystep's session events, configured the Window Maker
+way: the WMSound file of DIRECTORY (by default ~/GNUstep/Defaults) maps a
+key (AppStart, Iconify, WorkspaceChange, Shutdown…) to a WAV file, looked
+up in the SoundPath directories. The player (by default the first found
+among paplay, pw-play, aplay) receives the WAV file as its argument.
+Without WMSound, the daemon refuses to run: no sound is configured.";
 
 /// Socket of the running compositor: `WAYSTEP_SOCKET` (set by Waystep for
 /// the programs it launches), otherwise derived from `WAYLAND_DISPLAY`
@@ -97,7 +96,7 @@ fn main() {
                 return;
             }
             other => {
-                eprintln!("option inconnue « {other} »\n{USAGE}");
+                eprintln!("unknown option \"{other}\"\n{USAGE}");
                 std::process::exit(2);
             }
         }
@@ -109,24 +108,18 @@ fn main() {
         .or_else(wmaker::defaults_dir)
         .unwrap_or_else(|| PathBuf::from("GNUstep/Defaults"));
     let Some(sounds) = SoundSet::load(&dir) else {
-        eprintln!(
-            "waystep-wssound : aucun WMSound lisible dans {}",
-            dir.display()
-        );
+        eprintln!("waystep-wssound: no readable WMSound in {}", dir.display());
         std::process::exit(1);
     };
     if sounds.is_empty() {
-        eprintln!(
-            "waystep-wssound : WMSound de {} sans aucun son",
-            dir.display()
-        );
+        eprintln!("waystep-wssound: WMSound in {} has no sound", dir.display());
         std::process::exit(1);
     }
 
     // Step 3: the player. `--player` wins; otherwise the first of
     // paplay / pw-play / aplay present in PATH.
     let Some(player) = player.or_else(|| find_player().map(str::to_owned)) else {
-        eprintln!("waystep-wssound : aucun lecteur audio trouvé (paplay, pw-play, aplay)");
+        eprintln!("waystep-wssound: no audio player found (paplay, pw-play, aplay)");
         std::process::exit(1);
     };
 
@@ -134,30 +127,30 @@ fn main() {
     // must be `ok …`; anything else is an error worth reporting.
     let socket = socket.or_else(find_socket).unwrap_or_else(|| {
         eprintln!(
-            "waystep-wssound : WAYSTEP_SOCKET et WAYLAND_DISPLAY absents : Waystep tourne-t-il ?"
+            "waystep-wssound: WAYSTEP_SOCKET and WAYLAND_DISPLAY missing: is Waystep running?"
         );
         std::process::exit(1);
     });
     let Ok(stream) = std::os::unix::net::UnixStream::connect(&socket) else {
         eprintln!(
-            "waystep-wssound : connexion à {} impossible : Waystep tourne-t-il ?",
+            "waystep-wssound: cannot connect to {}: is Waystep running?",
             socket.display()
         );
         std::process::exit(1);
     };
-    let mut writer = stream.try_clone().expect("duplication du socket");
+    let mut writer = stream.try_clone().expect("socket duplication");
     if writeln!(writer, "events").is_err() {
-        eprintln!("waystep-wssound : abonnement impossible");
+        eprintln!("waystep-wssound: cannot subscribe");
         std::process::exit(1);
     }
     let mut reader = BufReader::new(stream);
     let mut reply = String::new();
     if reader.read_line(&mut reply).is_err() || !reply.starts_with("ok") {
-        eprintln!("waystep-wssound : abonnement refusé ({})", reply.trim());
+        eprintln!("waystep-wssound: subscription refused ({})", reply.trim());
         std::process::exit(1);
     }
     println!(
-        "waystep-wssound : {} son(s) configuré(s), lecteur {}, à l'écoute de {}",
+        "waystep-wssound: {} sound(s) configured, player {}, listening on {}",
         sounds.sounds_len(),
         player,
         socket.display()
@@ -175,7 +168,7 @@ fn main() {
             Ok(0) => break,
             Ok(_) => {}
             Err(err) => {
-                eprintln!("waystep-wssound : lecture interrompue : {err}");
+                eprintln!("waystep-wssound: reading interrupted: {err}");
                 break;
             }
         }
@@ -205,10 +198,7 @@ fn main() {
         {
             Ok(child) => children.push(child),
             Err(err) => {
-                eprintln!(
-                    "waystep-wssound : lancement de {} impossible : {err}",
-                    player
-                );
+                eprintln!("waystep-wssound: cannot launch {}: {err}", player);
             }
         }
     }

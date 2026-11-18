@@ -348,11 +348,7 @@ mod tests {
         );
         let mut t = Top::new(sys.clone());
         t.sample();
-        assert_eq!(
-            t.rows.len(),
-            2,
-            "premier relevé : cpu à zéro, classement par mémoire"
-        );
+        assert_eq!(t.rows.len(), 2, "first reading: zero cpu, sorted by memory");
         assert_eq!(t.rows[0].name, "mon app");
         assert!(t.rows[0].mem > t.rows[1].mem);
 

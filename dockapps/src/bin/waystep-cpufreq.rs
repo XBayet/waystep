@@ -12,7 +12,7 @@ use waystep_dockapps::{cpufreq::CpuFreq, launch, sources::Sys};
 fn main() {
     launch(
         "waystep-cpufreq",
-        "fréquence actuelle du processeur, plage minimale et maximale.",
+        "current CPU frequency, minimum and maximum range.",
         "waystep-cpufreq",
         |_, _| CpuFreq::new(Sys::default()),
     );

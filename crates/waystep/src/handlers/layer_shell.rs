@@ -83,7 +83,7 @@ impl WlrLayerShellHandler for Waystep {
         let layer = LayerSurface::new(surface, namespace);
         let mapped = layer_map_for_output(&output).map_layer(&layer);
         if let Err(err) = mapped {
-            tracing::warn!(?err, "surface layer-shell refusée");
+            tracing::warn!(?err, "layer-shell surface refused");
             layer.layer_surface().send_close();
         }
     }

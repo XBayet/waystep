@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Adding, removing and renaming workspaces on the fly, from the Clip's
-//! menu (or the root menu's "Bureaux" submenu), as Window Maker's Clip
+//! menu (or the root menu's "Workspaces" submenu), as Window Maker's Clip
 //! menu does ("New", "Destroy last", "Rename").
 //!
 //! Every change goes through the list of names: the running
@@ -69,7 +69,7 @@ impl Waystep {
                 e.save()
             });
             if let Err(err) = saved {
-                tracing::warn!(%err, "bureaux non retenus dans la configuration");
+                tracing::warn!(%err, "workspaces not saved in the configuration");
             }
         }
         self.persist_state();
@@ -77,19 +77,19 @@ impl Waystep {
         crate::udev::wake(self);
     }
 
-    /// "Nouveau bureau": a workspace is added at the end and shown.
+    /// "New workspace": a workspace is added at the end and shown.
     pub fn add_workspace(&mut self) {
         let mut names = self.workspace_names();
         if names.len() >= MAX_WORKSPACES {
             return;
         }
-        names.push(format!("Bureau {}", names.len() + 1));
+        names.push(waystep_i18n::default_workspace_name(names.len() + 1));
         let last = names.len() - 1;
         self.set_workspace_names(names);
         self.switch_workspace(last);
     }
 
-    /// "Supprimer le dernier bureau": its windows go to the one before it.
+    /// "Remove last workspace": its windows go to the one before it.
     pub fn remove_last_workspace(&mut self) {
         let mut names = self.workspace_names();
         if names.len() <= 1 {
@@ -119,7 +119,7 @@ impl Waystep {
         match edit_text(&mut p.text, keysym, ch) {
             None => self.show_prompt(),
             Some(keep) => {
-                let p = self.prompt.take().expect("invite ouverte");
+                let p = self.prompt.take().expect("prompt open");
                 self.hide_balloon();
                 let name = p.text.trim().to_owned();
                 if keep && !name.is_empty() {
@@ -140,7 +140,7 @@ impl Waystep {
         let Some(p) = self.prompt.as_ref() else {
             return;
         };
-        let text = format!("{} : {}▏", crate::i18n::tr("Nom du bureau"), p.text);
+        let text = format!("{}: {}▏", crate::i18n::tr("Workspace name"), p.text);
         let Some(rect) = self.dock_tile_rect(1).or_else(|| {
             let g = self.primary_output_geometry()?;
             Some(smithay::utils::Rectangle::new(
@@ -166,13 +166,13 @@ mod tests {
 
     #[test]
     fn typing_a_name() {
-        let mut t = String::from("Bureau 1");
+        let mut t = String::from("Workspace 1");
         assert_eq!(edit_text(&mut t, k::KEY_BackSpace, None), None);
         assert_eq!(edit_text(&mut t, k::KEY_A, Some('A')), None);
-        assert_eq!(t, "Bureau A");
+        assert_eq!(t, "Workspace A");
         // A control character (Tab) is ignored.
         assert_eq!(edit_text(&mut t, k::KEY_Tab, Some('\t')), None);
-        assert_eq!(t, "Bureau A");
+        assert_eq!(t, "Workspace A");
         assert_eq!(edit_text(&mut t, k::KEY_Return, None), Some(true));
         assert_eq!(edit_text(&mut t, k::KEY_Escape, None), Some(false));
     }

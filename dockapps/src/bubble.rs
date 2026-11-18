@@ -234,7 +234,7 @@ mod tests {
         for _ in 0..40 {
             app.rise();
         }
-        assert!(app.bubbles.is_empty(), "les bulles éclatent en surface");
+        assert!(app.bubbles.is_empty(), "the bubbles burst at the surface");
         app.bubbles = vec![[INNER.x, 40.0, 0.5], [INNER.x + INNER.w, 40.0, 0.5]];
         app.rise();
         for b in &app.bubbles {
@@ -255,19 +255,19 @@ mod tests {
             assert_eq!(
                 rgb(&p, x, y),
                 (52, 110, 200),
-                "eau au-dessus du swap, scale {scale}"
+                "water above the swap, scale {scale}"
             );
             let (sx, sy) = ((32.0 * scale) as u32, (56.0 * scale) as u32);
             assert_eq!(
                 rgb(&p, sx, sy),
                 (24, 48, 110),
-                "couche de swap au fond, scale {scale}"
+                "swap layer at the bottom, scale {scale}"
             );
             let (tx, ty) = ((32.0 * scale) as u32, (8.0 * scale) as u32);
             assert_ne!(
                 rgb(&p, tx, ty),
                 (52, 110, 200),
-                "surface dégagée, scale {scale}"
+                "clear surface, scale {scale}"
             );
         }
     }

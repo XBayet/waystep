@@ -382,7 +382,7 @@ impl Mounts {
     pub fn preset(volumes: Vec<Volume>, fractions: Vec<Option<f32>>) -> Self {
         Mounts {
             text: TextRenderer::new(),
-            sys: Sys::at("/emplacement-factice"),
+            sys: Sys::at("/fake-location"),
             volumes,
             fractions,
             selected: 0,
@@ -612,9 +612,9 @@ mod tests {
     fn octal_escapes_are_decoded() {
         assert_eq!(unescape("My\\040Disk"), "My Disk");
         assert_eq!(unescape("a\\134b"), "a\\b");
-        assert_eq!(unescape("déjà\\303\\251"), "déjàé", "octets UTF-8 échappés");
-        assert_eq!(unescape("sans échappement"), "sans échappement");
-        assert_eq!(unescape("antislash\\ isolé"), "antislash\\ isolé");
+        assert_eq!(unescape("déjà\\303\\251"), "déjàé", "escaped UTF-8 bytes");
+        assert_eq!(unescape("no escape"), "no escape");
+        assert_eq!(unescape("lone backslash\\ here"), "lone backslash\\ here");
     }
 
     #[test]
@@ -623,7 +623,7 @@ mod tests {
         assert!(
             v.iter()
                 .all(|x| x.fstype != "squashfs" && x.fstype != "overlay"),
-            "ni /snap ni docker dans la liste"
+            "neither /snap nor docker in the list"
         );
     }
 
@@ -634,9 +634,9 @@ mod tests {
         let devices: Vec<&str> = v.iter().map(|x| x.device.as_str()).collect();
         assert!(
             !devices.contains(&"/dev/sdc1"),
-            "conteneur chiffré caché derrière son volume déchiffré"
+            "encrypted container hidden behind its decrypted volume"
         );
-        assert!(!devices.contains(&"/dev/loop0"), "boucle exclue");
+        assert!(!devices.contains(&"/dev/loop0"), "loop excluded");
         assert_eq!(
             partitions(&sys),
             vec!["/dev/sda1", "/dev/sda2", "/dev/sdb1", "/dev/sdc1"]
@@ -656,19 +656,15 @@ mod tests {
     fn volumes_list_mounted_first_then_unmounted() {
         let sys = sys_with_partitions();
         let v = volumes(&sys);
-        assert_eq!(v.len(), 5, "conteneur chiffré et boucles exclus");
+        assert_eq!(v.len(), 5, "encrypted container and loops excluded");
         assert!(v[0].mounted() && v[0].target == "/");
         assert!(v[1].mounted() && v[1].target == "/home");
         assert!(v[2].mounted() && v[2].target == "/mnt/nfs");
         assert!(v[3].mounted() && v[3].target == "/mnt/point monté");
         assert_eq!(v[4].device, "/dev/sdb1");
         assert!(!v[4].mounted());
-        assert_eq!(
-            v[4].label(),
-            "/dev/sdb1",
-            "non monté : périphérique affiché"
-        );
-        assert_eq!(v[0].label(), "/", "monté : point de montage affiché");
+        assert_eq!(v[4].label(), "/dev/sdb1", "not mounted: device shown");
+        assert_eq!(v[0].label(), "/", "mounted: mount point shown");
     }
 
     #[test]
@@ -703,13 +699,13 @@ mod tests {
         assert!(app.expanded());
         assert_eq!(app.row_at(12.0), Some(0));
         assert_eq!(app.row_at(22.0), Some(1));
-        assert_eq!(app.row_at(60.0), None, "au-delà des lignes");
-        assert_eq!(app.row_at(3.0), None, "au-dessus des lignes");
+        assert_eq!(app.row_at(60.0), None, "beyond the lines");
+        assert_eq!(app.row_at(3.0), None, "above the lines");
         app.on_click(0.0, 22.0, 0x110);
-        assert!(!app.expanded(), "replié après sélection");
+        assert!(!app.expanded(), "folded after selection");
         assert_eq!(app.selected(), 1);
         app.on_click(0.0, 0.0, 0x110);
-        assert!(app.expanded(), "déroulé au clic suivant");
+        assert!(app.expanded(), "unfolded at the next click");
     }
 
     #[test]
@@ -754,7 +750,7 @@ mod tests {
         .unwrap();
         let mut app = Mounts {
             text: TextRenderer::new(),
-            sys: Sys::at("/emplacement-factice"),
+            sys: Sys::at("/fake-location"),
             volumes: vec![
                 Volume {
                     device: "/dev/sda1".into(),
@@ -779,9 +775,9 @@ mod tests {
         };
         app.collect();
         let rows = app.snapshot();
-        assert_eq!(rows[0].fraction, Some(0.2), "taux de /a");
-        assert_eq!(rows[1].fraction, Some(0.7), "taux de /b");
-        assert_eq!(rows[2].fraction, None, "non monté");
+        assert_eq!(rows[0].fraction, Some(0.2), "ratio of /a");
+        assert_eq!(rows[1].fraction, Some(0.7), "ratio of /b");
+        assert_eq!(rows[2].fraction, None, "not mounted");
         assert!(!rows[2].mounted);
     }
     #[test]

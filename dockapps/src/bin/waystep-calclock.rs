@@ -13,7 +13,7 @@ use waystep_dockapps::{calclock::CalClock, launch};
 fn main() {
     launch(
         "waystep-calclock",
-        "grand cadran analogique bordé, date lisible en dessous.",
+        "large framed analog dial, readable date below.",
         "waystep-calclock",
         |_, lang| CalClock::new(lang),
     );

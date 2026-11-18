@@ -169,20 +169,20 @@ mod tests {
 
     #[test]
     fn the_declination_follows_the_seasons() {
-        assert!(declination(81).abs() < 0.5, "équinoxes : 0°");
-        assert!(declination(172) > 23.0, "solstice de juin : +23,44°");
-        assert!(declination(355) < -23.0, "solstice de décembre : −23,44°");
+        assert!(declination(81).abs() < 0.5, "equinoxes: 0°");
+        assert!(declination(172) > 23.0, "June solstice: +23.44°");
+        assert!(declination(355) < -23.0, "December solstice: −23.44°");
     }
 
     #[test]
     fn the_subsolar_point_moves_with_the_hour() {
         assert!(
             (subsolar_turns(moment(100, 12)) - 0.0).abs() < 0.01,
-            "midi UTC face à nous"
+            "UTC noon facing us"
         );
         assert!(
             (subsolar_turns(moment(100, 0)) - 0.5).abs() < 0.01,
-            "minuit UTC à l'opposé"
+            "UTC midnight on the far side"
         );
         assert!((subsolar_turns(moment(100, 18)) - 0.25).abs() < 0.01);
     }
@@ -200,7 +200,7 @@ mod tests {
             // Right edge of the disc: lit at noon UTC, in the night at midnight.
             let day = rgb(&noon, (52.0 * s) as u32, (32.0 * s) as u32);
             let night = rgb(&midnight, (52.0 * s) as u32, (32.0 * s) as u32);
-            assert!(day.2 > night.2, "bleu diurne {day:?} vs nocturne {night:?}");
+            assert!(day.2 > night.2, "day blue {day:?} vs night {night:?}");
         }
     }
 

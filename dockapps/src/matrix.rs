@@ -226,7 +226,7 @@ mod tests {
         for c in &m.columns {
             assert!(
                 (-8.0..(ROWS + TRAIL) as f32).contains(&c.head),
-                "tête hors bornes : {}",
+                "head out of bounds: {}",
                 c.head
             );
         }
@@ -270,7 +270,7 @@ mod tests {
             );
             assert!(
                 head > trail,
-                "scale {scale} : tête {head} pas plus claire que traînée {trail}"
+                "scale {scale}: head {head} not brighter than trail {trail}"
             );
         }
     }

@@ -132,7 +132,7 @@ pub struct PlistError {
 // readable text (used by `to_string()` and `{}` in `format!`).
 impl fmt::Display for PlistError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "ligne {} : {}", self.line, self.message)
+        write!(f, "line {}: {}", self.line, self.message)
     }
 }
 
@@ -159,7 +159,7 @@ pub fn parse(text: &str) -> Result<Plist, PlistError> {
     let value = p.value()?;
     p.skip();
     if p.pos < p.chars.len() {
-        return Err(p.error("texte en trop après la valeur"));
+        return Err(p.error("extra text after the value"));
     }
     Ok(value)
 }
@@ -249,7 +249,7 @@ impl Parser {
             self.pos += 1;
             Ok(())
         } else {
-            Err(self.error(format!("« {c} » attendu")))
+            Err(self.error(format!("\"{c}\" expected")))
         }
     }
 
@@ -267,8 +267,8 @@ impl Parser {
             Some('<') => self.data(),
             Some('"') => self.quoted().map(Plist::String),
             Some(c) if bare(c) => Ok(Plist::String(self.bare())),
-            Some(c) => Err(self.error(format!("caractère inattendu « {c} »"))),
-            None => Err(self.error("valeur attendue, fin du texte")),
+            Some(c) => Err(self.error(format!("unexpected character \"{c}\""))),
+            None => Err(self.error("value expected, end of text")),
         }
     }
 
@@ -305,7 +305,7 @@ impl Parser {
             // `let … else`: if the pattern does not match (end of text),
             // the `else` branch must leave the function.
             let Some(c) = self.peek() else {
-                return Err(self.error("guillemet fermant manquant"));
+                return Err(self.error("missing closing quote"));
             };
             self.pos += 1;
             match c {
@@ -316,7 +316,7 @@ impl Parser {
                 // `\\`). Invalid sequences are ignored without an error.
                 '\\' => {
                     let Some(e) = self.peek() else {
-                        return Err(self.error("échappement incomplet"));
+                        return Err(self.error("incomplete escape"));
                     };
                     self.pos += 1;
                     match e {
@@ -364,7 +364,7 @@ impl Parser {
         match self.peek() {
             Some('"') => self.quoted(),
             Some(c) if bare(c) => Ok(self.bare()),
-            _ => Err(self.error("clé attendue")),
+            _ => Err(self.error("key expected")),
         }
     }
 
@@ -391,7 +391,7 @@ impl Parser {
                 Some(';') => self.pos += 1,
                 // The last ";" is sometimes omitted.
                 Some('}') => {}
-                _ => return Err(self.error("« ; » attendu")),
+                _ => return Err(self.error("\";\" expected")),
             }
         }
     }
@@ -412,7 +412,7 @@ impl Parser {
             match self.peek() {
                 Some(',') => self.pos += 1,
                 Some(')') => {}
-                _ => return Err(self.error("« , » ou « ) » attendu")),
+                _ => return Err(self.error("\",\" or \")\" expected")),
             }
         }
     }
@@ -432,12 +432,12 @@ impl Parser {
                 }
                 Some(c) if c.is_ascii_hexdigit() => hex.push(c),
                 Some(c) if c.is_whitespace() => {}
-                _ => return Err(self.error("données hexadécimales invalides")),
+                _ => return Err(self.error("invalid hexadecimal data")),
             }
             self.pos += 1;
         }
         if hex.len() % 2 != 0 {
-            return Err(self.error("nombre impair de chiffres hexadécimaux"));
+            return Err(self.error("odd number of hexadecimal digits"));
         }
         // Indices 0, 2, 4…; each slice `hex[i..i + 2]` is one byte.
         // `collect()` gathers everything into the `Vec<u8>` expected by
