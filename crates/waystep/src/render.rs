@@ -94,6 +94,8 @@ use smithay::{
 };
 use waystep_render::{icon, Pixmap, TileContent, TitlebarState};
 
+use std::collections::hash_map::Entry;
+
 use crate::{
     shell::{title_and_app_id, toplevel_surface, window_data, Cached, DecoKey},
     Waystep,
@@ -1059,17 +1061,27 @@ fn backdrop_element<R>(
     // Target size in physical pixels: the pixmap is drawn 1 for 1
     // (logical size given to Smithay, pixels = logical × scale). `max(1)`
     // guards against a degenerate geometry.
-    let phys = out_geo.size.to_physical(scale);
+    let phys = out_geo
+        .size
+        .to_f64()
+        .to_physical(scale)
+        .to_i32_round::<i32>();
     let (pw, ph) = (phys.w.max(1) as u32, phys.h.max(1) as u32);
-    let key = (state.current_workspace, phys.w, phys.h, scale);
+    // As hash key: the raw bits of the scale (a `f64` cannot be hashed).
+    let key = (state.current_workspace, phys.w, phys.h, scale.to_bits());
     // Decode only if this exact size of this workspace is not cached
     // already. `Option<Option<…>>`: the outer one is the HashMap's
-    // presence, the inner one success or failure of the decoding.
-    if !state.backdrops.contains_key(&key) {
-        let decoded = waystep_render::icon::open_image(std::path::Path::new(&path))
-            .and_then(|p| waystep_render::icon::cover(&p, pw, ph))
-            .map(|p| cached((), &p));
-        state.backdrops.insert(key, decoded);
+    // presence, the inner one success or failure of the decoding. The
+    // `entry` API does the "decode only when missing" decision in one
+    // call, and returns the entry so that the following `get` reuses it.
+    match state.backdrops.entry(key) {
+        Entry::Occupied(_) => {}
+        Entry::Vacant(slot) => {
+            let decoded = waystep_render::icon::open_image(std::path::Path::new(&path))
+                .and_then(|p| waystep_render::icon::cover(&p, pw, ph))
+                .map(|p| cached((), &p));
+            slot.insert(decoded);
+        }
     }
     // Whatever the outcome, borrow the entry back and finish the frame.
     if let Some(Some(cache)) = state.backdrops.get(&key) {

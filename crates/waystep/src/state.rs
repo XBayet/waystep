@@ -171,12 +171,13 @@ pub struct Waystep {
     pub dock: Vec<DockTile>,
     /// Wallpapers already decoded and scaled to the output's physical
     /// size (`backdrop` configuration), keyed by (workspace index, width,
-    /// height, scale). Software rendering makes decoding and resampling
-    /// a big wallpaper expensive: the image is kept until the workspace
+    /// height, scale — as the raw `f64` bits, since a `f64` cannot be a
+    /// hash key). Software rendering makes decoding and resampling a big
+    /// wallpaper expensive: the image is kept until the workspace
     /// changes, the output resizes, or the configuration touches the
     /// backdrops (`invalidate_backdrops`).
     pub backdrops:
-        std::collections::HashMap<(usize, i32, i32, f64), Option<crate::shell::Cached<()>>>,
+        std::collections::HashMap<(usize, i32, i32, u64), Option<crate::shell::Cached<()>>>,
     /// Miniaturized windows (their icon at the bottom of the screen).
     pub miniaturized: Vec<Miniaturized>,
     /// Last click (instant and target), to recognize a double-click.

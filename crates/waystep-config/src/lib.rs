@@ -1166,10 +1166,7 @@ impl Config {
                             Some(*i as usize - 1)
                         }
                         Some(_) => {
-                            return Err(invalid(
-                                "backdrop",
-                                "a workspace number is expected",
-                            ))
+                            return Err(invalid("backdrop", "a workspace number is expected"))
                         }
                     };
                     match path.value() {
