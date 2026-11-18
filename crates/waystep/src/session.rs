@@ -140,7 +140,14 @@ impl Waystep {
             ) else {
                 continue;
             };
-            let Some(app) = session_entry(window, self.current_workspace, loc, size, false) else {
+            let Some(app) = session_entry(
+                window,
+                self.current_workspace,
+                loc,
+                size,
+                false,
+                &self.display_handle,
+            ) else {
                 continue;
             };
             apps.push(app);
@@ -155,7 +162,8 @@ impl Waystep {
                 let Some(size) = shell_window_size(window) else {
                     continue;
                 };
-                if let Some(app) = session_entry(window, i, *loc, size, false) {
+                if let Some(app) = session_entry(window, i, *loc, size, false, &self.display_handle)
+                {
                     apps.push(app);
                 }
             }
@@ -169,7 +177,14 @@ impl Waystep {
             let workspace = self
                 .workspace_of(&m.window)
                 .unwrap_or(self.current_workspace);
-            if let Some(app) = session_entry(&m.window, workspace, m.location, size, true) {
+            if let Some(app) = session_entry(
+                &m.window,
+                workspace,
+                m.location,
+                size,
+                true,
+                &self.display_handle,
+            ) {
                 apps.push(app);
             }
         }
@@ -207,8 +222,9 @@ fn session_entry(
     at: Point<i32, Logical>,
     geometry: Rectangle<i32, Logical>,
     miniaturized: bool,
+    display: &smithay::reexports::wayland_server::DisplayHandle,
 ) -> Option<SessionApp> {
-    let command = cmdline_of(window);
+    let command = cmdline_of(window, display);
     if command.is_empty() {
         return None;
     }
@@ -237,13 +253,34 @@ fn session_entry(
 /// arguments, see `parse_cmdline`). Missing `/proc` entry (the process
 /// died between two lines), unreadable (another user's process…), or no
 /// client at all: the entry is silently skipped.
-fn cmdline_of(window: &Window) -> Vec<String> {
-    let Some(surface) = shell::toplevel_surface(window) else {
+fn cmdline_of(
+    window: &Window,
+    display: &smithay::reexports::wayland_server::DisplayHandle,
+) -> Vec<String> {
+    let Some(pid) = pid_of(window, display) else {
         return Vec::new();
     };
-    let Some(client) = surface.client() else {
-        return Vec::new();
-    };
-    let bytes = std::fs::read(format!("/proc/{}/cmdline", client.pid())).unwrap_or_default();
+    let bytes = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
     waystep_config::session::parse_cmdline(&bytes)
+}
+
+/// Process id of the client that owns the window.
+///
+/// A `Client` does not know its own pid directly: it must ask the
+/// display for the *credentials* of the connection (the same information
+/// [`unix::Client::get_credentials`] exposes as SO_PEERCRED), which
+/// carries the pid of the process at the other end of the socket. X11
+/// surfaces take a shortcut: `x11_surface().pid()` is the pid Xwayland
+/// recorded for the peer of the X connection (still Xwayland's own in
+/// many cases, which is fine — those entries are filtered out later).
+fn pid_of(
+    window: &Window,
+    display: &smithay::reexports::wayland_server::DisplayHandle,
+) -> Option<u32> {
+    if let Some(x) = window.x11_surface() {
+        return Some(x.pid() as u32);
+    }
+    let surface = shell::toplevel_surface(window)?;
+    let client = surface.client()?;
+    client.get_credentials(display).ok().map(|c| c.pid as u32)
 }
