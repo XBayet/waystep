@@ -36,7 +36,7 @@ use std::path::Path;
 use waystep_config::plist::{self, Plist};
 
 use crate::icon::parse_xpm;
-use crate::theme::{Rgba, Theme};
+use crate::theme::{Gradient, GradientDirection, Rgba, Theme};
 
 /// Loads a Window Maker theme and maps it onto Waystep's [`Theme`].
 ///
@@ -110,11 +110,22 @@ pub fn from_style(style: &Plist, dir: &Path, base: &Theme) -> Theme {
     }
     // Textures (arrays). `MenuTextBack` feeds both the menu body and the
     // raised widgets (they share `theme.widget` in Waystep).
+    // Title bars and menu titles: gradients are drawn as such (the
+    // representative color stays for the text contrast); other textures
+    // are reduced to their representative color.
     if let Some(t) = style.get("FTitleBack").and_then(|t| texture(t, dir)) {
         theme.title_focused = t.representative();
+        theme.title_focused_texture = t.gradient();
     }
     if let Some(t) = style.get("UTitleBack").and_then(|t| texture(t, dir)) {
         theme.title_unfocused = t.representative();
+        theme.title_unfocused_texture = t.gradient();
+    }
+    if let Some(t) = style.get("MenuTitleBack").and_then(|t| texture(t, dir)) {
+        theme.menu_title_texture = Some(t.gradient().unwrap_or(Gradient {
+            colors: vec![t.representative(); 2],
+            direction: GradientDirection::Horizontal,
+        }));
     }
     if let Some(t) = style.get("MenuTextBack").and_then(|t| texture(t, dir)) {
         theme.widget = t.representative();
@@ -127,7 +138,7 @@ pub fn from_style(style: &Plist, dir: &Path, base: &Theme) -> Theme {
     // uses its representative color twice.
     if let Some(t) = style.get("IconBack").and_then(|t| texture(t, dir)) {
         match t {
-            Texture::Gradient(colors) if colors.len() >= 2 => {
+            Texture::Gradient(colors, _) if colors.len() >= 2 => {
                 theme.tile_top = colors[0];
                 theme.tile_bottom = colors[colors.len() - 1];
             }
@@ -164,19 +175,31 @@ pub fn from_style(style: &Plist, dir: &Path, base: &Theme) -> Theme {
 enum Texture {
     /// `(solid, color)`.
     Solid(Rgba),
-    /// Any multi-color texture (h/v/dgradient…): colors in file order.
-    Gradient(Vec<Rgba>),
+    /// Any multi-color texture (h/v/dgradient…): colors in file order,
+    /// and the direction.
+    Gradient(Vec<Rgba>, GradientDirection),
     /// A pixmap texture: representative color of the image, or the
     /// fallback color when the image is missing or unreadable.
     Pixmap(Rgba),
 }
 
 impl Texture {
+    /// The gradient to draw, for a gradient texture.
+    fn gradient(&self) -> Option<Gradient> {
+        match self {
+            Texture::Gradient(colors, direction) if colors.len() >= 2 => Some(Gradient {
+                colors: colors.clone(),
+                direction: *direction,
+            }),
+            _ => None,
+        }
+    }
+
     /// The one color that best stands for this texture.
     fn representative(&self) -> Rgba {
         match self {
             Texture::Solid(c) => *c,
-            Texture::Gradient(colors) => average(colors.iter().copied()),
+            Texture::Gradient(colors, _) => average(colors.iter().copied()),
             Texture::Pixmap(c) => *c,
         }
     }
@@ -198,10 +221,16 @@ fn texture(value: &Plist, dir: &Path) -> Option<Texture> {
                 .filter_map(Plist::as_str)
                 .filter_map(parse_color)
                 .collect();
+            let direction = match kind.as_bytes()[0] {
+                b'v' => GradientDirection::Vertical,
+                b'd' => GradientDirection::Diagonal,
+                // `h…`, and `tgradient`/`mgradient`, drawn horizontally.
+                _ => GradientDirection::Horizontal,
+            };
             if colors.is_empty() {
                 None
             } else {
-                Some(Texture::Gradient(colors))
+                Some(Texture::Gradient(colors, direction))
             }
         }
         // Pixmap textures: (tpixmap, file, fallback) / (spixmap, file,
@@ -629,6 +658,24 @@ static char * tile_xpm[] = {
         let s = style("{ FTitleBack = (solid, pasune_couleur); }");
         let t = from_style(&s, Path::new(""), &Theme::default());
         assert_eq!(t.title_focused, Theme::default().title_focused);
+    }
+
+    /// Gradient title textures are kept as gradients (with their
+    /// direction); a solid one stays a flat color.
+    #[test]
+    fn title_gradients_are_kept() {
+        let s = style(
+            "{ FTitleBack = (vgradient, \"#000000\", \"#ffffff\"); \
+               UTitleBack = (solid, gray); \
+               MenuTitleBack = (dgradient, red, blue); }",
+        );
+        let t = from_style(&s, Path::new(""), &Theme::default());
+        let g = t.title_focused_texture.expect("focused gradient");
+        assert_eq!(g.direction, GradientDirection::Vertical);
+        assert_eq!(g.colors.len(), 2);
+        assert!(t.title_unfocused_texture.is_none());
+        let m = t.menu_title_texture.expect("menu title gradient");
+        assert_eq!(m.direction, GradientDirection::Diagonal);
     }
 
     /// Dark dock tiles: the glyph (Clip number) turns white, since black

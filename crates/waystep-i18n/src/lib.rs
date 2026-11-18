@@ -2858,6 +2858,46 @@ const TABLE: &[Row] = &[
             "",
         ],
     ),
+    (
+        "Double-click delay (ms)",
+        [
+            "Délai du double-clic (ms)",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Longest interval between the two clicks on a title bar, a tile or an icon.",
+        [
+            "Intervalle maximal entre les deux clics sur une barre de titre, une tuile ou une icône.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Slide between workspaces",
+        [
+            "Glissement entre les bureaux",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "The windows of the new workspace slide in from the side.",
+        [
+            "Les fenêtres du nouveau bureau arrivent en glissant depuis le côté.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
 ];
 
 // Tests of the table (uniqueness, completeness), of translation and its

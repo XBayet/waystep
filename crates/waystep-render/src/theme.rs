@@ -58,6 +58,26 @@ impl Rgba {
     }
 }
 
+/// Direction of a gradient texture (Window Maker's `hgradient`,
+/// `vgradient`, `dgradient`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GradientDirection {
+    /// Left to right.
+    Horizontal,
+    /// Top to bottom.
+    Vertical,
+    /// Top left to bottom right.
+    Diagonal,
+}
+
+/// A gradient texture: two colors or more, spread evenly along the
+/// direction.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Gradient {
+    pub colors: Vec<Rgba>,
+    pub direction: GradientDirection,
+}
+
 /// Set of sizes and colors used to draw window decorations, the dock, the
 /// Clip and menus.
 ///
@@ -108,6 +128,14 @@ pub struct Theme {
     /// `ID` from `/etc/os-release` of the theme's distribution: on it, the
     /// os-release `LOGO=` and `distributor-logo` are used as well.
     pub distro_id: Option<&'static str>,
+    /// Gradient textures drawn instead of the flat colors (Window Maker
+    /// themes, `FTitleBack`, `UTitleBack`, `MenuTitleBack`): focused and
+    /// unfocused title bars, menu titles. `None`: the flat color
+    /// (`title_focused`…), which stays the representative color used for
+    /// the text contrast.
+    pub title_focused_texture: Option<Gradient>,
+    pub title_unfocused_texture: Option<Gradient>,
+    pub menu_title_texture: Option<Gradient>,
 }
 
 /// The "next" theme, the reference: the other themes start from it and only
@@ -147,6 +175,9 @@ impl Default for Theme {
             brushed: false,
             logo_icons: &[],
             distro_id: None,
+            title_focused_texture: None,
+            title_unfocused_texture: None,
+            menu_title_texture: None,
         }
     }
 }
