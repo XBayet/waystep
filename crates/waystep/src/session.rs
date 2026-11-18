@@ -33,7 +33,7 @@
 use smithay::{
     desktop::Window,
     reexports::wayland_server::Resource,
-    utils::{Logical, Point, Rectangle, Size},
+    utils::{Logical, Point, Rectangle},
 };
 
 use crate::{shell, Waystep};
@@ -96,7 +96,7 @@ impl Waystep {
     /// `move_to_workspace` files it away if the saved workspace is not
     /// the current one.
     pub fn apply_restore(&mut self, window: &Window) {
-        let Some(pid) = pid_of(window) else {
+        let Some(pid) = pid_of(window, &self.display_handle) else {
             return;
         };
         let Some(idx) = self.pending_restore.iter().position(|(p, _)| *p == pid) else {
@@ -325,14 +325,6 @@ fn session_entry(
         width: geometry.size.w,
         height: geometry.size.h,
     })
-}
-
-/// Wayland pid of the client that owns the window (`None`: X11 window
-/// behind Xwayland, or the client already left).
-fn pid_of(window: &Window) -> Option<u32> {
-    let surface = shell::toplevel_surface(window)?;
-    let client = surface.client()?;
-    Some(client.pid())
 }
 
 /// Asks a client to take the given size, as the resize grab does: an X11
