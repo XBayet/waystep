@@ -278,7 +278,9 @@ fn pid_of(
     display: &smithay::reexports::wayland_server::DisplayHandle,
 ) -> Option<u32> {
     if let Some(x) = window.x11_surface() {
-        return Some(x.pid() as u32);
+        // Already an `Option<u32>`: `None` when Xwayland does not know the
+        // peer's pid (the entry is then skipped, best effort).
+        return x.pid();
     }
     let surface = shell::toplevel_surface(window)?;
     let client = surface.client()?;
