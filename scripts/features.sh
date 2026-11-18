@@ -1322,12 +1322,13 @@ KDL
 start "$OUT/attrs2.kdl" -c true
 client atb window --color 3a7d44
 wait_line atb "^configure" 5 >/dev/null; sleep 1
-shot 183-sans-boutons
-check "no-resizebar : rien sous le contenu" "$BG" "$(pixel 183-sans-boutons 100 274)"
+shot 183-no-buttons
+check "no-resizebar: nothing below the content" "$BG" "$(pixel 183-no-buttons 100 274)"
 : >"$OUT/client-atb.log"
 xdotool mousemove 336 59 click 1; sleep 1
-shot 184-clic-sans-bouton
-check "no-titlebar-buttons : le clic sur la case du bouton ferme-pas" "$GREEN" "$(pixel 184-clic-sans-bouton 100 150)"
+shot 184-click-no-button
+check "no-titlebar-buttons: a click where the close button was does not close" "$GREEN" "$(pixel 184-click-no-button 100 150)"
+stop
 # full-maximize: the window covers the whole host window (1280 wide),
 # not just the usable area (1216, the dock column left out).
 sed -i 's/    no-titlebar-buttons/    full-maximize/; /    no-resizebar/d' "$OUT/attrs2.kdl"
@@ -1335,9 +1336,9 @@ start "$OUT/attrs2.kdl" -c true
 client atm window --color 3a7d44
 wait_line atm "^configure" 5 >/dev/null; sleep 1
 xdotool key --clearmodifiers ctrl+alt+m
-expect_line "full-maximize : toute la sortie" atm "^configure 1280 770 maximized=true"
+expect_line "full-maximize: the whole output" atm "^configure 1280 770 maximized=true"
 sleep 1
-shot 185-plein-max
+shot 185-full-max
 stop
 # start-hidden (like StartMiniaturized): the window is iconified as soon
 # as it appears; only its appicon remains, at the bottom-left slot (0–64,
@@ -1346,10 +1347,10 @@ sed -i 's/    full-maximize/    start-hidden/' "$OUT/attrs2.kdl"
 start "$OUT/attrs2.kdl" -c true
 client ath window --color 3a7d44
 wait_line ath "^configure" 5 >/dev/null; sleep 1
-shot 186-cachee
-not_bg() { [ "$(pixel "$1" "$2" "$3")" = "$BG" ] && echo bg || echo autre; }
-check "start-hidden : la fenêtre ne s'affiche pas" "$BG" "$(pixel 186-cachee 100 150)"
-check "start-hidden : son appicon est en bas à gauche" autre "$(not_bg 186-cachee 32 768)"
+shot 186-hidden
+not_bg() { [ "$(pixel "$1" "$2" "$3")" = "$BG" ] && echo bg || echo other; }
+check "start-hidden: the window is not shown" "$BG" "$(pixel 186-hidden 100 150)"
+check "start-hidden: its appicon is at the bottom left" other "$(not_bg 186-hidden 32 768)"
 stop
 # Window menu → Options: "Always on top", then "Remember for this
 # application" writes the app block. Options is the 7th entry of the window
