@@ -383,7 +383,7 @@ check "window menu: Miniaturize" "$BG" "$(pixel 64-miniaturized 10 40)"
 # Window list (middle click): one entry, the miniaturized window.
 xdotool mousemove 600 400 click 2; sleep 1
 shot 65-list
-check "middle click: window list" "$WIDGET" "$(pixel 65-list 690 421)"
+check "middle click: window list" "$WIDGET" "$(pixel 65-list 676 421)"
 click 600 421
 shot 66-restored
 check "window list: the window is restored" "$GREEN" "$(pixel 66-restored 10 40)"
@@ -954,7 +954,7 @@ if [ -x "$PREFS" ]; then
     check "… and reverted without confirmation" "rotation normal" "$($P list outputs | head -1 | cut -f4)"
     rotate_portrait
     xdotool key Tab Return; sleep 2
-    check ""Keep": orientation kept" "rotation 90" "$($P list outputs | head -1 | cut -f4)"
+    check "'Keep': orientation kept" "rotation 90" "$($P list outputs | head -1 | cut -f4)"
     check "… and saved" 1 "$(grep -c 'transform "90"' "$OUT/prefs.kdl")"
     check "the application did not crash" alive "$(kill -0 $PREFS_PID 2>/dev/null && echo alive || echo dead)"
     kill $PREFS_PID 2>/dev/null
@@ -1002,7 +1002,7 @@ check "… after foot" "foot waystep-testclient" "$(launchers)"
 sleep 1
 shot 121-snapped
 expect_fg "… one more tile in the dock" 121-snapped 1248 224
-check "… with the "running" indicator" "srgb(20,20,20)" "$(pixel 121-snapped 1222 250)"
+check "… with the 'running' indicator" "srgb(20,20,20)" "$(pixel 121-snapped 1222 250)"
 check "foot has no indicator (not running)" other "$( [ "$(pixel 121-snapped 1222 186)" = "srgb(20,20,20)" ] && echo indicator || echo other)"
 # Reorder: foot dropped under the test client's tile.
 drag 1248 160 1248 245
@@ -1015,7 +1015,7 @@ stop
 KEEP_STATE=1 start "$OUT/dock.kdl" -c true
 shot 122-restarted
 expect_fg "restart: two launchers, from state.kdl" 122-restarted 1248 224
-check "restart: workspace "Two" restored" 1 "$(sed 's/\x1b\[[0-9;]*m//g' "$OUT/waystep-dock.log" | grep -c 'workspace index=1 name=Two')"
+check "restart: workspace 'Two' restored" 1 "$(sed 's/\x1b\[[0-9;]*m//g' "$OUT/waystep-dock.log" | grep -c 'workspace index=1 name=Two')"
 # Desktop icons: right click on foot → "Pin to desktop" (last entry,
 # after "Remove from dock"; foot is the 4th tile since the reorder), then
 # move, double-click launch, persistence.
@@ -1095,7 +1095,7 @@ KDL
     xdotool type --delay 30 'foot -e "htop -d 5"'
     sleep 0.5
     xdotool key Return; sleep 2
-    check ""Save": command changed in state.kdl" 1 \
+    check "'Save': command changed in state.kdl" 1 \
         "$(grep -c 'launcher foot -e "htop -d 5"' "$OUT/state.kdl" 2>/dev/null)"
     check "… and the panel closes" dead "$(kill -0 $LPID 2>/dev/null && echo alive || echo dead)"
     kill $LPID 2>/dev/null
@@ -1205,18 +1205,19 @@ clip_menu() { # number of ↓
     xdotool key Return; sleep 1
 }
 clip_menu 5
-check ""New workspace": a third workspace, saved" 1 \
+check "'New workspace': a third workspace, saved" 1 \
     "$(grep -cE '^workspaces One Two "?Workspace 3"?$' "$OUT/wsedit.kdl")"
 check "… and shown" 1 \
     "$(sed 's/\x1b\[[0-9;]*m//g' "$OUT/waystep-wsedit.log" | grep -c 'workspace index=2')"
 clip_menu 8
-xdotool key BackSpace BackSpace BackSpace BackSpace BackSpace BackSpace BackSpace BackSpace
+# The prompt starts with the current name ("Workspace 3"): erase it.
+xdotool key --repeat 12 BackSpace
 xdotool type --delay 50 "Workshop"
 xdotool key Return; sleep 1
-check ""Rename workspace…": name typed on the keyboard, saved" 1 \
+check "'Rename workspace…': name typed on the keyboard, saved" 1 \
     "$(grep -cE '^workspaces One Two "?Workshop"?$' "$OUT/wsedit.kdl")"
 clip_menu 7
-check ""Remove last workspace"" 1 "$(grep -cE '^workspaces One Two$' "$OUT/wsedit.kdl")"
+check "'Remove last workspace'" 1 "$(grep -cE '^workspaces One Two$' "$OUT/wsedit.kdl")"
 stop
 
 # --- Application attributes (app blocks) -------------------------------------
@@ -1270,7 +1271,7 @@ xdotool mousemove 150 59 click 3; sleep 0.8
 xdotool mousemove 900 700; sleep 0.3
 xdotool key Down Down Down Down Down Down Down Right; sleep 0.4
 xdotool key Down Down Down Down Down Return; sleep 1
-check ""Remember for this application" writes the app block" 1 \
+check "'Remember for this application' writes the app block" 1 \
     "$(sed -n '/^app "\?waystep-testclient/,/^}/p' "$OUT/attrs.kdl" | grep -c 'keep-on-top')"
 stop
 
@@ -1369,7 +1370,7 @@ shot 151-menu-app
 # Menu kept on screen (y 678–800): Launch (710), Hide (730).
 click 32 728
 shot 152-hidden
-check ""Hide": the application's windows disappear" "$BG" "$(pixel 152-hidden 370 290)"
+check "'Hide': the application's windows disappear" "$BG" "$(pixel 152-hidden 370 290)"
 dclick 32 768
 shot 153-shown
 check "double click on the appicon: the application comes back" "$BLUE" "$(pixel 153-shown 370 290)"
@@ -1467,7 +1468,7 @@ check "resistance: the window sticks to the left edge" "$BLUE" "$(pixel 140-resi
 # Pushed against the right edge: next workspace, the window follows.
 xdotool keydown alt mousemove 200 200 mousedown 1 mousemove 700 200 mousemove 1279 200; sleep 1.2
 xdotool mouseup 1 keyup alt; sleep 1
-check "window pushed to the right edge: workspace "Two"" 1 "$(sed 's/\x1b\[[0-9;]*m//g' "$OUT/waystep-edges.log" | grep -c 'workspace index=1 name=Two')"
+check "window pushed to the right edge: workspace 'Two'" 1 "$(sed 's/\x1b\[[0-9;]*m//g' "$OUT/waystep-edges.log" | grep -c 'workspace index=1 name=Two')"
 shot 141-workspace2
 check "… the window follows on the new workspace" "$BLUE" "$(pixel 141-workspace2 900 400)"
 stop
@@ -1491,7 +1492,7 @@ cat >"$GS/WindowMaker" <<'EOF'
 }
 EOF
 cat >"$GS/WMRootMenu" <<'EOF'
-("My menu",
+("Imported",
   ("Terminal X", EXEC, "foot -T 'my terminal'"),
   ("Workspaces", WORKSPACE_MENU),
   ("Session", ("Exit", EXIT)))
@@ -1516,19 +1517,22 @@ check "… configuration valid" ok "$("$BIN" --config "$OUT/import.kdl" --check-
 check "… backup of the old one" 1 "$(ls "$OUT/import.kdl.before-import" 2>/dev/null | wc -l)"
 check "… comments and shortcuts kept" 2 "$(grep -c '// keep me\|Ctrl+Alt+Q' "$OUT/import.kdl")"
 check "… shortcuts imported" 2 "$(grep -c 'Alt+Ctrl+Right\|Alt+2' "$OUT/import.kdl")"
-check "… placement, workspaces, menu" 3 "$(grep -c '^placement center\|^workspaces Work Web\|^menu "My menu"' "$OUT/import.kdl")"
+check "… placement, workspaces, menu" 3 "$(grep -c '^placement center\|^workspaces Work Web\|^menu "\?Imported' "$OUT/import.kdl")"
 check "… dock in state.kdl, in order" "waystep-testclient foot" "$(STATE="$OUT/state.kdl"; grep '^ *launcher ' "$STATE" | awk '{print $2}' | tr -d '"' | tr '\n' ' ' | sed 's/ $//')"
 check "… what is missing is reported" 1 "$(echo "$IMPORT" | grep -c 'RootMenuKey')"
 # Real session with the result: two launchers in the dock (foot and the
-# test client; the logo is not a launcher) and the imported root menu,
-# recognized by OCR ("My menu").
+# test client; the logo is not a launcher) and the imported root menu.
 KEEP_STATE=1 start "$OUT/import.kdl" -c true
 shot 130-import
 expect_fg "session with the import: two launchers in the dock" 130-import 1248 224
 expect_bg "… no third one" 130-import 1248 288
 xdotool mousemove 600 400 click 3; sleep 1
 shot 131-import-menu
-check "… root menu imported" ok "$(find_word "$OUT/131-import-menu.png" My | grep -q . && echo ok)"
+# The imported menu has three entries (Terminal X, Workspaces, Session)
+# under its title, the default one five: the 3rd row is filled, the 4th
+# is the background.
+expect_fg "… root menu imported (3rd entry)" 131-import-menu 620 460
+expect_bg "… with its own entries only (no 4th entry)" 131-import-menu 620 480
 xdotool key Escape; sleep 0.5
 stop
 
