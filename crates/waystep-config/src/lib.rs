@@ -364,8 +364,8 @@ pub enum MenuItem {
     /// Miniaturizes every window of the current workspace (Window
     /// Maker's "Iconify All").
     IconifyAll,
-    /// Miniaturizes the other windows of the focused application
-    /// (Window Maker's "Hide Others").
+    /// Hides every application but the focused one (Window Maker's
+    /// "Hide Others").
     HideOthers,
     /// Saves the running applications as the session to restore at
     /// startup (`session.kdl`).
