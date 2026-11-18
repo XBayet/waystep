@@ -1017,12 +1017,13 @@ shot 122-redemarre
 expect_fg "redémarrage : deux lanceurs, d'après state.kdl" 122-redemarre 1248 224
 check "redémarrage : bureau « Deux » rétabli" 1 "$(sed 's/\x1b\[[0-9;]*m//g' "$OUT/waystep-dock.log" | grep -c 'bureau index=1 name=Deux')"
 # Desktop icons: right click on foot → "Poser sur le bureau" (last entry,
-# after "Retirer du dock"), then move, double-click launch, persistence.
-xdotool mousemove 1248 160 click 3; sleep 1
-click 1190 261
-check "menu de tuile : Poser sur le bureau (state.kdl)" 1 "$(grep -c '^ *icon "foot"' "$STATE" 2>/dev/null)"
-check "… la tuile reste dans le dock" "foot waystep-testclient" "$(launchers)"
-icon_xy() { grep '^ *icon "foot"' "$STATE" | sed -n 's/.* x=\(-\?[0-9]*\) y=\(-\?[0-9]*\).*/\1 \2/p'; }
+# after "Retirer du dock"; foot is the 4th tile since the reorder), then
+# move, double-click launch, persistence.
+xdotool mousemove 1248 224 click 3; sleep 1
+click 1190 325
+check "menu de tuile : Poser sur le bureau (state.kdl)" 1 "$(grep -c '^ *icon "\?foot\b' "$STATE" 2>/dev/null)"
+check "… la tuile reste dans le dock" "waystep-testclient foot" "$(launchers)"
+icon_xy() { grep '^ *icon "\?foot\b' "$STATE" | sed -n 's/.* x=\(-\?[0-9]*\) y=\(-\?[0-9]*\).*/\1 \2/p'; }
 read -r IX IY <<<"$(icon_xy)"
 shot 123a-icone-bureau
 expect_fg "icône de bureau affichée" 123a-icone-bureau $((IX+32)) $((IY+32))
