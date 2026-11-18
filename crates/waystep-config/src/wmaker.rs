@@ -177,6 +177,14 @@ fn import_window_attributes(d: &Plist, im: &mut Import) {
             start_maximized: value.bool_of("StartMaximized"),
             skip_window_list: value.bool_of("SkipWindowList"),
             no_appicon: value.bool_of("NoAppIcon"),
+            no_close_button: value.bool_of("NoCloseButton"),
+            no_miniaturize_button: value.bool_of("NoMiniaturizeButton"),
+            no_titlebar_buttons: value.bool_of("NoTitlebarButtons"),
+            no_resizebar: value.bool_of("NoResizebar"),
+            start_hidden: value.bool_of("StartHidden"),
+            skip_focus: value.bool_of("SkipFocus"),
+            full_maximize: value.bool_of("FullMaximize"),
+            emulate_app_icon: value.bool_of("EmulateAppIcon"),
             ..Default::default()
         };
         if a.keep_on_top && a.keep_at_bottom {

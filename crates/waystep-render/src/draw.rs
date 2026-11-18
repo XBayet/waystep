@@ -53,6 +53,13 @@ use crate::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct TitlebarState {
     pub focused: bool,
+    /// The miniaturize button is not drawn (application attributes
+    /// `no-miniaturize-button` or `no-titlebar-buttons`); the compositor
+    /// routes the clicks that would have hit the button to the title.
+    pub hide_miniaturize: bool,
+    /// The close button is not drawn (`no-close-button` or
+    /// `no-titlebar-buttons`).
+    pub hide_close: bool,
 }
 
 /// Content of a tile (dock, appicon).
@@ -245,35 +252,43 @@ pub fn titlebar(
     fill(&mut p, 0.0, 0.0, w as f32, t, theme.widget_black);
     fill(&mut p, 0.0, h as f32 - t, w as f32, t, theme.widget_black);
 
-    // Miniaturize button: a small hollow rectangle.
+    // Miniaturize button: a small hollow rectangle. Skipped entirely when
+    // the application asked for no button: the title keeps its own slot
+    // (the layout still reserves the button areas, so the bar is only a
+    // bit emptier), exactly what Window Maker does with NoTitlebarButtons.
     let (mx, my, ms, _) = px_rect(layout.miniaturize, scale);
-    button(&mut p, mx, my, ms, t, theme);
-    let g = ms * 0.3;
-    let gw = ms - 2.0 * g;
-    fill(&mut p, mx + g, my + g, gw, t, theme.glyph);
-    fill(&mut p, mx + g, my + ms - g - t, gw, t, theme.glyph);
-    fill(&mut p, mx + g, my + g, t, gw, theme.glyph);
-    fill(&mut p, mx + ms - g - t, my + g, t, gw, theme.glyph);
+    if !state.hide_miniaturize {
+        button(&mut p, mx, my, ms, t, theme);
+        let g = ms * 0.3;
+        let gw = ms - 2.0 * g;
+        fill(&mut p, mx + g, my + g, gw, t, theme.glyph);
+        fill(&mut p, mx + g, my + ms - g - t, gw, t, theme.glyph);
+        fill(&mut p, mx + g, my + g, t, gw, theme.glyph);
+        fill(&mut p, mx + ms - g - t, my + g, t, gw, theme.glyph);
+    }
 
     // Close button: a cross, drawn as two smoothed segments (`anti_alias`)
-    // since a diagonal on whole pixels would be jagged.
+    // since a diagonal on whole pixels would be jagged. Hidden exactly like
+    // the miniaturize one above.
     let (cx, cy, cs, _) = px_rect(layout.close, scale);
-    button(&mut p, cx, cy, cs, t, theme);
-    let m = cs * 0.3;
-    let mut pb = PathBuilder::new();
-    pb.move_to(cx + m, cy + m);
-    pb.line_to(cx + cs - m, cy + cs - m);
-    pb.move_to(cx + cs - m, cy + m);
-    pb.line_to(cx + m, cy + cs - m);
-    if let Some(path) = pb.finish() {
-        let mut paint = Paint::default();
-        paint.set_color(theme.glyph.skia());
-        paint.anti_alias = true;
-        let stroke = Stroke {
-            width: (1.6 * scale) as f32,
-            ..Stroke::default()
-        };
-        p.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+    if !state.hide_close {
+        button(&mut p, cx, cy, cs, t, theme);
+        let m = cs * 0.3;
+        let mut pb = PathBuilder::new();
+        pb.move_to(cx + m, cy + m);
+        pb.line_to(cx + cs - m, cy + cs - m);
+        pb.move_to(cx + cs - m, cy + m);
+        pb.line_to(cx + m, cy + cs - m);
+        if let Some(path) = pb.finish() {
+            let mut paint = Paint::default();
+            paint.set_color(theme.glyph.skia());
+            paint.anti_alias = true;
+            let stroke = Stroke {
+                width: (1.6 * scale) as f32,
+                ..Stroke::default()
+            };
+            p.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+        }
     }
     // Brushed texture over the background and buttons, but before the text
     // so as not to smear it.
@@ -589,7 +604,10 @@ mod tests {
             400.0,
             2.0,
             "",
-            TitlebarState { focused: true },
+            TitlebarState {
+                focused: true,
+                ..Default::default()
+            },
         );
         // Middle of the title area, without text: black background.
         assert_eq!(pixel(&p, 400, 22), (0, 0, 0));
@@ -599,7 +617,10 @@ mod tests {
             400.0,
             2.0,
             "",
-            TitlebarState { focused: false },
+            TitlebarState {
+                focused: false,
+                ..Default::default()
+            },
         );
         assert_eq!(pixel(&p, 400, 22), (170, 170, 170));
     }
@@ -617,7 +638,10 @@ mod tests {
             400.0,
             1.0,
             "Terminal",
-            TitlebarState { focused: true },
+            TitlebarState {
+                focused: true,
+                ..Default::default()
+            },
         );
         let row = 11;
         let lit = (100..300).filter(|&x| pixel(&p, x, row).0 > 128).count();

@@ -33,7 +33,10 @@
 
 use std::path::{Path, PathBuf};
 
-use resvg::{tiny_skia::Pixmap, usvg};
+use resvg::{
+    tiny_skia::{Pixmap, PremultipliedColorU8},
+    usvg,
+};
 
 /// Themes tried after the user's one. `freedesktop-icons` follows inherited
 /// themes by itself, then `hicolor` and `/usr/share/pixmaps`.
@@ -393,6 +396,43 @@ pub fn parse_xpm(text: &str) -> Option<Pixmap> {
     Some(p)
 }
 
+/// Rescales a pixmap to `px × px` by nearest-neighbor sampling.
+///
+/// Used when the only icon available comes from the application itself
+/// (`emulate-app-icon`: `_NET_WM_ICON` arrives at whatever size the
+/// application chose) instead of an icon file already rendered at the
+/// right size. Nearest neighbor: each destination pixel copies the color
+/// of the closest source pixel — quick, and correct for a 64-px tile.
+///
+/// The pixels are premultiplied RGBA (tiny-skia's format): the red, green
+/// and blue channels are already multiplied by the alpha, which the plain
+/// copy keeps consistent, and a fully transparent pixel stays irrelevant.
+pub fn scaled(src: &Pixmap, px: u32) -> Pixmap {
+    // Degenerate requests: an empty source or a zero target gives the
+    // source back instead of dividing by zero below.
+    if src.width() == 0 || src.height() == 0 || px == 0 {
+        return src.clone();
+    }
+    if src.width() == px && src.height() == px {
+        return src.clone();
+    }
+    let mut out = Pixmap::new(px, px).expect("the target size is not zero");
+    // The product is computed in `u64` (`as u64` widens the integers, which
+    // a 32-bit multiply could not hold for large icons), then clamped to a
+    // valid source column/row.
+    let (w64, h64) = (u64::from(src.width()), u64::from(src.height()));
+    for (oy, row) in out.pixels_mut().chunks_exact_mut(px as usize).enumerate() {
+        let sy = ((oy as u64 * h64 / u64::from(px)) as u32).min(src.height() - 1);
+        for (ox, out_px) in row.iter_mut().enumerate() {
+            let sx = ((ox as u64 * w64 / u64::from(px)) as u32).min(src.width() - 1);
+            *out_px = src
+                .pixel(sx, sy)
+                .unwrap_or(PremultipliedColorU8::TRANSPARENT);
+        }
+    }
+    out
+}
+
 /// Fallback initials for an application without an icon ("foot" → "Fo").
 ///
 /// Keeps the last segment of the name (after `/` then after `.`), its first
@@ -425,6 +465,24 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("waystep-icon-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn scaled_nearest_neighbor() {
+        // A 2 × 1 image: an opaque red pixel then a transparent one.
+        let mut src = Pixmap::new(2, 1).unwrap();
+        src.pixels_mut()[0] = PremultipliedColorU8::from_rgba(255, 0, 0, 255).unwrap();
+        src.pixels_mut()[1] = PremultipliedColorU8::from_rgba(0, 0, 0, 0).unwrap();
+        // Scaled to 2 × 2: the opaque pixel covers the left column.
+        let out = super::scaled(&src, 2);
+        assert_eq!((out.width(), out.height()), (2, 2));
+        for (x, expected_red) in [(0, 255), (1, 0)] {
+            let c = out.pixel(x, 0).unwrap();
+            assert_eq!(c.red(), expected_red);
+            assert_eq!(c.alpha(), if expected_red == 255 { 255 } else { 0 });
+        }
+        // A zero target hands the source back untouched.
+        assert_eq!(super::scaled(&src, 0).width(), 2);
     }
 
     #[test]
