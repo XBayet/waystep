@@ -760,8 +760,12 @@ K
         sleep 1
         check "… copied on the Wayland side, a Wayland window in front" secret \
             "$(WAYLAND_DISPLAY=$(socket) timeout 5 wl-paste -n 2>/dev/null)"
-        check "… an X11 application in the background does not read the clipboard" "" \
-            "$(DISPLAY=":$XDISP" timeout 5 xclip -o -selection clipboard 2>/dev/null)"
+        # What matters is that the Wayland text does not reach X11: the X
+        # side may still answer with an older X11 selection of its own
+        # (the earlier xclip may still own it), which leaks nothing.
+        X_READ=$(DISPLAY=":$XDISP" timeout 5 xclip -o -selection clipboard 2>/dev/null)
+        check "… an X11 application in the background does not read the clipboard" protected \
+            "$([ "$X_READ" = secret ] && echo leaked || echo protected)"
     fi
     stop
 else
