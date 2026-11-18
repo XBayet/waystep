@@ -1,6 +1,6 @@
 [package]
 name = "waystep-dockapps"
-description = "Dock-apps natives de Waystep : horloge, date, CPU, mémoire, charge, disques, réseau, batterie, température, Lune, Soleil, volume, météo, moniteur système, processus, minuteur, messagerie, fréquence processeur, fuseaux horaires, taquin, calculatrice, feu, poissons, fortunes, bulles, Wi-Fi, jeu de la vie, pluie numérique, jauge générique, surveillance d'hôtes, horloge-calendrier, multiprocesseur, globe, montage des volumes, gestionnaire de volumes, zone de notification (hôte StatusNotifierItem), voyants num/caps/scroll (cnslock)"
+description = "Waystep native dock-apps: clock, date, CPU, memory, load, disks, network, battery, temperature, Moon, Sun, volume, weather, system monitor, processes, timer, mail, CPU frequency, time zones, sliding puzzle, calculator, fire, fish, fortunes, bubbles, Wi-Fi, game of life, digital rain, generic gauge, host monitor, calendar clock, multiprocessor, globe, volume mounting, volume manager, notification area (StatusNotifierItem host), num/caps/scroll lock lamps (cnslock)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

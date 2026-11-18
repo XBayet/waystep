@@ -3651,6 +3651,7 @@ dependencies = [
  "wayland-client",
  "wayland-protocols-wlr",
  "waystep-config",
+ "waystep-i18n",
 ]
 
 [[package]]

@@ -1,6 +1,6 @@
 [package]
 name = "waystep-protocols"
-description = "Protocoles Wayland propres à Waystep (dock-apps)"
+description = "Waystep's own Wayland protocols (dock-apps)"
 version.workspace = true
 edition.workspace = true
 license = "MIT"

@@ -243,7 +243,7 @@ impl Waystep {
             .or_else(|| self.space.elements().next_back().cloned());
         self.focus_window(focus.as_ref(), serial);
         self.refresh_pointer_focus();
-        tracing::debug!(index, name = %self.workspaces[index].name, "bureau");
+        tracing::debug!(index, name = %self.workspaces[index].name, "workspace");
         self.persist_state();
         // Event for the sound daemon (wssound): the workspace changed.
         crate::ipc::emit("workspace-change");

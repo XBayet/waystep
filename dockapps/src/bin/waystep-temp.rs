@@ -5,7 +5,7 @@
 //! in `waystep-clock.rs`.
 //!
 //! Builds a `Temperature` (module `monitors`) on the real
-//! root; the language is used for the "pas de sonde" (no sensor) label.
+//! root; the language is used for the "no sensor" label.
 
 use waystep_dockapps::{launch, monitors::Temperature, sources::Sys};
 

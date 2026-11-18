@@ -1,6 +1,6 @@
 [package]
 name = "waystep-testclient"
-description = "Client Wayland de test pour Waystep (fenêtres, popups, layer-shell) — non distribué"
+description = "Wayland test client for Waystep (windows, popups, layer-shell) — not distributed"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

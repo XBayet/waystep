@@ -1,6 +1,6 @@
 [package]
 name = "waystep-config"
-description = "Configuration KDL de Waystep"
+description = "KDL configuration of Waystep"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! "Réglages" panel of a dock icon, the equivalent of Window Maker's
+//! "Settings…" panel of a dock icon, the equivalent of Window Maker's
 //! "Settings…" panel for a docked application.
 //!
 //! Opened by `waystep-prefs --launcher N` (N = position of the launcher in
@@ -31,6 +31,7 @@ use gtk::glib;
 use waystep_config::{ConfigEditor, Launcher, State};
 
 use crate::gui::split_command;
+use waystep_i18n::tr;
 use waystep_prefs::session;
 
 /// Command written back as one line, quoting the arguments that contain
@@ -80,7 +81,7 @@ fn save(
     let mut state = State::load(state_path).map_err(|e| e.to_string())?;
     let mut launchers = state.launchers(&config).to_vec();
     let Some(slot) = launchers.get_mut(index) else {
-        return Err("lanceur introuvable (le dock a changé)".into());
+        return Err("launcher not found (the dock changed)".into());
     };
     let command = launcher.command.clone();
     *slot = launcher;
@@ -127,7 +128,7 @@ pub fn run(index: usize) -> glib::ExitCode {
 /// Builds the panel window.
 fn build(app: &adw::Application, index: usize) {
     let Some((launcher, config_path, state_path)) = load(index) else {
-        eprintln!("waystep-prefs : pas de lanceur n° {index} dans le dock");
+        eprintln!("waystep-prefs: no launcher number {index} in the dock");
         return;
     };
     let is_drawer = launcher.drawer.is_some();
@@ -142,29 +143,29 @@ fn build(app: &adw::Application, index: usize) {
 
     // Step 1: the fields.
     let group = adw::PreferencesGroup::new();
-    let command = adw::EntryRow::builder().title("Commande").build();
+    let command = adw::EntryRow::builder().title(tr("Command")).build();
     command.set_text(&join_command(&launcher.command));
-    let name = adw::EntryRow::builder().title("Nom du tiroir").build();
+    let name = adw::EntryRow::builder().title(tr("Drawer name")).build();
     if let Some(d) = &launcher.drawer {
         name.set_text(&d.name);
     }
     let icon = adw::EntryRow::builder()
-        .title("Icône (nom du thème ou fichier image)")
+        .title(tr("Icon (theme name or image file)"))
         .build();
     icon.set_text(launcher.icon.as_deref().unwrap_or_default());
     let preview = gtk::Image::builder().pixel_size(48).build();
     icon.add_prefix(&preview);
     let choose = gtk::Button::from_icon_name("document-open-symbolic");
     choose.set_valign(gtk::Align::Center);
-    choose.set_tooltip_text(Some("Choisir un fichier image…"));
+    choose.set_tooltip_text(Some(tr("Choose an image file…")));
     choose.add_css_class("flat");
     icon.add_suffix(&choose);
     let app_id = adw::EntryRow::builder()
-        .title("Identifiant des fenêtres (app_id ou classe X11)")
+        .title(tr("Window identifier (app_id or X11 class)"))
         .build();
     app_id.set_text(launcher.app_id.as_deref().unwrap_or_default());
     let autostart = adw::SwitchRow::builder()
-        .title("Lancer au démarrage de Waystep")
+        .title(tr("Launch when Waystep starts"))
         .active(autostart_on)
         .build();
     if is_drawer {
@@ -205,8 +206,8 @@ fn build(app: &adw::Application, index: usize) {
 
     // Step 3: the window, with Cancel / Save in the header bar.
     let header = adw::HeaderBar::new();
-    let cancel = gtk::Button::with_label("Annuler");
-    let save_button = gtk::Button::with_label("Enregistrer");
+    let cancel = gtk::Button::with_label(tr("Cancel"));
+    let save_button = gtk::Button::with_label(tr("Save"));
     save_button.add_css_class("suggested-action");
     header.pack_start(&cancel);
     header.pack_end(&save_button);
@@ -218,9 +219,9 @@ fn build(app: &adw::Application, index: usize) {
     view.add_top_bar(&header);
     view.set_content(Some(&toasts));
     let title = if is_drawer {
-        "Réglages du tiroir"
+        tr("Drawer settings")
     } else {
-        "Réglages de l'icône"
+        tr("Icon settings")
     };
     let window = adw::ApplicationWindow::builder()
         .application(app)
@@ -230,7 +231,7 @@ fn build(app: &adw::Application, index: usize) {
         .content(&view)
         .build();
 
-    // Return in a text field saves, as the "Enregistrer" button does.
+    // Return in a text field saves, as the tr("Save") button does.
     window.set_default_widget(Some(&save_button));
     for row in [&command, &name, &icon, &app_id] {
         row.set_activates_default(true);
@@ -246,11 +247,11 @@ fn build(app: &adw::Application, index: usize) {
     let icon_row = icon.clone();
     choose.connect_clicked(move |_| {
         let dialog = gtk::FileDialog::builder()
-            .title("Icône")
+            .title(tr("Icon"))
             .modal(true)
             .build();
         let filter = gtk::FileFilter::new();
-        filter.set_name(Some("Images"));
+        filter.set_name(Some(tr("Images")));
         filter.add_pixbuf_formats();
         filter.add_suffix("svg");
         let filters = gtk::gio::ListStore::new::<gtk::FileFilter>();
@@ -279,7 +280,7 @@ fn build(app: &adw::Application, index: usize) {
         } else {
             let cmd = split_command(&command.text());
             if cmd.is_empty() {
-                toasts.add_toast(adw::Toast::new("La commande est vide."));
+                toasts.add_toast(adw::Toast::new(tr("The command is empty.")));
                 return;
             }
             l.command = cmd;
@@ -294,7 +295,9 @@ fn build(app: &adw::Application, index: usize) {
             &state_path,
         ) {
             Ok(()) => w.close(),
-            Err(e) => toasts.add_toast(adw::Toast::new(&format!("Non enregistré : {e}"))),
+            Err(e) => toasts.add_toast(adw::Toast::new(
+                &tr("Not saved: {e}").replace("{e}", &e.to_string()),
+            )),
         }
     });
     window.present();

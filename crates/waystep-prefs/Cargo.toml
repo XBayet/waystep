@@ -1,6 +1,6 @@
 [package]
 name = "waystep-prefs"
-description = "Préférences de Waystep : écrans, clavier, langue, imprimantes, fenêtres, dock"
+description = "Waystep preferences: displays, keyboard, language, printers, windows, dock"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 waystep-config = { path = "../waystep-config" }
+waystep-i18n = { path = "../waystep-i18n" }
 roxmltree = "0.21"
 wayland-client = "0.31"
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }

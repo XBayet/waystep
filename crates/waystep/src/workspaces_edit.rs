@@ -99,7 +99,7 @@ impl Waystep {
         self.set_workspace_names(names);
     }
 
-    /// "Renommer le bureau": opens the prompt with the current name.
+    /// "Rename workspace…": opens the prompt with the current name.
     pub fn start_rename_workspace(&mut self, index: usize) {
         let Some(ws) = self.workspaces.get(index) else {
             return;

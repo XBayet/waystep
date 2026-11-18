@@ -11,6 +11,34 @@
 //! `Result` and `match` (explicit handling of success and failure),
 //! `Vec<String>` (growable array of owned strings).
 
+/// Interface language, chosen like the compositor does: the `language`
+/// of the configuration, otherwise the configured locale, otherwise the
+/// environment; English by default.
+fn set_language() {
+    use waystep_config::{ConfigEditor, Language};
+    use waystep_i18n::Lang;
+    let config = waystep_prefs::session::config_path()
+        .and_then(|p| ConfigEditor::open(&p).ok())
+        .and_then(|e| e.config().ok())
+        .unwrap_or_default();
+    let lang = match config.language {
+        Language::Fr => Lang::Fr,
+        Language::En => Lang::En,
+        Language::De => Lang::De,
+        Language::It => Lang::It,
+        Language::Es => Lang::Es,
+        Language::Pt => Lang::Pt,
+        Language::Auto => config
+            .locale
+            .lang
+            .as_deref()
+            .and_then(waystep_i18n::from_locale)
+            .or_else(waystep_i18n::from_env)
+            .unwrap_or(Lang::En),
+    };
+    waystep_i18n::set(lang);
+}
+
 // Modules specific to the executable: they are not part of the public
 // library (no `pub`), since only `main` and themselves need them.
 mod cli;
@@ -23,6 +51,7 @@ mod launcher;
 /// (0 = success). GTK's code (`glib::ExitCode`) is converted to a byte, the
 /// only format the system accepts.
 fn main() -> std::process::ExitCode {
+    set_language();
     // The arguments, without the first one (the program name). `collect()`
     // gathers the iterator into the annotated type, here a `Vec<String>`.
     let args: Vec<String> = std::env::args().skip(1).collect();

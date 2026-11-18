@@ -776,7 +776,7 @@ impl Import {
     /// Readable report.
     ///
     /// Shown by `waystep import-wmaker`: files read, what was carried
-    /// over, then what was not and why ("non repris" line).
+    /// over, then what was not and why ("not imported" line).
     pub fn report(&self) -> String {
         let mut r = String::new();
         for p in &self.read {

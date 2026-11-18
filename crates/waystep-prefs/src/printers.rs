@@ -25,8 +25,8 @@ pub struct Printer {
     /// CUPS queue name (the one passed to `lpoptions -d`).
     pub name: String,
     /// State as given by CUPS ("idle", "printing"…).
-    /// In practice, [`parse`] translates it into « prête », « désactivée »,
-    /// « en cours d'impression » or « état inconnu ».
+    /// In practice, [`parse`] turns it into "idle", "disabled",
+    /// "printing" or "unknown state" (translated for display).
     pub status: String,
     /// True for the default printer.
     pub default: bool,

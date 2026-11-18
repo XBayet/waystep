@@ -67,41 +67,41 @@ echo "== Menus (popup grabs)"
 start "$OUT/features.kdl" -c true
 BG="srgb(84,89,110)"
 client menu window --popup --color 3a7d44
-expect_line "fenêtre de test configurée" menu "^configure "
+expect_line "test window configured" menu "^configure "
 sleep 1
 
 # Opening: click at (100,100), inside the window; the menu extends down
 # and to the right of the click, hence the red at (150,150).
 click 100 100
-expect_line "un clic ouvre le menu" menu "^popup-configure"
-shot 30-menu-ouvert
-check "le menu est affiché au point cliqué" "$LCD_RED" "$(pixel 30-menu-ouvert 150 150)"
-expect_line "le clavier passe au menu" menu "^keyboard-enter popup"
+expect_line "a click opens the menu" menu "^popup-configure"
+shot 30-menu-open
+check "the menu is shown at the clicked point" "$LCD_RED" "$(pixel 30-menu-open 150 150)"
+expect_line "the keyboard goes to the menu" menu "^keyboard-enter popup"
 xdotool key --clearmodifiers x
-expect_line "les touches vont au menu" menu "^key x"
+expect_line "keys go to the menu" menu "^key x"
 
 # Click on the desktop: the menu closes and the green window shows again.
 click 900 600
-expect_line "un clic sur le bureau ferme le menu" menu "^popup-done"
-shot 31-menu-ferme
-check "le menu a disparu" "$GREEN" "$(pixel 31-menu-ferme 150 150)"
+expect_line "a click on the desktop closes the menu" menu "^popup-done"
+shot 31-menu-closed
+check "the menu is gone" "$GREEN" "$(pixel 31-menu-closed 150 150)"
 
 # Log emptied before reopening the menu, so that lines from the first
 # pass are not mistaken for the expected answer (same practice below).
 : >"$OUT/client-menu.log"
 click 100 100
-expect_line "le menu se rouvre" menu "^popup-configure"
+expect_line "the menu opens again" menu "^popup-configure"
 click 150 150
-expect_line "un clic dans le menu lui parvient" menu "^popup-click"
-expect_no_line "… sans le fermer" menu "^popup-done"
+expect_line "a click in the menu reaches it" menu "^popup-click"
+expect_no_line "… without closing it" menu "^popup-done"
 
 # Click on the dock (logo tile): the menu closes too.
 click 1248 32
-expect_line "un clic sur le dock ferme le menu" menu "^popup-done"
+expect_line "a click on the dock closes the menu" menu "^popup-done"
 
 # Second window, moved aside with Alt+drag, then a menu on the first one.
 client other window --color 3060c8
-expect_line "deuxième fenêtre configurée" other "^configure "
+expect_line "second window configured" other "^configure "
 sleep 1
 # B opens in cascade on top of A; Alt+drag shifts it by +620,+300, so
 # that (900,600) falls on B and (100,100) on A.
@@ -109,10 +109,10 @@ xdotool keydown alt; drag 200 200 820 500; xdotool keyup alt
 : >"$OUT/client-menu.log"
 : >"$OUT/client-other.log"
 click 100 100
-expect_line "menu rouvert pour le test multi-fenêtres" menu "^popup-configure"
+expect_line "menu reopened for the multi-window test" menu "^popup-configure"
 click 900 600
-expect_line "un clic sur une autre fenêtre ferme le menu" menu "^popup-done"
-expect_line "… et donne le focus à cette fenêtre" other "^keyboard-enter main"
+expect_line "a click on another window closes the menu" menu "^popup-done"
+expect_line "… and gives the focus to that window" other "^keyboard-enter main"
 stop
 
 # --- Placement, maximize, fullscreen, edge snapping --------------------------
@@ -120,7 +120,7 @@ stop
 # spot). Each state is checked twice: by the line
 # `configure W H maximized=… fullscreen=… tiled=…` the client receives, and
 # by the screenshot pixels (blue window where expected, dock not covered).
-echo "== Placement, maximisation, plein écran"
+echo "== Placement, maximization, fullscreen"
 cat > "$OUT/layout.kdl" <<'EOF'
 terminal "foot"
 binds {
@@ -132,109 +132,109 @@ binds {
 }
 EOF
 # Usable area: 1280 − one dock column (64) = 1216 × 800; title 22, bottom bar 8.
-# not_blue: "bleu" if the pixel has B's color, "autre" otherwise; used to
+# not_blue: "blue" if the pixel has B's color, "other" otherwise; used to
 # check that a point is not covered by B.
-not_blue() { [ "$(pixel "$1" "$2" "$3")" = "$BLUE" ] && echo bleu || echo autre; }
+not_blue() { [ "$(pixel "$1" "$2" "$3")" = "$BLUE" ] && echo blue || echo other; }
 start "$OUT/layout.kdl" -c true
 client a window --color 3a7d44
-expect_line "fenêtre A configurée" a "^configure "
+expect_line "window A configured" a "^configure "
 sleep 1
 client b window --color 3060c8
-expect_line "fenêtre B configurée" b "^configure "
+expect_line "window B configured" b "^configure "
 sleep 1
 shot 40-placement
-check "placement intelligent : A dans le coin de la zone utile" "$GREEN" "$(pixel 40-placement 10 40)"
-check "placement intelligent : B à droite de A, sans chevauchement" "$BLUE" "$(pixel 40-placement 310 40)"
+check "smart placement: A in the corner of the usable area" "$GREEN" "$(pixel 40-placement 10 40)"
+check "smart placement: B right of A, no overlap" "$BLUE" "$(pixel 40-placement 310 40)"
 
 # Ctrl+Alt+M toggles maximization of the focused window (B, the last one
 # opened): 1216×770, i.e. the usable area minus the title bar (22) and the
 # bottom bar (8).
 xdotool key --clearmodifiers ctrl+alt+m
-expect_line "maximiser : la zone utile moins le cadre" b "^configure 1216 770 maximized=true"
+expect_line "maximize: the usable area minus the frame" b "^configure 1216 770 maximized=true"
 sleep 1
-shot 41-maximise
-check "maximiser : la fenêtre couvre la zone utile" "$BLUE" "$(pixel 41-maximise 5 30)"
-check "maximiser : … jusqu'au bas de la zone" "$BLUE" "$(pixel 41-maximise 1210 790)"
-check "maximiser : le dock n'est pas recouvert" autre "$(not_blue 41-maximise 1248 32)"
+shot 41-maximized
+check "maximize: the window covers the usable area" "$BLUE" "$(pixel 41-maximized 5 30)"
+check "maximize: … down to the bottom of the area" "$BLUE" "$(pixel 41-maximized 1210 790)"
+check "maximize: the dock is not covered" other "$(not_blue 41-maximized 1248 32)"
 
 xdotool key --clearmodifiers ctrl+alt+m
-expect_line "restaurer : taille d'origine" b "^configure 300 200 maximized=false"
+expect_line "unmaximize: original size" b "^configure 300 200 maximized=false"
 sleep 1
-shot 42-restaure
-check "restaurer : A de nouveau visible" "$GREEN" "$(pixel 42-restaure 10 40)"
-check "restaurer : B à sa place" "$BLUE" "$(pixel 42-restaure 310 40)"
+shot 42-restored
+check "unmaximize: A visible again" "$GREEN" "$(pixel 42-restored 10 40)"
+check "unmaximize: B in its place" "$BLUE" "$(pixel 42-restored 310 40)"
 
 # Fullscreen: the whole output (1280×800), undecorated and above the
 # dock; a click where the dock is then goes to the window.
 xdotool key --clearmodifiers ctrl+alt+f
-expect_line "plein écran : toute la sortie" b "^configure 1280 800 maximized=false fullscreen=true"
+expect_line "fullscreen: the whole output" b "^configure 1280 800 maximized=false fullscreen=true"
 sleep 1
-shot 43-plein-ecran
-check "plein écran : pas de barre de titre" "$BLUE" "$(pixel 43-plein-ecran 5 5)"
-check "plein écran : le dock est recouvert" "$BLUE" "$(pixel 43-plein-ecran 1248 32)"
+shot 43-full-screen
+check "fullscreen: no title bar" "$BLUE" "$(pixel 43-full-screen 5 5)"
+check "fullscreen: the dock is covered" "$BLUE" "$(pixel 43-full-screen 1248 32)"
 : >"$OUT/client-b.log"
 click 1248 32
-expect_line "plein écran : un clic sur l'ancien dock va à la fenêtre" b "^click "
+expect_line "fullscreen: a click on the former dock goes to the window" b "^click "
 
 xdotool key --clearmodifiers ctrl+alt+f
-expect_line "sortir du plein écran" b "^configure 300 200 maximized=false fullscreen=false"
+expect_line "leave fullscreen" b "^configure 300 200 maximized=false fullscreen=false"
 sleep 1
-shot 44-fenetre
-check "le dock réapparaît au premier plan" autre "$(not_blue 44-fenetre 1248 32)"
-check "B revient à sa place" "$BLUE" "$(pixel 44-fenetre 310 40)"
+shot 44-window
+check "the dock comes back on top" other "$(not_blue 44-window 1248 32)"
+check "B goes back to its place" "$BLUE" "$(pixel 44-window 310 40)"
 
 # Edge snapping: B (title at y 0–22, x 300–600) dragged against the left
 # edge takes the left half of the usable area (608 × 800, frame included).
 : >"$OUT/client-b.log"
 drag 450 11 0 400
-expect_line "bord gauche : moitié gauche, bords tuilés" b "^configure 608 770 maximized=false .* tiled=L-TB"
+expect_line "left edge: left half, tiled edges" b "^configure 608 770 maximized=false .* tiled=L-TB"
 sleep 1
-shot 45-ancree-gauche
+shot 45-snapped-left
 # (y 700: the bottom left is occupied by the application's appicon.)
-check "… la fenêtre couvre la moitié gauche" "$BLUE" "$(pixel 45-ancree-gauche 5 700)"
-check "… et pas au-delà" autre "$(not_blue 45-ancree-gauche 700 400)"
+check "… the window covers the left half" "$BLUE" "$(pixel 45-snapped-left 5 700)"
+check "… and no further" other "$(not_blue 45-snapped-left 700 400)"
 : >"$OUT/client-b.log"
 xdotool key --clearmodifiers ctrl+alt+Right
-expect_line "raccourci snap right : moitié droite" b "^configure 608 770 maximized=false .* tiled=-RTB"
+expect_line "snap right shortcut: right half" b "^configure 608 770 maximized=false .* tiled=-RTB"
 sleep 1
-shot 46-ancree-droite
-check "… la fenêtre couvre la moitié droite" "$BLUE" "$(pixel 46-ancree-droite 1210 790)"
-check "… le dock n'est pas recouvert" autre "$(not_blue 46-ancree-droite 1248 32)"
+shot 46-snapped-right
+check "… the window covers the right half" "$BLUE" "$(pixel 46-snapped-right 1210 790)"
+check "… the dock is not covered" other "$(not_blue 46-snapped-right 1248 32)"
 # Grabbed at 48 % of its width: the window (300 px) gets its size back
 # under the pointer, content at (556,311) after the move.
 : >"$OUT/client-b.log"
 drag 900 11 700 300
-expect_line "déplacer une fenêtre ancrée : taille libre rendue" b "^configure 300 200 maximized=false .* tiled=----"
+expect_line "moving a snapped window: free size back" b "^configure 300 200 maximized=false .* tiled=----"
 sleep 1
-shot 47-detachee
-check "… sous le pointeur" "$BLUE" "$(pixel 47-detachee 700 400)"
+shot 47-detached
+check "… under the pointer" "$BLUE" "$(pixel 47-detached 700 400)"
 : >"$OUT/client-b.log"
 # Drag to the top-right corner: a quarter of the usable area (608×370,
 # frame subtracted). Ctrl+Alt+R then restores the free size and the
 # previous position.
 drag 700 300 1279 5
-expect_line "coin haut droit : quart d'écran" b "^configure 608 370 maximized=false .* tiled=-RT-"
+expect_line "top right corner: quarter of the screen" b "^configure 608 370 maximized=false .* tiled=-RT-"
 : >"$OUT/client-b.log"
 xdotool key --clearmodifiers ctrl+alt+r
-expect_line "restore : taille libre" b "^configure 300 200 maximized=false .* tiled=----"
+expect_line "restore: free size" b "^configure 300 200 maximized=false .* tiled=----"
 sleep 1
-shot 48-restauree
-check "… à sa place d'avant l'ancrage" "$BLUE" "$(pixel 48-restauree 700 400)"
+shot 48-restored
+check "… at its place before snapping" "$BLUE" "$(pixel 48-restored 700 400)"
 : >"$OUT/client-b.log"
 # Dragging against the top edge maximizes the window; Ctrl+Alt+M restores it.
 drag 700 300 600 0
-expect_line "bord haut : maximisée" b "^configure 1216 770 maximized=true"
+expect_line "top edge: maximized" b "^configure 1216 770 maximized=true"
 : >"$OUT/client-b.log"
 xdotool key --clearmodifiers ctrl+alt+m
-expect_line "… et restaurée" b "^configure 300 200 maximized=false"
+expect_line "… and restored" b "^configure 300 200 maximized=false"
 sleep 1
 
 # States requested by the client before it is first shown (--maximize,
 # --fullscreen): the first configure must already apply them.
 client c window --maximize --color d04040
-expect_line "maximisée dès l'ouverture" c "^configure 1216 770 maximized=true"
+expect_line "maximized from the start" c "^configure 1216 770 maximized=true"
 client d window --fullscreen --color d04040
-expect_line "plein écran dès l'ouverture" d "^configure 1280 800 maximized=false fullscreen=true"
+expect_line "fullscreen from the start" d "^configure 1280 800 maximized=false fullscreen=true"
 stop
 
 # --- wlr-layer-shell ---------------------------------------------------------
@@ -247,67 +247,67 @@ echo "== wlr-layer-shell"
 # Exclusive top panel 30 high at the top, wallpaper on the background layer.
 YELLOW="srgb(192,192,64)"
 WALL="srgb(80,48,96)"
-# neither: "autre" if the pixel has neither of the two given colors,
+# neither: "other" if the pixel has neither of the two given colors,
 # otherwise the color found (shown in the failure message).
-neither() { local p; p=$(pixel "$1" "$2" "$3"); [ "$p" != "$4" ] && [ "$p" != "$5" ] && echo autre || echo "$p"; }
+neither() { local p; p=$(pixel "$1" "$2" "$3"); [ "$p" != "$4" ] && [ "$p" != "$5" ] && echo other || echo "$p"; }
 start "$OUT/layout.kdl" -c true
 client wall layer --layer background --anchor top,bottom,left,right --color 503060
-expect_line "fond d'écran : toute la sortie" wall "^layer-configure 1280 800"
+expect_line "wallpaper: the whole output" wall "^layer-configure 1280 800"
 client bar layer --layer top --anchor top,left,right --size 0x30 --exclusive 30 --color c0c040 --popup
-expect_line "barre : toute la largeur" bar "^layer-configure 1280 30"
+expect_line "bar: the full width" bar "^layer-configure 1280 30"
 sleep 1
 shot 50-layers
-check "la barre est affichée en haut" "$YELLOW" "$(pixel 50-layers 600 10)"
-check "le fond d'écran remplace le fond uni" "$WALL" "$(pixel 50-layers 900 600)"
-check "la barre passe devant l'ancienne place du dock" "$YELLOW" "$(pixel 50-layers 1248 10)"
-check "le dock descend sous la barre" autre "$(neither 50-layers 1248 62 "$YELLOW" "$WALL")"
+check "the bar is shown at the top" "$YELLOW" "$(pixel 50-layers 600 10)"
+check "the wallpaper replaces the plain background" "$WALL" "$(pixel 50-layers 900 600)"
+check "the bar covers the former place of the dock" "$YELLOW" "$(pixel 50-layers 1248 10)"
+check "the dock moves below the bar" other "$(neither 50-layers 1248 62 "$YELLOW" "$WALL")"
 
 # Ordinary window with the panel in place: placement, maximize and
 # fullscreen take the exclusive zone into account.
 client w window --color 3060c8
-expect_line "fenêtre configurée" w "^configure "
+expect_line "window configured" w "^configure "
 sleep 1
-shot 51-fenetre-sous-barre
-check "placement sous la barre (contenu en y 52)" "$BLUE" "$(pixel 51-fenetre-sous-barre 10 60)"
-check "… barre de titre en y 30–52" autre "$(neither 51-fenetre-sous-barre 10 40 "$BLUE" "$YELLOW")"
+shot 51-window-sub-bar
+check "placement below the bar (content at y 52)" "$BLUE" "$(pixel 51-window-sub-bar 10 60)"
+check "… title bar at y 30–52" other "$(neither 51-window-sub-bar 10 40 "$BLUE" "$YELLOW")"
 xdotool key --clearmodifiers ctrl+alt+m
-expect_line "maximiser : zone utile moins la barre exclusive" w "^configure 1216 740 maximized=true"
+expect_line "maximize: usable area minus the exclusive bar" w "^configure 1216 740 maximized=true"
 xdotool key --clearmodifiers ctrl+alt+f
-expect_line "plein écran malgré la barre" w "^configure 1280 800 maximized=false fullscreen=true"
+expect_line "fullscreen despite the bar" w "^configure 1280 800 maximized=false fullscreen=true"
 sleep 1
-shot 52-plein-ecran
-check "le plein écran recouvre la barre top" "$BLUE" "$(pixel 52-plein-ecran 600 10)"
+shot 52-full-screen
+check "fullscreen covers the top bar" "$BLUE" "$(pixel 52-full-screen 600 10)"
 xdotool key --clearmodifiers ctrl+alt+f
-expect_line "sortie du plein écran : de nouveau maximisée" w "^configure 1216 740 maximized=true fullscreen=false"
+expect_line "leaving fullscreen: maximized again" w "^configure 1216 740 maximized=true fullscreen=false"
 sleep 1
 # The panel was launched with --popup: its menus behave like a window's
 # (popup attached to the layer-shell surface).
 click 600 10
-expect_line "un clic sur la barre lui parvient" bar "^click "
-expect_line "… et y ouvre un menu" bar "^popup-configure"
+expect_line "a click on the bar reaches it" bar "^click "
+expect_line "… and opens a menu there" bar "^popup-configure"
 sleep 1
-shot 52b-menu-barre
-check "le menu de la barre s'affiche sous le clic, par-dessus la fenêtre" "$LCD_RED" "$(pixel 52b-menu-barre 650 50)"
+shot 52b-menu-bar
+check "the bar's menu shows below the click, above the window" "$LCD_RED" "$(pixel 52b-menu-bar 650 50)"
 click 300 600
-expect_line "un clic ailleurs ferme le menu de la barre" bar "^popup-done"
+expect_line "a click elsewhere closes the bar's menu" bar "^popup-done"
 
 # Overlay launcher with exclusive keyboard: with no anchor it is centered;
 # it keeps the keyboard even when a window is clicked, until it goes away
 # (process killed).
 : >"$OUT/client-w.log"
 client launcher layer --layer overlay --size 400x200 --keyboard exclusive --color d04040
-expect_line "lanceur configuré à sa taille" launcher "^layer-configure 400 200"
-expect_line "le lanceur prend le clavier" launcher "^keyboard-enter main"
-expect_line "… que la fenêtre perd" w "^keyboard-leave"
+expect_line "launcher configured at its size" launcher "^layer-configure 400 200"
+expect_line "the launcher takes the keyboard" launcher "^keyboard-enter main"
+expect_line "… which the window loses" w "^keyboard-leave"
 sleep 1
-shot 53-lanceur
-check "lanceur centré, au-dessus de tout" "$LCD_RED" "$(pixel 53-lanceur 640 400)"
+shot 53-launcher
+check "launcher centered, above everything" "$LCD_RED" "$(pixel 53-launcher 640 400)"
 xdotool key --clearmodifiers x
-expect_line "les touches vont au lanceur" launcher "^key x"
+expect_line "keys go to the launcher" launcher "^key x"
 click 100 600
-expect_no_line "un clic sur la fenêtre ne lui rend pas le clavier" w "^keyboard-enter"
+expect_no_line "a click on the window does not give it the keyboard back" w "^keyboard-enter"
 kill "$CLIENT_launcher"
-expect_line "lanceur fermé : la fenêtre retrouve le clavier" w "^keyboard-enter main"
+expect_line "launcher closed: the window gets the keyboard back" w "^keyboard-enter main"
 stop
 
 # --- Waystep menus -----------------------------------------------------------
@@ -324,8 +324,8 @@ TC=$(realpath "$TESTCLIENT")
 cat > "$APPS/applications/waystep-test.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=Appli de test
-Exec=sh -c "exec $TC window --title \\\\"Appli de test\\\\" --color 3a7d44 >>$OUT/client-app.log 2>&1" %U
+Name=Test app
+Exec=sh -c "exec $TC window --title \\\\"Test app\\\\" --color 3a7d44 >>$OUT/client-app.log 2>&1" %U
 Categories=Utility;
 EOF
 : >"$OUT/client-app.log"
@@ -345,23 +345,23 @@ XDG_DATA_HOME="$APPS" XDG_DATA_DIRS="$APPS" start "$OUT/menu.kdl" -c true
 # Applications (441), Windows (461), Workspaces (481), Settings (501),
 # Session (521).
 xdotool mousemove 600 400 click 3; sleep 1
-shot 60-menu-racine
-check "clic droit sur le bureau : menu racine (titre)" "srgb(0,0,0)" "$(pixel 60-menu-racine 600 395)"
-check "… entrées grises" "$WIDGET" "$(pixel 60-menu-racine 630 421)"
+shot 60-menu-root
+check "right click on the desktop: root menu (title)" "srgb(0,0,0)" "$(pixel 60-menu-root 600 395)"
+check "… grey entries" "$WIDGET" "$(pixel 60-menu-root 630 421)"
 xdotool mousemove 630 441; sleep 1
-shot 61-sous-menu
-check "survol : entrée en évidence" "$WHITE" "$(pixel 61-sous-menu 630 441)"
-check "survol : sous-menu Applications ouvert à droite" "srgb(0,0,0)" "$(pixel 61-sous-menu 775 412)"
-# Applications → Accessories (Utility category of the .desktop) → "Appli de
-# test": the click launches the test client, which writes to client-app.log.
+shot 61-sub-menu
+check "hover: entry highlighted" "$WHITE" "$(pixel 61-sub-menu 630 441)"
+check "hover: Applications submenu opened on the right" "srgb(0,0,0)" "$(pixel 61-sub-menu 775 412)"
+# Applications → Accessories (Utility category of the .desktop) → "Test
+# app": the click launches the test client, which writes to client-app.log.
 xdotool mousemove 700 441; sleep 1
-shot 62-categorie
-check "catégorie Accessoires : ses applications" "srgb(0,0,0)" "$(pixel 62-categorie 895 412)"
+shot 62-category
+check "Accessories category: its applications" "srgb(0,0,0)" "$(pixel 62-category 895 412)"
 xdotool mousemove 800 441; sleep 0.5
 click 800 441
-expect_line "clic sur une application : elle est lancée" app "^configure "
-shot 63-menu-ferme
-check "le menu se ferme" "$BG" "$(pixel 63-menu-ferme 600 395)"
+expect_line "click on an application: it is launched" app "^configure "
+shot 63-menu-closed
+check "the menu closes" "$BG" "$(pixel 63-menu-closed 600 395)"
 
 # Window menu: the window (300×200) is at (0,22), title y 0–22; the menu,
 # kept on screen, has its title at y 0–22. Entries: Maximize (32),
@@ -370,59 +370,59 @@ check "le menu se ferme" "$BG" "$(pixel 63-menu-ferme 600 395)"
 # application (232).
 xdotool mousemove 150 11 click 3; sleep 1
 click 150 32
-expect_line "menu de fenêtre : Maximiser" app "^configure 1216 770 maximized=true"
+expect_line "window menu: Maximize" app "^configure 1216 770 maximized=true"
 xdotool mousemove 150 11 click 3; sleep 1
 click 150 32
-expect_line "menu de fenêtre : Restaurer" app "^configure 300 200 maximized=false"
+expect_line "window menu: Unmaximize" app "^configure 300 200 maximized=false"
 sleep 1
 xdotool mousemove 150 11 click 3; sleep 1
 click 150 72
-shot 64-miniaturisee
-check "menu de fenêtre : Miniaturiser" "$BG" "$(pixel 64-miniaturisee 10 40)"
+shot 64-miniaturized
+check "window menu: Miniaturize" "$BG" "$(pixel 64-miniaturized 10 40)"
 
 # Window list (middle click): one entry, the miniaturized window.
 xdotool mousemove 600 400 click 2; sleep 1
-shot 65-liste
-check "clic du milieu : liste des fenêtres" "$WIDGET" "$(pixel 65-liste 690 421)"
+shot 65-list
+check "middle click: window list" "$WIDGET" "$(pixel 65-list 690 421)"
 click 600 421
-shot 66-restauree
-check "liste des fenêtres : la fenêtre est restaurée" "$GREEN" "$(pixel 66-restauree 10 40)"
+shot 66-restored
+check "window list: the window is restored" "$GREEN" "$(pixel 66-restored 10 40)"
 
 # A click outside the menu closes it without reaching the window.
 : >"$OUT/client-app.log"
 xdotool mousemove 600 400 click 3; sleep 1
 click 100 100
-expect_no_line "un clic hors du menu ne va pas à la fenêtre" app "^click "
-shot 67-ferme-par-clic
-check "… mais ferme le menu" "$BG" "$(pixel 67-ferme-par-clic 600 395)"
+expect_no_line "a click outside the menu does not go to the window" app "^click "
+shot 67-closed-by-click
+check "… but closes the menu" "$BG" "$(pixel 67-closed-by-click 600 395)"
 
 # Keyboard: ↓ ↓ → opens Applications, Escape closes everything.
 xdotool mousemove 600 400 click 3; sleep 1
 xdotool mousemove 900 700; sleep 0.5
 xdotool key Down Down Right; sleep 1
-shot 68-clavier
-check "clavier : ↓ ↓ → ouvre le sous-menu" "srgb(0,0,0)" "$(pixel 68-clavier 775 412)"
-check "… sa première entrée en évidence" "$WHITE" "$(pixel 68-clavier 750 441)"
+shot 68-keyboard
+check "keyboard: ↓ ↓ → opens the submenu" "srgb(0,0,0)" "$(pixel 68-keyboard 775 412)"
+check "… its first entry highlighted" "$WHITE" "$(pixel 68-keyboard 750 441)"
 xdotool key Escape; sleep 1
-shot 69-echap
-check "Échap ferme les menus" "$BG" "$(pixel 69-echap 775 412)"
-expect_no_line "les touches du menu ne vont pas à la fenêtre" app "^key "
+shot 69-escape
+check "Escape closes the menus" "$BG" "$(pixel 69-escape 775 412)"
+expect_no_line "menu keys do not go to the window" app "^key "
 
 # "Kill application" (last entry) cuts the client's connection: the client
 # notices it through a protocol error.
 xdotool mousemove 150 11 click 3; sleep 1
 click 150 232
-expect_line "menu de fenêtre : Tuer l'application" app "^protocol-error"
+expect_line "window menu: Kill application" app "^protocol-error"
 sleep 1
-shot 69b-tuee
-check "… et sa fenêtre disparaît" "$BG" "$(pixel 69b-tuee 10 40)"
+shot 69b-killed
+check "… and its window disappears" "$BG" "$(pixel 69b-killed 10 40)"
 
 # Session → Quit Waystep.
 xdotool mousemove 600 400 click 3; sleep 1
 xdotool mousemove 630 521; sleep 1
 click 700 521
 sleep 2
-if kill -0 "$WS" 2>/dev/null; then ko "Session → Quitter Waystep"; kill "$WS"; else ok "Session → Quitter Waystep"; fi
+if kill -0 "$WS" 2>/dev/null; then ko "Session → Exit Waystep"; kill "$WS"; else ok "Session → Exit Waystep"; fi
 WS=""
 
 # --- Workspaces and Clip -----------------------------------------------------
@@ -431,10 +431,10 @@ WS=""
 # workspaces menu; windows of a hidden workspace are hidden and
 # deactivated. A window is also sent to another workspace, by shortcut and
 # through the window menu.
-echo "== Bureaux virtuels et Clip"
+echo "== Workspaces and Clip"
 cat > "$OUT/ws.kdl" <<'EOF'
 terminal "foot"
-workspaces "Un" "Deux" "Trois"
+workspaces "One" "Two" "Three"
 binds {
     "Ctrl+Alt+Q" { quit; }
     "Ctrl+Alt+1" { workspace 1; }
@@ -448,119 +448,119 @@ EOF
 ARROW="srgb(0,0,0)"
 start "$OUT/ws.kdl" -c true
 shot 70-clip
-check "Clip : flèche vers le bureau suivant" "$ARROW" "$(pixel 70-clip 1274 68)"
-check "Clip : flèche vers le bureau précédent" "$ARROW" "$(pixel 70-clip 1220 124)"
+check "Clip: arrow to the next workspace" "$ARROW" "$(pixel 70-clip 1274 68)"
+check "Clip: arrow to the previous workspace" "$ARROW" "$(pixel 70-clip 1220 124)"
 # A on workspace 1; when switching to workspace 2, A is hidden and
 # deactivated, and B opens at the free spot (the same corner as A).
 client a window --color 3a7d44
-expect_line "fenêtre A sur le bureau 1" a "^configure "
+expect_line "window A on workspace 1" a "^configure "
 sleep 1
 : >"$OUT/client-a.log"
 xdotool key --clearmodifiers ctrl+alt+2
-expect_line "bureau 2 : A n'est plus active" a "activated=false"
-shot 71-bureau2
-check "bureau 2 : A n'est plus affichée" "$BG" "$(pixel 71-bureau2 10 40)"
+expect_line "workspace 2: A no longer active" a "activated=false"
+shot 71-workspace2
+check "workspace 2: A no longer shown" "$BG" "$(pixel 71-workspace2 10 40)"
 client b window --color 3060c8
-expect_line "fenêtre B sur le bureau 2" b "^configure "
+expect_line "window B on workspace 2" b "^configure "
 sleep 1
 shot 72-b
-check "B prend la place libre du bureau 2" "$BLUE" "$(pixel 72-b 10 40)"
+check "B takes the free place of workspace 2" "$BLUE" "$(pixel 72-b 10 40)"
 : >"$OUT/client-a.log"
 xdotool key --clearmodifiers ctrl+alt+1
-expect_line "retour au bureau 1 : A retrouve le clavier" a "^keyboard-enter main"
-shot 73-bureau1
-check "bureau 1 : A de nouveau affichée, B cachée" "$GREEN" "$(pixel 73-bureau1 10 40)"
+expect_line "back to workspace 1: A gets the keyboard back" a "^keyboard-enter main"
+shot 73-workspace1
+check "workspace 1: A shown again, B hidden" "$GREEN" "$(pixel 73-workspace1 10 40)"
 # Clip arrows: next (workspace 2, B visible), then previous (workspace 1,
 # A visible).
 click 1274 68
-shot 74-clip-suivant
-check "flèche du Clip : bureau suivant" "$BLUE" "$(pixel 74-clip-suivant 10 40)"
+shot 74-clip-next
+check "Clip arrow: next workspace" "$BLUE" "$(pixel 74-clip-next 10 40)"
 click 1220 124
-shot 75-clip-precedent
-check "flèche du Clip : bureau précédent" "$GREEN" "$(pixel 75-clip-precedent 10 40)"
+shot 75-clip-previous
+check "Clip arrow: previous workspace" "$GREEN" "$(pixel 75-clip-previous 10 40)"
 
 # Ctrl+Alt+Shift+3 sends A (focused) to workspace 3: it disappears from
 # workspace 1.
 xdotool key --clearmodifiers ctrl+alt+shift+3
 sleep 1
-shot 76-deplacee
-check "envoyer A sur le bureau 3" "$BG" "$(pixel 76-deplacee 10 40)"
-# Window list: B (Deux) at 421, A (Trois) at 441.
+shot 76-moved
+check "send A to workspace 3" "$BG" "$(pixel 76-moved 10 40)"
+# Window list: B (Two) at 421, A (Three) at 441.
 : >"$OUT/client-a.log"
 xdotool mousemove 600 400 click 2; sleep 1
 click 600 441
-expect_line "liste des fenêtres : A, sur un autre bureau, reprend le clavier" a "^keyboard-enter main"
-shot 77-liste
-check "… on passe sur son bureau" "$GREEN" "$(pixel 77-liste 10 40)"
+expect_line "window list: A, on another workspace, takes the keyboard back" a "^keyboard-enter main"
+shot 77-list
+check "… we switch to its workspace" "$GREEN" "$(pixel 77-list 10 40)"
 
 # Right click on the Clip: workspaces menu (kept on screen, x 1160–1280,
-# title y 85–107): Un (117), Deux (137), • Trois (157).
+# title y 85–107): One (117), Two (137), • Three (157).
 xdotool mousemove 1248 96 click 3; sleep 1
 click 1200 117
-shot 78-menu-bureaux
-check "menu des bureaux : bureau 1 (vide)" "$BG" "$(pixel 78-menu-bureaux 10 40)"
+shot 78-menu-workspaces
+check "workspaces menu: workspace 1 (empty)" "$BG" "$(pixel 78-menu-workspaces 10 40)"
 
-# Window menu by keyboard: ↓×5 = Move to, → then Enter = "Un".
+# Window menu by keyboard: ↓×5 = Move to, → then Enter = "One".
 xdotool key --clearmodifiers ctrl+alt+2; sleep 1
 xdotool mousemove 150 11 click 3; sleep 1
 xdotool mousemove 600 700; sleep 0.5
 xdotool key Down Down Down Down Down Right Return; sleep 1
-shot 79-deplacer-vers
-check "menu de fenêtre → Déplacer vers → Un" "$BG" "$(pixel 79-deplacer-vers 10 40)"
+shot 79-move-to
+check "window menu → Move to → One" "$BG" "$(pixel 79-move-to 10 40)"
 xdotool key --clearmodifiers ctrl+alt+1; sleep 1
-shot 79b-arrivee
-check "… B est sur le bureau 1" "$BLUE" "$(pixel 79b-arrivee 10 40)"
+shot 79b-arrival
+check "… B is on workspace 1" "$BLUE" "$(pixel 79b-arrival 10 40)"
 stop
 
 # --- Lock (ext-session-lock) and idle (ext-idle-notify) ---------------------
 # The test client in `lock` mode plays the role of a lock screen (like
 # swaylock). While locked, only its surface is shown and it receives all
 # input; Waystep's shortcuts are inactive.
-echo "== Verrouillage et inactivité"
+echo "== Locking and idle"
 start "$OUT/features.kdl" -c true
 client a window --color 3a7d44
-expect_line "fenêtre de test configurée" a "^configure "
+expect_line "test window configured" a "^configure "
 sleep 1
 : >"$OUT/client-a.log"
 client lk lock --color d04040
-expect_line "verrouillage confirmé (locked)" lk "^locked"
-expect_line "surface de verrouillage à la taille de l'écran" lk "^lock-configure 1280 800"
-expect_line "… qui reçoit le clavier" lk "^keyboard-enter main"
+expect_line "lock confirmed (locked)" lk "^locked"
+expect_line "lock surface at the size of the screen" lk "^lock-configure 1280 800"
+expect_line "… which receives the keyboard" lk "^keyboard-enter main"
 sleep 1
-shot 80-verrouille
-check "seule la surface de verrouillage est affichée" "$LCD_RED" "$(pixel 80-verrouille 100 100)"
-check "… dock compris" "$LCD_RED" "$(pixel 80-verrouille 1248 32)"
+shot 80-locked
+check "only the lock surface is shown" "$LCD_RED" "$(pixel 80-locked 100 100)"
+check "… dock included" "$LCD_RED" "$(pixel 80-locked 1248 32)"
 xdotool key --clearmodifiers x
-expect_line "les touches vont au verrouillage" lk "^key x"
-expect_no_line "… et pas à la fenêtre" a "^key "
+expect_line "keys go to the lock" lk "^key x"
+expect_no_line "… and not to the window" a "^key "
 click 10 40
-expect_line "les clics aussi" lk "^click "
+expect_line "clicks too" lk "^click "
 xdotool key --clearmodifiers ctrl+alt+q; sleep 2
-check "les raccourcis sont inactifs (Ctrl+Alt+Q ne quitte pas)" vivant "$(kill -0 "$WS" 2>/dev/null && echo vivant || echo mort)"
+check "shortcuts are inactive (Ctrl+Alt+Q does not quit)" alive "$(kill -0 "$WS" 2>/dev/null && echo alive || echo dead)"
 xdotool key --clearmodifiers u
-expect_line "déverrouillage" lk "^unlocked"
-expect_line "la fenêtre retrouve le clavier" a "^keyboard-enter main"
+expect_line "unlock" lk "^unlocked"
+expect_line "the window gets the keyboard back" a "^keyboard-enter main"
 sleep 1
-shot 81-deverrouille
-check "le bureau réapparaît" "$GREEN" "$(pixel 81-deverrouille 100 100)"
+shot 81-unlocked
+check "the desktop comes back" "$GREEN" "$(pixel 81-unlocked 100 100)"
 
 # Lock client killed without unlocking: the session stays locked, screen
 # hidden (plain background, no windows), and a new client can take over
 # the lock and then unlock.
 client lk2 lock --color d04040
-expect_line "second verrouillage" lk2 "^lock-configure"
+expect_line "second lock" lk2 "^lock-configure"
 sleep 1
 kill -9 "$CLIENT_lk2"; sleep 1
-shot 82-client-mort
-check "client de verrouillage tué : l'écran reste masqué" "$BG" "$(pixel 82-client-mort 100 100)"
+shot 82-client-dead
+check "lock client killed: the screen stays hidden" "$BG" "$(pixel 82-client-dead 100 100)"
 client lk3 lock --color d04040
-expect_line "un nouveau client peut reprendre le verrouillage" lk3 "^locked"
-expect_line "… et recevoir le clavier" lk3 "^keyboard-enter main"
+expect_line "a new client can take the lock over" lk3 "^locked"
+expect_line "… and receive the keyboard" lk3 "^keyboard-enter main"
 xdotool key --clearmodifiers u
-expect_line "… puis déverrouiller" lk3 "^unlocked"
+expect_line "… then unlock" lk3 "^unlocked"
 sleep 1
-shot 83-repris
-check "le bureau réapparaît après reprise" "$GREEN" "$(pixel 83-repris 100 100)"
+shot 83-resumed
+check "the desktop comes back after takeover" "$GREEN" "$(pixel 83-resumed 100 100)"
 
 # swayidle (if installed) subscribes to idle notifications: "idle" after
 # 2 s without input, "resume" on the first mouse motion.
@@ -570,9 +570,9 @@ if command -v swayidle >/dev/null; then
         resume "echo resume >>$OUT/swayidle.log" >/dev/null 2>&1 &
     SWAYIDLE=$!
     sleep 4
-    check "swayidle : inactivité signalée" idle "$(head -1 "$OUT/swayidle.log")"
+    check "swayidle: idle reported" idle "$(head -1 "$OUT/swayidle.log")"
     xdotool mousemove 300 300 mousemove 310 310; sleep 1
-    check "swayidle : reprise à la première entrée" resume "$(sed -n 2p "$OUT/swayidle.log")"
+    check "swayidle: resumed at the first input" resume "$(sed -n 2p "$OUT/swayidle.log")"
     kill "$SWAYIDLE" 2>/dev/null
 else
     echo "skip swayidle absent"
@@ -584,36 +584,36 @@ stop
 # Waystep's window: no pixel may differ by more than 2 %. Then capture of
 # a region (-g) and refusal of any capture while locked, so that a locked
 # screen cannot be read.
-echo "== Captures d'écran (wlr-screencopy)"
+echo "== Screenshots (wlr-screencopy)"
 if command -v grim >/dev/null; then
     start "$OUT/features.kdl" -c true
     client a window --color 3a7d44
-    expect_line "fenêtre de test configurée" a "^configure "
+    expect_line "test window configured" a "^configure "
     sleep 1
-    shot 90-ecran
-    convert "$OUT/90-ecran.png" -crop 1280x800+0+0 +repage "$OUT/90-ecran-sortie.png"
+    shot 90-screen
+    convert "$OUT/90-screen.png" -crop 1280x800+0+0 +repage "$OUT/90-screen-output.png"
     if WAYLAND_DISPLAY=$(socket) grim "$OUT/90-grim.png" 2>"$OUT/grim.log"; then
-        ok "grim : capture de la sortie"
-        diff=$(compare -metric AE -fuzz 2% "$OUT/90-ecran-sortie.png" "$OUT/90-grim.png" null: 2>&1)
-        check "grim : identique à l'écran" 0 "${diff%% *}"
+        ok "grim: capture of the output"
+        diff=$(compare -metric AE -fuzz 2% "$OUT/90-screen-output.png" "$OUT/90-grim.png" null: 2>&1)
+        check "grim: identical to the screen" 0 "${diff%% *}"
     else
-        ko "grim : capture de la sortie ($(cat "$OUT/grim.log"))"
+        ko "grim: capture of the output ($(cat "$OUT/grim.log"))"
     fi
     if WAYLAND_DISPLAY=$(socket) grim -g "60,80 100x50" "$OUT/91-grim-zone.png" 2>>"$OUT/grim.log"; then
-        check "grim -g : taille de la zone" "100x50" "$(identify -format %wx%h "$OUT/91-grim-zone.png")"
-        check "grim -g : contenu de la zone" "$GREEN" "$(convert "$OUT/91-grim-zone.png" -format "%[pixel:p{10,10}]" info:)"
+        check "grim -g: size of the area" "100x50" "$(identify -format %wx%h "$OUT/91-grim-zone.png")"
+        check "grim -g: content of the area" "$GREEN" "$(convert "$OUT/91-grim-zone.png" -format "%[pixel:p{10,10}]" info:)"
     else
-        ko "grim -g : capture d'une zone ($(cat "$OUT/grim.log"))"
+        ko "grim -g: capture of an area ($(cat "$OUT/grim.log"))"
     fi
     client lk lock --color d04040
-    expect_line "session verrouillée" lk "^locked"
-    if WAYLAND_DISPLAY=$(socket) grim "$OUT/92-grim-verrou.png" 2>/dev/null; then
-        ko "aucune capture pendant le verrouillage"
+    expect_line "session locked" lk "^locked"
+    if WAYLAND_DISPLAY=$(socket) grim "$OUT/92-grim-lock.png" 2>/dev/null; then
+        ko "no capture while locked"
     else
-        ok "aucune capture pendant le verrouillage"
+        ok "no capture while locked"
     fi
     xdotool key --clearmodifiers u
-    expect_line "déverrouillage" lk "^unlocked"
+    expect_line "unlock" lk "^unlocked"
     stop
 else
     echo "skip grim absent"
@@ -623,29 +623,29 @@ fi
 # An external client lists the windows and acts on them: activate,
 # miniaturize, maximize, close (including a miniaturized window). Each
 # action is checked through the target client's log or on screen.
-echo "== Barres des tâches (wlr-foreign-toplevel-management)"
+echo "== Task bars (wlr-foreign-toplevel-management)"
 if command -v wlrctl >/dev/null; then
     start "$OUT/features.kdl" -c true
     client a window --title alpha --color 3a7d44
-    expect_line "fenêtre alpha" a "^configure "
+    expect_line "window alpha" a "^configure "
     sleep 1
     client b window --title beta --color 3060c8
-    expect_line "fenêtre beta" b "^configure "
+    expect_line "window beta" b "^configure "
     sleep 1
     W="env WAYLAND_DISPLAY=$(socket) wlrctl toplevel"
-    check "liste des fenêtres" 2 "$($W list 2>/dev/null | grep -cE ': (alpha|beta)$')"
+    check "window list" 2 "$($W list 2>/dev/null | grep -cE ': (alpha|beta)$')"
     : >"$OUT/client-a.log"
     $W focus title:alpha
-    expect_line "activer : alpha reçoit le clavier" a "^keyboard-enter main"
+    expect_line "activate: alpha receives the keyboard" a "^keyboard-enter main"
     # beta alone at (370,290): alpha (48,70)–(348,270), beta (80,102)–(380,302).
     $W minimize title:beta; sleep 1
-    shot 95-minimise
-    check "miniaturiser : beta disparaît" "$BG" "$(pixel 95-minimise 370 290)"
-    expect_fg "… et devient une appicon" 95-minimise 32 768
+    shot 95-minimized
+    check "miniaturize: beta disappears" "$BG" "$(pixel 95-minimized 370 290)"
+    expect_fg "… and becomes an appicon" 95-minimized 32 768
     $W maximize title:alpha
-    expect_line "maximiser alpha" a "^configure 1216 770 maximized=true"
+    expect_line "maximize alpha" a "^configure 1216 770 maximized=true"
     $W close title:beta
-    expect_line "fermer beta (miniaturisée)" b "^close"
+    expect_line "close beta (miniaturized)" b "^close"
     stop
 else
     echo "skip wlrctl absent"
@@ -655,20 +655,20 @@ fi
 # The nested output is called "winit". The scale is changed (checked through
 # what wlr-randr reports and on screen: dock tile at 128 px), a mode that is
 # not offered is checked to be refused, then the scale goes back to 1.
-echo "== Réglage des écrans (wlr-output-management)"
+echo "== Output configuration (wlr-output-management)"
 if command -v wlr-randr >/dev/null; then
     start "$OUT/features.kdl" -c true
     R="env WAYLAND_DISPLAY=$(socket) timeout 5 wlr-randr"
-    check "wlr-randr : la sortie est listée" 1 "$($R 2>/dev/null | grep -c '^winit')"
-    if $R --output winit --scale 2 2>/dev/null; then ok "wlr-randr --scale 2 accepté"; else ko "wlr-randr --scale 2 accepté"; fi
+    check "wlr-randr: the output is listed" 1 "$($R 2>/dev/null | grep -c '^winit')"
+    if $R --output winit --scale 2 2>/dev/null; then ok "wlr-randr --scale 2 accepted"; else ko "wlr-randr --scale 2 accepted"; fi
     sleep 2
-    check "… l'échelle est annoncée" "Scale: 2.000000" "$($R | grep -o 'Scale: [0-9.]*')"
+    check "… the scale is advertised" "Scale: 2.000000" "$($R | grep -o 'Scale: [0-9.]*')"
     shot 96-scale2
-    expect_fg "… et appliquée (tuile du dock à 128 px)" 96-scale2 1180 60
-    if $R --output winit --mode 800x600 2>/dev/null; then ko "mode que l'écran ne propose pas : refusé"; else ok "mode que l'écran ne propose pas : refusé"; fi
+    expect_fg "… and applied (dock tile at 128 px)" 96-scale2 1180 60
+    if $R --output winit --mode 800x600 2>/dev/null; then ko "mode the output does not offer: refused"; else ok "mode the output does not offer: refused"; fi
     $R --output winit --scale 1 2>/dev/null
     sleep 1
-    check "retour à l'échelle 1" "Scale: 1.000000" "$($R | grep -o 'Scale: [0-9.]*')"
+    check "back to scale 1" "Scale: 1.000000" "$($R | grep -o 'Scale: [0-9.]*')"
     stop
 else
     echo "skip wlr-randr absent"
@@ -695,13 +695,13 @@ dock {
 K
     start "$OUT/x11.kdl"
     XLOG="$OUT/waystep-x11.log"
-    XDISP=$(sed 's/\x1b\[[0-9;]*m//g' "$XLOG" | grep -o "XWayland prêt display_number=[0-9]*" | grep -o "[0-9]*$")
-    check "XWayland démarré" 1 "$([ -n "$XDISP" ] && echo 1 || echo 0)"
+    XDISP=$(sed 's/\x1b\[[0-9;]*m//g' "$XLOG" | grep -o "XWayland ready display_number=[0-9]*" | grep -o "[0-9]*$")
+    check "XWayland started" 1 "$([ -n "$XDISP" ] && echo 1 || echo 0)"
     if command -v wmclock >/dev/null; then
-        check "dock-app X11 (wmclock) rangée selon la configuration" 1 \
-            "$(sed 's/\x1b\[[0-9;]*m//g' "$XLOG" | grep -c 'dock-app X11 connectée app_id=WMClock slot=0')"
+        check "X11 dock-app (wmclock) placed as configured" 1 \
+            "$(sed 's/\x1b\[[0-9;]*m//g' "$XLOG" | grep -c 'X11 dock-app connected app_id=WMClock slot=0')"
         shot 97-wmclock
-        check "… affichée dans sa tuile (sous le Clip)" "srgb(0,0,0)" "$(pixel 97-wmclock 1218 188)"
+        check "… shown in its tile (below the Clip)" "srgb(0,0,0)" "$(pixel 97-wmclock 1218 188)"
     else
         echo "skip wmclock absent"
     fi
@@ -713,16 +713,16 @@ K
     W=$(DISPLAY=":$XDISP" xwininfo -name xeyes 2>/dev/null | awk '/Width:/ {print $2}')
     shot 98-xeyes
     # Focused title is black; aim at the right end of the text, between title and buttons.
-    check "fenêtre X11 décorée par Waystep (titre focalisé noir)" "srgb(0,0,0)" "$(pixel 98-xeyes $((48 + W - 30)) 52)"
-    expect_fg "… avec son contenu" 98-xeyes 90 100
+    check "X11 window decorated by Waystep (black focused title)" "srgb(0,0,0)" "$(pixel 98-xeyes $((48 + W - 30)) 52)"
+    expect_fg "… with its content" 98-xeyes 90 100
     if command -v wlrctl >/dev/null; then
-        check "… et listée pour les barres des tâches" 1 \
+        check "… and listed for task bars" 1 \
             "$(env WAYLAND_DISPLAY=$(socket) wlrctl toplevel list 2>/dev/null | grep -c 'XEyes')"
     fi
     # Close button: right edge of the title bar.
     click $((48 + W - 11)) 59
     sleep 1
-    check "bouton fermer : xeyes se termine" mort "$(kill -0 $XEYES 2>/dev/null && echo vivant || echo mort)"
+    check "close button: xeyes exits" dead "$(kill -0 $XEYES 2>/dev/null && echo alive || echo dead)"
     # xev prints the keyboard events it receives: a then b must show up
     # (uniq merges the press and release lines of the same key).
     if command -v xev >/dev/null; then
@@ -730,7 +730,7 @@ K
         XEV=$!
         sleep 3
         xdotool key --clearmodifiers a b; sleep 1
-        check "le clavier atteint l'application X11 qui a le focus" "a b" \
+        check "the keyboard reaches the focused X11 application" "a b" \
             "$(grep -o 'keysym 0x6[12], [ab]' "$OUT/xev.log" | awk '{print $3}' | uniq | xargs)"
         kill $XEV 2>/dev/null
     fi
@@ -741,26 +741,26 @@ K
         DISPLAY=":$XDISP" xev -event keyboard >/dev/null 2>&1 &
         XEV=$!
         sleep 3
-        echo bonjour-wl | WAYLAND_DISPLAY=$(socket) timeout 5 wl-copy
+        echo hello-wl | WAYLAND_DISPLAY=$(socket) timeout 5 wl-copy
         sleep 1
-        check "presse-papiers : copié côté Wayland, collé côté X11" bonjour-wl \
+        check "clipboard: copied on the Wayland side, pasted on the X11 side" hello-wl \
             "$(DISPLAY=":$XDISP" timeout 5 xclip -o -selection clipboard 2>/dev/null)"
-        echo bonjour-x | DISPLAY=":$XDISP" timeout 5 xclip -selection clipboard
+        echo hello-x | DISPLAY=":$XDISP" timeout 5 xclip -selection clipboard
         sleep 1
-        check "presse-papiers : copié côté X11, collé côté Wayland" bonjour-x \
+        check "clipboard: copied on the X11 side, pasted on the Wayland side" hello-x \
             "$(WAYLAND_DISPLAY=$(socket) timeout 5 wl-paste -n 2>/dev/null)"
-        echo bonjour-primaire | DISPLAY=":$XDISP" timeout 5 xclip -selection primary
+        echo hello-primary | DISPLAY=":$XDISP" timeout 5 xclip -selection primary
         sleep 1
-        check "sélection primaire : X11 → Wayland" bonjour-primaire \
+        check "primary selection: X11 → Wayland" hello-primary \
             "$(WAYLAND_DISPLAY=$(socket) timeout 5 wl-paste -p -n 2>/dev/null)"
         kill $XEV 2>/dev/null
         client clipwl window
         wait_line clipwl "^keyboard-enter" 5 >/dev/null
         echo secret | WAYLAND_DISPLAY=$(socket) timeout 5 wl-copy
         sleep 1
-        check "… copié côté Wayland, une fenêtre Wayland au premier plan" secret \
+        check "… copied on the Wayland side, a Wayland window in front" secret \
             "$(WAYLAND_DISPLAY=$(socket) timeout 5 wl-paste -n 2>/dev/null)"
-        check "… une application X11 en arrière-plan ne lit pas le presse-papiers" "" \
+        check "… an X11 application in the background does not read the clipboard" "" \
             "$(DISPLAY=":$XDISP" timeout 5 xclip -o -selection clipboard 2>/dev/null)"
     fi
     stop
@@ -771,49 +771,49 @@ fi
 # --- Menus taller than the screen (scrolling) --------------------------------
 # A 60-entry menu, written by a loop into long.kdl, does not fit in 800 px:
 # it is truncated with scroll arrows. Each entry writes its number to
-# menu-choix.log, which proves which entry was really activated after
+# menu-choice.log, which proves which entry was really activated after
 # scrolling (hovering the arrow, mouse wheel).
-echo "== Menus plus hauts que l'écran (défilement)"
+echo "== Menus taller than the screen (scrolling)"
 {
     echo 'terminal "foot"'
     echo 'binds { "Ctrl+Alt+Q" { quit; }; }'
     echo 'menu "Long" {'
     for i in $(seq 0 59); do
-        echo "    item \"Entrée $i\" { spawn \"sh\" \"-c\" \"echo $i >>$OUT/menu-choix.log\"; }"
+        echo "    item \"Entry $i\" { spawn \"sh\" \"-c\" \"echo $i >>$OUT/menu-choice.log\"; }"
     done
     echo '}'
 } > "$OUT/long.kdl"
-: >"$OUT/menu-choix.log"
+: >"$OUT/menu-choice.log"
 start "$OUT/long.kdl" -c true
 # 60 entries, 800 px screen: 38 rows (title 22 + 38 × 20 = 782); the menu,
 # moved up to fit on screen, has its title at y 18–40: row r is centered
 # at y = 50 + 20 r, bottom arrow on row 37 (y 790).
 xdotool mousemove 600 400 click 3; sleep 1
 shot 99-menu-long
-check "menu tronqué à l'écran : flèche du bas" "srgb(0,0,0)" "$(pixel 99-menu-long 600 790)"
-check "… pas de flèche du haut au départ" "$WIDGET" "$(pixel 99-menu-long 600 50)"
+check "menu cut at the screen: bottom arrow" "srgb(0,0,0)" "$(pixel 99-menu-long 600 790)"
+check "… no top arrow at first" "$WIDGET" "$(pixel 99-menu-long 600 50)"
 xdotool mousemove 600 790; sleep 3
 xdotool mousemove 600 400; sleep 0.5
-shot 99b-menu-bas
-check "survol de la flèche : défilement jusqu'en bas (flèche du haut)" "srgb(0,0,0)" "$(pixel 99b-menu-bas 600 50)"
-check "… plus de flèche du bas" "$WIDGET" "$(pixel 99b-menu-bas 650 790)"
+shot 99b-menu-bottom
+check "hovering the arrow: scrolls to the bottom (top arrow)" "srgb(0,0,0)" "$(pixel 99b-menu-bottom 600 50)"
+check "… no more bottom arrow" "$WIDGET" "$(pixel 99b-menu-bottom 650 790)"
 # After scrolling all the way, row 1 (y 70), under the top arrow, shows
 # entry 23: entries 23 to 59 fill rows 1 to 37.
 click 600 70
 sleep 1
-check "l'entrée cliquée est celle affichée (23)" 23 "$(tail -1 "$OUT/menu-choix.log")"
+check "the clicked entry is the one shown (23)" 23 "$(tail -1 "$OUT/menu-choice.log")"
 xdotool mousemove 600 400 click 3; sleep 1
 # (Under Xvfb, winit sometimes receives two events per wheel notch: the
 # round trip is checked rather than an exact number of entries.)
 for i in $(seq 1 5); do xdotool click 5; done; sleep 0.5
-shot 99c-molette
-check "molette vers le bas : le menu défile (flèche du haut)" "srgb(0,0,0)" "$(pixel 99c-molette 600 50)"
+shot 99c-wheel
+check "wheel down: the menu scrolls (top arrow)" "srgb(0,0,0)" "$(pixel 99c-wheel 600 50)"
 # 12 notches up, more than the 5 scrolled down: back to the top, row 0
 # (y 50) shows entry 0 again.
 for i in $(seq 1 12); do xdotool click 4; done; sleep 0.5
 click 600 50
 sleep 1
-check "molette vers le haut : retour à la première entrée" 0 "$(tail -1 "$OUT/menu-choix.log")"
+check "wheel up: back to the first entry" 0 "$(tail -1 "$OUT/menu-choice.log")"
 stop
 
 # --- Outputs: rotation (portrait) and resolution -----------------------------
@@ -823,36 +823,36 @@ stop
 # menu must open under the pointer) and the size of a grim capture.
 # Then a resolution change (custom mode 1024×768): to the right of the
 # output, the host window stays black.
-echo "== Écrans : rotation (portrait) et résolution"
+echo "== Outputs: rotation (portrait) and resolution"
 if command -v wlr-randr >/dev/null; then
     start "$OUT/features.kdl" -c true
     R="env WAYLAND_DISPLAY=$(socket) timeout 5 wlr-randr"
-    if $R --output winit --transform 90 2>/dev/null; then ok "rotation de 90° acceptée"; else ko "rotation de 90° acceptée"; fi
+    if $R --output winit --transform 90 2>/dev/null; then ok "90° rotation accepted"; else ko "90° rotation accepted"; fi
     sleep 2
-    check "… annoncée" "Transform: 90" "$($R | grep -o 'Transform: [0-9a-z-]*')"
+    check "… advertised" "Transform: 90" "$($R | grep -o 'Transform: [0-9a-z-]*')"
     shot 100-portrait
     # Logical space 800×1280 shown rotated: the logical top is on the right
     # of the window, the dock logo (logical top-right corner) at the bottom
     # right.
-    expect_fg "portrait : logo du dock en bas à droite de la fenêtre" 100-portrait 1248 768
-    expect_bg "portrait : plus de dock en haut à droite" 100-portrait 1248 32
+    expect_fg "portrait: dock logo at the bottom right of the window" 100-portrait 1248 768
+    expect_bg "portrait: no more dock at the top right" 100-portrait 1248 32
     xdotool mousemove 300 300 click 3; sleep 1
     shot 101-portrait-menu
-    check "portrait : le menu s'ouvre sous le pointeur (entrée souris tournée)" "srgb(0,0,0)" "$(pixel 101-portrait-menu 300 345)"
+    check "portrait: the menu opens under the pointer (rotated mouse input)" "srgb(0,0,0)" "$(pixel 101-portrait-menu 300 345)"
     xdotool key Escape; sleep 0.5
     if command -v grim >/dev/null; then
         WAYLAND_DISPLAY=$(socket) grim "$OUT/102-grim-portrait.png" 2>/dev/null
         check "grim : capture en portrait" "800x1280" "$(identify -format %wx%h "$OUT/102-grim-portrait.png" 2>/dev/null)"
     fi
-    if $R --output winit --custom-mode 1024x768 2>/dev/null; then ok "résolution 1024×768 acceptée"; else ko "résolution 1024×768 acceptée"; fi
+    if $R --output winit --custom-mode 1024x768 2>/dev/null; then ok "1024×768 resolution accepted"; else ko "1024×768 resolution accepted"; fi
     sleep 2
-    check "… appliquée" 1 "$($R | grep -c '1024x768 px.*current')"
+    check "… applied" 1 "$($R | grep -c '1024x768 px.*current')"
     shot 103-1024
-    check "… la sortie fait 1024 de large" "srgb(0,0,0)" "$(pixel 103-1024 1100 400)"
+    check "… the output is 1024 wide" "srgb(0,0,0)" "$(pixel 103-1024 1100 400)"
     $R --output winit --transform normal --custom-mode 1280x800 2>/dev/null
     sleep 2
-    shot 104-retour
-    expect_fg "retour en paysage : dock en haut à droite" 104-retour 1248 32
+    shot 104-back
+    expect_fg "back to landscape: dock at the top right" 104-back 1248 32
     stop
 
     # 270° rotation written in the configuration, added by sed after the
@@ -860,10 +860,10 @@ if command -v wlr-randr >/dev/null; then
     sed 's/^placement "cascade"$/placement "cascade"\noutput "winit" { transform "270"; }/' "$OUT/features.kdl" > "$OUT/portrait.kdl"
     start "$OUT/portrait.kdl" -c true
     R="env WAYLAND_DISPLAY=$(socket) timeout 5 wlr-randr"
-    check "rotation dans la configuration (output { transform })" "Transform: 270" "$($R | grep -o 'Transform: [0-9a-z-]*')"
+    check "rotation in the configuration (output { transform })" "Transform: 270" "$($R | grep -o 'Transform: [0-9a-z-]*')"
     shot 105-portrait-270
     # 270°: the logical top is on the left, the dock logo at the top left.
-    expect_fg "270° : logo du dock en haut à gauche de la fenêtre" 105-portrait-270 32 32
+    expect_fg "270°: dock logo at the top left of the window" 105-portrait-270 32 32
     stop
 else
     echo "skip wlr-randr absent"
@@ -874,14 +874,14 @@ fi
 # interface. Both talk to Waystep through its command channel (Unix socket
 # waystep-wayland-N.sock in XDG_RUNTIME_DIR) and write to the configuration
 # file.
-echo "== Préférences (waystep-prefs)"
+echo "== Preferences (waystep-prefs)"
 PREFS="$(dirname "$BIN")/waystep-prefs"
 if [ -x "$PREFS" ]; then
     cp "$OUT/features.kdl" "$OUT/prefs.kdl"
     start "$OUT/prefs.kdl" -c true
     P="env WAYLAND_DISPLAY=$(socket) $PREFS"
     client a window --color 3a7d44
-    expect_line "fenêtre de test" a "^configure "
+    expect_line "test window" a "^configure "
     sleep 1
 
     # Command line: saves to the file and applies right away.
@@ -899,24 +899,24 @@ if [ -x "$PREFS" ]; then
     T0=$(date +%s%N)
     VERSION=$(WAYLAND_DISPLAY=$(socket) "$BIN" msg version 2>&1)
     T1=$(date +%s%N)
-    check "canal de commande : réponse malgré six pairs muets" ok "$(echo "$VERSION" | grep -q . && echo ok || echo "$VERSION")"
-    check "… sans attente (moins de 0,5 s)" ok "$([ $(( (T1 - T0) / 1000000 )) -lt 500 ] && echo ok || echo "$(( (T1 - T0) / 1000000 )) ms")"
+    check "command channel: reply despite six silent peers" ok "$(echo "$VERSION" | grep -q . && echo ok || echo "$VERSION")"
+    check "… without waiting (under 0.5 s)" ok "$([ $(( (T1 - T0) / 1000000 )) -lt 500 ] && echo ok || echo "$(( (T1 - T0) / 1000000 )) ms")"
     kill $MUTES 2>/dev/null
     # `set`: each setting is written to prefs.kdl then applied without a
     # restart; an invalid value is refused (non-zero exit code).
     $P set keyboard.layout fr >/dev/null
-    check "set keyboard.layout : écrit dans la configuration" 1 "$(grep -c 'layout fr' "$OUT/prefs.kdl")"
+    check "set keyboard.layout: written to the configuration" 1 "$(grep -c 'layout fr' "$OUT/prefs.kdl")"
     : >"$OUT/client-a.log"
     xdotool key --clearmodifiers q
-    expect_line "… et appliqué à chaud (q en AZERTY donne a)" a "^key a"
+    expect_line "… and applied live (q in AZERTY gives a)" a "^key a"
     $P set keyboard.layout us >/dev/null
     $P set workspaces Alpha Beta >/dev/null
     check "set workspaces" 1 "$(grep -c 'workspaces Alpha Beta' "$OUT/prefs.kdl")"
     $P set output.winit.transform 270 >/dev/null
-    check "set output.<nom>.transform : rotation appliquée" "rotation 270" "$($P list outputs | head -1 | cut -f4)"
+    check "set output.<name>.transform: rotation applied" "rotation 270" "$($P list outputs | head -1 | cut -f4)"
     $P set output.winit.transform normal >/dev/null
-    check "les commentaires du fichier sont gardés" 1 "$(grep -c '^binds' "$OUT/prefs.kdl")"
-    if $P set placement partout 2>/dev/null; then ko "valeur invalide refusée"; else ok "valeur invalide refusée"; fi
+    check "the file's comments are kept" 1 "$(grep -c '^binds' "$OUT/prefs.kdl")"
+    if $P set placement everywhere 2>/dev/null; then ko "invalid value refused"; else ok "invalid value refused"; fi
 
     # Interface: the only open window, placed like the first one of the cascade.
     kill "$CLIENT_a" 2>/dev/null; sleep 1
@@ -925,15 +925,15 @@ if [ -x "$PREFS" ]; then
     PREFS_PID=$!
     sleep 8
     shot 110-prefs
-    check "la fenêtre des préférences s'ouvre" vivant "$(kill -0 $PREFS_PID 2>/dev/null && echo vivant || echo mort)"
+    check "the preferences window opens" alive "$(kill -0 $PREFS_PID 2>/dev/null && echo alive || echo dead)"
     # Outputs: the layout varies (font, decorations); labels are located by
-    # OCR and the "Appliquer" (Apply) button by its accent color.
+    # OCR and the "Apply" button by its accent color.
     ACCENT="srgb(53,132,228)"
     BTN=$(convert "$OUT/110-prefs.png" -fill black +opaque "$ACCENT" -fill white -opaque "$ACCENT" \
         -trim -format "%w %h %X %Y" info: 2>/dev/null | tr -d '+')
     read -r BW BH BX BY <<<"$BTN"
     read -r OX OY <<<"$(find_word "$OUT/110-prefs.png" Orientation)"
-    echo "     (Appliquer ${BW}x${BH} en ${BX},${BY} ; Orientation en ${OX:-?},${OY:-?})"
+    echo "     (Apply ${BW}x${BH} at ${BX},${BY}; Orientation at ${OX:-?},${OY:-?})"
     # rotate_portrait: opens the Orientation list, picks Portrait (both located
     # by OCR), moves the pointer away, then clicks the center of the Apply
     # button.
@@ -946,17 +946,17 @@ if [ -x "$PREFS" ]; then
         click $((BX + BW / 2)) $((BY + BH / 2)); sleep 2
     }
     # Without an answer to the confirmation prompt, the rotation is reverted
-    # after 15 s (16 s wait); Tab then Enter picks "Garder" (Keep), and the
+    # after 15 s (16 s wait); Tab then Enter picks "Keep", and the
     # rotation is then kept and saved.
     rotate_portrait
-    check "écrans : orientation appliquée tout de suite" "rotation 90" "$($P list outputs | head -1 | cut -f4)"
+    check "outputs: orientation applied at once" "rotation 90" "$($P list outputs | head -1 | cut -f4)"
     sleep 16
-    check "… et rétablie faute de confirmation" "rotation normal" "$($P list outputs | head -1 | cut -f4)"
+    check "… and reverted without confirmation" "rotation normal" "$($P list outputs | head -1 | cut -f4)"
     rotate_portrait
     xdotool key Tab Return; sleep 2
-    check "« Garder » : orientation conservée" "rotation 90" "$($P list outputs | head -1 | cut -f4)"
-    check "… et enregistrée" 1 "$(grep -c 'transform "90"' "$OUT/prefs.kdl")"
-    check "l'application n'a pas planté" vivant "$(kill -0 $PREFS_PID 2>/dev/null && echo vivant || echo mort)"
+    check ""Keep": orientation kept" "rotation 90" "$($P list outputs | head -1 | cut -f4)"
+    check "… and saved" 1 "$(grep -c 'transform "90"' "$OUT/prefs.kdl")"
+    check "the application did not crash" alive "$(kill -0 $PREFS_PID 2>/dev/null && echo alive || echo dead)"
     kill $PREFS_PID 2>/dev/null
     stop
 else
@@ -968,10 +968,10 @@ fi
 # remove a tile) and their persistence: Waystep writes them to state.kdl,
 # next to the configuration, which on restart takes precedence over the
 # dock block of dock.kdl (KEEP_STATE=1 prevents `start` from deleting it).
-echo "== Dock interactif et state.kdl"
+echo "== Interactive dock and state.kdl"
 cat >"$OUT/dock.kdl" <<'EOF'
 terminal "foot"
-workspaces "Un" "Deux"
+workspaces "One" "Two"
 binds {
     "Ctrl+Alt+Q" { quit; }
     "Ctrl+Alt+N" { miniaturize; }
@@ -994,83 +994,83 @@ wait_line a "^configure" 5 >/dev/null; sleep 1
 # left, then it is dragged onto the dock.
 xdotool key --clearmodifiers ctrl+alt+n; sleep 1.5
 shot 120-appicon
-expect_fg "dock : appicon de la fenêtre miniaturisée" 120-appicon 32 768
+expect_fg "dock: appicon of the miniaturized window" 120-appicon 32 768
 # Appicon dropped under foot (lower half of the foot tile): docked 3rd.
 drag 32 768 1248 180
-check "appicon glissée sur le dock : ancrée dans state.kdl" 1 "$(grep -c 'launcher .*waystep-testclient.*app-id=.\?waystep-testclient' "$STATE" 2>/dev/null)"
-check "… après foot" "foot waystep-testclient" "$(launchers)"
+check "appicon dragged onto the dock: docked in state.kdl" 1 "$(grep -c 'launcher .*waystep-testclient.*app-id=.\?waystep-testclient' "$STATE" 2>/dev/null)"
+check "… after foot" "foot waystep-testclient" "$(launchers)"
 sleep 1
-shot 121-ancree
-expect_fg "… une tuile de plus dans le dock" 121-ancree 1248 224
-check "… avec le témoin « lancée »" "srgb(20,20,20)" "$(pixel 121-ancree 1222 250)"
-check "foot n'a pas de témoin (pas lancé)" autre "$( [ "$(pixel 121-ancree 1222 186)" = "srgb(20,20,20)" ] && echo témoin || echo autre)"
+shot 121-snapped
+expect_fg "… one more tile in the dock" 121-snapped 1248 224
+check "… with the "running" indicator" "srgb(20,20,20)" "$(pixel 121-snapped 1222 250)"
+check "foot has no indicator (not running)" other "$( [ "$(pixel 121-snapped 1222 186)" = "srgb(20,20,20)" ] && echo indicator || echo other)"
 # Reorder: foot dropped under the test client's tile.
 drag 1248 160 1248 245
-check "glisser une tuile : ordre changé" "waystep-testclient foot" "$(launchers)"
+check "dragging a tile: order changed" "waystep-testclient foot" "$(launchers)"
 # Current workspace remembered.
 xdotool key --clearmodifiers ctrl+alt+2; sleep 1
-check "bureau courant retenu" 1 "$(grep -c '^workspace 1' "$STATE")"
+check "current workspace remembered" 1 "$(grep -c '^workspace 1' "$STATE")"
 stop
 # Restart: the dock and workspace from state.kdl take precedence over waystep.kdl.
 KEEP_STATE=1 start "$OUT/dock.kdl" -c true
-shot 122-redemarre
-expect_fg "redémarrage : deux lanceurs, d'après state.kdl" 122-redemarre 1248 224
-check "redémarrage : bureau « Deux » rétabli" 1 "$(sed 's/\x1b\[[0-9;]*m//g' "$OUT/waystep-dock.log" | grep -c 'bureau index=1 name=Deux')"
-# Desktop icons: right click on foot → "Poser sur le bureau" (last entry,
-# after "Retirer du dock"; foot is the 4th tile since the reorder), then
+shot 122-restarted
+expect_fg "restart: two launchers, from state.kdl" 122-restarted 1248 224
+check "restart: workspace "Two" restored" 1 "$(sed 's/\x1b\[[0-9;]*m//g' "$OUT/waystep-dock.log" | grep -c 'workspace index=1 name=Two')"
+# Desktop icons: right click on foot → "Pin to desktop" (last entry,
+# after "Remove from dock"; foot is the 4th tile since the reorder), then
 # move, double-click launch, persistence.
 xdotool mousemove 1248 224 click 3; sleep 1
 click 1190 325
-check "menu de tuile : Poser sur le bureau (state.kdl)" 1 "$(grep -c '^ *icon "\?foot\b' "$STATE" 2>/dev/null)"
-check "… la tuile reste dans le dock" "waystep-testclient foot" "$(launchers)"
+check "tile menu: Pin to desktop (state.kdl)" 1 "$(grep -c '^ *icon "\?foot\b' "$STATE" 2>/dev/null)"
+check "… the tile stays in the dock" "waystep-testclient foot" "$(launchers)"
 icon_xy() { grep '^ *icon "\?foot\b' "$STATE" | sed -n 's/.* x=\(-\?[0-9]*\) y=\(-\?[0-9]*\).*/\1 \2/p'; }
 read -r IX IY <<<"$(icon_xy)"
-shot 123a-icone-bureau
-expect_fg "icône de bureau affichée" 123a-icone-bureau $((IX+32)) $((IY+32))
+shot 123a-icon-workspace
+expect_fg "desktop icon shown" 123a-icon-workspace $((IX+32)) $((IY+32))
 drag $((IX+32)) $((IY+32)) 400 300
 read -r JX JY <<<"$(icon_xy)"
-check "icône de bureau déplacée (state.kdl)" oui "$( [ "$JX $JY" != "$IX $IY" ] && [ $((JX+32-400)) -le 2 ] && [ $((400-JX-32)) -le 2 ] && echo oui || echo "non ($IX,$IY → $JX,$JY)")"
-shot 123b-icone-deplacee
-expect_fg "… dessinée à sa nouvelle place" 123b-icone-deplacee 400 300
+check "desktop icon moved (state.kdl)" yes "$( [ "$JX $JY" != "$IX $IY" ] && [ $((JX+32-400)) -le 2 ] && [ $((400-JX-32)) -le 2 ] && echo yes || echo "no ($IX,$IY → $JX,$JY)")"
+shot 123b-icon-moved
+expect_fg "… drawn at its new place" 123b-icon-moved 400 300
 FOOTS=$(pgrep -cx foot)
 dclick 400 300; sleep 1
-check "double-clic sur l'icône de bureau : lance foot" $((FOOTS+1)) "$(pgrep -cx foot)"
+check "double click on the desktop icon: launches foot" $((FOOTS+1)) "$(pgrep -cx foot)"
 pkill -nx foot
 # Persistence across a restart, at the same place.
 stop
 KEEP_STATE=1 start "$OUT/dock.kdl" -c true
-shot 123c-icone-redemarre
-expect_fg "redémarrage : icône de bureau rétablie" 123c-icone-redemarre 400 300
-check "… à la même place dans state.kdl" "$JX $JY" "$(icon_xy)"
+shot 123c-icon-restarted
+expect_fg "restart: desktop icon restored" 123c-icon-restarted 400 300
+check "… at the same place in state.kdl" "$JX $JY" "$(icon_xy)"
 # Tile dropped outside the dock: removed.
 drag 1248 160 600 400
-check "tuile lâchée hors du dock : retirée" "foot" "$(launchers)"
-# Right click → "Retirer du dock" (Remove from dock, 4th entry, after Launch,
-# New drawer and Settings…; "Poser sur le bureau" comes after it).
+check "tile dropped out of the dock: removed" "foot" "$(launchers)"
+# Right click → "Remove from dock" (4th entry, after Launch,
+# New drawer and Settings…; "Pin to desktop" comes after it).
 xdotool mousemove 1248 160 click 3; sleep 1
-shot 124-menu-tuile
+shot 124-menu-tile
 click 1190 241
-check "menu de tuile : Retirer du dock" "" "$(launchers)"
-# Window: "Garder dans le dock" (Keep in dock) from the window menu.
+check "tile menu: Remove from dock" "" "$(launchers)"
+# Window: "Keep in dock" from the window menu.
 client b window --color 3060c8
 wait_line b "^configure" 5 >/dev/null; sleep 1
-shot 125-fenetre
+shot 125-window
 # Position of B: in the screenshot (dock excluded), B's blue is isolated;
 # -trim gives the top-left corner of the content, so the title bar is
 # 11 px above it.
-read -r WX WY <<<"$(convert "$OUT/125-fenetre.png" -crop 1216x800+0+0 -fill black +opaque "$BLUE" -fill white -opaque "$BLUE" -trim -format "%X %Y" info: | tr -d '+')"
+read -r WX WY <<<"$(convert "$OUT/125-window.png" -crop 1216x800+0+0 -fill black +opaque "$BLUE" -fill white -opaque "$BLUE" -trim -format "%X %Y" info: | tr -d '+')"
 xdotool mousemove $((WX + 60)) $((WY - 11)) click 3; sleep 1
-shot 126-menu-fenetre
-# "Garder dans le dock": 8th entry (20 px each below the title).
+shot 126-menu-window
+# "Keep in dock": 8th entry (20 px each below the title).
 click $((WX + 60)) $((WY - 11 + 161))
-check "menu de fenêtre : Garder dans le dock" 1 "$(grep -c 'waystep-testclient' "$STATE")"
+check "window menu: Keep in dock" 1 "$(grep -c 'waystep-testclient' "$STATE")"
 stop
 
 # --- Settings panel of a dock icon (waystep-prefs --launcher N) --------------------
 # The panel of the first launcher ("foot") opens in its own window; the
-# "Commande" field is replaced, then Return ("Enregistrer"): the
+# "Command" field is replaced, then Return ("Save"): the
 # launcher changes in state.kdl and the session redraws the dock.
-echo "== Réglages d'une icône du dock"
+echo "== Settings of a dock icon"
 PREFS="$(dirname "$BIN")/waystep-prefs"
 if [ -x "$PREFS" ]; then
     cat >"$OUT/launcher.kdl" <<'KDL'
@@ -1088,16 +1088,16 @@ KDL
     WAYLAND_DISPLAY=$(socket) GSK_RENDERER=cairo "$PREFS" --launcher 0 >"$OUT/launcher-gui.log" 2>&1 &
     LPID=$!
     sleep 6
-    shot 200-reglages-icone
-    check "le panneau de réglages s'ouvre" vivant "$(kill -0 $LPID 2>/dev/null && echo vivant || echo mort)"
-    # The "Commande" field has the focus, its text selected: typing replaces
+    shot 200-settings-icon
+    check "the settings panel opens" alive "$(kill -0 $LPID 2>/dev/null && echo alive || echo dead)"
+    # The "Command" field has the focus, its text selected: typing replaces
     # it, Return saves (default button).
     xdotool type --delay 30 'foot -e "htop -d 5"'
     sleep 0.5
     xdotool key Return; sleep 2
-    check "« Enregistrer » : commande changée dans state.kdl" 1 \
+    check ""Save": command changed in state.kdl" 1 \
         "$(grep -c 'launcher foot -e "htop -d 5"' "$OUT/state.kdl" 2>/dev/null)"
-    check "… et le panneau se ferme" mort "$(kill -0 $LPID 2>/dev/null && echo vivant || echo mort)"
+    check "… and the panel closes" dead "$(kill -0 $LPID 2>/dev/null && echo alive || echo dead)"
     kill $LPID 2>/dev/null
     stop
 else
@@ -1109,7 +1109,7 @@ fi
 # vertically / horizontally"), bound to keys here. The usable area is
 # 1216×800 points (dock on the right); a decorated window loses 22 (title)
 # + 8 (resizebar) of height: full height = 770.
-echo "== Maximisation verticale et horizontale"
+echo "== Vertical and horizontal maximization"
 cat >"$OUT/max.kdl" <<'KDL'
 terminal "foot"
 balloons #false
@@ -1125,19 +1125,19 @@ wait_line mx "^keyboard-enter" 5 >/dev/null; sleep 1
 # (log emptied first: each step must produce its own configure)
 : >"$OUT/client-mx.log"
 xdotool key --clearmodifiers super+v
-expect_line "maximize-vertical : toute la hauteur, même largeur" mx "^configure 300 770 maximized=false"
+expect_line "maximize-vertical: full height, same width" mx "^configure 300 770 maximized=false"
 : >"$OUT/client-mx.log"
 xdotool key --clearmodifiers super+h
-expect_line "… puis horizontal : maximisée sur les deux axes" mx "^configure 1216 770 maximized=true"
+expect_line "… then horizontal: maximized on both axes" mx "^configure 1216 770 maximized=true"
 : >"$OUT/client-mx.log"
 xdotool key --clearmodifiers super+h
-expect_line "… à nouveau : taille libre retrouvée" mx "^configure 300 200 maximized=false"
+expect_line "… again: free size back" mx "^configure 300 200 maximized=false"
 : >"$OUT/client-mx.log"
 xdotool key --clearmodifiers super+h
-expect_line "maximize-horizontal : toute la largeur, même hauteur" mx "^configure 1216 200 maximized=false"
+expect_line "maximize-horizontal: full width, same height" mx "^configure 1216 200 maximized=false"
 : >"$OUT/client-mx.log"
 xdotool key --clearmodifiers super+h
-expect_line "… à nouveau : restaurée" mx "^configure 300 200 maximized=false"
+expect_line "… again: restored" mx "^configure 300 200 maximized=false"
 stop
 
 # --- Keyboard move/resize -----------------------------------------------------
@@ -1145,7 +1145,7 @@ stop
 # Return keeps, Escape puts the window back. Cascade placement: content at
 # (48,70), title y 48–70, so (60,59) is on the title bar until the window
 # moves 30 points to the right.
-echo "== Déplacement et redimensionnement au clavier"
+echo "== Moving and resizing with the keyboard"
 cat >"$OUT/kmove.kdl" <<'KDL'
 terminal "foot"
 placement "cascade"
@@ -1163,35 +1163,35 @@ xdotool key --clearmodifiers super+r; sleep 0.3
 : >"$OUT/client-km.log"
 xdotool key Right Right Right; sleep 0.3
 xdotool key ctrl+Down ctrl+Down ctrl+Down ctrl+Down ctrl+Down; sleep 0.5
-expect_no_line "les flèches ne vont pas à l'application" km "^key "
-expect_line "Ctrl+flèches : redimensionnée (300 × 250)" km "^configure 300 250"
+expect_no_line "arrows do not go to the application" km "^key "
+expect_line "Ctrl+arrows: resized (300 × 250)" km "^configure 300 250"
 xdotool key Return; sleep 0.5
-shot 190-deplacee
-check "flèches : déplacée de 30 points" "$BG" "$(pixel 190-deplacee 60 59)"
-check "… son contenu aussi (bord droit passé de 348 à 378)" "$GREEN" "$(pixel 190-deplacee 365 100)"
+shot 190-moved
+check "arrows: moved by 30 points" "$BG" "$(pixel 190-moved 60 59)"
+check "… its content too (right edge from 348 to 378)" "$GREEN" "$(pixel 190-moved 365 100)"
 # Escape: back where it was.
 xdotool key --clearmodifiers super+r; sleep 0.3
 xdotool key Down Down Down Down Down; sleep 0.5
-shot 191-descendue
-check "… descendue de 50 points (contenu à partir de y 120)" "$BG" "$(pixel 191-descendue 200 95)"
+shot 191-moved-down
+check "… moved down by 50 points (content from y 120)" "$BG" "$(pixel 191-moved-down 200 95)"
 xdotool key Escape; sleep 0.5
-shot 192-annule
-check "Échap : la fenêtre revient à sa place" "$GREEN" "$(pixel 192-annule 200 95)"
+shot 192-cancelled
+check "Escape: the window goes back to its place" "$GREEN" "$(pixel 192-cancelled 200 95)"
 : >"$OUT/client-km.log"
 xdotool key a; sleep 0.5
-expect_line "… et le clavier retourne à l'application" km "^key "
+expect_line "… and the keyboard goes back to the application" km "^key "
 stop
 
 # --- Workspaces on the fly ------------------------------------------------------
 # Clip menu (right click on the Clip, tile 1 of the dock): the workspaces,
-# "Replier", "Attirer", then "Nouveau bureau", "Supprimer le dernier
-# bureau", "Renommer le bureau…". Driven by keyboard (first ↓ = first
+# "Collapse icons", "Autoattract icons", then "New workspace", "Remove
+# last workspace", "Rename workspace…". Driven by keyboard (first ↓ = first
 # entry). Each change is written to the `workspaces` line of the file.
-echo "== Bureaux à la volée (menu du Clip)"
+echo "== Workspaces on the fly (Clip menu)"
 cat >"$OUT/wsedit.kdl" <<'KDL'
 terminal "foot"
 balloons #false
-workspaces "Un" "Deux"
+workspaces "One" "Two"
 binds {
     "Ctrl+Alt+Q" { quit; }
 }
@@ -1205,18 +1205,18 @@ clip_menu() { # number of ↓
     xdotool key Return; sleep 1
 }
 clip_menu 5
-check "« Nouveau bureau » : un troisième bureau, retenu" 1 \
-    "$(grep -cE '^workspaces Un Deux "?Bureau 3"?$' "$OUT/wsedit.kdl")"
-check "… et affiché" 1 \
-    "$(sed 's/\x1b\[[0-9;]*m//g' "$OUT/waystep-wsedit.log" | grep -c 'bureau index=2')"
+check ""New workspace": a third workspace, saved" 1 \
+    "$(grep -cE '^workspaces One Two "?Workspace 3"?$' "$OUT/wsedit.kdl")"
+check "… and shown" 1 \
+    "$(sed 's/\x1b\[[0-9;]*m//g' "$OUT/waystep-wsedit.log" | grep -c 'workspace index=2')"
 clip_menu 8
 xdotool key BackSpace BackSpace BackSpace BackSpace BackSpace BackSpace BackSpace BackSpace
-xdotool type --delay 50 "Atelier"
+xdotool type --delay 50 "Workshop"
 xdotool key Return; sleep 1
-check "« Renommer le bureau… » : nom tapé au clavier, retenu" 1 \
-    "$(grep -cE '^workspaces Un Deux "?Atelier"?$' "$OUT/wsedit.kdl")"
+check ""Rename workspace…": name typed on the keyboard, saved" 1 \
+    "$(grep -cE '^workspaces One Two "?Workshop"?$' "$OUT/wsedit.kdl")"
 clip_menu 7
-check "« Supprimer le dernier bureau »" 1 "$(grep -cE '^workspaces Un Deux$' "$OUT/wsedit.kdl")"
+check ""Remove last workspace"" 1 "$(grep -cE '^workspaces One Two$' "$OUT/wsedit.kdl")"
 stop
 
 # --- Application attributes (app blocks) -------------------------------------
@@ -1224,12 +1224,12 @@ stop
 # they appear. With cascade placement, a decorated window has its content at
 # (48,70) and its title at y 48–70; without a titlebar, the content starts
 # at (48,48), so the pixel (60,59) shows the window's own color.
-echo "== Attributs des applications"
+echo "== Application attributes"
 cat >"$OUT/attrs.kdl" <<'KDL'
 terminal "foot"
 placement "cascade"
 balloons #false
-workspaces "Un" "Deux"
+workspaces "One" "Two"
 binds {
     "Ctrl+Alt+Q" { quit; }
     "Ctrl+Alt+2" { workspace 2; }
@@ -1241,19 +1241,19 @@ KDL
 start "$OUT/attrs.kdl" -c true
 client at1 window --color 3a7d44
 wait_line at1 "^configure" 5 >/dev/null; sleep 1
-shot 180-sans-titre
-check "no-titlebar : pas de barre de titre" "$GREEN" "$(pixel 180-sans-titre 60 59)"
+shot 180-no-title
+check "no-titlebar: no title bar" "$GREEN" "$(pixel 180-no-title 60 59)"
 stop
 # workspace 2: the window opens on the second workspace, without focus.
 sed -i 's/    no-titlebar/    workspace 2/' "$OUT/attrs.kdl"
 start "$OUT/attrs.kdl" -c true
 client at2 window --color 3a7d44
 wait_line at2 "^configure" 5 >/dev/null; sleep 1
-shot 181-autre-bureau
-check "workspace 2 : la fenêtre n'est pas sur le bureau courant" "$BG" "$(pixel 181-autre-bureau 100 150)"
+shot 181-other-workspace
+check "workspace 2: the window is not on the current workspace" "$BG" "$(pixel 181-other-workspace 100 150)"
 xdotool key --clearmodifiers ctrl+alt+2; sleep 1
-shot 182-bureau-2
-check "… mais sur le bureau 2" "$GREEN" "$(pixel 182-bureau-2 100 150)"
+shot 182-workspace-2
+check "… but on workspace 2" "$GREEN" "$(pixel 182-workspace-2 100 150)"
 stop
 # Window menu → Options: "Always on top", then "Remember for this
 # application" writes the app block. Options is the 7th entry of the window
@@ -1270,7 +1270,7 @@ xdotool mousemove 150 59 click 3; sleep 0.8
 xdotool mousemove 900 700; sleep 0.3
 xdotool key Down Down Down Down Down Down Down Right; sleep 0.4
 xdotool key Down Down Down Down Down Return; sleep 1
-check "« Retenir pour cette application » écrit le bloc app" 1 \
+check ""Remember for this application" writes the app block" 1 \
     "$(sed -n '/^app "\?waystep-testclient/,/^}/p' "$OUT/attrs.kdl" | grep -c 'keep-on-top')"
 stop
 
@@ -1279,7 +1279,7 @@ stop
 # We check that it is written to the configuration and, for three of them,
 # the color of the active title bar. `balloons #false` turns off the help
 # balloons, which could cover the measured points.
-echo "== Thèmes : choix dans le menu, appliqué aussitôt"
+echo "== Themes: chosen in the menu, applied at once"
 cat >"$OUT/themes.kdl" <<'KDL'
 terminal "foot"
 placement "cascade"
@@ -1310,12 +1310,12 @@ for t in next brushed-metal fedora debian ubuntu mint manjaro arch; do
     n=$((n + 1))
     pick_theme $n
     shot "16$n-theme-$t"
-    check "thème $t : retenu dans la configuration" 1 "$(grep -cE "^theme \"?$t\"?$" "$OUT/themes.kdl")"
+    check "theme $t: saved in the configuration" 1 "$(grep -cE "^theme \"?$t\"?$" "$OUT/themes.kdl")"
 done
 # Active title bar (content at 48,70: title y 48–70) in the theme's colors.
-check "Ubuntu : barre de titre aubergine" "srgb(94,39,80)" "$(pixel 165-theme-ubuntu 80 59)"
-check "Arch : barre de titre bleu Arch" "srgb(23,147,209)" "$(pixel 168-theme-arch 80 59)"
-check "NeXT : barre de titre noire" "srgb(0,0,0)" "$(pixel 161-theme-next 80 59)"
+check "Ubuntu: aubergine title bar" "srgb(94,39,80)" "$(pixel 165-theme-ubuntu 80 59)"
+check "Arch: Arch blue title bar" "srgb(23,147,209)" "$(pixel 168-theme-arch 80 59)"
+check "NeXT: black title bar" "srgb(0,0,0)" "$(pixel 161-theme-next 80 59)"
 # The theme checked in the menu follows the choice.
 xdotool mousemove 900 400 click 3; sleep 0.8
 xdotool key Down Down Down Down Down Right; sleep 0.4
@@ -1329,11 +1329,11 @@ stop
 # pointer moves over the desktop), Alt-Tab switcher, application appicon
 # menu (Hide), bottom-left hot corner that switches to the next workspace
 # after 200 ms. The workspace switch is read from Waystep's log.
-echo "== Focus : Alt-Tab, survol, coins actifs, appicons d'application"
+echo "== Focus: Alt-Tab, hover, hot corners, application appicons"
 cat >"$OUT/focus.kdl" <<'KDL'
 terminal "foot"
 placement "cascade"
-workspaces "Un" "Deux"
+workspaces "One" "Two"
 balloons #false
 focus-mode "sloppy"
 hot-corners {
@@ -1354,28 +1354,28 @@ wait_line fb "^keyboard-enter" 5 >/dev/null; sleep 1
 xdotool mousemove 900 600; sleep 0.5
 : >"$OUT/client-fa.log"
 xdotool keydown alt key Tab; sleep 0.8
-shot 150-selecteur
-expect_fg "Alt-Tab : sélecteur affiché au centre" 150-selecteur 608 400
+shot 150-switcher
+expect_fg "Alt-Tab: switcher shown in the center" 150-switcher 608 400
 xdotool keyup alt; sleep 1
-expect_line "relâcher Alt : la fenêtre choisie prend le focus" fa "^keyboard-enter"
+expect_line "releasing Alt: the chosen window takes the focus" fa "^keyboard-enter"
 # Focus on hover: B (content 80–380 × 102–302, A raised on top up to 348,270) hovered.
 : >"$OUT/client-fb.log"
 xdotool mousemove 370 290; sleep 1
-expect_line "survol : la fenêtre sous le pointeur prend le focus" fb "^keyboard-enter"
+expect_line "hover: the window under the pointer takes the focus" fb "^keyboard-enter"
 # Application appicon (a single application: waystep-testclient).
 xdotool mousemove 32 700; sleep 0.3
 xdotool mousemove 32 768 click 3; sleep 1
-shot 151-menu-appli
-# Menu kept on screen (y 678–800): Lancer/Launch (710), Cacher/Hide (730).
+shot 151-menu-app
+# Menu kept on screen (y 678–800): Launch (710), Hide (730).
 click 32 728
-shot 152-cachee
-check "« Cacher » : les fenêtres de l'application disparaissent" "$BG" "$(pixel 152-cachee 370 290)"
+shot 152-hidden
+check ""Hide": the application's windows disappear" "$BG" "$(pixel 152-hidden 370 290)"
 dclick 32 768
-shot 153-montree
-check "double-clic sur l'appicon : l'application revient" "$BLUE" "$(pixel 153-montree 370 290)"
+shot 153-shown
+check "double click on the appicon: the application comes back" "$BLUE" "$(pixel 153-shown 370 290)"
 # Bottom-left hot corner: next workspace.
 xdotool mousemove 0 799; sleep 1
-check "coin actif : bureau suivant" 1 "$(sed 's/\x1b\[[0-9;]*m//g' "$OUT/waystep-focus.log" | grep -c 'bureau index=1 name=Deux')"
+check "hot corner: next workspace" 1 "$(sed 's/\x1b\[[0-9;]*m//g' "$OUT/waystep-focus.log" | grep -c 'workspace index=1 name=Two')"
 xdotool mousemove 600 400; sleep 0.5
 stop
 
@@ -1384,10 +1384,10 @@ stop
 # them. A drawer is a dock tile that opens as a row of icons to the left.
 # Each change is checked on screen and in state.kdl (`clip` block,
 # `drawer` node).
-echo "== Clip et tiroirs"
+echo "== Clip and drawers"
 cat >"$OUT/rows.kdl" <<'KDL'
 terminal "foot"
-workspaces "Un" "Deux"
+workspaces "One" "Two"
 balloons #false
 binds {
     "Ctrl+Alt+Q" { quit; }
@@ -1402,54 +1402,54 @@ STATE="$OUT/state.kdl"
 start "$OUT/rows.kdl" -c true
 client r window --color 3060c8
 wait_line r "^configure" 5 >/dev/null; sleep 1
-shot 130-appli
-expect_fg "appicon d'application lancée sans tuile" 130-appli 32 768
+shot 130-app
+expect_fg "appicon of an application launched without a tile" 130-app 32 768
 # Application appicon dropped on the Clip: kept by the workspace's Clip.
 drag 32 768 1248 96
-check "appicon glissée sur le Clip : retenue dans state.kdl" 1 "$(sed -n '/^clip/,/^}/p' "$STATE" | grep -c 'waystep-testclient')"
+check "appicon dragged onto the Clip: saved in state.kdl" 1 "$(sed -n '/^clip/,/^}/p' "$STATE" | grep -c 'waystep-testclient')"
 shot 131-clip
-expect_fg "… icône à gauche du Clip" 131-clip 1184 96
-expect_bg "… plus d'appicon en bas de l'écran" 131-clip 32 768
+expect_fg "… icon to the left of the Clip" 131-clip 1184 96
+expect_bg "… no more appicon at the bottom of the screen" 131-clip 32 768
 xdotool key --clearmodifiers ctrl+alt+2; sleep 1
-shot 132-bureau2
-expect_bg "Clip d'un autre bureau : vide" 132-bureau2 1184 96
+shot 132-workspace2
+expect_bg "Clip of another workspace: empty" 132-workspace2 1184 96
 xdotool key --clearmodifiers ctrl+alt+1; sleep 1
 dclick 1248 96
-shot 133-replie
-expect_bg "double-clic sur le Clip : icônes repliées" 133-replie 1184 96
-check "… retenu dans state.kdl" 1 "$(grep -c '^clip collapsed=#true' "$STATE")"
+shot 133-collapsed
+expect_bg "double click on the Clip: icons collapsed" 133-collapsed 1184 96
+check "… saved in state.kdl" 1 "$(grep -c '^clip collapsed=#true' "$STATE")"
 dclick 1248 96
-shot 134-deplie
-expect_fg "… et dépliées" 134-deplie 1184 96
+shot 134-expanded
+expect_fg "… and expanded" 134-expanded 1184 96
 drag 1184 96 600 400
-check "icône lâchée hors du Clip : retirée" 0 "$(sed -n '/^clip/,/^}/p' "$STATE" | grep -c 'waystep-testclient')"
-# Drawer: menu of the foot tile → "Nouveau tiroir" (New drawer, 2nd entry).
+check "icon dropped out of the Clip: removed" 0 "$(sed -n '/^clip/,/^}/p' "$STATE" | grep -c 'waystep-testclient')"
+# Drawer: menu of the foot tile → "New drawer" (2nd entry).
 xdotool mousemove 1248 160 click 3; sleep 1
 click 1190 201
-check "nouveau tiroir dans state.kdl" 1 "$(grep -c 'drawer ' "$STATE")"
-shot 135-tiroir
-expect_fg "… tuile du tiroir après foot" 135-tiroir 1248 224
+check "new drawer in state.kdl" 1 "$(grep -c 'drawer ' "$STATE")"
+shot 135-drawer
+expect_fg "… drawer tile after foot" 135-drawer 1248 224
 drag 32 768 1248 224
-check "appicon glissée dans le tiroir ouvert" 1 "$(sed -n '/drawer /,/}/p' "$STATE" | grep -c 'waystep-testclient')"
-shot 136-tiroir-plein
-expect_fg "… icône dans le tiroir" 136-tiroir-plein 1184 224
+check "appicon dragged into the open drawer" 1 "$(sed -n '/drawer /,/}/p' "$STATE" | grep -c 'waystep-testclient')"
+shot 136-drawer-full
+expect_fg "… icon in the drawer" 136-drawer-full 1184 224
 click 1248 224
-shot 137-ferme
-expect_bg "clic sur le tiroir : refermé" 137-ferme 1184 224
+shot 137-closed
+expect_bg "click on the drawer: closed" 137-closed 1184 224
 click 1248 224
-shot 138-ouvert
-expect_fg "… et rouvert" 138-ouvert 1184 224
+shot 138-open
+expect_fg "… and opened again" 138-open 1184 224
 stop
 
 # --- Edges: snapping and workspace switching ---------------------------------
 # A window moved close to a screen edge sticks to it (snapping). Pushed
 # against the right edge longer than `edge-workspace-delay` (300 ms), it
 # moves to the next workspace together with the pointer.
-echo "== Bords : attraction et changement de bureau"
+echo "== Edges: resistance and workspace switching"
 cat >"$OUT/edges.kdl" <<'KDL'
 terminal "foot"
 placement "cascade"
-workspaces "Un" "Deux"
+workspaces "One" "Two"
 balloons #false
 edge-workspace-delay 300
 binds {
@@ -1462,14 +1462,14 @@ wait_line e "^configure" 5 >/dev/null; sleep 1
 # Content at (48,70): dragged 43 pt to the left, edge 5 pt from the
 # screen → stuck to the edge (10 pt snapping by default).
 xdotool keydown alt; drag 200 200 157 200; xdotool keyup alt
-shot 140-attraction
-check "attraction : la fenêtre se colle au bord gauche" "$BLUE" "$(pixel 140-attraction 1 200)"
+shot 140-resistance
+check "resistance: the window sticks to the left edge" "$BLUE" "$(pixel 140-resistance 1 200)"
 # Pushed against the right edge: next workspace, the window follows.
 xdotool keydown alt mousemove 200 200 mousedown 1 mousemove 700 200 mousemove 1279 200; sleep 1.2
 xdotool mouseup 1 keyup alt; sleep 1
-check "fenêtre poussée au bord droit : bureau « Deux »" 1 "$(sed 's/\x1b\[[0-9;]*m//g' "$OUT/waystep-edges.log" | grep -c 'bureau index=1 name=Deux')"
-shot 141-bureau2
-check "… la fenêtre suit sur le nouveau bureau" "$BLUE" "$(pixel 141-bureau2 900 400)"
+check "window pushed to the right edge: workspace "Two"" 1 "$(sed 's/\x1b\[[0-9;]*m//g' "$OUT/waystep-edges.log" | grep -c 'workspace index=1 name=Two')"
+shot 141-workspace2
+check "… the window follows on the new workspace" "$BLUE" "$(pixel 141-workspace2 900 400)"
 stop
 
 # --- Window Maker import (waystep import-wmaker) -----------------------------
@@ -1491,10 +1491,10 @@ cat >"$GS/WindowMaker" <<'EOF'
 }
 EOF
 cat >"$GS/WMRootMenu" <<'EOF'
-("Mon menu",
-  ("Terminal X", EXEC, "foot -T 'mon terminal'"),
-  ("Bureaux", WORKSPACE_MENU),
-  ("Session", ("Quitter", EXIT)))
+("My menu",
+  ("Terminal X", EXEC, "foot -T 'my terminal'"),
+  ("Workspaces", WORKSPACE_MENU),
+  ("Session", ("Exit", EXIT)))
 EOF
 cat >"$GS/WMState" <<'EOF'
 {
@@ -1505,30 +1505,30 @@ cat >"$GS/WMState" <<'EOF'
       { Command = "waystep-testclient window --color 3060c8"; Name = waystep-testclient.waystep-testclient; Position = "0,1"; }
     );
   };
-  Workspaces = ( { Name = "Travail"; }, { Name = "Web"; } );
+  Workspaces = ( { Name = "Work"; }, { Name = "Web"; } );
 }
 EOF
-printf 'terminal "foot"\n// à garder\nbinds {\n    "Ctrl+Alt+Q" { quit; }\n}\n' >"$OUT/import.kdl"
+printf 'terminal "foot"\n// keep me\nbinds {\n    "Ctrl+Alt+Q" { quit; }\n}\n' >"$OUT/import.kdl"
 rm -f "$OUT/state.kdl" "$OUT/import.kdl.before-import"
 IMPORT=$("$BIN" import-wmaker --config "$OUT/import.kdl" "$GS" 2>&1)
-check "import-wmaker : réussi" 0 $?
-check "… configuration valide" ok "$("$BIN" --config "$OUT/import.kdl" --check-config >/dev/null 2>&1 && echo ok)"
-check "… sauvegarde de l'ancienne" 1 "$(ls "$OUT/import.kdl.before-import" 2>/dev/null | wc -l)"
-check "… commentaires et raccourcis gardés" 2 "$(grep -c '// à garder\|Ctrl+Alt+Q' "$OUT/import.kdl")"
-check "… raccourcis repris" 2 "$(grep -c 'Alt+Ctrl+Right\|Alt+2' "$OUT/import.kdl")"
-check "… placement, bureaux, menu" 3 "$(grep -c '^placement center\|^workspaces Travail Web\|^menu "Mon menu"' "$OUT/import.kdl")"
-check "… dock dans state.kdl, dans l'ordre" "waystep-testclient foot" "$(STATE="$OUT/state.kdl"; grep '^ *launcher ' "$STATE" | awk '{print $2}' | tr -d '"' | tr '\n' ' ' | sed 's/ $//')"
-check "… ce qui manque est signalé" 1 "$(echo "$IMPORT" | grep -c 'RootMenuKey')"
+check "import-wmaker: succeeded" 0 $?
+check "… configuration valid" ok "$("$BIN" --config "$OUT/import.kdl" --check-config >/dev/null 2>&1 && echo ok)"
+check "… backup of the old one" 1 "$(ls "$OUT/import.kdl.before-import" 2>/dev/null | wc -l)"
+check "… comments and shortcuts kept" 2 "$(grep -c '// keep me\|Ctrl+Alt+Q' "$OUT/import.kdl")"
+check "… shortcuts imported" 2 "$(grep -c 'Alt+Ctrl+Right\|Alt+2' "$OUT/import.kdl")"
+check "… placement, workspaces, menu" 3 "$(grep -c '^placement center\|^workspaces Work Web\|^menu "My menu"' "$OUT/import.kdl")"
+check "… dock in state.kdl, in order" "waystep-testclient foot" "$(STATE="$OUT/state.kdl"; grep '^ *launcher ' "$STATE" | awk '{print $2}' | tr -d '"' | tr '\n' ' ' | sed 's/ $//')"
+check "… what is missing is reported" 1 "$(echo "$IMPORT" | grep -c 'RootMenuKey')"
 # Real session with the result: two launchers in the dock (foot and the
 # test client; the logo is not a launcher) and the imported root menu,
-# recognized by OCR ("Mon menu").
+# recognized by OCR ("My menu").
 KEEP_STATE=1 start "$OUT/import.kdl" -c true
 shot 130-import
-expect_fg "session avec l'import : deux lanceurs au dock" 130-import 1248 224
-expect_bg "… pas de troisième" 130-import 1248 288
+expect_fg "session with the import: two launchers in the dock" 130-import 1248 224
+expect_bg "… no third one" 130-import 1248 288
 xdotool mousemove 600 400 click 3; sleep 1
 shot 131-import-menu
-check "… menu racine importé" ok "$(find_word "$OUT/131-import-menu.png" Mon | grep -q . && echo ok)"
+check "… root menu imported" ok "$(find_word "$OUT/131-import-menu.png" My | grep -q . && echo ok)"
 xdotool key Escape; sleep 0.5
 stop
 
@@ -1538,14 +1538,14 @@ stop
 # Flatpak). The 8 sensitive protocols must be visible to the first and
 # hidden from the second, which keeps the ordinary protocols
 # (xdg_wm_base).
-echo "== Applications isolées (wp-security-context-v1)"
+echo "== Sandboxed applications (wp-security-context-v1)"
 start "$OUT/dock.kdl" -c true
 NORMAL=$(WAYLAND_DISPLAY=$(socket) "$TESTCLIENT" globals)
 SANDBOXED=$(WAYLAND_DISPLAY=$(socket) "$TESTCLIENT" sandbox)
 SENSITIVE='ext_session_lock_manager_v1|zwlr_screencopy_manager_v1|zwlr_output_manager_v1|zwlr_layer_shell_v1|zwlr_foreign_toplevel_manager_v1|ext_foreign_toplevel_list_v1|waystep_dockapp_manager_v1|wp_security_context_manager_v1'
-check "client ordinaire : protocoles sensibles visibles" 8 "$(echo "$NORMAL" | grep -cE "global ($SENSITIVE)$")"
-check "client isolé : connecté par le bac à sable" ok "$(echo "$SANDBOXED" | grep -q 'global xdg_wm_base' && echo ok || echo "$SANDBOXED" | head -3)"
-check "… aucun protocole sensible visible" 0 "$(echo "$SANDBOXED" | grep -cE "global ($SENSITIVE)$")"
+check "ordinary client: sensitive protocols visible" 8 "$(echo "$NORMAL" | grep -cE "global ($SENSITIVE)$")"
+check "sandboxed client: connected through the sandbox" ok "$(echo "$SANDBOXED" | grep -q 'global xdg_wm_base' && echo ok || echo "$SANDBOXED" | head -3)"
+check "… no sensitive protocol visible" 0 "$(echo "$SANDBOXED" | grep -cE "global ($SENSITIVE)$")"
 stop
 
 # --- Lock keys: event stream, toggle-lock, cnslock ---------------------------
@@ -1553,7 +1553,7 @@ stop
 # (`event locks …`, sent at subscription then at each change) and
 # switches a lock on `waystep msg toggle-lock`, which the cnslock
 # dock-app uses for its clicks.
-echo "== Verrous du clavier (event locks, toggle-lock)"
+echo "== Lock keys (event locks, toggle-lock)"
 start "$OUT/dock.kdl" -c true
 SOCK="$XDG_RUNTIME_DIR/waystep-$(socket).sock"
 python3 -c '
@@ -1575,10 +1575,10 @@ sleep 1
 WAYLAND_DISPLAY=$(socket) "$BIN" msg toggle-lock caps >/dev/null
 sleep 0.5
 WAYLAND_DISPLAY=$(socket) "$BIN" msg toggle-lock caps >/dev/null
-check "toggle-lock : verrou inconnu refusé" 1 "$(WAYLAND_DISPLAY=$(socket) "$BIN" msg toggle-lock shift >/dev/null 2>&1; echo $?)"
+check "toggle-lock: unknown lock refused" 1 "$(WAYLAND_DISPLAY=$(socket) "$BIN" msg toggle-lock shift >/dev/null 2>&1; echo $?)"
 wait $SUB
-check "abonnement : état des verrous envoyé d'emblée" "event locks num=0 caps=0 scroll=0" "$(sed -n 2p "$OUT/locks.log")"
-check "toggle-lock caps : Caps Lock allumé puis éteint" "caps=1 caps=0" "$(grep -o 'caps=[01]' "$OUT/locks.log" | sed -n '2,3p' | tr '\n' ' ' | sed 's/ $//')"
+check "subscription: lock state sent at once" "event locks num=0 caps=0 scroll=0" "$(sed -n 2p "$OUT/locks.log")"
+check "toggle-lock caps: Caps Lock on then off" "caps=1 caps=0" "$(grep -o 'caps=[01]' "$OUT/locks.log" | sed -n '2,3p' | tr '\n' ' ' | sed 's/ $//')"
 stop
 
 exit $fail

@@ -1,6 +1,6 @@
 [package]
 name = "waystep-render"
-description = "Dessin des éléments de Waystep (décorations, tuiles) au scale de la sortie"
+description = "Drawing of Waystep's elements (decorations, tiles) at the output scale"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

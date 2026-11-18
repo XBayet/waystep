@@ -13,11 +13,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Le workspace compile désormais ~40 binaires plus la pile DBus de
-      # zbus : le disque du runner (environ 14 Go utiles) déborde si on ne
-      # retire pas les toolchains préinstallées inutiles (Android, .NET,
-      # Haskell, CodeQL…), qui occupent plusieurs Go.
-      - name: Libération d'espace disque
+      # The workspace now builds ~40 binaries plus zbus's DBus stack: the
+      # runner's disk (about 14 GB usable) overflows unless the useless
+      # preinstalled toolchains (Android, .NET, Haskell, CodeQL…), which
+      # take several GB, are removed.
+      - name: Free disk space
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
             /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift \
@@ -25,7 +25,7 @@ jobs:
           sudo docker image prune -af || true
           df -h /
 
-      - name: Dépendances système
+      - name: System dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 libudev-dev \
@@ -48,20 +48,20 @@ jobs:
       - name: Tests
         run: cargo test --workspace
 
-      - name: Test fumée (Xvfb)
+      - name: Smoke test (Xvfb)
         run: cargo build --workspace && scripts/smoke.sh
 
-      - name: Tests des fonctions (Xvfb)
+      - name: Feature tests (Xvfb)
         run: scripts/features.sh
 
-      - name: Journaux en cas d'échec
+      - name: Logs on failure
         if: failure()
         run: |
           for f in smoke-out/waystep-*.log; do
             echo "=== $f"; grep -v 'GL_\|EGL_' "$f" | tail -40
           done
 
-      - name: Captures du test fumée
+      - name: Smoke test screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:

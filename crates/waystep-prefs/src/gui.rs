@@ -82,6 +82,7 @@ use waystep_config::{
     Config, ConfigEditor, ConfigError, Keyboard, Language, Launcher, OutputConfig, OutputMode,
     OutputTransform, Placement,
 };
+use waystep_i18n::tr;
 use waystep_prefs::{locales, outputs, printers, session, xkb};
 
 /// GTK application identifier (reverse domain name form). Among other
@@ -139,13 +140,14 @@ impl Prefs {
         state.dock = Some(launchers);
         state.dockapps = Some(dockapps);
         if let Err(err) = state.save(&path) {
-            self.toast(&format!("Dock non enregistré : {err}"));
+            self.toast(&tr("Dock not saved: {err}").replace("{err}", &err.to_string()));
             return;
         }
         if let Err(err) = session::reload() {
-            self.toast(&format!(
-                "Enregistré ; sera appliqué au prochain démarrage ({err})"
-            ));
+            self.toast(
+                &tr("Saved; will be applied at the next start ({err})")
+                    .replace("{err}", &err.to_string()),
+            );
         }
     }
 
@@ -180,15 +182,16 @@ impl Prefs {
             // `drop` releases the borrow before going on: the `RefCell` must
             // be free if other code accesses it in what follows.
             drop(editor);
-            self.toast(&format!("Réglage refusé : {err}"));
+            self.toast(&tr("Setting refused: {err}").replace("{err}", &err.to_string()));
             return false;
         }
         drop(editor);
         // Step 3: reload by the session; its failure undoes nothing.
         if let Err(err) = session::reload() {
-            self.toast(&format!(
-                "Enregistré ; sera appliqué au prochain démarrage ({err})"
-            ));
+            self.toast(
+                &tr("Saved; will be applied at the next start ({err})")
+                    .replace("{err}", &err.to_string()),
+            );
         }
         true
     }
@@ -212,16 +215,17 @@ pub fn run() -> glib::ExitCode {
 /// be rebuilt from its name.
 type PageBuilder = fn(&Rc<Prefs>) -> gtk::Widget;
 
-/// Window pages, in sidebar order: internal name, displayed title,
+/// Window pages, in sidebar order: internal name, displayed title
+/// (English, translated with `tr` when shown),
 /// builder.
 const PAGES: [(&str, &str, PageBuilder); 7] = [
-    ("screens", "Écrans", screens_page),
-    ("keyboard", "Clavier", keyboard_page),
-    ("language", "Langue et région", language_page),
-    ("printers", "Imprimantes", printers_page),
-    ("windows", "Fenêtres et bureaux", windows_page),
+    ("screens", "Displays", screens_page),
+    ("keyboard", "Keyboard", keyboard_page),
+    ("language", "Language & Region", language_page),
+    ("printers", "Printers", printers_page),
+    ("windows", "Windows & Workspaces", windows_page),
     ("dock", "Dock", dock_page),
-    ("general", "Général", general_page),
+    ("general", "General", general_page),
 ];
 
 /// Builds the window (handler of the `activate` signal).
@@ -233,7 +237,7 @@ fn build(app: &adw::Application) {
     let editor = match ConfigEditor::open(&path) {
         Ok(e) => e,
         Err(err) => {
-            eprintln!("configuration illisible ({}) : {err}", path.display());
+            eprintln!("unreadable configuration ({}): {err}", path.display());
             match ConfigEditor::open(std::path::Path::new("/nonexistent/waystep.kdl")) {
                 Ok(e) => e,
                 Err(_) => return,
@@ -259,7 +263,7 @@ fn build(app: &adw::Application) {
         let holder = gtk::Box::new(gtk::Orientation::Vertical, 0);
         holder.set_vexpand(true);
         holder.append(&builder(&prefs));
-        stack.add_titled(&holder, Some(name), title);
+        stack.add_titled(&holder, Some(name), tr(title));
     }
     // Step 3: assembly: sidebar, separator and pages, inside the
     // notification area, under a header bar.
@@ -279,7 +283,7 @@ fn build(app: &adw::Application) {
 
     let window = adw::ApplicationWindow::builder()
         .application(app)
-        .title("Préférences de Waystep")
+        .title(tr("Waystep Preferences"))
         .default_width(900)
         .default_height(640)
         .content(&view)
@@ -370,9 +374,9 @@ fn scrolled(page: adw::PreferencesPage) -> gtk::Widget {
 
 /// Offered orientations: label and matching rotation.
 const ROTATIONS: [(&str, outputs::Transform); 4] = [
-    ("Paysage", outputs::Transform::Normal),
+    ("Landscape", outputs::Transform::Normal),
     ("Portrait (90°)", outputs::Transform::_90),
-    ("Paysage retourné (180°)", outputs::Transform::_180),
+    ("Landscape flipped (180°)", outputs::Transform::_180),
     ("Portrait (270°)", outputs::Transform::_270),
 ];
 
@@ -426,8 +430,8 @@ fn screens_page(p: &Rc<Prefs>) -> gtk::Widget {
         Ok(h) => h,
         Err(err) => {
             let g = group(
-                "Écrans",
-                Some(&format!("Impossible de lire les écrans : {err}")),
+                tr("Displays"),
+                Some(&tr("Cannot read the displays: {err}").replace("{err}", &err.to_string())),
             );
             page.add(&g);
             return scrolled(page);
@@ -447,7 +451,7 @@ fn screens_page(p: &Rc<Prefs>) -> gtk::Widget {
                     .iter()
                     .map(|m| {
                         if m.preferred {
-                            format!("{} (recommandée)", m.label())
+                            tr("{} (recommended)").replacen("{}", &m.label().to_string(), 1)
                         } else {
                             m.label()
                         }
@@ -457,17 +461,18 @@ fn screens_page(p: &Rc<Prefs>) -> gtk::Widget {
                     .current
                     .and_then(|c| head.modes.iter().position(|m| *m == c))
                     .unwrap_or(0);
-                let mode = combo("Résolution", &labels, current);
-                let rot_labels: Vec<String> = ROTATIONS.iter().map(|r| r.0.to_owned()).collect();
+                let mode = combo(tr("Resolution"), &labels, current);
+                let rot_labels: Vec<String> =
+                    ROTATIONS.iter().map(|r| tr(r.0).to_owned()).collect();
                 let rot_now = ROTATIONS
                     .iter()
                     .position(|r| r.1 == head.transform)
                     .unwrap_or(0);
-                let rotation = combo("Orientation", &rot_labels, rot_now);
+                let rotation = combo(tr("Orientation"), &rot_labels, rot_now);
                 // Same bounds as the configuration (1 to 4).
-                let scale = spin("Échelle", 1.0, 4.0, 0.25, head.scale, 2);
+                let scale = spin(tr("Scale"), 1.0, 4.0, 0.25, head.scale, 2);
                 let x = spin(
-                    "Position horizontale",
+                    tr("Horizontal position"),
                     -16384.0,
                     16384.0,
                     1.0,
@@ -475,7 +480,7 @@ fn screens_page(p: &Rc<Prefs>) -> gtk::Widget {
                     0,
                 );
                 let y = spin(
-                    "Position verticale",
+                    tr("Vertical position"),
                     -16384.0,
                     16384.0,
                     1.0,
@@ -510,12 +515,12 @@ fn screens_page(p: &Rc<Prefs>) -> gtk::Widget {
     // Step 3: action buttons.
     let actions = group(
         "",
-        Some("Les réglages s'appliquent tout de suite ; sans confirmation dans les 15 secondes, les précédents reviennent."),
+        Some(tr("Settings apply at once; without confirmation within 15 seconds, the previous ones come back.")),
     );
     let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     buttons.set_halign(gtk::Align::End);
-    let refresh = gtk::Button::with_label("Actualiser");
-    let apply = gtk::Button::with_label("Appliquer");
+    let refresh = gtk::Button::with_label(tr("Refresh"));
+    let apply = gtk::Button::with_label(tr("Apply"));
     apply.add_css_class("suggested-action");
     buttons.append(&refresh);
     buttons.append(&apply);
@@ -550,10 +555,10 @@ fn screens_page(p: &Rc<Prefs>) -> gtk::Widget {
 /// borrow to manage (`Cell` copies values in and out with `get`/`set`).
 fn confirm_screens(p: &Rc<Prefs>, wanted: Vec<outputs::Setting>, previous: Vec<outputs::Setting>) {
     let dialog = adw::AlertDialog::new(
-        Some("Garder ces réglages d'écran ?"),
-        Some("Retour aux réglages précédents dans 15 secondes."),
+        Some(tr("Keep these display settings?")),
+        Some(tr("Reverting to the previous settings in 15 seconds.")),
     );
-    dialog.add_responses(&[("revert", "Revenir"), ("keep", "Garder")]);
+    dialog.add_responses(&[("revert", tr("Revert")), ("keep", tr("Keep"))]);
     dialog.set_response_appearance("keep", adw::ResponseAppearance::Suggested);
     dialog.set_default_response(Some("revert"));
     dialog.set_close_response("revert");
@@ -573,14 +578,15 @@ fn confirm_screens(p: &Rc<Prefs>, wanted: Vec<outputs::Setting>, previous: Vec<o
             let left = remaining.get() - 1;
             remaining.set(left);
             if left <= 0 {
-                // Same as a click on « Revenir » (revert).
+                // Same as a click on "Revert".
                 dialog.set_close_response("revert");
                 dialog.close();
                 return glib::ControlFlow::Break;
             }
-            dialog.set_body(&format!(
-                "Retour aux réglages précédents dans {left} secondes."
-            ));
+            dialog.set_body(
+                &tr("Reverting to the previous settings in {left} seconds.")
+                    .replace("{left}", &left.to_string()),
+            );
             glib::ControlFlow::Continue
         });
     }
@@ -612,12 +618,14 @@ fn confirm_screens(p: &Rc<Prefs>, wanted: Vec<outputs::Setting>, previous: Vec<o
                     Ok(())
                 });
                 if saved {
-                    pc.toast("Réglages d'écran enregistrés");
+                    pc.toast(tr("Display settings saved"));
                 }
             } else {
                 match outputs::apply(&previous) {
-                    Ok(()) => pc.toast("Réglages précédents rétablis"),
-                    Err(err) => pc.toast(&format!("Retour impossible : {err}")),
+                    Ok(()) => pc.toast(tr("Previous settings restored")),
+                    Err(err) => {
+                        pc.toast(&tr("Cannot revert: {err}").replace("{err}", &err.to_string()))
+                    }
                 }
             }
             rebuild(&pc, "screens");
@@ -661,9 +669,9 @@ fn output_config(s: &outputs::Setting, current: Option<OutputConfig>) -> OutputC
 /// Offered XKB option groups, each as a drop-down list: prefix of the
 /// option name (`grp:…`) and title.
 const OPTION_GROUPS: [(&str, &str); 3] = [
-    ("grp", "Changer de disposition"),
-    ("compose", "Touche Compose"),
-    ("caps", "Verrouillage majuscules"),
+    ("grp", "Switch layout"),
+    ("compose", "Compose key"),
+    ("caps", "Caps Lock"),
 ];
 
 /// "Keyboard" page: main layout and variant, secondary layout, common
@@ -690,25 +698,25 @@ fn keyboard_page(p: &Rc<Prefs>) -> gtk::Widget {
         .filter(|s| !s.is_empty())
         .collect();
 
-    // Step 2: layout lists. The secondary one starts with « Aucune »
+    // Step 2: layout lists. The secondary one starts with "None"
     // (none), hence the index offset of 1. `index_of` is a closure that
     // borrows `reg`: it is only used during construction, not in a signal.
     let layout_labels: Vec<String> = reg.layouts.iter().map(|l| l.description.clone()).collect();
     let index_of = |name: &str| reg.layouts.iter().position(|l| l.name == name);
 
-    let g = group("Disposition", None);
+    let g = group(tr("Layout"), None);
     let main = combo(
-        "Disposition principale",
+        tr("Main layout"),
         &layout_labels,
         index_of(layouts.first().copied().unwrap_or("us"))
             .or_else(|| index_of("us"))
             .unwrap_or(0),
     );
-    let variant = adw::ComboRow::builder().title("Variante").build();
-    let mut second_labels = vec!["Aucune".to_owned()];
+    let variant = adw::ComboRow::builder().title(tr("Variant")).build();
+    let mut second_labels = vec![tr("None").to_owned()];
     second_labels.extend(layout_labels.iter().cloned());
     let second = combo(
-        "Disposition secondaire",
+        tr("Secondary layout"),
         &second_labels,
         layouts
             .get(1)
@@ -723,7 +731,7 @@ fn keyboard_page(p: &Rc<Prefs>) -> gtk::Widget {
 
     // Step 3: `fill_variants` fills the variant list for a given layout and
     // returns their technical names (the index in the displayed list
-    // matches the index in this vector; 0 = « Par défaut », empty name).
+    // matches the index in this vector; 0 = "Default", empty name).
     // The `{ … }` block prepares the clones captured by the `move` closure.
     // The names are kept in an `Rc<RefCell<…>>` because they change with
     // the main layout and are read by `save`.
@@ -731,7 +739,7 @@ fn keyboard_page(p: &Rc<Prefs>) -> gtk::Widget {
         let reg = reg.clone();
         let variant = variant.clone();
         move |layout_index: usize, chosen: &str| {
-            let mut labels = vec!["Par défaut".to_owned()];
+            let mut labels = vec![tr("Default").to_owned()];
             let mut names = vec![String::new()];
             if let Some(l) = reg.layouts.get(layout_index) {
                 for v in &l.variants {
@@ -753,7 +761,7 @@ fn keyboard_page(p: &Rc<Prefs>) -> gtk::Widget {
     // Step 4: one list per option group, with the XKB options whose name
     // starts with the group's prefix. For each, we keep the row and the
     // matching technical names.
-    let og = group("Options", None);
+    let og = group(tr("Options"), None);
     let mut option_rows = Vec::new();
     for (grp, title) in OPTION_GROUPS {
         let prefix = format!("{grp}:");
@@ -762,14 +770,14 @@ fn keyboard_page(p: &Rc<Prefs>) -> gtk::Widget {
             .iter()
             .filter(|o| o.name.starts_with(&prefix))
             .collect();
-        let mut labels = vec!["Aucune".to_owned()];
+        let mut labels = vec![tr("None").to_owned()];
         labels.extend(choices.iter().map(|o| o.description.clone()));
         let names: Vec<String> = choices.iter().map(|o| o.name.clone()).collect();
         let current = names
             .iter()
             .position(|n| options.contains(n))
             .map_or(0, |i| i + 1);
-        let row = combo(title, &labels, current);
+        let row = combo(tr(title), &labels, current);
         og.add(&row);
         option_rows.push((row, names));
     }
@@ -778,9 +786,9 @@ fn keyboard_page(p: &Rc<Prefs>) -> gtk::Widget {
     // Step 5: key repeat and test field. The test field is connected to
     // nothing: it is only there to type with the layout that was just
     // applied.
-    let rg = group("Répétition", None);
+    let rg = group(tr("Repeat"), None);
     let delay = spin(
-        "Délai avant répétition (ms)",
+        tr("Delay before repeat (ms)"),
         100.0,
         2000.0,
         50.0,
@@ -788,7 +796,7 @@ fn keyboard_page(p: &Rc<Prefs>) -> gtk::Widget {
         0,
     );
     let rate = spin(
-        "Répétitions par seconde",
+        tr("Repeats per second"),
         1.0,
         100.0,
         1.0,
@@ -798,7 +806,7 @@ fn keyboard_page(p: &Rc<Prefs>) -> gtk::Widget {
     rg.add(&delay);
     rg.add(&rate);
     let test = adw::EntryRow::builder()
-        .title("Essayer le clavier ici")
+        .title(tr("Try the keyboard here"))
         .build();
     rg.add(&test);
     page.add(&rg);
@@ -905,11 +913,11 @@ fn keyboard_page(p: &Rc<Prefs>) -> gtk::Widget {
 /// Locale categories that can be set separately: configuration key and
 /// label.
 const FORMATS: [(&str, &str); 5] = [
-    ("time", "Dates et heures"),
-    ("numeric", "Nombres"),
-    ("monetary", "Monnaie"),
-    ("paper", "Format de papier"),
-    ("measurement", "Unités de mesure"),
+    ("time", "Dates and times"),
+    ("numeric", "Numbers"),
+    ("monetary", "Currency"),
+    ("paper", "Paper format"),
+    ("measurement", "Measurement units"),
 ];
 
 /// "Language and region" page: language of Waystep's interface, then the
@@ -923,9 +931,9 @@ fn language_page(p: &Rc<Prefs>) -> gtk::Widget {
     // `match`es (reading and writing) must agree.
     let g = group("Waystep", None);
     let ui = combo(
-        "Langue de Waystep",
+        tr("Waystep language"),
         &[
-            "Automatique (d'après la langue des applications)".into(),
+            tr("Automatic (from the applications language)").into(),
             "Français".into(),
             "English".into(),
             "Deutsch".into(),
@@ -964,11 +972,11 @@ fn language_page(p: &Rc<Prefs>) -> gtk::Widget {
     // installed locales. `row_for` is a local closure that builds these
     // rows.
     let desc = if available.is_empty() {
-        "Aucune locale UTF-8 n'est installée (voir locale-gen ou le paquet de langues de la distribution)."
+        tr("No UTF-8 locale is installed (see locale-gen or the distribution's language packages).")
     } else {
-        "S'applique aux applications lancées après le changement."
+        tr("Applies to applications launched after the change.")
     };
-    let lg = group("Applications", Some(desc));
+    let lg = group(tr("Applications"), Some(desc));
     let row_for = |title: &str, first: &str, key: &str| {
         let mut items = vec![first.to_owned()];
         items.extend(available.iter().cloned());
@@ -979,15 +987,15 @@ fn language_page(p: &Rc<Prefs>) -> gtk::Widget {
             .map_or(0, |i| i + 1);
         combo(title, &items, current)
     };
-    let lang = row_for("Langue", "Celle du système", "lang");
+    let lang = row_for(tr("Language"), tr("System default"), "lang");
     lg.add(&lang);
     let formats = adw::ExpanderRow::builder()
-        .title("Formats")
-        .subtitle("Dates, nombres, monnaie, papier, unités")
+        .title(tr("Formats"))
+        .subtitle(tr("Dates, numbers, currency, paper, units"))
         .build();
     let mut rows = vec![("lang", lang)];
     for (key, title) in FORMATS {
-        let r = row_for(title, "Comme la langue", key);
+        let r = row_for(tr(title), tr("Same as the language"), key);
         formats.add_row(&r);
         rows.push((key, r));
     }
@@ -1018,16 +1026,16 @@ fn printers_page(p: &Rc<Prefs>) -> gtk::Widget {
     let page = adw::PreferencesPage::new();
     // Step 1: "Manage…" button, present in every case. If CUPS is not
     // running, the page stops at a help message.
-    let manage = gtk::Button::with_label("Gérer les imprimantes…");
+    let manage = gtk::Button::with_label(tr("Manage printers…"));
     let pm = p.clone();
     manage.connect_clicked(move |_| match printers::open_manager() {
-        Ok(tool) => pm.toast(&format!("Ouverture de {tool}")),
+        Ok(tool) => pm.toast(&tr("Opening {tool}").replace("{tool}", tool)),
         Err(err) => pm.toast(&err),
     });
     if !printers::available() {
         let g = group(
-            "Imprimantes",
-            Some("Le service d'impression CUPS n'est pas installé ou pas démarré. Installez « cups » et activez le service cups, puis revenez ici."),
+            tr("Printers"),
+            Some(tr("The CUPS printing service is not installed or not running. Install \"cups\", enable the cups service, then come back here.")),
         );
         g.set_header_suffix(Some(&manage));
         page.add(&g);
@@ -1036,16 +1044,16 @@ fn printers_page(p: &Rc<Prefs>) -> gtk::Widget {
     // Step 2: list and header buttons.
     let list = printers::list();
     let g = group(
-        "Imprimantes",
+        tr("Printers"),
         Some(if list.is_empty() {
-            "Aucune imprimante. « Gérer les imprimantes… » ouvre l'outil du système pour en ajouter."
+            tr("No printers. \"Manage printers…\" opens the system tool to add one.")
         } else {
-            "L'imprimante par défaut choisie ici vaut pour votre compte (lpoptions). Ajout et réglages : outil du système."
+            tr("The default printer chosen here applies to your account (lpoptions). Adding and configuring printers: system tool.")
         }),
     );
     let actions = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     let refresh = gtk::Button::from_icon_name("view-refresh-symbolic");
-    refresh.set_tooltip_text(Some("Actualiser"));
+    refresh.set_tooltip_text(Some(tr("Refresh")));
     actions.append(&refresh);
     actions.append(&manage);
     g.set_header_suffix(Some(&actions));
@@ -1061,10 +1069,10 @@ fn printers_page(p: &Rc<Prefs>) -> gtk::Widget {
     for printer in list {
         let row = adw::ActionRow::builder()
             .title(&printer.name)
-            .subtitle(&printer.status)
+            .subtitle(tr(&printer.status))
             .build();
         let check = gtk::CheckButton::builder()
-            .tooltip_text("Imprimante par défaut")
+            .tooltip_text(tr("Default printer"))
             .valign(gtk::Align::Center)
             .active(printer.default)
             .build();
@@ -1079,7 +1087,9 @@ fn printers_page(p: &Rc<Prefs>) -> gtk::Widget {
         check.connect_toggled(move |c| {
             if c.is_active() {
                 match printers::set_default(&name) {
-                    Ok(()) => pc.toast(&format!("{name} est l'imprimante par défaut")),
+                    Ok(()) => pc.toast(
+                        &tr("{name} is the default printer").replace("{name}", &name.to_string()),
+                    ),
                     Err(err) => pc.toast(&err),
                 }
             }
@@ -1100,10 +1110,10 @@ fn windows_page(p: &Rc<Prefs>) -> gtk::Widget {
     // Theme: the `THEMES` table provides both the displayed labels and the
     // names written to the configuration (`next` by default). It is a
     // constant array, copied into the closure by `move`.
-    let g = group("Apparence", None);
+    let g = group(tr("Appearance"), None);
     let themes = waystep_config::THEMES;
     let theme = combo(
-        "Thème",
+        tr("Theme"),
         &themes
             .iter()
             .map(|(_, l)| (*l).to_owned())
@@ -1113,9 +1123,9 @@ fn windows_page(p: &Rc<Prefs>) -> gtk::Widget {
             .position(|(n, _)| *n == config.theme)
             .unwrap_or(0),
     );
-    theme.set_subtitle(
-        "Appliqué aussitôt ; les thèmes de distribution montrent son logo s'il est installé.",
-    );
+    theme.set_subtitle(tr(
+        "Applied at once; distribution themes show its logo when installed.",
+    ));
     g.add(&theme);
     page.add(&g);
     let pc = p.clone();
@@ -1131,16 +1141,16 @@ fn windows_page(p: &Rc<Prefs>) -> gtk::Widget {
     // (waystep-prefs triggers that reload on every commit); an empty
     // field removes the key from the configuration.
     let wm = adw::EntryRow::builder()
-        .title("Thème Window Maker")
+        .title(tr("Window Maker theme"))
         .text(config.wm_theme.clone().unwrap_or_default())
         .show_apply_button(true)
         .build();
     g.add(&wm);
     // An `EntryRow` has no `subtitle` property: the hint is a plain
     // label below, dimmed like the other captions of the panel.
-    let hint = gtk::Label::new(Some(
-        "Chemin d'un dossier .themed ou d'un fichier .style ; vide pour n'en charger aucun.",
-    ));
+    let hint = gtk::Label::new(Some(tr(
+        "Path of a .themed directory or a .style file; empty to load none.",
+    )));
     hint.add_css_class("dim-label");
     hint.set_xalign(0.0);
     hint.set_wrap(true);
@@ -1159,13 +1169,13 @@ fn windows_page(p: &Rc<Prefs>) -> gtk::Widget {
     });
 
     // Placement and edge snapping.
-    let g = group("Nouvelles fenêtres", None);
+    let g = group(tr("New windows"), None);
     let placement = combo(
-        "Placement",
+        tr("Placement"),
         &[
-            "Première place libre".into(),
-            "En cascade".into(),
-            "Au centre".into(),
+            tr("First free place").into(),
+            tr("Cascade").into(),
+            tr("Centered").into(),
         ],
         match config.placement {
             Placement::Smart => 0,
@@ -1175,8 +1185,8 @@ fn windows_page(p: &Rc<Prefs>) -> gtk::Widget {
     );
     g.add(&placement);
     let snapping = adw::SwitchRow::builder()
-        .title("Ancrage aux bords de l'écran")
-        .subtitle("Lâchée contre un bord, une fenêtre occupe la moitié de l'écran ; dans un coin, le quart ; en haut, tout l'écran.")
+        .title(tr("Snapping to screen edges"))
+        .subtitle(tr("Dropped against an edge, a window takes half of the screen; in a corner, a quarter; at the top, the whole screen."))
         .active(config.edge_snapping)
         .build();
     g.add(&snapping);
@@ -1202,11 +1212,13 @@ fn windows_page(p: &Rc<Prefs>) -> gtk::Widget {
     // Workspace names: validated by the field's apply button (`apply`
     // signal), not on every keystroke. An empty list is rejected.
     let wg = group(
-        "Bureaux virtuels",
-        Some("Un nom par bureau. Les fenêtres d'un bureau retiré passent sur le dernier."),
+        tr("Workspaces"),
+        Some(tr(
+            "One name per workspace. The windows of a removed workspace move to the last one.",
+        )),
     );
     let names = adw::EntryRow::builder()
-        .title("Noms, séparés par des virgules")
+        .title(tr("Names, separated by commas"))
         .text(config.workspaces.join(", "))
         .show_apply_button(true)
         .build();
@@ -1221,7 +1233,7 @@ fn windows_page(p: &Rc<Prefs>) -> gtk::Widget {
             .filter(|s| !s.is_empty())
             .collect();
         if list.is_empty() {
-            pc.toast("Il faut au moins un bureau");
+            pc.toast(tr("At least one workspace is needed"));
             return;
         }
         pc.commit(|e| e.set_workspaces(&list));
@@ -1235,54 +1247,59 @@ fn windows_page(p: &Rc<Prefs>) -> gtk::Widget {
 /// switches are connected in a loop: only the configuration key changes
 /// from one row to the next, and each closure captures its own.
 fn focus_group(p: &Rc<Prefs>, page: &adw::PreferencesPage, config: &waystep_config::Config) {
-    let g = group("Focus et déplacement", None);
+    let g = group(tr("Focus and moving"), None);
     let focus = combo(
-        "Focus",
-        &["Au clic".into(), "Au survol".into()],
+        tr("Focus"),
+        &[tr("Click").into(), tr("Hover").into()],
         // A boolean converted to an integer (0 or 1) gives the index directly.
         (config.focus_mode == waystep_config::FocusMode::Sloppy) as usize,
     );
     g.add(&focus);
     let raise = spin(
-        "Premier plan au survol après (ms)",
+        tr("Raise on hover after (ms)"),
         0.0,
         10_000.0,
         50.0,
         config.raise_delay as f64,
         0,
     );
-    raise.set_subtitle("0 : la fenêtre survolée prend le focus sans passer devant.");
+    raise.set_subtitle(tr(
+        "0: the hovered window takes the focus without being raised.",
+    ));
     g.add(&raise);
     let resistance = spin(
-        "Attraction des bords (pt)",
+        tr("Edge resistance (pt)"),
         0.0,
         64.0,
         1.0,
         config.edge_resistance as f64,
         0,
     );
-    resistance
-        .set_subtitle("Une fenêtre déplacée se colle aux bords de l'écran et des autres fenêtres.");
+    resistance.set_subtitle(tr(
+        "A moved window sticks to the edges of the screen and of the other windows.",
+    ));
     g.add(&resistance);
     let push = spin(
-        "Changer de bureau en poussant une fenêtre au bord (ms)",
+        tr("Switch workspace by pushing a window to the edge (ms)"),
         0.0,
         5_000.0,
         50.0,
         config.edge_workspace_delay as f64,
         0,
     );
-    push.set_subtitle("Délai contre le bord gauche ou droit ; 0 : jamais.");
+    push.set_subtitle(tr("Delay against the left or right edge; 0: never."));
     g.add(&push);
     let balloons = adw::SwitchRow::builder()
-        .title("Bulles d'aide")
-        .subtitle("Nom des icônes du dock et titres tronqués, au survol.")
+        .title(tr("Help balloons"))
+        .subtitle(tr("Dock icon names and truncated titles, on hover."))
         .active(config.balloons)
         .build();
     g.add(&balloons);
     let attract = adw::SwitchRow::builder()
-        .title("Le Clip attire les icônes")
-        .subtitle("Les applications ouvertes sur un bureau s'affichent à côté de son Clip.")
+        .title(tr("The Clip attracts icons"))
+        .subtitle(tr(
+            "Applications opened on a workspace show up next to its Clip.",
+        ))
         .active(config.clip_attract)
         .build();
     g.add(&attract);
@@ -1326,16 +1343,18 @@ fn focus_group(p: &Rc<Prefs>, page: &adw::PreferencesPage, config: &waystep_conf
 fn hot_corners_group(p: &Rc<Prefs>, page: &adw::PreferencesPage, config: &waystep_config::Config) {
     use waystep_config::{Action, HotCorners};
     let g = group(
-        "Coins actifs",
-        Some("Le pointeur poussé dans un coin de l'écran déclenche une action."),
+        tr("Hot corners"),
+        Some(tr(
+            "The pointer pushed into a screen corner triggers an action.",
+        )),
     );
     let presets: [(&str, Option<Action>); 6] = [
-        ("Aucune action", None),
-        ("Bureau suivant", Some(Action::WorkspaceNext)),
-        ("Bureau précédent", Some(Action::WorkspacePrevious)),
-        ("Fenêtre suivante", Some(Action::FocusNext)),
-        ("Ouvrir un terminal", Some(Action::Terminal)),
-        ("Miniaturiser la fenêtre", Some(Action::Miniaturize)),
+        (tr("No action"), None),
+        (tr("Next workspace"), Some(Action::WorkspaceNext)),
+        (tr("Previous workspace"), Some(Action::WorkspacePrevious)),
+        (tr("Next window"), Some(Action::FocusNext)),
+        (tr("Open a terminal"), Some(Action::Terminal)),
+        (tr("Miniaturize the window"), Some(Action::Miniaturize)),
     ];
     let kdl = |a: &Option<Action>| -> Option<&'static str> {
         match a {
@@ -1348,10 +1367,10 @@ fn hot_corners_group(p: &Rc<Prefs>, page: &adw::PreferencesPage, config: &wayste
         }
     };
     let titles = [
-        "En haut à gauche",
-        "En haut à droite",
-        "En bas à gauche",
-        "En bas à droite",
+        tr("Top left"),
+        tr("Top right"),
+        tr("Bottom left"),
+        tr("Bottom right"),
     ];
     // The order of the titles follows that of `HotCorners::NAMES` and of
     // `hot_corners.actions`: index `c` designates the same corner everywhere.
@@ -1362,7 +1381,7 @@ fn hot_corners_group(p: &Rc<Prefs>, page: &adw::PreferencesPage, config: &wayste
             Some(i) => i,
             None => {
                 // Action set by hand: shown, kept as long as it is not changed.
-                items.push(describe_action(current.as_ref().expect("action présente")));
+                items.push(describe_action(current.as_ref().expect("current action")));
                 items.len() - 1
             }
         };
@@ -1380,7 +1399,7 @@ fn hot_corners_group(p: &Rc<Prefs>, page: &adw::PreferencesPage, config: &wayste
         });
     }
     let delay = spin(
-        "Délai (ms)",
+        tr("Delay (ms)"),
         0.0,
         5_000.0,
         50.0,
@@ -1483,19 +1502,19 @@ fn dock_page(p: &Rc<Prefs>) -> gtk::Widget {
 
     // Launchers.
     let lg = group(
-        "Lanceurs",
-        Some("Double-clic sur une tuile pour lancer. Dans le dock même : glisser une tuile pour la déplacer, hors du dock pour la retirer, une appicon dessus pour l'ancrer."),
+        tr("Launchers"),
+        Some(tr("Double-click a tile to launch it. In the dock itself: drag a tile to move it, out of the dock to remove it, an appicon onto it to dock it.")),
     );
     for (i, l) in launchers.iter().enumerate() {
         let row = adw::ActionRow::builder()
             .title(l.command.join(" "))
             .subtitle(l.icon.clone().unwrap_or_default())
             .build();
-        // "Réglages…": the icon's settings panel, in its own process
+        // tr("Settings…"): the icon's settings panel, in its own process
         // (`waystep-prefs --launcher i`, see `launcher.rs`).
         let settings = gtk::Button::from_icon_name("emblem-system-symbolic");
         settings.set_valign(gtk::Align::Center);
-        settings.set_tooltip_text(Some("Réglages…"));
+        settings.set_tooltip_text(Some(tr("Settings…")));
         settings.add_css_class("flat");
         row.add_suffix(&settings);
         settings.connect_clicked(move |_| {
@@ -1507,7 +1526,7 @@ fn dock_page(p: &Rc<Prefs>) -> gtk::Widget {
         });
         let remove = gtk::Button::from_icon_name("user-trash-symbolic");
         remove.set_valign(gtk::Align::Center);
-        remove.set_tooltip_text(Some("Retirer"));
+        remove.set_tooltip_text(Some(tr("Remove")));
         remove.add_css_class("flat");
         row.add_suffix(&remove);
         lg.add(&row);
@@ -1522,7 +1541,7 @@ fn dock_page(p: &Rc<Prefs>) -> gtk::Widget {
         });
     }
     let add = adw::EntryRow::builder()
-        .title("Ajouter un lanceur (commande)")
+        .title(tr("Add a launcher (command)"))
         .show_apply_button(true)
         .build();
     lg.add(&add);
@@ -1546,14 +1565,14 @@ fn dock_page(p: &Rc<Prefs>) -> gtk::Widget {
 
     // Dock-apps.
     let dg = group(
-        "Dock-apps",
-        Some("Petites applications dans les tuiles du dock. Ajouts et retraits prennent effet au prochain démarrage de Waystep."),
+        tr("Dock-apps"),
+        Some(tr("Small applications in the dock tiles. Additions and removals take effect at the next start of Waystep.")),
     );
     for (i, d) in dockapps.iter().enumerate() {
         let row = adw::ActionRow::builder().title(d.join(" ")).build();
         let remove = gtk::Button::from_icon_name("user-trash-symbolic");
         remove.set_valign(gtk::Align::Center);
-        remove.set_tooltip_text(Some("Retirer"));
+        remove.set_tooltip_text(Some(tr("Remove")));
         remove.add_css_class("flat");
         row.add_suffix(&remove);
         dg.add(&row);
@@ -1572,9 +1591,9 @@ fn dock_page(p: &Rc<Prefs>) -> gtk::Widget {
     // closure.
     let installed = installed_dockapps();
     if !installed.is_empty() {
-        let mut items = vec!["Ajouter une dock-app…".to_owned()];
+        let mut items = vec![tr("Add a dock-app…").to_owned()];
         items.extend(installed.iter().cloned());
-        let choose = combo("Dock-apps installées", &items, 0);
+        let choose = combo(tr("Installed dock-apps"), &items, 0);
         dg.add(&choose);
         let pc = p.clone();
         choose.connect_selected_notify(move |row| {
@@ -1591,7 +1610,7 @@ fn dock_page(p: &Rc<Prefs>) -> gtk::Widget {
         });
     }
     let other = adw::EntryRow::builder()
-        .title("Autre dock-app (commande, ex. wmclock)")
+        .title(tr("Other dock-app (command, e.g. wmclock)"))
         .show_apply_button(true)
         .build();
     dg.add(&other);
@@ -1643,39 +1662,42 @@ fn icon_themes() -> Vec<String> {
 fn describe_action(a: &waystep_config::Action) -> String {
     use waystep_config::Action::*;
     match a {
-        Terminal => "Ouvrir un terminal".into(),
-        Spawn(cmd) => format!("Lancer « {} »", cmd.join(" ")),
-        Close => "Fermer la fenêtre".into(),
-        Quit => "Quitter Waystep".into(),
-        Maximize => "Maximiser / restaurer".into(),
-        MaximizeVertical => "Maximiser verticalement / restaurer".into(),
-        MaximizeHorizontal => "Maximiser horizontalement / restaurer".into(),
-        MoveResize => "Déplacer / redimensionner au clavier".into(),
-        Fullscreen => "Plein écran".into(),
-        Miniaturize => "Miniaturiser".into(),
-        Workspace(i) => format!("Aller au bureau {}", i + 1),
-        MoveToWorkspace(i) => format!("Envoyer la fenêtre au bureau {}", i + 1),
-        WorkspaceNext => "Bureau suivant".into(),
-        WorkspacePrevious => "Bureau précédent".into(),
-        Snap(zone) => format!(
-            "Ancrer la fenêtre : {}",
+        Terminal => tr("Open a terminal").into(),
+        Spawn(cmd) => tr("Launch \"{}\"").replacen("{}", &cmd.join(" "), 1),
+        Close => tr("Close the window").into(),
+        Quit => tr("Exit Waystep").into(),
+        Maximize => tr("Maximize / restore").into(),
+        MaximizeVertical => tr("Maximize vertically / restore").into(),
+        MaximizeHorizontal => tr("Maximize horizontally / restore").into(),
+        MoveResize => tr("Move / resize with the keyboard").into(),
+        Fullscreen => tr("Fullscreen").into(),
+        Miniaturize => tr("Miniaturize").into(),
+        Workspace(i) => tr("Go to workspace {}").replacen("{}", &(i + 1).to_string(), 1),
+        MoveToWorkspace(i) => {
+            tr("Send the window to workspace {}").replacen("{}", &(i + 1).to_string(), 1)
+        }
+        WorkspaceNext => tr("Next workspace").into(),
+        WorkspacePrevious => tr("Previous workspace").into(),
+        Snap(zone) => tr("Snap the window: {}").replacen(
+            "{}",
             match zone {
-                waystep_config::SnapZone::Left => "moitié gauche",
-                waystep_config::SnapZone::Right => "moitié droite",
-                waystep_config::SnapZone::Top => "moitié haute",
-                waystep_config::SnapZone::Bottom => "moitié basse",
-                waystep_config::SnapZone::TopLeft => "quart haut gauche",
-                waystep_config::SnapZone::TopRight => "quart haut droit",
-                waystep_config::SnapZone::BottomLeft => "quart bas gauche",
-                waystep_config::SnapZone::BottomRight => "quart bas droit",
-            }
+                waystep_config::SnapZone::Left => tr("left half"),
+                waystep_config::SnapZone::Right => tr("right half"),
+                waystep_config::SnapZone::Top => tr("top half"),
+                waystep_config::SnapZone::Bottom => tr("bottom half"),
+                waystep_config::SnapZone::TopLeft => tr("top-left quarter"),
+                waystep_config::SnapZone::TopRight => tr("top-right quarter"),
+                waystep_config::SnapZone::BottomLeft => tr("bottom-left quarter"),
+                waystep_config::SnapZone::BottomRight => tr("bottom-right quarter"),
+            },
+            1,
         ),
-        Restore => "Rendre sa taille libre à la fenêtre".into(),
-        FocusNext => "Fenêtre suivante (sélecteur)".into(),
-        KeepOnTop => "Fenêtre toujours au-dessus".into(),
-        KeepAtBottom => "Fenêtre toujours en dessous".into(),
-        Omnipresent => "Fenêtre sur tous les bureaux".into(),
-        FocusPrevious => "Fenêtre précédente (sélecteur)".into(),
+        Restore => tr("Give the window its free size back").into(),
+        FocusNext => tr("Next window (switcher)").into(),
+        KeepOnTop => tr("Window always on top").into(),
+        KeepAtBottom => tr("Window always at the bottom").into(),
+        Omnipresent => tr("Window on all workspaces").into(),
+        FocusPrevious => tr("Previous window (switcher)").into(),
     }
 }
 
@@ -1686,12 +1708,12 @@ fn general_page(p: &Rc<Prefs>) -> gtk::Widget {
     let config = p.config();
 
     // Applications: terminal (validated by the field's button), icon theme
-    // (« Automatique » removes the setting), XWayland. XWayland is the X11
+    // ("Automatic" removes the setting), XWayland. XWayland is the X11
     // server started by the compositor for legacy X11 applications; it only
     // starts when the session opens.
-    let g = group("Applications", None);
+    let g = group(tr("Applications"), None);
     let terminal = adw::EntryRow::builder()
-        .title("Terminal")
+        .title(tr("Terminal"))
         .text(config.terminal.join(" "))
         .show_apply_button(true)
         .build();
@@ -1705,14 +1727,14 @@ fn general_page(p: &Rc<Prefs>) -> gtk::Widget {
     });
     let themes = icon_themes();
     if !themes.is_empty() {
-        let mut items = vec!["Automatique".to_owned()];
+        let mut items = vec![tr("Automatic").to_owned()];
         items.extend(themes.iter().cloned());
         let current = config
             .icon_theme
             .as_ref()
             .and_then(|t| themes.iter().position(|x| x == t))
             .map_or(0, |i| i + 1);
-        let row = combo("Thème d'icônes du dock", &items, current);
+        let row = combo(tr("Dock icon theme"), &items, current);
         g.add(&row);
         let pc = p.clone();
         row.connect_selected_notify(move |row| {
@@ -1729,8 +1751,10 @@ fn general_page(p: &Rc<Prefs>) -> gtk::Widget {
         });
     }
     let xwayland = adw::SwitchRow::builder()
-        .title("Applications X11 (XWayland)")
-        .subtitle("Et dock-apps Window Maker d'origine. Prise en compte au prochain démarrage.")
+        .title(tr("X11 applications (XWayland)"))
+        .subtitle(tr(
+            "And original Window Maker dock-apps. Taken into account at the next start.",
+        ))
         .active(config.xwayland)
         .build();
     g.add(&xwayland);
@@ -1744,8 +1768,10 @@ fn general_page(p: &Rc<Prefs>) -> gtk::Widget {
     // Shortcuts: display only, the key combination is rebuilt from the
     // modifiers (`+=` appends to a `String`).
     let bg = group(
-        "Raccourcis clavier",
-        Some("À modifier dans le fichier de configuration (section binds)."),
+        tr("Keyboard shortcuts"),
+        Some(tr(
+            "To be changed in the configuration file (binds section).",
+        )),
     );
     for b in &config.binds {
         let mut combo = String::new();
@@ -1753,7 +1779,7 @@ fn general_page(p: &Rc<Prefs>) -> gtk::Widget {
             (b.mods.logo, "Super+"),
             (b.mods.ctrl, "Ctrl+"),
             (b.mods.alt, "Alt+"),
-            (b.mods.shift, "Maj+"),
+            (b.mods.shift, tr("Shift+")),
         ] {
             if on {
                 combo += name;
@@ -1774,12 +1800,12 @@ fn general_page(p: &Rc<Prefs>) -> gtk::Widget {
     // (through GIO, GLib's system layer). The path is copied
     // (`to_path_buf`) to be moved into the closure: no borrow of the editor
     // is kept beyond this line.
-    let fg = group("Fichier de configuration", None);
+    let fg = group(tr("Configuration file"), None);
     let path = p.editor.borrow().path().to_path_buf();
     let row = adw::ActionRow::builder()
         .title(path.display().to_string())
         .build();
-    let open = gtk::Button::with_label("Ouvrir");
+    let open = gtk::Button::with_label(tr("Open"));
     open.set_valign(gtk::Align::Center);
     row.add_suffix(&open);
     fg.add(&row);
@@ -1790,7 +1816,7 @@ fn general_page(p: &Rc<Prefs>) -> gtk::Widget {
         if let Err(err) =
             gio::AppInfo::launch_default_for_uri(&file.uri(), None::<&gio::AppLaunchContext>)
         {
-            pc.toast(&format!("Ouverture impossible : {err}"));
+            pc.toast(&tr("Cannot open: {err}").replace("{err}", &err.to_string()));
         }
     });
     scrolled(page)

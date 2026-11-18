@@ -779,7 +779,7 @@ impl Net {
 /// Battery level and state, drawn as a cell that fills up.
 ///
 /// `battery` is `None` on a machine without a battery (desktop): the
-/// tile then shows "secteur" (mains).
+/// tile then shows "mains" (AC power).
 pub struct BatteryApp {
     text: TextRenderer,
     sys: Sys,

@@ -25,6 +25,7 @@ A Wayland compositor written in Rust, in the spirit of Window Maker: a dock, app
 | System tray | StatusNotifierItem (SNI) host over DBus: the three tray dockapps (`waystep-docker`, `waystep-wmsystemtray`, `waystep-wmsystray`) show icons published by applications (mail, chat, network…); "Passive" items are hidden, and if another SNI host already owns the watcher name the second dockapp falls back to read-only mode |
 | Themes | NeXT (default), Enlightenment DR16 brushed metal, and palettes inspired by Fedora, Debian, Ubuntu, Linux Mint, Manjaro, and Arch Linux. The header tile displays the installed distribution's logo when available. Choose in the root menu or `waystep-prefs`; changes apply immediately. **Window Maker themes**: `wm-theme "/path/Name.themed"` in the configuration loads a Window Maker theme pack (or a `.style` file) over the built-in theme — title bars, menus and dock tiles take the style's colors; textures are reduced to their representative color (average), fonts and the root background are ignored. `~/` is expanded; the theme appears checked in the root menu's Themes submenu, and choosing it removes the layer. |
 | Keyboard | Configurable XKB layout and repeat settings. |
+| Languages | The interface (menus, preferences, dockapps) is written in English and translated into French, German, Italian, Spanish and Portuguese (`waystep-i18n`); the language follows `language` in the configuration, otherwise the locale. Preferences-window texts are translated into French so far; the other languages fall back to English there. |
 | HiDPI | Per-output integer or fractional scale; automatic scale based on pixel density in TTY mode. |
 | Backends | `winit` (nested, tested); `tty` (DRM/KMS + libinput + libseat, not tested on hardware). |
 
@@ -272,6 +273,10 @@ Smoke-test dependencies: Xvfb, xdotool, foot, ImageMagick. `features.sh` additio
 | `waystep-dockapp` | Dockapp SDK and shared widgets | GPL-3.0-or-later |
 | `waystep-dockapps` (`dockapps/`) | 40 included dockapps | GPL-3.0-or-later |
 | `waystep-wssound` | Event sounds, `WMSound`-compatible | GPL-3.0-or-later |
+
+## Contributing
+
+See [`AGENTS.md`](AGENTS.md): everything (code, comments, documentation, commit messages, pull requests) is in English; interface texts go through `waystep_i18n::tr`.
 
 ## Known limitations
 

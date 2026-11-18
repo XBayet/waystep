@@ -171,7 +171,7 @@ pub fn scan(dirs: &[PathBuf], locale: Option<&str>) -> Vec<App> {
 
 /// Applications grouped by category (alphabetical order, "Other" last).
 ///
-/// The sort key is the pair ("is it Autres?", label): since `false` sorts
+/// The sort key is the pair ("is it Other?", label): since `false` sorts
 /// before `true`, "Other" comes after every other category, and a
 /// `BTreeMap` keeps its keys sorted. Labels are ordered by their UTF-8
 /// bytes (an accented initial sorts after the unaccented letters).

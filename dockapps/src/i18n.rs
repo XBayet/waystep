@@ -458,6 +458,18 @@ impl Lang {
         }
     }
 
+    /// Default title of the weather dock-app (no city given).
+    pub fn weather(self) -> &'static str {
+        match self {
+            Lang::Fr => "Météo",
+            Lang::En => "Weather",
+            Lang::De => "Wetter",
+            Lang::It => "Meteo",
+            Lang::Es => "Tiempo",
+            Lang::Pt => "Tempo",
+        }
+    }
+
     /// No quote available (fortune dock-app).
     pub fn no_fortune(self) -> &'static str {
         match self {

@@ -13,7 +13,7 @@
 //!
 //! struct Gris;
 //! impl DockApp for Gris {
-//!     fn app_id(&self) -> String { "exemple-gris".into() }
+//!     fn app_id(&self) -> String { "example-gray".into() }
 //!     fn draw(&mut self, canvas: &mut Pixmap, _scale: f64) {
 //!         canvas.fill(Color::from_rgba8(90, 90, 90, 255));
 //!     }

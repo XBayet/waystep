@@ -64,15 +64,15 @@ shot() { xwd -root -silent | convert xwd:- "$OUT/$1.png"; }
 pixel() { convert "$OUT/$1.png" -format "%[pixel:p{$2,$3}]" info:; }
 ok() { echo "ok   $1"; }
 ko() { echo "FAIL $1"; fail=1; }
-check() { # libellé, attendu, obtenu
-    if [ "$2" = "$3" ]; then ok "$1"; else ko "$1 (attendu $2, obtenu $3)"; fi
+check() { # label, expected, actual
+    if [ "$2" = "$3" ]; then ok "$1"; else ko "$1 (expected $2, got $3)"; fi
 }
 # Background and foreground: $BG is the desktop background color, sampled by
 # the calling script. expect_bg checks that a point is empty (nothing drawn
 # there), expect_fg that it is occupied (any other color).
 is_bg() { [ "$(pixel "$1" "$2" "$3")" = "$BG" ]; }
 expect_bg() { if is_bg "$2" "$3" "$4"; then ok "$1"; else ko "$1 (pixel $3,$4 = $(pixel "$2" "$3" "$4"))"; fi; }
-expect_fg() { if is_bg "$2" "$3" "$4"; then ko "$1 (pixel $3,$4 = fond)"; else ok "$1"; fi; }
+expect_fg() { if is_bg "$2" "$3" "$4"; then ko "$1 (pixel $3,$4 = background)"; else ok "$1"; fi; }
 # Mouse gestures with xdotool: drag from (x1,y1) to (x2,y2) through the
 # midpoint (so Waystep sees a real motion), double-click and click.
 # The pause gives Waystep time to redraw before the next screenshot.
@@ -83,7 +83,7 @@ click() { xdotool mousemove "$1" "$2" click 1; sleep 1.5; }
 # start: validates the configuration (--check-config), launches Waystep in
 # the background with its log in $OUT/waystep-NAME.log, waits for it to
 # start, then gives X focus to its window so that xdotool sends keys to it.
-start() { # fichier de configuration [options de waystep…]
+start() { # configuration file [waystep options…]
     local config=$1
     shift
     # state.kdl (dock, workspace) from a previous section: deleted, unless
@@ -99,7 +99,7 @@ start() { # fichier de configuration [options de waystep…]
 # Waystep shuts down cleanly; otherwise it is killed and the failure noted.
 stop() {
     xdotool key --clearmodifiers ctrl+alt+q; sleep 2
-    if kill -0 "$WS" 2>/dev/null; then ko "Ctrl+Alt+Q quitte"; kill "$WS"; else ok "Ctrl+Alt+Q quitte"; fi
+    if kill -0 "$WS" 2>/dev/null; then ko "Ctrl+Alt+Q quits"; kill "$WS"; else ok "Ctrl+Alt+Q quits"; fi
     WS=""
 }
 
@@ -137,14 +137,14 @@ wait_line() {
     done
     return 1
 }
-expect_line() { # libellé, client, motif [secondes]
-    if wait_line "$2" "$3" "${4:-5}"; then ok "$1"; else ko "$1 (« $3 » absent de client-$2.log)"; fi
+expect_line() { # label, client, pattern [seconds]
+    if wait_line "$2" "$3" "${4:-5}"; then ok "$1"; else ko "$1 ("$3" missing from client-$2.log)"; fi
 }
 # Negative check: wait a fixed delay (1 s by default, 4th argument) then
 # make sure the pattern did not appear.
-expect_no_line() { # libellé, client, motif
+expect_no_line() { # label, client, pattern
     sleep "${4:-1}"
-    if grep -qE "$3" "$OUT/client-$2.log" 2>/dev/null; then ko "$1 (« $3 » présent)"; else ok "$1"; fi
+    if grep -qE "$3" "$OUT/client-$2.log" 2>/dev/null; then ko "$1 ("$3" present)"; else ok "$1"; fi
 }
 # Last line matching the pattern.
 last_line() { grep -E "$2" "$OUT/client-$1.log" | tail -1; }

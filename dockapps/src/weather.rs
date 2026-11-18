@@ -149,14 +149,15 @@ pub struct Weather {
 const REFRESH: Duration = Duration::from_secs(30 * 60);
 
 impl Weather {
-    /// Creates the dock-app; without a city name, the title is "Météo".
+    /// Creates the dock-app; without a city name, the title is "Weather"
+    /// in the locale's language.
     /// `unwrap_or_else` only builds that default title if it is needed.
     pub fn new(lat: f64, lon: f64, city: Option<String>) -> Self {
         Weather {
             text: TextRenderer::new(),
             lat,
             lon,
-            city: city.unwrap_or_else(|| "Météo".into()),
+            city: city.unwrap_or_else(|| crate::i18n::Lang::from_env().weather().into()),
             report: None,
             fetched: None,
         }

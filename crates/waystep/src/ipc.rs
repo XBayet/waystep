@@ -35,7 +35,7 @@
 //!   (the session's private directory) and its permissions are forced to
 //!   `0600` after it is created.
 //! - **No arbitrary execution**: only three fixed commands exist; any other
-//!   text gets `erreur commande inconnue`.
+//!   text gets `error unknown command`.
 //! - **The loop never blocks**: the compositor is single-threaded. A slow or
 //!   malicious client must not freeze the screen; sockets are therefore
 //!   non-blocking and read bit by bit as the loop wakes up.

@@ -1,6 +1,6 @@
 [package]
 name = "waystep-i18n"
-description = "Traductions de Waystep (français, anglais, allemand, italien, espagnol, portugais)"
+description = "Waystep translations (English source; French, German, Italian, Spanish, Portuguese)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

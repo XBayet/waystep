@@ -2,7 +2,7 @@
 //! `waystep-volumes`: volume manager.
 //!
 //! ```text
-//! waystep-volumes --add nas=//serveur/partage   # adds (or replaces) a volume
+//! waystep-volumes --add nas=//server/share   # adds (or replaces) a volume
 //! waystep-volumes --remove nas                  # removes a volume
 //! waystep-volumes --list                        # lists the custom volumes
 //! waystep-volumes --volume sauvegardes=/mnt/backup   # volume for the session

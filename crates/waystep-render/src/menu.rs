@@ -251,7 +251,7 @@ pub fn menu(
 mod tests {
     use super::*;
 
-    /// Menu of `n` entries "Entrée 0", "Entrée 1"…; the first one opens a
+    /// Menu of `n` entries "Entry 0", "Entry 1"…; the first one opens a
     /// submenu.
     fn view(n: usize, highlighted: Option<usize>) -> MenuView {
         MenuView {

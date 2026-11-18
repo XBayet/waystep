@@ -1,6 +1,6 @@
 [package]
 name = "waystep-wssound"
-description = "Sons des événements de la session Waystep, réglés à la façon de WMSound"
+description = "Waystep session event sounds, configured like WMSound"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

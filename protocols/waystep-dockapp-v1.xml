@@ -3,39 +3,39 @@
   <copyright>
     SPDX-License-Identifier: MIT
 
-    Copyright © 2026 Xavier Bayet et les contributeurs de Waystep.
-    Ce fichier de protocole est sous licence MIT, pour que tout client puisse
-    l'implémenter quelle que soit sa propre licence.
+    Copyright © 2026 Xavier Bayet and the Waystep contributors.
+    This protocol file is licensed under MIT, so that any client can
+    implement it whatever its own license.
   </copyright>
 
-  <description summary="dock-apps natives HiDPI">
-    Une dock-app est une petite application qui vit dans une tuile du dock
-    (horloge, moniteur de charge, etc.), dans la tradition des dock-apps de
-    Window Maker.
+  <description summary="native HiDPI dock-apps">
+    A dock-app is a small application that lives in a dock tile (clock,
+    load monitor, etc.), in the tradition of Window Maker's dock-apps.
 
-    La tuile a une taille logique fixe, imposée par le compositeur via
-    l'événement configure (64×64 par défaut). Le client dessine dans une
-    wl_surface ordinaire et suit le scale de la sortie avec les mécanismes
-    standards : wl_surface.preferred_buffer_scale ou wp_fractional_scale_v1
-    avec wp_viewporter. Les entrées arrivent par wl_pointer, comme pour toute
+    The tile has a fixed logical size, imposed by the compositor through
+    the configure event (64×64 by default). The client draws into an
+    ordinary wl_surface and follows the output scale with the standard
+    mechanisms: wl_surface.preferred_buffer_scale, or wp_fractional_scale_v1
+    with wp_viewporter. Input arrives through wl_pointer, as for any
     surface.
   </description>
 
   <interface name="waystep_dockapp_manager_v1" version="1">
-    <description summary="fabrique de dock-apps"/>
+    <description summary="dock-app factory"/>
 
     <enum name="error">
-      <entry name="role" value="0" summary="la surface a déjà un rôle"/>
+      <entry name="role" value="0" summary="the surface already has a role"/>
     </enum>
 
     <request name="destroy" type="destructor">
-      <description summary="détruit la fabrique (les dock-apps existantes restent valides)"/>
+      <description summary="destroy the factory (existing dock-apps stay valid)"/>
     </request>
 
     <request name="get_dockapp">
-      <description summary="donne le rôle de dock-app à une surface">
-        L'app_id identifie la dock-app d'une session à l'autre (position dans
-        le dock). Utiliser un identifiant stable, par ex. « waystep-clock ».
+      <description summary="give the dock-app role to a surface">
+        The app_id identifies the dock-app from one session to the next
+        (position in the dock). Use a stable identifier, e.g.
+        "waystep-clock".
       </description>
       <arg name="id" type="new_id" interface="waystep_dockapp_v1"/>
       <arg name="surface" type="object" interface="wl_surface"/>
@@ -44,21 +44,21 @@
   </interface>
 
   <interface name="waystep_dockapp_v1" version="1">
-    <description summary="une dock-app placée dans le dock"/>
+    <description summary="a dock-app placed in the dock"/>
 
     <request name="destroy" type="destructor">
-      <description summary="retire la dock-app du dock"/>
+      <description summary="remove the dock-app from the dock"/>
     </request>
 
     <request name="ack_configure">
-      <description summary="accuse réception d'un configure"/>
+      <description summary="acknowledge a configure"/>
       <arg name="serial" type="uint"/>
     </request>
 
     <event name="configure">
-      <description summary="taille logique de la tuile">
-        Le client doit dessiner un contenu de cette taille logique, puis
-        appeler ack_configure et commit.
+      <description summary="logical size of the tile">
+        The client must draw content of this logical size, then call
+        ack_configure and commit.
       </description>
       <arg name="serial" type="uint"/>
       <arg name="width" type="uint"/>
@@ -66,7 +66,7 @@
     </event>
 
     <event name="closed">
-      <description summary="le compositeur a retiré la dock-app ; le client doit la détruire"/>
+      <description summary="the compositor removed the dock-app; the client must destroy it"/>
     </event>
   </interface>
 </protocol>

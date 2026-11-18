@@ -1,6 +1,6 @@
 [package]
 name = "waystep-dockapp"
-description = "SDK pour écrire des dock-apps natives HiDPI pour Waystep"
+description = "SDK for writing native HiDPI dock-apps for Waystep"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

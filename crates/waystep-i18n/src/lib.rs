@@ -217,7 +217,13 @@ const TABLE: &[Row] = &[
     // Compositor menus
     (
         "Terminal",
-        ["Terminal", "Terminal", "Terminale", "Terminal", "Terminal"],
+        [
+            "Terminal",
+            "Terminal",
+            "Terminale",
+            "Terminal",
+            "Terminal",
+        ],
     ),
     (
         "Applications",
@@ -241,11 +247,23 @@ const TABLE: &[Row] = &[
     ),
     (
         "Windows",
-        ["Fenêtres", "Fenster", "Finestre", "Ventanas", "Janelas"],
+        [
+            "Fenêtres",
+            "Fenster",
+            "Finestre",
+            "Ventanas",
+            "Janelas",
+        ],
     ),
     (
         "Window",
-        ["Fenêtre", "Fenster", "Finestra", "Ventana", "Janela"],
+        [
+            "Fenêtre",
+            "Fenster",
+            "Finestra",
+            "Ventana",
+            "Janela",
+        ],
     ),
     (
         "No windows",
@@ -289,7 +307,13 @@ const TABLE: &[Row] = &[
     ),
     (
         "Session",
-        ["Session", "Sitzung", "Sessione", "Sesión", "Sessão"],
+        [
+            "Session",
+            "Sitzung",
+            "Sessione",
+            "Sesión",
+            "Sessão",
+        ],
     ),
     (
         "Exit Waystep",
@@ -353,7 +377,13 @@ const TABLE: &[Row] = &[
     ),
     (
         "Shade",
-        ["Enrouler", "Einrollen", "Arrotola", "Enrollar", "Enrolar"],
+        [
+            "Enrouler",
+            "Einrollen",
+            "Arrotola",
+            "Enrollar",
+            "Enrolar",
+        ],
     ),
     (
         "Unshade",
@@ -377,7 +407,13 @@ const TABLE: &[Row] = &[
     ),
     (
         "Snap",
-        ["Ancrer", "Einrasten", "Aggancia", "Anclar", "Ancorar"],
+        [
+            "Ancrer",
+            "Einrasten",
+            "Aggancia",
+            "Anclar",
+            "Ancorar",
+        ],
     ),
     (
         "Left half",
@@ -461,7 +497,13 @@ const TABLE: &[Row] = &[
     ),
     (
         "Unsnap",
-        ["Libérer", "Lösen", "Rilascia", "Soltar", "Soltar"],
+        [
+            "Libérer",
+            "Lösen",
+            "Rilascia",
+            "Soltar",
+            "Soltar",
+        ],
     ),
     (
         "Keep in dock",
@@ -475,7 +517,13 @@ const TABLE: &[Row] = &[
     ),
     (
         "Launch",
-        ["Lancer", "Starten", "Avvia", "Iniciar", "Iniciar"],
+        [
+            "Lancer",
+            "Starten",
+            "Avvia",
+            "Iniciar",
+            "Iniciar",
+        ],
     ),
     (
         "Pin to desktop",
@@ -507,7 +555,16 @@ const TABLE: &[Row] = &[
             "Remover da área de trabalho",
         ],
     ),
-    ("Dock", ["Dock", "Dock", "Dock", "Dock", "Dock"]),
+    (
+        "Dock",
+        [
+            "Dock",
+            "Dock",
+            "Dock",
+            "Dock",
+            "Dock",
+        ],
+    ),
     (
         "Desktop",
         [
@@ -648,7 +705,16 @@ const TABLE: &[Row] = &[
             "Esquecer os atributos da aplicação",
         ],
     ),
-    ("Themes", ["Thèmes", "Themen", "Temi", "Temas", "Temas"]),
+    (
+        "Themes",
+        [
+            "Thèmes",
+            "Themen",
+            "Temi",
+            "Temas",
+            "Temas",
+        ],
+    ),
     (
         "Brushed metal (Enlightenment)",
         [
@@ -661,7 +727,13 @@ const TABLE: &[Row] = &[
     ),
     (
         "Options",
-        ["Options", "Optionen", "Opzioni", "Opciones", "Opções"],
+        [
+            "Options",
+            "Optionen",
+            "Opzioni",
+            "Opciones",
+            "Opções",
+        ],
     ),
     (
         "Always on top",
@@ -695,11 +767,23 @@ const TABLE: &[Row] = &[
     ),
     (
         "Unhide",
-        ["Montrer", "Zeigen", "Mostra", "Mostrar", "Mostrar"],
+        [
+            "Montrer",
+            "Zeigen",
+            "Mostra",
+            "Mostrar",
+            "Mostrar",
+        ],
     ),
     (
         "Hide",
-        ["Cacher", "Verbergen", "Nascondi", "Ocultar", "Ocultar"],
+        [
+            "Cacher",
+            "Verbergen",
+            "Nascondi",
+            "Ocultar",
+            "Ocultar",
+        ],
     ),
     (
         "Hide others",
@@ -753,7 +837,13 @@ const TABLE: &[Row] = &[
     ),
     (
         "Drawer",
-        ["Tiroir", "Schublade", "Cassetto", "Cajón", "Gaveta"],
+        [
+            "Tiroir",
+            "Schublade",
+            "Cassetto",
+            "Cajón",
+            "Gaveta",
+        ],
     ),
     (
         "New drawer",
@@ -817,7 +907,13 @@ const TABLE: &[Row] = &[
     ),
     (
         "Close",
-        ["Fermer", "Schließen", "Chiudi", "Cerrar", "Fechar"],
+        [
+            "Fermer",
+            "Schließen",
+            "Chiudi",
+            "Cerrar",
+            "Fechar",
+        ],
     ),
     (
         "Kill application",
@@ -870,18 +966,45 @@ const TABLE: &[Row] = &[
             "Educação",
         ],
     ),
-    ("Games", ["Jeux", "Spiele", "Giochi", "Juegos", "Jogos"]),
+    (
+        "Games",
+        [
+            "Jeux",
+            "Spiele",
+            "Giochi",
+            "Juegos",
+            "Jogos",
+        ],
+    ),
     (
         "Graphics",
-        ["Graphisme", "Grafik", "Grafica", "Gráficos", "Gráficos"],
+        [
+            "Graphisme",
+            "Grafik",
+            "Grafica",
+            "Gráficos",
+            "Gráficos",
+        ],
     ),
     (
         "Internet",
-        ["Internet", "Internet", "Internet", "Internet", "Internet"],
+        [
+            "Internet",
+            "Internet",
+            "Internet",
+            "Internet",
+            "Internet",
+        ],
     ),
     (
         "Office",
-        ["Bureautique", "Büro", "Ufficio", "Oficina", "Escritório"],
+        [
+            "Bureautique",
+            "Büro",
+            "Ufficio",
+            "Oficina",
+            "Escritório",
+        ],
     ),
     (
         "Science",
@@ -905,7 +1028,13 @@ const TABLE: &[Row] = &[
     ),
     (
         "System",
-        ["Système", "System", "Sistema", "Sistema", "Sistema"],
+        [
+            "Système",
+            "System",
+            "Sistema",
+            "Sistema",
+            "Sistema",
+        ],
     ),
     (
         "Accessories",
@@ -917,7 +1046,16 @@ const TABLE: &[Row] = &[
             "Acessórios",
         ],
     ),
-    ("Other", ["Autres", "Andere", "Altro", "Outras", "Outras"]),
+    (
+        "Other",
+        [
+            "Autres",
+            "Andere",
+            "Altro",
+            "Outras",
+            "Outras",
+        ],
+    ),
     // Preferences tool
     (
         "Waystep Preferences",
@@ -931,11 +1069,23 @@ const TABLE: &[Row] = &[
     ),
     (
         "Displays",
-        ["Écrans", "Bildschirme", "Schermi", "Pantallas", "Ecrãs"],
+        [
+            "Écrans",
+            "Bildschirme",
+            "Schermi",
+            "Pantallas",
+            "Ecrãs",
+        ],
     ),
     (
         "Keyboard",
-        ["Clavier", "Tastatur", "Tastiera", "Teclado", "Teclado"],
+        [
+            "Clavier",
+            "Tastatur",
+            "Tastiera",
+            "Teclado",
+            "Teclado",
+        ],
     ),
     (
         "Language & Region",
@@ -958,22 +1108,24 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Workspaces & Windows",
+        "Apply",
         [
-            "Bureaux et fenêtres",
-            "Arbeitsflächen & Fenster",
-            "Aree di lavoro e finestre",
-            "Escritorios y ventanas",
-            "Áreas de trabalho e janelas",
+            "Appliquer",
+            "Anwenden",
+            "Applica",
+            "Aplicar",
+            "Aplicar",
         ],
     ),
     (
-        "Apply",
-        ["Appliquer", "Anwenden", "Applica", "Aplicar", "Aplicar"],
-    ),
-    (
         "Save",
-        ["Enregistrer", "Speichern", "Salva", "Guardar", "Guardar"],
+        [
+            "Enregistrer",
+            "Speichern",
+            "Salva",
+            "Guardar",
+            "Guardar",
+        ],
     ),
     (
         "Revert",
@@ -996,16 +1148,24 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Rotation",
-        ["Rotation", "Drehung", "Rotazione", "Rotación", "Rotação"],
-    ),
-    (
         "Scale",
-        ["Échelle", "Skalierung", "Scala", "Escala", "Escala"],
+        [
+            "Échelle",
+            "Skalierung",
+            "Scala",
+            "Escala",
+            "Escala",
+        ],
     ),
     (
         "Position",
-        ["Position", "Position", "Posizione", "Posición", "Posição"],
+        [
+            "Position",
+            "Position",
+            "Posizione",
+            "Posición",
+            "Posição",
+        ],
     ),
     (
         "Landscape",
@@ -1015,36 +1175,6 @@ const TABLE: &[Row] = &[
             "Orizzontale",
             "Horizontal",
             "Horizontal",
-        ],
-    ),
-    (
-        "Portrait",
-        [
-            "Portrait",
-            "Hochformat",
-            "Verticale",
-            "Vertical",
-            "Vertical",
-        ],
-    ),
-    (
-        "Landscape (flipped)",
-        [
-            "Paysage retourné",
-            "Querformat (gedreht)",
-            "Orizzontale (capovolto)",
-            "Horizontal (invertido)",
-            "Horizontal (invertido)",
-        ],
-    ),
-    (
-        "Portrait (flipped)",
-        [
-            "Portrait retourné",
-            "Hochformat (gedreht)",
-            "Verticale (capovolto)",
-            "Vertical (invertido)",
-            "Vertical (invertido)",
         ],
     ),
     (
@@ -1059,46 +1189,12 @@ const TABLE: &[Row] = &[
     ),
     (
         "Variant",
-        ["Variante", "Variante", "Variante", "Variante", "Variante"],
-    ),
-    (
-        "XKB options",
         [
-            "Options XKB",
-            "XKB-Optionen",
-            "Opzioni XKB",
-            "Opciones XKB",
-            "Opções XKB",
-        ],
-    ),
-    (
-        "Repeat delay (ms)",
-        [
-            "Délai de répétition (ms)",
-            "Wiederholungsverzögerung (ms)",
-            "Ritardo di ripetizione (ms)",
-            "Retardo de repetición (ms)",
-            "Atraso de repetição (ms)",
-        ],
-    ),
-    (
-        "Repeat rate (/s)",
-        [
-            "Vitesse de répétition (/s)",
-            "Wiederholungsrate (/s)",
-            "Velocità di ripetizione (/s)",
-            "Velocidad de repetición (/s)",
-            "Velocidade de repetição (/s)",
-        ],
-    ),
-    (
-        "Test area",
-        [
-            "Zone d'essai",
-            "Testbereich",
-            "Area di prova",
-            "Área de prueba",
-            "Área de teste",
+            "Variante",
+            "Variante",
+            "Variante",
+            "Variante",
+            "Variante",
         ],
     ),
     (
@@ -1109,36 +1205,6 @@ const TABLE: &[Row] = &[
             "Lingua di Waystep",
             "Idioma de Waystep",
             "Idioma do Waystep",
-        ],
-    ),
-    (
-        "Automatic (from locale)",
-        [
-            "Automatique (d'après la locale)",
-            "Automatisch (nach Locale)",
-            "Automatico (dalla locale)",
-            "Automático (según la locale)",
-            "Automático (pela locale)",
-        ],
-    ),
-    (
-        "Session locale",
-        [
-            "Locale de session",
-            "Sitzungs-Locale",
-            "Locale di sessione",
-            "Locale de sesión",
-            "Locale da sessão",
-        ],
-    ),
-    (
-        "Applications language",
-        [
-            "Langue des applications",
-            "Sprache der Anwendungen",
-            "Lingua delle applicazioni",
-            "Idioma de las aplicaciones",
-            "Idioma das aplicações",
         ],
     ),
     (
@@ -1153,13 +1219,24 @@ const TABLE: &[Row] = &[
     ),
     (
         "Numbers",
-        ["Nombres", "Zahlen", "Numeri", "Números", "Números"],
+        [
+            "Nombres",
+            "Zahlen",
+            "Numeri",
+            "Números",
+            "Números",
+        ],
     ),
     (
         "Currency",
-        ["Monnaie", "Währung", "Valuta", "Moneda", "Moeda"],
+        [
+            "Monnaie",
+            "Währung",
+            "Valuta",
+            "Moneda",
+            "Moeda",
+        ],
     ),
-    ("Paper", ["Papier", "Papier", "Carta", "Papel", "Papel"]),
     (
         "Measurement units",
         [
@@ -1168,16 +1245,6 @@ const TABLE: &[Row] = &[
             "Unità di misura",
             "Unidades de medida",
             "Unidades de medida",
-        ],
-    ),
-    (
-        "Same as language",
-        [
-            "Identique à la langue",
-            "Wie Sprache",
-            "Come la lingua",
-            "Igual que el idioma",
-            "Igual ao idioma",
         ],
     ),
     (
@@ -1191,36 +1258,6 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Set as default",
-        [
-            "Définir par défaut",
-            "Als Standard festlegen",
-            "Imposta come predefinita",
-            "Establecer como predeterminada",
-            "Definir como predefinida",
-        ],
-    ),
-    (
-        "Test page",
-        [
-            "Page de test",
-            "Testseite",
-            "Pagina di prova",
-            "Página de prueba",
-            "Página de teste",
-        ],
-    ),
-    (
-        "Add or manage…",
-        [
-            "Ajouter ou gérer…",
-            "Hinzufügen oder verwalten …",
-            "Aggiungi o gestisci…",
-            "Añadir o gestionar…",
-            "Adicionar ou gerir…",
-        ],
-    ),
-    (
         "Refresh",
         [
             "Actualiser",
@@ -1228,76 +1265,6 @@ const TABLE: &[Row] = &[
             "Aggiorna",
             "Actualizar",
             "Atualizar",
-        ],
-    ),
-    (
-        "No printers",
-        [
-            "Aucune imprimante",
-            "Keine Drucker",
-            "Nessuna stampante",
-            "Ninguna impresora",
-            "Ninguna impresora",
-        ],
-    ),
-    (
-        "CUPS is not installed",
-        [
-            "CUPS n'est pas installé",
-            "CUPS ist nicht installiert",
-            "CUPS non è installato",
-            "CUPS no está instalado",
-            "O CUPS não está instalado",
-        ],
-    ),
-    (
-        "Workspace names",
-        [
-            "Noms des bureaux",
-            "Namen der Arbeitsflächen",
-            "Nomi delle aree di lavoro",
-            "Nombres de los escritorios",
-            "Nomes das áreas de trabalho",
-        ],
-    ),
-    (
-        "Add workspace",
-        [
-            "Ajouter un bureau",
-            "Arbeitsfläche hinzufügen",
-            "Aggiungi area di lavoro",
-            "Añadir escritorio",
-            "Adicionar área de trabalho",
-        ],
-    ),
-    (
-        "Remove last",
-        [
-            "Retirer le dernier",
-            "Letzten entfernen",
-            "Rimuovi l'ultimo",
-            "Quitar el último",
-            "Remover o último",
-        ],
-    ),
-    (
-        "New window placement",
-        [
-            "Placement des nouvelles fenêtres",
-            "Platzierung neuer Fenster",
-            "Posizionamento delle nuove finestre",
-            "Ubicación de las ventanas nuevas",
-            "Posicionamento das novas janelas",
-        ],
-    ),
-    (
-        "Smart",
-        [
-            "Intelligent",
-            "Intelligent",
-            "Intelligente",
-            "Inteligente",
-            "Inteligente",
         ],
     ),
     (
@@ -1312,36 +1279,1472 @@ const TABLE: &[Row] = &[
     ),
     (
         "Centered",
-        ["Centré", "Zentriert", "Centrato", "Centrado", "Centrado"],
-    ),
-    (
-        "Saved and applied",
         [
-            "Enregistré et appliqué",
-            "Gespeichert und angewendet",
-            "Salvato e applicato",
-            "Guardado y aplicado",
-            "Guardado e aplicado",
+            "Centré",
+            "Zentriert",
+            "Centrato",
+            "Centrado",
+            "Centrado",
         ],
     ),
     (
-        "Applied (not saved)",
+        "Windows & Workspaces",
         [
-            "Appliqué (non enregistré)",
-            "Angewendet (nicht gespeichert)",
-            "Applicato (non salvato)",
-            "Aplicado (sin guardar)",
-            "Aplicado (não guardado)",
+            "Fenêtres et bureaux",
+            "",
+            "",
+            "",
+            "",
         ],
     ),
     (
-        "Waystep is not responding",
+        "General",
         [
-            "Waystep ne répond pas",
-            "Waystep antwortet nicht",
-            "Waystep non risponde",
-            "Waystep no responde",
-            "O Waystep não responde",
+            "Général",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Portrait (90°)",
+        [
+            "Portrait (90°)",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Landscape flipped (180°)",
+        [
+            "Paysage retourné (180°)",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Portrait (270°)",
+        [
+            "Portrait (270°)",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Orientation",
+        [
+            "Orientation",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Horizontal position",
+        [
+            "Position horizontale",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Vertical position",
+        [
+            "Position verticale",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Settings apply at once; without confirmation within 15 seconds, the previous ones come back.",
+        [
+            "Les réglages s'appliquent tout de suite ; sans confirmation dans les 15 secondes, les précédents reviennent.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Keep these display settings?",
+        [
+            "Garder ces réglages d'écran ?",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Reverting to the previous settings in 15 seconds.",
+        [
+            "Retour aux réglages précédents dans 15 secondes.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Keep",
+        [
+            "Garder",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Display settings saved",
+        [
+            "Réglages d'écran enregistrés",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Previous settings restored",
+        [
+            "Réglages précédents rétablis",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Switch layout",
+        [
+            "Changer de disposition",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Compose key",
+        [
+            "Touche Compose",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Caps Lock",
+        [
+            "Verrouillage majuscules",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Main layout",
+        [
+            "Disposition principale",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "None",
+        [
+            "Aucune",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Secondary layout",
+        [
+            "Disposition secondaire",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Default",
+        [
+            "Par défaut",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Repeat",
+        [
+            "Répétition",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Delay before repeat (ms)",
+        [
+            "Délai avant répétition (ms)",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Repeats per second",
+        [
+            "Répétitions par seconde",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Try the keyboard here",
+        [
+            "Essayer le clavier ici",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Paper format",
+        [
+            "Format de papier",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Automatic (from the applications language)",
+        [
+            "Automatique (d'après la langue des applications)",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "No UTF-8 locale is installed (see locale-gen or the distribution's language packages).",
+        [
+            "Aucune locale UTF-8 n'est installée (voir locale-gen ou le paquet de langues de la distribution).",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Applies to applications launched after the change.",
+        [
+            "S'applique aux applications lancées après le changement.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Language",
+        [
+            "Langue",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "System default",
+        [
+            "Celle du système",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Formats",
+        [
+            "Formats",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Dates, numbers, currency, paper, units",
+        [
+            "Dates, nombres, monnaie, papier, unités",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Same as the language",
+        [
+            "Comme la langue",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Manage printers…",
+        [
+            "Gérer les imprimantes…",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "The CUPS printing service is not installed or not running. Install \"cups\", enable the cups service, then come back here.",
+        [
+            "Le service d'impression CUPS n'est pas installé ou pas démarré. Installez « cups » et activez le service cups, puis revenez ici.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "No printers. \"Manage printers…\" opens the system tool to add one.",
+        [
+            "Aucune imprimante. « Gérer les imprimantes… » ouvre l'outil du système pour en ajouter.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "The default printer chosen here applies to your account (lpoptions). Adding and configuring printers: system tool.",
+        [
+            "L'imprimante par défaut choisie ici vaut pour votre compte (lpoptions). Ajout et réglages : outil du système.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Appearance",
+        [
+            "Apparence",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Theme",
+        [
+            "Thème",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Applied at once; distribution themes show its logo when installed.",
+        [
+            "Appliqué aussitôt ; les thèmes de distribution montrent son logo s'il est installé.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Path of a .themed directory or a .style file; empty to load none.",
+        [
+            "Chemin d'un dossier .themed ou d'un fichier .style ; vide pour n'en charger aucun.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "New windows",
+        [
+            "Nouvelles fenêtres",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Placement",
+        [
+            "Placement",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "First free place",
+        [
+            "Première place libre",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Snapping to screen edges",
+        [
+            "Ancrage aux bords de l'écran",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Dropped against an edge, a window takes half of the screen; in a corner, a quarter; at the top, the whole screen.",
+        [
+            "Lâchée contre un bord, une fenêtre occupe la moitié de l'écran ; dans un coin, le quart ; en haut, tout l'écran.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "One name per workspace. The windows of a removed workspace move to the last one.",
+        [
+            "Un nom par bureau. Les fenêtres d'un bureau retiré passent sur le dernier.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Names, separated by commas",
+        [
+            "Noms, séparés par des virgules",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "At least one workspace is needed",
+        [
+            "Il faut au moins un bureau",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Focus and moving",
+        [
+            "Focus et déplacement",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Focus",
+        [
+            "Focus",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Click",
+        [
+            "Au clic",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Hover",
+        [
+            "Au survol",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Raise on hover after (ms)",
+        [
+            "Premier plan au survol après (ms)",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "0: the hovered window takes the focus without being raised.",
+        [
+            "0 : la fenêtre survolée prend le focus sans passer devant.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Edge resistance (pt)",
+        [
+            "Attraction des bords (pt)",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "A moved window sticks to the edges of the screen and of the other windows.",
+        [
+            "Une fenêtre déplacée se colle aux bords de l'écran et des autres fenêtres.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Switch workspace by pushing a window to the edge (ms)",
+        [
+            "Changer de bureau en poussant une fenêtre au bord (ms)",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Delay against the left or right edge; 0: never.",
+        [
+            "Délai contre le bord gauche ou droit ; 0 : jamais.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Help balloons",
+        [
+            "Bulles d'aide",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Dock icon names and truncated titles, on hover.",
+        [
+            "Nom des icônes du dock et titres tronqués, au survol.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "The Clip attracts icons",
+        [
+            "Le Clip attire les icônes",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Applications opened on a workspace show up next to its Clip.",
+        [
+            "Les applications ouvertes sur un bureau s'affichent à côté de son Clip.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Hot corners",
+        [
+            "Coins actifs",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "The pointer pushed into a screen corner triggers an action.",
+        [
+            "Le pointeur poussé dans un coin de l'écran déclenche une action.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "No action",
+        [
+            "Aucune action",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Next workspace",
+        [
+            "Bureau suivant",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Previous workspace",
+        [
+            "Bureau précédent",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Next window",
+        [
+            "Fenêtre suivante",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Open a terminal",
+        [
+            "Ouvrir un terminal",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Miniaturize the window",
+        [
+            "Miniaturiser la fenêtre",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Top left",
+        [
+            "En haut à gauche",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Top right",
+        [
+            "En haut à droite",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Bottom left",
+        [
+            "En bas à gauche",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Bottom right",
+        [
+            "En bas à droite",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Delay (ms)",
+        [
+            "Délai (ms)",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Launchers",
+        [
+            "Lanceurs",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Remove",
+        [
+            "Retirer",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Add a launcher (command)",
+        [
+            "Ajouter un lanceur (commande)",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Dock-apps",
+        [
+            "Dock-apps",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Small applications in the dock tiles. Additions and removals take effect at the next start of Waystep.",
+        [
+            "Petites applications dans les tuiles du dock. Ajouts et retraits prennent effet au prochain démarrage de Waystep.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Add a dock-app…",
+        [
+            "Ajouter une dock-app…",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Installed dock-apps",
+        [
+            "Dock-apps installées",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Other dock-app (command, e.g. wmclock)",
+        [
+            "Autre dock-app (commande, ex. wmclock)",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Close the window",
+        [
+            "Fermer la fenêtre",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Maximize / restore",
+        [
+            "Maximiser / restaurer",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Maximize vertically / restore",
+        [
+            "Maximiser verticalement / restaurer",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Maximize horizontally / restore",
+        [
+            "Maximiser horizontalement / restaurer",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Move / resize with the keyboard",
+        [
+            "Déplacer / redimensionner au clavier",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "left half",
+        [
+            "moitié gauche",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "right half",
+        [
+            "moitié droite",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "top half",
+        [
+            "moitié haute",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "bottom half",
+        [
+            "moitié basse",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "top-left quarter",
+        [
+            "quart haut gauche",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "top-right quarter",
+        [
+            "quart haut droit",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "bottom-left quarter",
+        [
+            "quart bas gauche",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "bottom-right quarter",
+        [
+            "quart bas droit",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Give the window its free size back",
+        [
+            "Rendre sa taille libre à la fenêtre",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Next window (switcher)",
+        [
+            "Fenêtre suivante (sélecteur)",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Window always on top",
+        [
+            "Fenêtre toujours au-dessus",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Window always at the bottom",
+        [
+            "Fenêtre toujours en dessous",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Window on all workspaces",
+        [
+            "Fenêtre sur tous les bureaux",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Previous window (switcher)",
+        [
+            "Fenêtre précédente (sélecteur)",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Automatic",
+        [
+            "Automatique",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Dock icon theme",
+        [
+            "Thème d'icônes du dock",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "X11 applications (XWayland)",
+        [
+            "Applications X11 (XWayland)",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "And original Window Maker dock-apps. Taken into account at the next start.",
+        [
+            "Et dock-apps Window Maker d'origine. Prise en compte au prochain démarrage.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Keyboard shortcuts",
+        [
+            "Raccourcis clavier",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "To be changed in the configuration file (binds section).",
+        [
+            "À modifier dans le fichier de configuration (section binds).",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Shift+",
+        [
+            "Maj+",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Configuration file",
+        [
+            "Fichier de configuration",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Open",
+        [
+            "Ouvrir",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Command",
+        [
+            "Commande",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Drawer name",
+        [
+            "Nom du tiroir",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Icon (theme name or image file)",
+        [
+            "Icône (nom du thème ou fichier image)",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Choose an image file…",
+        [
+            "Choisir un fichier image…",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Window identifier (app_id or X11 class)",
+        [
+            "Identifiant des fenêtres (app_id ou classe X11)",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Launch when Waystep starts",
+        [
+            "Lancer au démarrage de Waystep",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Cancel",
+        [
+            "Annuler",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Drawer settings",
+        [
+            "Réglages du tiroir",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Icon settings",
+        [
+            "Réglages de l'icône",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Icon",
+        [
+            "Icône",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Images",
+        [
+            "Images",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "The command is empty.",
+        [
+            "La commande est vide.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Dock not saved: {err}",
+        [
+            "Dock non enregistré : {err}",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Saved; will be applied at the next start ({err})",
+        [
+            "Enregistré ; sera appliqué au prochain démarrage ({err})",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Setting refused: {err}",
+        [
+            "Réglage refusé : {err}",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "unreadable configuration ({}): {err}",
+        [
+            "configuration illisible ({}) : {err}",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Cannot read the displays: {err}",
+        [
+            "Impossible de lire les écrans : {err}",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "{} (recommended)",
+        [
+            "{} (recommandée)",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Reverting to the previous settings in {left} seconds.",
+        [
+            "Retour aux réglages précédents dans {left} secondes.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Cannot revert: {err}",
+        [
+            "Retour impossible : {err}",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Opening {tool}",
+        [
+            "Ouverture de {tool}",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "{name} is the default printer",
+        [
+            "{name} est l'imprimante par défaut",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Launch \"{}\"",
+        [
+            "Lancer « {} »",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Go to workspace {}",
+        [
+            "Aller au bureau {}",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Send the window to workspace {}",
+        [
+            "Envoyer la fenêtre au bureau {}",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Snap the window: {}",
+        [
+            "Ancrer la fenêtre : {}",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Cannot open: {err}",
+        [
+            "Ouverture impossible : {err}",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Not saved: {e}",
+        [
+            "Non enregistré : {e}",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "idle",
+        [
+            "prête",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "disabled",
+        [
+            "désactivée",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "printing",
+        [
+            "en cours d'impression",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "unknown state",
+        [
+            "état inconnu",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Double-click a tile to launch it. In the dock itself: drag a tile to move it, out of the dock to remove it, an appicon onto it to dock it.",
+        [
+            "Double-clic sur une tuile pour lancer. Dans le dock même : glisser une tuile pour la déplacer, hors du dock pour la retirer, une appicon dessus pour l'ancrer.",
+            "",
+            "",
+            "",
+            "",
         ],
     ),
 ];
