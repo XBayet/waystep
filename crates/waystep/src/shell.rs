@@ -306,6 +306,52 @@ pub struct Miniaturized {
 /// *Logical*: units independent of the screen density; they are multiplied
 /// by the output's scale to get physical pixels. The titlebar is above the
 /// content, the resizebar below.
+/// Width (logical points) of the invisible resize strips along the sides
+/// of a decorated window.
+pub const SIDE_STRIP: i32 = 6;
+
+/// The side strip of `frame` under `pos`, if any: left or right edge, or
+/// the bottom corner when the pointer is level with the resize bar.
+pub fn side_edge(frame: &Frame, pos: Point<f64, Logical>) -> Option<ResizeEdge> {
+    let top = frame.title.loc.y;
+    let bottom = frame.resize.loc.y + frame.resize.size.h;
+    let left = frame.title.loc.x;
+    let right = frame.title.loc.x + frame.title.size.w;
+    let (x, y) = (pos.x, pos.y);
+    if y < top as f64 || y >= bottom as f64 {
+        return None;
+    }
+    let in_bar = y >= frame.resize.loc.y as f64;
+    if x >= (left - SIDE_STRIP) as f64 && x < left as f64 {
+        Some(if in_bar {
+            ResizeEdge::BOTTOM_LEFT
+        } else {
+            ResizeEdge::LEFT
+        })
+    } else if x >= right as f64 && x < (right + SIDE_STRIP) as f64 {
+        Some(if in_bar {
+            ResizeEdge::BOTTOM_RIGHT
+        } else {
+            ResizeEdge::RIGHT
+        })
+    } else {
+        None
+    }
+}
+
+/// Edges to resize from with Alt + right drag: the corner of `rect` nearest
+/// to `pos` (the quarter of the window the pointer is in).
+pub fn nearest_corner(rect: Rectangle<i32, Logical>, pos: Point<f64, Logical>) -> ResizeEdge {
+    let mid_x = rect.loc.x as f64 + rect.size.w as f64 / 2.0;
+    let mid_y = rect.loc.y as f64 + rect.size.h as f64 / 2.0;
+    match (pos.x < mid_x, pos.y < mid_y) {
+        (true, true) => ResizeEdge::TOP_LEFT,
+        (false, true) => ResizeEdge::TOP_RIGHT,
+        (true, false) => ResizeEdge::BOTTOM_LEFT,
+        (false, false) => ResizeEdge::BOTTOM_RIGHT,
+    }
+}
+
 pub struct Frame {
     pub content: Rectangle<i32, Logical>,
     pub title: Rectangle<i32, Logical>,
@@ -599,6 +645,15 @@ impl Waystep {
                 ResizeEdge::BOTTOM
             };
             return Some(Target::Window(window.clone(), Part::Resize(edge)));
+        }
+        // Side strips (`side-resize`, on by default): just outside the
+        // left and right edges of the frame, from the top of the title bar
+        // to the bottom of the resize bar. Window Maker has none; they make
+        // a width change possible without aiming at the bottom corners.
+        if !shaded && self.config.side_resize {
+            if let Some(edge) = side_edge(&frame, pos) {
+                return Some(Target::Window(window.clone(), Part::Resize(edge)));
+            }
         }
         None
     }
@@ -1041,6 +1096,64 @@ impl Waystep {
 #[cfg(test)]
 mod tests {
     use super::dock_slot;
+    use super::{nearest_corner, side_edge, Frame, ResizeEdge, SIDE_STRIP};
+    use smithay::utils::Rectangle;
+
+    /// Window at (100, 100), 200 wide: title 22 high, content 150, bottom bar 8.
+    fn frame() -> Frame {
+        Frame {
+            title: Rectangle::new((100, 100).into(), (200, 22).into()),
+            content: Rectangle::new((100, 122).into(), (200, 150).into()),
+            resize: Rectangle::new((100, 272).into(), (200, 8).into()),
+        }
+    }
+
+    /// The strips lie just outside the left and right edges, from the top
+    /// of the title to the bottom of the resize bar; level with the bar
+    /// they resize from the corner.
+    #[test]
+    fn side_strips() {
+        let f = frame();
+        assert_eq!(side_edge(&f, (98.0, 150.0).into()), Some(ResizeEdge::LEFT));
+        assert_eq!(
+            side_edge(&f, (301.0, 105.0).into()),
+            Some(ResizeEdge::RIGHT)
+        );
+        assert_eq!(
+            side_edge(&f, (302.0, 275.0).into()),
+            Some(ResizeEdge::BOTTOM_RIGHT)
+        );
+        assert_eq!(
+            side_edge(&f, (95.0, 275.0).into()),
+            Some(ResizeEdge::BOTTOM_LEFT)
+        );
+        // Too far out, inside the window, above or below the frame: none.
+        let far = (300 + SIDE_STRIP) as f64 + 1.0;
+        assert_eq!(side_edge(&f, (far, 150.0).into()), None);
+        assert_eq!(side_edge(&f, (150.0, 150.0).into()), None);
+        assert_eq!(side_edge(&f, (98.0, 99.0).into()), None);
+        assert_eq!(side_edge(&f, (98.0, 280.0).into()), None);
+    }
+
+    /// Alt + right drag resizes from the corner of the quarter under the
+    /// pointer.
+    #[test]
+    fn nearest_corners() {
+        let r = Rectangle::new((0, 0).into(), (200, 100).into());
+        assert_eq!(nearest_corner(r, (10.0, 10.0).into()), ResizeEdge::TOP_LEFT);
+        assert_eq!(
+            nearest_corner(r, (190.0, 10.0).into()),
+            ResizeEdge::TOP_RIGHT
+        );
+        assert_eq!(
+            nearest_corner(r, (10.0, 90.0).into()),
+            ResizeEdge::BOTTOM_LEFT
+        );
+        assert_eq!(
+            nearest_corner(r, (190.0, 90.0).into()),
+            ResizeEdge::BOTTOM_RIGHT
+        );
+    }
 
     /// The dock moves on to a new column, to the left, when the previous one
     /// is full.

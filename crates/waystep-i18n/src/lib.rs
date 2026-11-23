@@ -2747,6 +2747,26 @@ const TABLE: &[Row] = &[
             "",
         ],
     ),
+    (
+        "Resize from the window sides",
+        [
+            "Redimensionner par les côtés des fenêtres",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Besides the bottom bar (Window Maker's only handles); Alt + right drag resizes too.",
+        [
+            "En plus de la barre du bas (seules poignées de Window Maker) ; Alt + glisser du clic droit redimensionne aussi.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
 ];
 
 // Tests of the table (uniqueness, completeness), of translation and its

@@ -1589,4 +1589,28 @@ check "subscription: lock state sent at once" "event locks num=0 caps=0 scroll=0
 check "toggle-lock caps: Caps Lock on then off" "caps=1 caps=0" "$(grep -o 'caps=[01]' "$OUT/locks.log" | sed -n '2,3p' | tr '\n' ' ' | sed 's/ $//')"
 stop
 
+# --- Resizing from the sides, and with Alt + right drag -----------------------
+# Window Maker only resizes through the bottom bar; Waystep adds invisible
+# strips along the left and right edges (`side-resize`, on by default) and
+# Alt + right drag from the nearest corner. The test window: content at
+# (0,22), 300 × 200, so its right edge is at x 300.
+echo "== Side strips and Alt + right drag"
+start "$OUT/layout.kdl" -c true
+client sr window --color 3a7d44
+expect_line "test window configured" sr "^configure "
+sleep 1
+shot 230-side-before
+check "before: free space right of the window" "$BG" "$(pixel 230-side-before 360 120)"
+drag 302 120 402 120
+sleep 1
+shot 231-side-after
+check "right side strip: the window is wider" "$GREEN" "$(pixel 231-side-after 360 120)"
+check "… and keeps its height" "$BG" "$(pixel 231-side-after 100 300)"
+xdotool mousemove 200 200 keydown alt mousedown 3; sleep 0.2
+xdotool mousemove 200 260; sleep 0.2; xdotool mousemove 200 300; sleep 0.2
+xdotool mouseup 3 keyup alt; sleep 1
+shot 232-alt-resize
+check "Alt + right drag: taller from the bottom corner" "$GREEN" "$(pixel 232-alt-resize 100 280)"
+stop
+
 exit $fail
