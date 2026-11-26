@@ -3675,6 +3675,7 @@ dependencies = [
  "freedesktop-icons",
  "image",
  "resvg",
+ "sys-locale",
  "tracing",
  "waystep-config",
 ]

@@ -1683,16 +1683,36 @@ pub fn split_command(s: &str) -> Vec<String> {
 /// `matches!` is a macro that tests a value against a pattern and yields a
 /// `bool`.
 fn installed_dockapps() -> Vec<String> {
+    // The folder of waystep-prefs itself first: the dock-apps of the same
+    // build, even run from a build folder that is not in the PATH.
+    let own = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
     let mut found: Vec<String> = std::env::var_os("PATH")
         .map(|path| {
-            std::env::split_paths(&path)
+            own.into_iter()
+                .chain(std::env::split_paths(&path))
                 .filter_map(|d| std::fs::read_dir(d).ok())
                 .flatten()
                 .flatten()
+                // Executable files only: a build folder also holds
+                // `waystep-clock.d` dependency lists.
+                .filter(|e| {
+                    use std::os::unix::fs::PermissionsExt;
+                    e.metadata()
+                        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+                })
                 .filter_map(|e| e.file_name().into_string().ok())
                 .filter(|n| {
                     n.starts_with("waystep-")
-                        && !matches!(n.as_str(), "waystep-prefs" | "waystep-testclient")
+                        && !n.contains('.')
+                        && !matches!(
+                            n.as_str(),
+                            "waystep-prefs"
+                                | "waystep-testclient"
+                                | "waystep-wssound"
+                                | "waystep-session"
+                        )
                 })
                 .collect()
         })

@@ -449,7 +449,9 @@ pub fn init_udev(
         keyboards: Vec::new(),
     });
     device_changed(data);
-    std::env::set_var("WAYLAND_DISPLAY", &data.socket_name);
+    // Waystep is the session here: its socket (and its name) go to the
+    // programs it starts, to D-Bus and to systemd.
+    crate::environment::export_session(&data.socket_name);
     Ok(())
 }
 

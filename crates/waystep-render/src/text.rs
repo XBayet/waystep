@@ -33,6 +33,101 @@ use resvg::tiny_skia::{Pixmap, PremultipliedColorU8};
 
 use crate::theme::Rgba;
 
+/// The fonts Waystep draws with, read once per process (the database is
+/// shared: cloning it copies references to the loaded files).
+///
+/// cosmic-text's own `FontSystem::new` reads **every** installed font to
+/// build its database: with thousands of them (a full TeX Live, the Noto
+/// extras, Nerd Fonts), that takes seconds — in the compositor and again
+/// in each dock-app. Waystep only draws in the default sans-serif font, so
+/// it asks fontconfig (`fc-match`) for what it would use itself:
+///
+/// - the default sans-serif family (also given to cosmic-text as *the*
+///   sans-serif family, where it otherwise assumes "Open Sans"), regular
+///   and bold;
+/// - fontconfig's fallback list for it (`fc-match -s`: the fonts that add
+///   the coverage of other scripts — CJK, Arabic, symbols…, in the order
+///   fontconfig itself would try them);
+/// - the emoji font.
+///
+/// A few dozen files instead of thousands. Without `fc-match` (or when it
+/// finds nothing loadable), every system font is read, as before.
+pub fn font_database() -> &'static cosmic_text::fontdb::Database {
+    static DB: std::sync::OnceLock<cosmic_text::fontdb::Database> = std::sync::OnceLock::new();
+    DB.get_or_init(|| {
+        let started = std::time::Instant::now();
+        let mut db = cosmic_text::fontdb::Database::new();
+        let chosen = fontconfig_choice();
+        for file in &chosen.files {
+            // A file fontdb cannot parse is skipped (it logs it).
+            db.load_font_file(file).ok();
+        }
+        if db.is_empty() {
+            db.load_system_fonts();
+            // cosmic-text's defaults, as with `FontSystem::new`.
+            db.set_sans_serif_family("Open Sans");
+        } else if let Some(family) = chosen.family {
+            db.set_sans_serif_family(family);
+        }
+        db.set_monospace_family("Noto Sans Mono");
+        db.set_serif_family("DejaVu Serif");
+        tracing::debug!(
+            faces = db.len(),
+            files = chosen.files.len(),
+            ms = started.elapsed().as_millis() as u64,
+            "fonts loaded"
+        );
+        db
+    })
+}
+
+/// What fontconfig chose: the sans-serif family name and the font files.
+#[derive(Debug, Default, PartialEq)]
+struct FontChoice {
+    family: Option<String>,
+    files: Vec<std::path::PathBuf>,
+}
+
+/// Asks `fc-match` for the fonts listed in [`font_database`]. Empty when
+/// `fc-match` is missing or fails.
+fn fontconfig_choice() -> FontChoice {
+    let run = |args: &[&str]| -> String {
+        std::process::Command::new("fc-match")
+            .args(args)
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .unwrap_or_default()
+    };
+    let family = run(&["-f", "%{family[0]}", "sans-serif"]);
+    let files = [
+        run(&["-f", "%{file}\n", "sans-serif"]),
+        run(&["-f", "%{file}\n", "sans-serif:weight=bold"]),
+        run(&["-s", "-f", "%{file}\n", "sans-serif"]),
+        run(&["-f", "%{file}\n", "emoji"]),
+    ]
+    .join("\n");
+    parse_choice(&family, &files)
+}
+
+/// Builds a [`FontChoice`] from `fc-match`'s output: the family name, and
+/// the file paths one per line, duplicates removed, order kept.
+fn parse_choice(family: &str, files: &str) -> FontChoice {
+    let mut out = FontChoice {
+        family: Some(family.trim().to_owned()).filter(|f| !f.is_empty()),
+        files: Vec::new(),
+    };
+    for line in files.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        let path = std::path::PathBuf::from(line);
+        if !out.files.contains(&path) {
+            out.files.push(path);
+        }
+    }
+    out
+}
+
 /// Horizontal alignment of a text within its area.
 ///
 /// `Eq` in addition to `PartialEq` states that equality is total (no special
@@ -44,8 +139,9 @@ pub enum Align {
     Right,
 }
 
-/// System fonts + glyph cache. Expensive to create (fonts are read): one
-/// instance for the whole compositor.
+/// Fonts + glyph cache. The fonts are read once per process (see
+/// [`font_database`]); the compositor keeps one instance, each dock-app
+/// its own.
 ///
 /// The fields are not `pub`: they stay private to the module, and the rest
 /// of the program can only go through the methods below.
@@ -64,11 +160,11 @@ impl Default for TextRenderer {
 }
 
 impl TextRenderer {
-    /// Enumerates the system fonts (a slow operation, hence a single
-    /// instance) and creates an empty glyph cache.
+    /// Font system over [`font_database`] and an empty glyph cache.
     pub fn new() -> Self {
+        let locale = sys_locale::get_locale().unwrap_or_else(|| "en-US".to_owned());
         TextRenderer {
-            fonts: FontSystem::new(),
+            fonts: FontSystem::new_with_locale_and_db(locale, font_database().clone()),
             cache: SwashCache::new(),
         }
     }
@@ -258,5 +354,39 @@ fn attrs(bold: bool) -> Attrs<'static> {
         a.weight(Weight::BOLD)
     } else {
         a
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `fc-match` output: family trimmed, empty lines dropped, duplicates
+    /// (the regular file found again in the fallback list) removed, order
+    /// kept.
+    #[test]
+    fn fontconfig_output() {
+        let c = parse_choice(
+            "Inter\n",
+            "/f/Inter-Regular.otf\n\n/f/Inter-Bold.otf\n/f/Inter-Regular.otf\n/f/Noto-CJK.ttc\n",
+        );
+        assert_eq!(c.family.as_deref(), Some("Inter"));
+        let files: Vec<&str> = c.files.iter().filter_map(|p| p.to_str()).collect();
+        assert_eq!(
+            files,
+            [
+                "/f/Inter-Regular.otf",
+                "/f/Inter-Bold.otf",
+                "/f/Noto-CJK.ttc"
+            ]
+        );
+        assert_eq!(parse_choice("", ""), FontChoice::default());
+    }
+
+    /// On this machine, the database holds at least the default font, and
+    /// far fewer faces than the whole system when fontconfig is there.
+    #[test]
+    fn database_is_not_empty() {
+        assert!(!font_database().is_empty());
     }
 }

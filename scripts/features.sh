@@ -1859,4 +1859,41 @@ LIST=$(XDG_DATA_HOME="$WP" XDG_DATA_DIRS=/nonexistent "$PREFS" list wallpapers)
 check "list wallpapers: names, sorted" "archwave Blobs Next" "$(cut -f1 <<<"$LIST" | tr '\n' ' ' | sed 's/ $//')"
 check "list wallpapers: KDE package at its largest size" "$WP/wallpapers/Next/contents/images/3840x2160.png" "$(grep '^Next' <<<"$LIST" | cut -f2)"
 
+# --- Session environment, fonts, dock-app exit --------------------------------
+# Programs started by Waystep find the tools of the same build: the folder
+# of the waystep executable comes first in their PATH (it is not in the
+# test PATH). Fonts: only fontconfig's choice is loaded (default sans,
+# bold, fallbacks, emoji), fewer faces than installed. A dock-app whose
+# compositor stops exits quietly (no "event loop: Broken pipe"). The
+# terminal is `true` rather than `-c true`, which would also skip the
+# autostart programs and the dock-apps.
+echo "== Session environment, fonts, dock-app exit"
+rm -f "$OUT/env-path"
+cat >"$OUT/session-env.kdl" <<KDL
+terminal "true"
+autostart "sh" "-c" "echo \$PATH > $OUT/env-path"
+dock {
+    dockapp "waystep-clock"
+}
+binds {
+    "Ctrl+Alt+Q" { quit; }
+}
+KDL
+start "$OUT/session-env.kdl"
+check "executable folder first in the PATH of launched programs" "$(cd "$(dirname "$BIN")" && pwd -P)" "$(cut -d: -f1 "$OUT/env-path" 2>/dev/null)"
+FACES=$(sed 's/\x1b\[[0-9;]*m//g' "$OUT/waystep-session-env.log" | grep -o 'fonts loaded.*' | grep -o 'faces=[0-9]*' | head -1 | cut -d= -f2)
+TOTAL=$(fc-list | wc -l)
+if [ -n "$FACES" ] && [ "$FACES" -gt 0 ] && [ "$FACES" -lt "$TOTAL" ]; then ok "fonts: $FACES faces loaded out of $TOTAL installed"; else ko "fonts: faces loaded ($FACES) out of $TOTAL"; fi
+check "dock-app running" 1 "$(pgrep -fc 'waystep-clock$' || true)"
+stop
+sleep 1
+check "dock-app gone with the compositor" 0 "$(pgrep -fc 'waystep-clock$' || true)"
+check "dock-app exits quietly" 0 "$(grep -c 'waystep-clock:' "$OUT/waystep-session-env.log")"
+check "session script: valid shell" 0 "$(sh -n dist/waystep-session 2>&1 | wc -l)"
+if command -v desktop-file-validate >/dev/null; then
+    check "session entry: valid desktop file" "" "$(desktop-file-validate dist/waystep.desktop 2>&1)"
+else
+    echo "skip desktop-file-validate not installed"
+fi
+
 exit $fail
