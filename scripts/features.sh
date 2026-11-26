@@ -1780,7 +1780,8 @@ stop
 # shows "Loading…" until the output arrives, then is rebuilt in place with
 # the generated entries (three here). The root menu opens at (600,400):
 # its only entry, "Generated", at y 421; the submenu opens to its right,
-# entries 20 high from y 421. The first generated entry writes a file.
+# entries 20 high from y 421, checked near their right edge (x 770), clear
+# of the text. The first generated entry writes a file.
 echo "== Pipe menus"
 cat >"$OUT/pipe.sh" <<SH
 sleep 0.3
@@ -1804,8 +1805,8 @@ MENU_GRAY="srgb(174,170,174)"
 xdotool mousemove 600 400 click 3; sleep 0.2
 xdotool mousemove 630 421; sleep 1.5
 shot 220-pipe
-check "pipe menu: generated entries (3rd one)" "$MENU_GRAY" "$(pixel 220-pipe 700 461)"
-check "… and no more" "$BG" "$(pixel 220-pipe 700 481)"
+check "pipe menu: generated entries (3rd one)" "$MENU_GRAY" "$(pixel 220-pipe 770 461)"
+check "… and no more" "$BG" "$(pixel 220-pipe 770 481)"
 click 700 421
 sleep 1
 check "… a generated entry runs its action" 1 "$(ls "$OUT/pipe-one" 2>/dev/null | wc -l)"
