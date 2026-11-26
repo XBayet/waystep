@@ -1811,4 +1811,52 @@ sleep 1
 check "… a generated entry runs its action" 1 "$(ls "$OUT/pipe-one" 2>/dev/null | wc -l)"
 stop
 
+# --- Desktop gradient and installed wallpapers --------------------------------
+# Without an image, `background "gradient"` (the default) draws a diagonal
+# gradient in the colors of the distribution: with the Debian theme, Debian
+# red in the top-left corner, a dark shade in the bottom-right one.
+# `waystep-prefs set background plain` brings back the plain color at once.
+# `waystep-prefs list wallpapers` finds the images of the data directories
+# (here a fake one through XDG_DATA_DIRS): loose under backgrounds/, a KDE
+# package (largest size), a name from a GNOME list.
+echo "== Desktop gradient and installed wallpapers"
+cat >"$OUT/gradient.kdl" <<'KDL'
+terminal "foot"
+theme "debian"
+background "gradient"
+binds {
+    "Ctrl+Alt+Q" { quit; }
+}
+KDL
+start "$OUT/gradient.kdl" -c true
+shot 230-gradient
+rgb() { pixel "$1" "$2" "$3" | tr -dc '0-9,'; }
+TL=$(rgb 230-gradient 20 20)
+BR=$(rgb 230-gradient 1270 795)
+if awk -F, '{ exit !($1 > 180 && $2 < 40 && $3 > 60) }' <<<"$TL"; then ok "gradient: Debian red top left"; else ko "gradient: Debian red top left ($TL)"; fi
+if awk -F, '{ exit !($1 < 80 && $2 < 20 && $3 < 40) }' <<<"$BR"; then ok "gradient: dark bottom right"; else ko "gradient: dark bottom right ($BR)"; fi
+PREFS="$(dirname "$BIN")/waystep-prefs"
+WAYLAND_DISPLAY=$(socket) "$PREFS" set background plain >/dev/null
+sleep 1.5
+shot 231-plain
+check "set background plain: plain color at once" "$BG" "$(pixel 231-plain 20 20)"
+check "… kept in the file" 1 "$(grep -cE '^background "?plain' "$OUT/gradient.kdl")"
+stop
+WP="$OUT/wp-share"
+rm -rf "$WP"
+mkdir -p "$WP/backgrounds/archlinux" "$WP/wallpapers/Next/contents/images" "$WP/gnome-background-properties"
+convert -size 8x8 xc:red "$WP/backgrounds/archlinux/archwave.png"
+convert -size 8x8 xc:red "$WP/backgrounds/blob.png"
+: >"$WP/backgrounds/adwaita-l.jxl"
+convert -size 8x8 xc:red "$WP/wallpapers/Next/contents/images/1280x800.png"
+convert -size 8x8 xc:red "$WP/wallpapers/Next/contents/images/3840x2160.png"
+echo '{ "KPlugin": { "Name": "Next" } }' >"$WP/wallpapers/Next/metadata.json"
+cat >"$WP/gnome-background-properties/blob.xml" <<XML
+<?xml version="1.0"?>
+<wallpapers><wallpaper deleted="false"><name>Blobs</name><filename>$WP/backgrounds/blob.png</filename></wallpaper></wallpapers>
+XML
+LIST=$(XDG_DATA_HOME="$WP" XDG_DATA_DIRS=/nonexistent "$PREFS" list wallpapers)
+check "list wallpapers: names, sorted" "archwave Blobs Next" "$(cut -f1 <<<"$LIST" | tr '\n' ' ' | sed 's/ $//')"
+check "list wallpapers: KDE package at its largest size" "$WP/wallpapers/Next/contents/images/3840x2160.png" "$(grep '^Next' <<<"$LIST" | cut -f2)"
+
 exit $fail

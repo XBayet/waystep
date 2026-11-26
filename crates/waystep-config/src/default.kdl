@@ -22,6 +22,11 @@ terminal "foot"
 // shows the distribution logo, if it is installed).
 // theme "next"
 
+// Behind a workspace without a wallpaper image: a gradient in the colors
+// of the theme's distribution (with next or brushed-metal, of the
+// installed distribution), or the plain background color.
+// background "plain"
+
 // Placement of new windows: smart (first free spot), cascade or center.
 // placement "smart"
 
@@ -152,7 +157,7 @@ dock {
 // Per-application attributes (Window Maker's "Attributes" inspector),
 // applied to each window of the application when it appears. The name is
 // the app_id of a Wayland window, or the class (or instance) of an X11
-// window, ignoring case. Window menu → Options → "Retenir pour cette
+// window, ignoring case. Window menu → Options → "Remember for this
 // application" writes such a block from the window's current options.
 //   no-titlebar         neither titlebar nor resizebar
 //   keep-on-top / keep-at-bottom

@@ -390,6 +390,62 @@ impl Theme {
     }
 }
 
+/// Desktop gradients and distribution detection: what shows behind a
+/// workspace without a wallpaper image (`background "gradient"`).
+impl Theme {
+    /// Gradient of the desktop for the built-in theme `name`: the colors
+    /// of its distribution, from the light brand color in the top-left
+    /// corner to a dark shade in the bottom-right one. Drawn by Waystep,
+    /// so no image (and no artwork license) is involved. The themes tied
+    /// to no distribution, and unknown names, get a vertical gradient
+    /// around the plain background color.
+    pub fn desktop_gradient(name: &str) -> Gradient {
+        let diagonal = |c: [u32; 3]| Gradient {
+            colors: c
+                .iter()
+                .map(|&v| Rgba::rgb((v >> 16) as u8, (v >> 8) as u8, v as u8))
+                .collect(),
+            direction: GradientDirection::Diagonal,
+        };
+        match name {
+            "fedora" => diagonal([0x51A2DA, 0x0B57A4, 0x072C61]),
+            "debian" => diagonal([0xCE0056, 0x7A0035, 0x2A0014]),
+            "ubuntu" => diagonal([0xE95420, 0x77216F, 0x2C001E]),
+            "mint" => diagonal([0x86BE43, 0x3E6B2A, 0x1A2A14]),
+            "manjaro" => diagonal([0x34BE5B, 0x1D6B38, 0x1A1A1A]),
+            "arch" => diagonal([0x1793D1, 0x145A80, 0x1C1F24]),
+            _ => Gradient {
+                colors: vec![
+                    Rgba::rgb(0x6E, 0x74, 0x8E),
+                    Rgba::rgb(0x54, 0x59, 0x6E),
+                    Rgba::rgb(0x2E, 0x31, 0x3D),
+                ],
+                direction: GradientDirection::Vertical,
+            },
+        }
+    }
+
+    /// Built-in theme of an installed distribution, from the `ID` and
+    /// `ID_LIKE` fields of `/etc/os-release`: the `ID` first (Manjaro and
+    /// Mint have themes of their own although they derive from Arch and
+    /// Ubuntu), then each `ID_LIKE` entry in order (Pop!_OS, `ubuntu
+    /// debian`, gets Ubuntu's; EndeavourOS, `arch`, Arch's; CentOS,
+    /// `rhel fedora`, Fedora's). `None` when nothing matches.
+    pub fn of_distribution(id: Option<&str>, id_like: Option<&str>) -> Option<&'static str> {
+        let theme = |id: &str| match id {
+            "fedora" => Some("fedora"),
+            "debian" => Some("debian"),
+            "ubuntu" => Some("ubuntu"),
+            "linuxmint" => Some("mint"),
+            "manjaro" => Some("manjaro"),
+            "arch" => Some("arch"),
+            _ => None,
+        };
+        id.and_then(theme)
+            .or_else(|| id_like?.split_whitespace().find_map(theme))
+    }
+}
+
 /// Clickable areas of a title bar, in pt, relative to its top-left corner.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TitlebarLayout {
@@ -449,6 +505,49 @@ mod tests {
 
     /// Names resolve to the right theme, the brushed metal theme inherits
     /// the default dimensions, and an unknown name gives `None`.
+    #[test]
+    fn desktop_gradients() {
+        // Every distribution theme has its own gradient; the others share
+        // the neutral one.
+        let neutral = Theme::desktop_gradient("next");
+        assert_eq!(Theme::desktop_gradient("brushed-metal"), neutral);
+        assert_eq!(neutral.direction, GradientDirection::Vertical);
+        for name in ["fedora", "debian", "ubuntu", "mint", "manjaro", "arch"] {
+            let g = Theme::desktop_gradient(name);
+            assert_ne!(g, neutral, "{name}");
+            assert_eq!(g.colors.len(), 3, "{name}");
+            // The brand color comes first.
+            assert_eq!(
+                g.colors[0],
+                Theme::built_in(name).unwrap().menu_highlight,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn distribution_themes() {
+        assert_eq!(Theme::of_distribution(Some("arch"), None), Some("arch"));
+        assert_eq!(
+            Theme::of_distribution(Some("manjaro"), Some("arch")),
+            Some("manjaro")
+        );
+        assert_eq!(
+            Theme::of_distribution(Some("linuxmint"), Some("ubuntu debian")),
+            Some("mint")
+        );
+        assert_eq!(
+            Theme::of_distribution(Some("pop"), Some("ubuntu debian")),
+            Some("ubuntu")
+        );
+        assert_eq!(
+            Theme::of_distribution(Some("centos"), Some("rhel fedora")),
+            Some("fedora")
+        );
+        assert_eq!(Theme::of_distribution(Some("gentoo"), None), None);
+        assert_eq!(Theme::of_distribution(None, None), None);
+    }
+
     #[test]
     fn built_in_themes() {
         assert_eq!(Theme::built_in("next"), Some(Theme::default()));

@@ -2839,6 +2839,66 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
+        "Installed wallpapers…",
+        [
+            "Fonds d'écran installés…",
+            "Installierte Hintergrundbilder…",
+            "Sfondi installati…",
+            "Fondos de pantalla instalados…",
+            "Papéis de parede instalados…",
+        ],
+    ),
+    (
+        "Installed wallpapers",
+        [
+            "Fonds d'écran installés",
+            "Installierte Hintergrundbilder",
+            "Sfondi installati",
+            "Fondos de pantalla instalados",
+            "Papéis de parede instalados",
+        ],
+    ),
+    (
+        "No installed wallpaper found",
+        [
+            "Aucun fond d'écran installé",
+            "Keine installierten Hintergrundbilder gefunden",
+            "Nessuno sfondo installato trovato",
+            "No se encontró ningún fondo de pantalla instalado",
+            "Nenhum papel de parede instalado encontrado",
+        ],
+    ),
+    (
+        "dark",
+        [
+            "sombre",
+            "dunkel",
+            "scuro",
+            "oscuro",
+            "escuro",
+        ],
+    ),
+    (
+        "Gradient in the distribution's colors",
+        [
+            "Dégradé aux couleurs de la distribution",
+            "Farbverlauf in den Farben der Distribution",
+            "Sfumatura nei colori della distribuzione",
+            "Degradado con los colores de la distribución",
+            "Degradê nas cores da distribuição",
+        ],
+    ),
+    (
+        "Behind a workspace without an image; otherwise the plain background color.",
+        [
+            "Derrière un bureau sans image ; sinon la couleur de fond unie.",
+            "Hinter einer Arbeitsfläche ohne Bild; sonst die einfarbige Hintergrundfarbe.",
+            "Dietro un'area di lavoro senza immagine; altrimenti il colore di sfondo uniforme.",
+            "Detrás de un escritorio sin imagen; si no, el color de fondo liso.",
+            "Atrás de uma área de trabalho sem imagem; caso contrário, a cor de fundo lisa.",
+        ],
+    ),
+    (
         "Wallpaper",
         [
             "Fond d'écran",

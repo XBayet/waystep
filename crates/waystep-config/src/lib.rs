@@ -131,6 +131,8 @@ pub struct Config {
     pub save_session_on_exit: bool,
     /// Desktop wallpapers ([`Backdrop`]), in file order.
     pub backdrops: Vec<Backdrop>,
+    /// What shows behind a workspace without a wallpaper image.
+    pub background: Background,
     /// Per-application attributes (Window Maker's "Attributes" inspector),
     /// in file order.
     pub apps: Vec<AppAttributes>,
@@ -138,6 +140,19 @@ pub struct Config {
     pub language: Language,
     /// Locale passed to the programs launched by Waystep.
     pub locale: Locale,
+}
+
+/// What shows behind a workspace without a wallpaper image
+/// (`background`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Background {
+    /// A gradient in the colors of the distribution (the default): the
+    /// theme's distribution, or with a theme tied to none (NeXT, brushed
+    /// metal), the installed one.
+    #[default]
+    Gradient,
+    /// The plain background color.
+    Plain,
 }
 
 /// Animation when switching workspaces (`workspace-animation`).
@@ -1109,6 +1124,7 @@ impl Config {
             raise_delay: 0,
             double_click_delay: 400,
             workspace_animation: WorkspaceAnimation::None,
+            background: Background::Gradient,
             edge_resistance: 10,
             edge_workspace_delay: 0,
             hot_corners: HotCorners::default(),
@@ -1303,6 +1319,15 @@ impl Config {
                         "slide" => WorkspaceAnimation::Slide,
                         other => {
                             return Err(invalid(other, "`none` or `slide` expected"));
+                        }
+                    }
+                }
+                "background" => {
+                    config.background = match single_string(node)?.as_str() {
+                        "gradient" => Background::Gradient,
+                        "plain" => Background::Plain,
+                        other => {
+                            return Err(invalid(other, "`gradient` or `plain` expected"));
                         }
                     }
                 }
@@ -2342,6 +2367,10 @@ mod tests {
         assert_eq!(c.workspace_animation, WorkspaceAnimation::Slide);
         assert!(Config::parse("double-click-delay 50").is_err());
         assert!(Config::parse("workspace-animation \"zoom\"").is_err());
+        assert_eq!(Config::default().background, Background::Gradient);
+        let c = Config::parse("background \"plain\"").unwrap();
+        assert_eq!(c.background, Background::Plain);
+        assert!(Config::parse("background \"photo\"").is_err());
     }
 
     #[test]

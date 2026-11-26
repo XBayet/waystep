@@ -386,7 +386,7 @@ fn distro_logo(theme: &waystep_render::Theme, icons: &icon::IconFinder, px: u32)
     // contents. It replaces an `if … == null return`.
     let id = theme.distro_id?;
     let os = os_release();
-    let running = os.0.as_deref() == Some(id);
+    let running = os.id.as_deref() == Some(id);
     // Chained iterators: the sequence of candidate names is built without
     // any intermediate list (the theme's names, then, only if the theme
     // matches the installed distribution, os-release's `LOGO=` and
@@ -397,20 +397,31 @@ fn distro_logo(theme: &waystep_render::Theme, icons: &icon::IconFinder, px: u32)
         .logo_icons
         .iter()
         .copied()
-        .chain(running.then_some(os.1.as_deref()).flatten())
+        .chain(running.then_some(os.logo.as_deref()).flatten())
         .chain(running.then_some("distributor-logo"))
         .find_map(|name| icons.load(name, px))
 }
 
-/// (`ID`, `LOGO`) from `/etc/os-release` (or `/usr/lib/os-release`), read once.
+/// Fields of `/etc/os-release` used by Waystep.
+#[derive(Debug, Default, PartialEq)]
+pub struct OsRelease {
+    /// `ID`: the distribution (`arch`, `linuxmint`…).
+    pub id: Option<String>,
+    /// `ID_LIKE`: the distributions it derives from, space-separated.
+    pub id_like: Option<String>,
+    /// `LOGO`: name of the distribution's logo icon.
+    pub logo: Option<String>,
+}
+
+/// `/etc/os-release` (or `/usr/lib/os-release`), read once.
 ///
 /// The logo tile is redrawn on every scale change; no need to reread the
 /// file each time. `OnceLock` is a global cell initialised on first access
 /// (by the closure passed to `get_or_init`), then read at no cost. The
 /// `'static` lifetime of the result says that the reference stays valid
 /// until the end of the program, which is true for a `static` variable.
-fn os_release() -> &'static (Option<String>, Option<String>) {
-    static OS: std::sync::OnceLock<(Option<String>, Option<String>)> = std::sync::OnceLock::new();
+pub fn os_release() -> &'static OsRelease {
+    static OS: std::sync::OnceLock<OsRelease> = std::sync::OnceLock::new();
     OS.get_or_init(|| {
         let text = std::fs::read_to_string("/etc/os-release")
             .or_else(|_| std::fs::read_to_string("/usr/lib/os-release"))
@@ -419,10 +430,10 @@ fn os_release() -> &'static (Option<String>, Option<String>) {
     })
 }
 
-/// Extracts `ID` and `LOGO` from the text of an os-release file (`KEY=value`
-/// format, value optionally in single or double quotes).
+/// Extracts `ID`, `ID_LIKE` and `LOGO` from the text of an os-release file
+/// (`KEY=value` format, value optionally in single or double quotes).
 /// Kept separate from [`os_release`] so that it can be tested without a file.
-fn parse_os_release(text: &str) -> (Option<String>, Option<String>) {
+fn parse_os_release(text: &str) -> OsRelease {
     // The `get` closure looks for the first `key=…` line; `strip_prefix`
     // returns `None` if the line does not start with the prefix, and `?`
     // then moves on to the next line. The double `strip_prefix` keeps `ID`
@@ -434,7 +445,11 @@ fn parse_os_release(text: &str) -> (Option<String>, Option<String>) {
             (!v.is_empty()).then(|| v.to_owned())
         })
     };
-    (get("ID"), get("LOGO"))
+    OsRelease {
+        id: get("ID"),
+        id_like: get("ID_LIKE"),
+        logo: get("LOGO"),
+    }
 }
 
 /// Tile of a launcher (a drawer without an icon shows its initials).
@@ -1086,16 +1101,18 @@ where
 /// (`config.backdrop_of`, `~/` expanded); it is decoded and scaled to
 /// *cover* the output **on a background thread** — decoding and
 /// resampling a photo of several megapixels in software takes long
-/// enough to stall the compositor, so the first frames simply show the
-/// plain background until the image is ready (`backdrop_ready`). The
-/// result is kept in `state.backdrops`, keyed by image path, physical
-/// size and scale: workspaces sharing an image share one copy. `None` in
-/// the map means "being decoded" or "failed" (a missing or broken file
-/// is not re-read on every frame, only after a configuration change,
+/// enough to stall the compositor. The result is kept in
+/// `state.backdrops`, keyed by source, physical size and scale:
+/// workspaces sharing an image share one copy. `None` in the map means
+/// "being decoded" or "failed" (a missing or broken file is not re-read
+/// on every frame, only after a configuration change,
 /// `invalidate_backdrops` in `ipc.rs`).
 ///
-/// Adds nothing when no wallpaper is configured for the workspace — the
-/// plain background colour then shows (the backends clear with it).
+/// Without an image, or while it is being decoded, or when it cannot be
+/// read, the desktop gradient shows (`background "gradient"`, the
+/// default: [`desktop_gradient_theme`]); with `background "plain"`,
+/// nothing is added and the plain background color shows (the backends
+/// clear with it).
 #[allow(clippy::too_many_arguments)]
 fn backdrop_element<R>(
     state: &mut Waystep,
@@ -1108,13 +1125,11 @@ fn backdrop_element<R>(
     R: Renderer + ImportAll + ImportMem,
     R::TextureId: Send + Clone + 'static,
 {
-    let Some(path) = state
+    let image = state
         .config
         .backdrop_of(state.current_workspace)
-        .map(expand_home)
-    else {
-        return;
-    };
+        .map(|p| BackdropSource::Image(expand_home(p)));
+    let gradient = desktop_gradient_theme(state).map(BackdropSource::Gradient);
     // Target size in physical pixels: the pixmap is drawn 1 for 1.
     let phys = out_geo
         .size
@@ -1122,22 +1137,97 @@ fn backdrop_element<R>(
         .to_physical(scale)
         .to_i32_round::<i32>();
     let (pw, ph) = (phys.w.max(1) as u32, phys.h.max(1) as u32);
-    // As hash key: the raw bits of the scale (a `f64` cannot be hashed).
-    let key = (path.clone(), phys.w, phys.h, scale.to_bits());
-    if let Entry::Vacant(slot) = state.backdrops.entry(key.clone()) {
-        slot.insert(None);
-        decode_backdrop(state, key.clone(), path, pw, ph);
+    // The image first, the gradient underneath as a fallback; the
+    // gradient is only prepared when the image is not (yet) there.
+    for source in image.into_iter().chain(gradient) {
+        // As hash key: the raw bits of the scale (a `f64` cannot be hashed).
+        let key = (source.key(), phys.w, phys.h, scale.to_bits());
+        if let Entry::Vacant(slot) = state.backdrops.entry(key.clone()) {
+            slot.insert(None);
+            decode_backdrop(state, key.clone(), source, pw, ph);
+        }
+        if let Some(Some(cache)) = state.backdrops.get(&key) {
+            elements.extend(element(
+                renderer,
+                cache,
+                output_loc,
+                output_loc,
+                (out_geo.size.w, out_geo.size.h),
+                scale,
+            ));
+            return;
+        }
     }
-    if let Some(Some(cache)) = state.backdrops.get(&key) {
-        elements.extend(element(
-            renderer,
-            cache,
-            output_loc,
-            output_loc,
-            (out_geo.size.w, out_geo.size.h),
-            scale,
-        ));
+}
+
+/// What a wallpaper is made from.
+#[derive(Debug, Clone)]
+enum BackdropSource {
+    /// An image file (`backdrop` in the configuration).
+    Image(String),
+    /// The desktop gradient of a built-in theme
+    /// ([`waystep_render::Theme::desktop_gradient`]).
+    Gradient(&'static str),
+}
+
+impl BackdropSource {
+    /// First part of the cache key. A NUL byte cannot appear in a path
+    /// read from the configuration, so a gradient never collides with an
+    /// image.
+    fn key(&self) -> String {
+        match self {
+            BackdropSource::Image(path) => path.clone(),
+            BackdropSource::Gradient(name) => format!("\0gradient:{name}"),
+        }
     }
+
+    /// Pixmap of `w`×`h` physical pixels; runs on the decoding thread.
+    fn render(&self, w: u32, h: u32) -> Option<Pixmap> {
+        match self {
+            BackdropSource::Image(path) => {
+                let p = waystep_render::icon::open_image(std::path::Path::new(path))
+                    .and_then(|p| waystep_render::icon::cover(&p, w, h));
+                if p.is_none() {
+                    tracing::warn!(%path, "wallpaper not readable");
+                }
+                p
+            }
+            BackdropSource::Gradient(name) => waystep_render::gradient_pixmap(
+                &waystep_render::Theme::desktop_gradient(name),
+                w,
+                h,
+            ),
+        }
+    }
+}
+
+/// Theme whose colors the desktop gradient takes, `None` with
+/// `background "plain"`.
+///
+/// A distribution theme (Fedora, Debian…) gives its own colors, even on
+/// another distribution: choosing the Ubuntu theme on Arch gives an
+/// Ubuntu desktop. The themes tied to no distribution (NeXT, the default,
+/// and brushed metal) take the colors of the installed distribution
+/// (`/etc/os-release`), and when it has no theme, the neutral gradient.
+fn desktop_gradient_theme(state: &Waystep) -> Option<&'static str> {
+    if state.config.background == waystep_config::Background::Plain {
+        return None;
+    }
+    let name = state.config.theme.as_str();
+    let ours = waystep_render::Theme::NAMES
+        .iter()
+        .copied()
+        .find(|n| *n == name)
+        .unwrap_or("next");
+    let tied = waystep_render::Theme::built_in(ours).is_some_and(|t| t.distro_id.is_some());
+    if tied {
+        return Some(ours);
+    }
+    let os = os_release();
+    Some(
+        waystep_render::Theme::of_distribution(os.id.as_deref(), os.id_like.as_deref())
+            .unwrap_or(ours),
+    )
 }
 
 /// `~/…` in a configured path: the home directory (the configuration is
@@ -1149,14 +1239,15 @@ fn expand_home(path: &str) -> String {
     }
 }
 
-/// Key of a decoded wallpaper: image path, physical width and height, scale
-/// bits.
+/// Key of a prepared wallpaper: source ([`BackdropSource::key`]), physical
+/// width and height, scale bits.
 pub type BackdropKey = (String, i32, i32, u64);
 
-/// Decodes a wallpaper on a thread of its own; the result comes back to the
-/// event loop through a calloop channel, created on first use, which stores
-/// it and asks for a redraw.
-fn decode_backdrop(state: &mut Waystep, key: BackdropKey, path: String, w: u32, h: u32) {
+/// Prepares a wallpaper on a thread of its own (decoding an image, or
+/// drawing a gradient); the result comes back to the event loop through a
+/// calloop channel, created on first use, which stores it and asks for a
+/// redraw.
+fn decode_backdrop(state: &mut Waystep, key: BackdropKey, source: BackdropSource, w: u32, h: u32) {
     use smithay::reexports::calloop::channel::{channel, Event};
     if state.backdrop_tx.is_none() {
         let (tx, rx) = channel::<(BackdropKey, Option<Pixmap>)>();
@@ -1180,12 +1271,7 @@ fn decode_backdrop(state: &mut Waystep, key: BackdropKey, path: String, w: u32, 
         return;
     };
     std::thread::spawn(move || {
-        let pixmap = waystep_render::icon::open_image(std::path::Path::new(&path))
-            .and_then(|p| waystep_render::icon::cover(&p, w, h));
-        if pixmap.is_none() {
-            tracing::warn!(%path, "wallpaper not readable");
-        }
-        let _ = tx.send((key, pixmap));
+        let _ = tx.send((key, source.render(w, h)));
     });
 }
 
@@ -1612,13 +1698,14 @@ mod tests {
     /// confused with `ID_LIKE`, and a missing `LOGO` given as `None`.
     #[test]
     fn os_release_fields() {
-        let (id, logo) =
-            parse_os_release("NAME=\"Arch Linux\"\nID=arch\nID_LIKE=\nLOGO=archlinux-logo\n");
-        assert_eq!(id.as_deref(), Some("arch"));
-        assert_eq!(logo.as_deref(), Some("archlinux-logo"));
-        let (id, logo) = parse_os_release("ID='linuxmint'\nID_LIKE=\"ubuntu debian\"\n");
-        assert_eq!(id.as_deref(), Some("linuxmint"));
-        assert_eq!(logo, None);
+        let os = parse_os_release("NAME=\"Arch Linux\"\nID=arch\nID_LIKE=\nLOGO=archlinux-logo\n");
+        assert_eq!(os.id.as_deref(), Some("arch"));
+        assert_eq!(os.id_like, None);
+        assert_eq!(os.logo.as_deref(), Some("archlinux-logo"));
+        let os = parse_os_release("ID='linuxmint'\nID_LIKE=\"ubuntu debian\"\n");
+        assert_eq!(os.id.as_deref(), Some("linuxmint"));
+        assert_eq!(os.id_like.as_deref(), Some("ubuntu debian"));
+        assert_eq!(os.logo, None);
     }
 
     /// The theme names known to the configuration (`waystep_config`) and
