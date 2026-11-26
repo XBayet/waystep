@@ -2,7 +2,7 @@
 // Copy this file to ~/.config/waystep/waystep.kdl to customize it.
 
 // Terminal started at login and by the `terminal` action.
-terminal "foot"
+terminal "Konsole"
 
 // Keyboard: XKB layout and key repeat. Without this block, the layout comes
 // from XKB_DEFAULT_LAYOUT / XKB_DEFAULT_VARIANT, otherwise "us".
