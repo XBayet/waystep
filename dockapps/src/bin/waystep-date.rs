@@ -14,14 +14,9 @@
 use waystep_dockapps::{launch, time::Date};
 
 fn main() {
-    launch(
-        "waystep-date",
-        "calendar page; a click shows the month grid.",
-        "waystep-date [--month]",
-        |args, lang| {
-            let mut date = Date::new(lang);
-            date.month_view = args.iter().any(|a| a == "--month");
-            date
-        },
-    );
+    launch("waystep-date", "waystep-date [--month]", |args, lang| {
+        let mut date = Date::new(lang);
+        date.month_view = args.iter().any(|a| a == "--month");
+        date
+    });
 }

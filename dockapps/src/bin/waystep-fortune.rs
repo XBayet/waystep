@@ -18,7 +18,6 @@ use waystep_dockapps::{fortune::Fortune, launch};
 fn main() {
     launch(
         "waystep-fortune",
-        "sentences drawn from a classic fortune file; a left click shows another one.",
         "waystep-fortune [--file FILE]",
         |args, lang| {
             let file = args

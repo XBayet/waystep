@@ -84,7 +84,6 @@ impl DockApp for WmSystemTray {
 fn main() {
     launch(
         "waystep-wmsystemtray",
-        "SNI notification area: application icons, in a vertical grid (two columns by default).",
         "waystep-wmsystemtray [--columns N]",
         |args, lang| WmSystemTray {
             host: TrayHost::new(lang),

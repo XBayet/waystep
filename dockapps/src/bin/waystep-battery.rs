@@ -11,10 +11,7 @@
 use waystep_dockapps::{launch, monitors::BatteryApp, sources::Sys};
 
 fn main() {
-    launch(
-        "waystep-battery",
-        "battery level and state.",
-        "waystep-battery",
-        |_, lang| BatteryApp::new(Sys::default(), lang),
-    );
+    launch("waystep-battery", "waystep-battery", |_, lang| {
+        BatteryApp::new(Sys::default(), lang)
+    });
 }

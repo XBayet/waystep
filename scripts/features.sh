@@ -726,7 +726,7 @@ fi
 # Waystep and closed with its button, and keyboard input forwarded to the
 # focused X11 application (xev). `terminal "true"`: no terminal at
 # startup.
-echo "== XWayland et dock-apps Window Maker"
+echo "== XWayland and Window Maker dock-apps"
 if command -v Xwayland >/dev/null && command -v xeyes >/dev/null; then
     cat > "$OUT/x11.kdl" <<'K'
 terminal "true"
@@ -1896,5 +1896,45 @@ if command -v desktop-file-validate >/dev/null; then
 else
     echo "skip desktop-file-validate not installed"
 fi
+
+# --- Dock-apps submenu, dock-apps added and removed at once -------------------
+# The `dockapps` menu item lists the installed dock-apps (the first one,
+# alphabetically, is waystep-battery); choosing one adds it to the dock and
+# starts it, choosing it again removes and stops it; both are saved in
+# state.kdl. A dock edited in state.kdl (as waystep-prefs does) applies on
+# `waystep msg reload`, without restarting the session.
+echo "== Dock-apps submenu, dock-apps added and removed at once"
+cat >"$OUT/dockmenu.kdl" <<'KDL'
+terminal "true"
+balloons #false
+binds {
+    "Ctrl+Alt+Q" { quit; }
+}
+menu "Waystep" {
+    dockapps
+}
+KDL
+start "$OUT/dockmenu.kdl"
+# Root menu at (600,400), its only entry "Dock-apps", then the first
+# dock-app of the submenu.
+toggle_first_dockapp() {
+    xdotool mousemove 600 400 click 3; sleep 0.8
+    xdotool key Down Right; sleep 0.5
+    shot "$1"
+    xdotool key Return; sleep 2
+}
+toggle_first_dockapp 240-dockapps-menu
+check "menu: dock-app started" 1 "$(pgrep -fc 'waystep-battery$' || true)"
+check "… saved in state.kdl" 1 "$(grep -cE 'dockapp "?waystep-battery' "$OUT/state.kdl")"
+toggle_first_dockapp 241-dockapps-menu-checked
+check "menu again: dock-app stopped" 0 "$(pgrep -fc 'waystep-battery$' || true)"
+check "… removed from state.kdl" 0 "$(grep -cE 'dockapp "?waystep-battery' "$OUT/state.kdl")"
+printf 'dock {\n    dockapp "waystep-mem"\n}\n' >"$OUT/state.kdl"
+WAYLAND_DISPLAY=$(socket) "$BIN" msg reload >/dev/null; sleep 2
+check "reload: dock-app added to state.kdl starts" 1 "$(pgrep -fc 'waystep-mem$' || true)"
+printf 'dock {\n}\n' >"$OUT/state.kdl"
+WAYLAND_DISPLAY=$(socket) "$BIN" msg reload >/dev/null; sleep 2
+check "reload: dock-app removed from state.kdl stops" 0 "$(pgrep -fc 'waystep-mem$' || true)"
+stop
 
 exit $fail

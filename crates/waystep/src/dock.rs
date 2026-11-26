@@ -181,10 +181,12 @@ impl Waystep {
         // `edited.then_some(x)` is `Some(x)` if `edited` is true, `None`
         // otherwise; `then(|| …)` does the same but only computes the value
         // when needed.
+        // The dock-apps alone may have changed (the "Dock-apps" submenu).
+        let apps_edited =
+            edited || previous.dockapps.is_some() || self.dockapp_commands != self.config.dockapps;
         let state = State {
             dock: edited.then_some(launchers),
-            dockapps: (edited || previous.dockapps.is_some())
-                .then(|| self.dockapp_commands.clone()),
+            dockapps: apps_edited.then(|| self.dockapp_commands.clone()),
             workspace: self.current_workspace,
             // A block `{ … }` is an expression: its last line is its value.
             // Empty Clips at the end of the list are not written.

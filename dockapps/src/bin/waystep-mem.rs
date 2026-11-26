@@ -10,10 +10,7 @@
 use waystep_dockapps::{launch, monitors::Memory, sources::Sys};
 
 fn main() {
-    launch(
-        "waystep-mem",
-        "memory and swap used.",
-        "waystep-mem",
-        |_, _| Memory::new(Sys::default()),
-    );
+    launch("waystep-mem", "waystep-mem", |_, _| {
+        Memory::new(Sys::default())
+    });
 }

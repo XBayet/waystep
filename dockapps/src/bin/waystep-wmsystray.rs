@@ -64,13 +64,10 @@ impl DockApp for WmSysTray {
 }
 
 fn main() {
-    launch(
-        "waystep-wmsystray",
-        "compact SNI notification area: every application icon, shrunk to fit in the tile.",
-        "waystep-wmsystray",
-        |_args, lang| WmSysTray {
+    launch("waystep-wmsystray", "waystep-wmsystray", |_args, lang| {
+        WmSysTray {
             host: TrayHost::new(lang),
             text: TextRenderer::new(),
-        },
-    );
+        }
+    });
 }

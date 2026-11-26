@@ -11,10 +11,7 @@
 use waystep_dockapps::{launch, mounts::Mounts, sources::Sys};
 
 fn main() {
-    launch(
-        "waystep-mounts",
-        "mounted volumes with their usage and partitions to mount; the tile unfolds on a left click, a right click on a volume mounts or unmounts it.",
-        "waystep-mounts",
-        |_, _| Mounts::new(Sys::default()),
-    );
+    launch("waystep-mounts", "waystep-mounts", |_, _| {
+        Mounts::new(Sys::default())
+    });
 }

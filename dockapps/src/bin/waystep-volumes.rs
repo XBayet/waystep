@@ -139,7 +139,6 @@ fn main() {
     // session volumes come from `--volume`.
     launch(
         "waystep-volumes",
-        "volume manager: double click to unfold the list (fill ratio per volume), right click to mount/unmount; custom volumes (network drive…) are managed with --add/--remove/--list.",
         "waystep-volumes [--volume name=path]…",
         |args, _| Vmgr::new(Sys::default(), Some(config_path()), extra_from_args(args)),
     );

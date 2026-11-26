@@ -10,10 +10,5 @@
 use waystep_dockapps::{launch, moon::MoonApp};
 
 fn main() {
-    launch(
-        "waystep-moon",
-        "Moon phase; a click switches between illumination and age of the lunation.",
-        "waystep-moon",
-        |_, _| MoonApp::new(),
-    );
+    launch("waystep-moon", "waystep-moon", |_, _| MoonApp::new());
 }

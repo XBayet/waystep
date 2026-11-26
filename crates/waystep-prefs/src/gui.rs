@@ -1673,53 +1673,89 @@ pub fn split_command(s: &str) -> Vec<String> {
     out
 }
 
-/// Installed Waystep dock-apps (waystep-clock…).
-///
-/// Looks in each `PATH` directory for executables whose name starts with
-/// `waystep-`, except the preferences tool and the test client. The two
-/// successive `flatten()` calls first flatten the directories into their
-/// entries, then drop unreadable entries (`Result` in error). Since the
-/// compositor itself is called `waystep`, without a dash, it is not kept.
-/// `matches!` is a macro that tests a value against a pattern and yields a
-/// `bool`.
-fn installed_dockapps() -> Vec<String> {
-    // The folder of waystep-prefs itself first: the dock-apps of the same
-    // build, even run from a build folder that is not in the PATH.
+/// Dialog of the installed dock-apps (`waystep_config::dockapps`): one
+/// row each with its description and an "in the dock" switch. A switch
+/// saves the dock at once and the compositor applies it on the reload
+/// (the dock-app starts or stops); the Dock page is rebuilt when the
+/// dialog closes.
+fn dockapp_gallery(p: &Rc<Prefs>, anchor: &adw::ActionRow) {
     let own = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
-    let mut found: Vec<String> = std::env::var_os("PATH")
-        .map(|path| {
-            own.into_iter()
-                .chain(std::env::split_paths(&path))
-                .filter_map(|d| std::fs::read_dir(d).ok())
-                .flatten()
-                .flatten()
-                // Executable files only: a build folder also holds
-                // `waystep-clock.d` dependency lists.
-                .filter(|e| {
-                    use std::os::unix::fs::PermissionsExt;
-                    e.metadata()
-                        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-                })
-                .filter_map(|e| e.file_name().into_string().ok())
-                .filter(|n| {
-                    n.starts_with("waystep-")
-                        && !n.contains('.')
-                        && !matches!(
-                            n.as_str(),
-                            "waystep-prefs"
-                                | "waystep-testclient"
-                                | "waystep-wssound"
-                                | "waystep-session"
-                        )
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    found.sort();
-    found.dedup();
-    found
+    let installed = waystep_config::dockapps::installed(own.as_deref());
+    let dialog = adw::Dialog::builder()
+        .title(tr("Installed dock-apps"))
+        .content_width(640)
+        .content_height(560)
+        .build();
+    let view = adw::ToolbarView::new();
+    view.add_top_bar(&adw::HeaderBar::new());
+    if installed.is_empty() {
+        let status = adw::StatusPage::builder()
+            .icon_name("application-x-executable-symbolic")
+            .title(tr("No installed dock-app found"))
+            .build();
+        view.set_content(Some(&status));
+    } else {
+        let page = adw::PreferencesPage::new();
+        let g = adw::PreferencesGroup::new();
+        let (_, in_dock) = p.dock();
+        for d in installed {
+            let about = match (d.about, d.x11) {
+                (Some(a), _) => capitalized(tr(a)),
+                (None, true) => capitalized(tr("Window Maker dock-app (X11).")),
+                (None, false) => String::new(),
+            };
+            let row = adw::ActionRow::builder()
+                .title(&d.command)
+                .subtitle(&about)
+                .build();
+            let switch = gtk::Switch::builder()
+                .valign(gtk::Align::Center)
+                .tooltip_text(tr("In the dock"))
+                .active(
+                    in_dock
+                        .iter()
+                        .any(|c| c.first().map(String::as_str) == Some(d.command.as_str())),
+                )
+                .build();
+            row.add_suffix(&switch);
+            row.set_activatable_widget(Some(&switch));
+            g.add(&row);
+            let pc = p.clone();
+            let command = d.command.clone();
+            switch.connect_active_notify(move |sw| {
+                let (launchers, mut apps) = pc.dock();
+                let at = apps
+                    .iter()
+                    .position(|c| c.first().map(String::as_str) == Some(command.as_str()));
+                match (sw.is_active(), at) {
+                    (true, None) => apps.push(vec![command.clone()]),
+                    (false, Some(i)) => {
+                        apps.remove(i);
+                    }
+                    _ => return,
+                }
+                pc.commit_dock(launchers, apps);
+            });
+        }
+        page.add(&g);
+        view.set_content(Some(&page));
+    }
+    dialog.set_child(Some(&view));
+    let pc = p.clone();
+    dialog.connect_closed(move |_| rebuild(&pc, "dock"));
+    dialog.present(Some(anchor));
+}
+
+/// `text` with its first letter in upper case (the catalog's descriptions
+/// start in lower case, to follow "name: " in `--help`).
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
 }
 
 /// "Dock" page: launchers (list, removal, addition by command) and
@@ -1799,7 +1835,9 @@ fn dock_page(p: &Rc<Prefs>) -> gtk::Widget {
     // Dock-apps.
     let dg = group(
         tr("Dock-apps"),
-        Some(tr("Small applications in the dock tiles. Additions and removals take effect at the next start of Waystep.")),
+        Some(tr(
+            "Small applications in the dock tiles; additions and removals apply at once.",
+        )),
     );
     for (i, d) in dockapps.iter().enumerate() {
         let row = adw::ActionRow::builder().title(d.join(" ")).build();
@@ -1819,29 +1857,16 @@ fn dock_page(p: &Rc<Prefs>) -> gtk::Widget {
             rebuild(&pc, "dock");
         });
     }
-    // List of installed dock-apps: entry 0 is only a prompt; choosing
-    // another entry adds the dock-app. `installed` is moved into the
-    // closure.
-    let installed = installed_dockapps();
-    if !installed.is_empty() {
-        let mut items = vec![tr("Add a dock-app…").to_owned()];
-        items.extend(installed.iter().cloned());
-        let choose = combo(tr("Installed dock-apps"), &items, 0);
-        dg.add(&choose);
-        let pc = p.clone();
-        choose.connect_selected_notify(move |row| {
-            let Some(name) = (row.selected() as usize)
-                .checked_sub(1)
-                .and_then(|i| installed.get(i).cloned())
-            else {
-                return;
-            };
-            let (launchers, mut apps) = pc.dock();
-            apps.push(vec![name]);
-            pc.commit_dock(launchers, apps);
-            rebuild(&pc, "dock");
-        });
-    }
+    // Installed dock-apps, with their description and an "in the dock"
+    // switch, in a dialog of their own (`dockapp_gallery`).
+    let gallery = adw::ActionRow::builder()
+        .title(tr("Installed dock-apps"))
+        .activatable(true)
+        .build();
+    gallery.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
+    dg.add(&gallery);
+    let pc = p.clone();
+    gallery.connect_activated(move |row| dockapp_gallery(&pc, row));
     let other = adw::EntryRow::builder()
         .title(tr("Other dock-app (command, e.g. wmclock)"))
         .show_apply_button(true)
