@@ -2,7 +2,7 @@
 
 A Wayland compositor written in Rust, in the spirit of Window Maker: a dock, appicons, NeXTSTEP title bars, crisp rendering from 1× to 3× (up to 4K), and native HiDPI dockapps.
 
-**Status: M2 milestone.** Usable as a nested compositor. The TTY backend (full-screen, without another session) is implemented but **has not yet been tested on real hardware**.
+**Status:** usable as a nested compositor; the TTY backend (full-screen, without another session) is implemented but **has not yet been tested on real hardware**. Milestones, gates and next steps: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Features
 
