@@ -124,36 +124,59 @@ no automated test.
 ## Not yet started
 
 Missing Window Maker Features
+
 ### Actual, unplanned omissions
 
 Theme pixmap textures (tpixmap, spixmap, cpixmap, th*gradient) — these are parsed but rendered as an average color; G3 requires them, but no PR currently implements their rendering. 
+
 Theme fonts (TitlebarFont, MenuTextFont, etc.) — ignored; Waystep sets its own fonts (G3). 
+
 WorkspaceBack — per-workspace backgrounds defined in the WMaker preferences file are not imported (only the `Backdrops` domain from `wmsetbg` is); G3. 
+
 Tear-off menus — listed in the specification but currently absent (M2). 
+
 Legacy `OPEN_MENU` — pipes in `cpp` format (`OPEN_MENU "| cmd"`) and directory listing (directory → submenu of files) are not imported; PR #22 only covers `OPEN_PLMENU`. 
+
 Interactive menu entries (`%a` for "question," `%s` for "input") — ignored during import. 
+
 Legacy menu `cpp` preprocessor directives (e.g., `#include`) — not supported. 
+
 WMaker "hot corner" commands — not imported (Waystep has its own hot corners, but there is no import mechanism for these settings). 
+
 Iconification animations (zoom/twist/flip/random, as seen in WPrefs) — absent; PR #21 only adds workspace sliding animations. 
+
 Persistent appicon positioning — WMaker remembers the specific location of each icon (via `WMState`); Waystep resets appicons to its own designated row. 
+
 Mouse button customization (MouseButtons/MouseWheel settings—such as which button opens the root menu or how the mouse wheel behaves on the desktop) — not configurable. 
+
 Textures for dock tiles and menu items — PR #21 covers titlebars and menu titles, but dock tiles and menu items remain rendered as a solid/average color. Crash dialog — WMaker displays a "Restart/Exit" prompt if it crashes; Waystep does not (minor issue).
 
 ### Gaps already identified in the roadmap (no need to address again)
 
 G1 on actual hardware — TTY session never launches on Arch (blocks everything else); 
+
 G2 — `wmclock` rendered at 2x scale; SHAPE support for X11 dockapps; 
+
 Multi-monitor setups with different scaling factors; 
+
 X11 rendering in HiDPI (`_XWAYLAND_GLOBAL_OUTPUT_SCALE` to be evaluated); 
+
 Input settings (tap-to-click, natural scrolling, per-device acceleration); 
+
 Dockapp protocol v2 (mouse wheel support, right-click, theme colors, restarting crashed dockapps); 
+
 PKGBUILD for the AUR; 
+
 AppExit sounds and event-triggered sounds are not implemented (documented limitation).
 
 ### Intended functional equivalents (not gaps; to be documented)
 
 XSMP (X Session Management Protocol) → replaced by `session.kdl`: consistent for Wayland, though native applications do not participate in protocol-based session restoration (relaunching is handled solely via command line); 
+
 WMScreenSaver (`xlock`) → `ext-session-lock` (`swaylock`); 
+
 `wmsetbg` → `backdrop`/IPC `set-backdrop` (PR #20); 
+
 "Clip" (workspace/app switcher) as a separate tile in the top-left corner → integrated into the dock (known limitation, intentional design choice); 
+
 Tiling, persistent desktop icons, hot corners → Waystep extensions (not present in WMaker).
