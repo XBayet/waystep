@@ -10,10 +10,7 @@
 use waystep_dockapps::{launch, monitors::Load, sources::Sys};
 
 fn main() {
-    launch(
-        "waystep-load",
-        "load average over 1, 5 and 15 minutes.",
-        "waystep-load",
-        |_, _| Load::new(Sys::default()),
-    );
+    launch("waystep-load", "waystep-load", |_, _| {
+        Load::new(Sys::default())
+    });
 }

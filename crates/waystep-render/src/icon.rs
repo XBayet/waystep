@@ -33,7 +33,10 @@
 
 use std::path::{Path, PathBuf};
 
-use resvg::{tiny_skia::Pixmap, usvg};
+use resvg::{
+    tiny_skia::{Pixmap, PremultipliedColorU8},
+    usvg,
+};
 
 /// Themes tried after the user's one. `freedesktop-icons` follows inherited
 /// themes by itself, then `hicolor` and `/usr/share/pixmaps`.
@@ -241,8 +244,15 @@ pub fn load(name: &str, size_px: u32) -> Option<Pixmap> {
 /// drawing's longest side to `size_px` is computed, then resvg draws
 /// directly at that scale (no loss of sharpness).
 fn load_svg(path: &Path, size_px: u32) -> Option<Pixmap> {
-    let data = std::fs::read(path).ok()?;
-    let tree = usvg::Tree::from_data(&data, &usvg::Options::default()).ok()?;
+    svg_at(&std::fs::read(path).ok()?, size_px)
+}
+
+/// Rasterizes SVG `data` so that its longest side measures `size_px`.
+///
+/// Split from `load_svg` so that [`open_image`] can reuse the rendering
+/// for `.svg` files without re-reading them.
+fn svg_at(data: &[u8], size_px: u32) -> Option<Pixmap> {
+    let tree = usvg::Tree::from_data(data, &usvg::Options::default()).ok()?;
     let ts = tree.size();
     let k = size_px as f32 / ts.width().max(ts.height());
     let (w, h) = (
@@ -393,6 +403,146 @@ pub fn parse_xpm(text: &str) -> Option<Pixmap> {
     Some(p)
 }
 
+/// Rescales a pixmap to `px × px` by nearest-neighbor sampling.
+///
+/// Used when the only icon available comes from the application itself
+/// (`emulate-app-icon`: `_NET_WM_ICON` arrives at whatever size the
+/// application chose) instead of an icon file already rendered at the
+/// right size. Nearest neighbor: each destination pixel copies the color
+/// of the closest source pixel — quick, and correct for a 64-px tile.
+///
+/// The pixels are premultiplied RGBA (tiny-skia's format): the red, green
+/// and blue channels are already multiplied by the alpha, which the plain
+/// copy keeps consistent, and a fully transparent pixel stays irrelevant.
+pub fn scaled(src: &Pixmap, px: u32) -> Pixmap {
+    // Degenerate requests: an empty source or a zero target gives the
+    // source back instead of dividing by zero below.
+    if src.width() == 0 || src.height() == 0 || px == 0 {
+        return src.clone();
+    }
+    if src.width() == px && src.height() == px {
+        return src.clone();
+    }
+    let mut out = Pixmap::new(px, px).expect("the target size is not zero");
+    // The product is computed in `u64` (`as u64` widens the integers, which
+    // a 32-bit multiply could not hold for large icons), then clamped to a
+    // valid source column/row.
+    let (w64, h64) = (u64::from(src.width()), u64::from(src.height()));
+    for (oy, row) in out.pixels_mut().chunks_exact_mut(px as usize).enumerate() {
+        let sy = ((oy as u64 * h64 / u64::from(px)) as u32).min(src.height() - 1);
+        for (ox, out_px) in row.iter_mut().enumerate() {
+            let sx = ((ox as u64 * w64 / u64::from(px)) as u32).min(src.width() - 1);
+            *out_px = src
+                .pixel(sx, sy)
+                .unwrap_or(PremultipliedColorU8::TRANSPARENT);
+        }
+    }
+    out
+}
+
+/// Decodes an image file at its natural size, whatever the format.
+///
+/// One function for every format Waystep understands, whatever the file's
+/// extension:
+///
+/// - **XPM** (a text format): read as a string, decoded by
+///   [`parse_xpm`];
+/// - **SVG**: rasterized by resvg at its intrinsic size;
+/// - **PNG**: tiny-skia's own loader (already premultiplied);
+/// - **the other formats** (JPEG, TIFF…): the `image` crate, which
+///   recognizes every format compiled into its features. Its pixels come
+///   out as plain RGBA; they are converted to tiny-skia's premultiplied
+///   form here (each channel multiplied by the alpha, exactly what
+///   `emulate-app-icon` does on `_NET_WM_ICON`).
+pub fn open_image(path: &Path) -> Option<Pixmap> {
+    // XPM first. A JPEG read as text just fails (not valid UTF-8), which
+    // falls through to the binary decoders below — the same order as
+    // `wmtheme.rs` for the textures of Window Maker themes.
+    if let Ok(text) = std::fs::read_to_string(path) {
+        if let Some(p) = parse_xpm(&text) {
+            return Some(p);
+        }
+    }
+    // Vector format: the SVG file re-read as bytes, rendered at its own
+    // size (the callers scale later — `cover` for the backdrops).
+    if path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("svg"))
+    {
+        let data = std::fs::read(path).ok()?;
+        let tree = usvg::Tree::from_data(&data, &usvg::Options::default()).ok()?;
+        let ts = tree.size();
+        let w = ts.width().round().max(1.0) as u32;
+        let h = ts.height().round().max(1.0) as u32;
+        let mut p = Pixmap::new(w, h)?;
+        resvg::render(
+            &tree,
+            resvg::tiny_skia::Transform::identity(),
+            &mut p.as_mut(),
+        );
+        return Some(p);
+    }
+    // PNG without a detour through the `image` crate.
+    if let Ok(p) = Pixmap::load_png(path) {
+        return Some(p);
+    }
+    // Binary formats compiled into the `image` crate (JPEG, TIFF…).
+    let img = image::open(path).ok()?.to_rgba8();
+    let (w, h) = (img.width(), img.height());
+    let mut out = Pixmap::new(w, h)?;
+    for (out_px, p) in out.pixels_mut().iter_mut().zip(img.pixels()) {
+        // Premultiply RGB by A: each channel of the final color is worth
+        // `color × alpha / 255`, rounded to the nearest (the `+127`).
+        let a = u16::from(p[3]);
+        let premul = |c: u8| ((u16::from(c) * a + 127) / 255) as u8;
+        *out_px = PremultipliedColorU8::from_rgba(premul(p[0]), premul(p[1]), premul(p[2]), p[3])
+            .unwrap_or(PremultipliedColorU8::TRANSPARENT);
+    }
+    Some(out)
+}
+
+/// Scales `src` to fill `w × h`, then crops what overflows (the "cover"
+/// mode of `wmsetbg` / CSS).
+///
+/// How it works: with `sw × sh` the source and `w × h` the target, the
+/// factor `k = max(w/sw, h/sh)` is the smallest one that leaves no hole
+/// in either direction; the scaled drawing `sw·k × sh·k` is therefore at
+/// least as big as the target on both sides, and the crop keeps its
+/// center. In integer arithmetic (like [`scaled`], to never lose a pixel
+/// of a huge wallpaper): the scaled sides are `max(w, sw·h/sh)` and
+/// `max(h, sh·w/sw)`, each ≥ the target side by construction.
+///
+/// Nearest-neighbor sampling: the wallpaper is requested exactly once at
+/// the output's physical size, no intermediate resampling happens, and
+/// photographic content — unlike icons — suffers little from it.
+/// `None` only for a degenerate request (empty source, zero target).
+pub fn cover(src: &Pixmap, w: u32, h: u32) -> Option<Pixmap> {
+    if src.width() == 0 || src.height() == 0 || w == 0 || h == 0 {
+        return None;
+    }
+    let (sw, sh) = (u64::from(src.width()), u64::from(src.height()));
+    let (rw, rh) = (u64::from(w), u64::from(h));
+    // Dimensions after scaling at factor k (deduced above). `sw · rh / sh`
+    // is `sw` times the vertical ratio: if it exceeds `w`, the vertical
+    // one is the constraining ratio and the other side crops.
+    let sw2 = rw.max(sw * rh / sh);
+    let sh2 = rh.max(sh * rw / sw);
+    // Start of the visible window, so that the crop is centered.
+    let (ox, oy) = ((sw2 - rw) / 2, (sh2 - rh) / 2);
+    let mut out = Pixmap::new(w, h)?;
+    for (y, row) in out.pixels_mut().chunks_exact_mut(w as usize).enumerate() {
+        let sy = ((oy + y as u64) * sh / sh2).min(sh - 1) as u32;
+        for (x, out_px) in row.iter_mut().enumerate() {
+            let sx = ((ox + x as u64) * sw / sw2).min(sw - 1) as u32;
+            *out_px = src
+                .pixel(sx, sy)
+                .unwrap_or(PremultipliedColorU8::TRANSPARENT);
+        }
+    }
+    Some(out)
+}
+
 /// Fallback initials for an application without an icon ("foot" → "Fo").
 ///
 /// Keeps the last segment of the name (after `/` then after `.`), its first
@@ -425,6 +575,86 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("waystep-icon-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn scaled_nearest_neighbor() {
+        // A 2 × 1 image: an opaque red pixel then a transparent one.
+        let mut src = Pixmap::new(2, 1).unwrap();
+        src.pixels_mut()[0] = PremultipliedColorU8::from_rgba(255, 0, 0, 255).unwrap();
+        src.pixels_mut()[1] = PremultipliedColorU8::from_rgba(0, 0, 0, 0).unwrap();
+        // Scaled to 2 × 2: the opaque pixel covers the left column.
+        let out = super::scaled(&src, 2);
+        assert_eq!((out.width(), out.height()), (2, 2));
+        for (x, expected_red) in [(0, 255), (1, 0)] {
+            let c = out.pixel(x, 0).unwrap();
+            assert_eq!(c.red(), expected_red);
+            assert_eq!(c.alpha(), if expected_red == 255 { 255 } else { 0 });
+        }
+        // A zero target hands the source back untouched.
+        assert_eq!(super::scaled(&src, 0).width(), 2);
+    }
+
+    /// `cover` scales to the largest side and centers the crop: a 2×2
+    /// gradient filled into 4×2 keeps its center row, duplicated
+    /// horizontally to fill.
+    #[test]
+    fn cover_fills_then_crops_centered() {
+        // Rows: top red, bottom blue.
+        let mut src = Pixmap::new(2, 2).unwrap();
+        for x in 0..2 {
+            src.pixels_mut()[x] = PremultipliedColorU8::from_rgba(255, 0, 0, 255).unwrap();
+            src.pixels_mut()[2 + x] = PremultipliedColorU8::from_rgba(0, 0, 255, 255).unwrap();
+        }
+        let out = cover(&src, 4, 2).unwrap();
+        assert_eq!((out.width(), out.height()), (4, 2));
+        // The ratio 2 × 2 into 4 × 2 scales k = 2; the scaled drawing is
+        // 4 × 4, the centered crop dropped one row on top and one below:
+        // both output rows sample the middle of each source row.
+        for y in [0, 1] {
+            let expected = if y == 0 { 255 } else { 0 }; // red then blue.
+            for x in 0..4 {
+                let c = out.pixel(x, y).unwrap();
+                assert_eq!(c.red(), expected, "x={x} y={y}");
+                assert_eq!(c.blue(), 255 - expected, "x={x} y={y}");
+                assert_eq!(c.alpha(), 255, "x={x} y={y}");
+            }
+        }
+        // Degenerate request: no crash, a `None` returned (an empty pixmap
+        // cannot even be built by tiny-skia, hence `0 × 0`).
+        assert!(cover(&src, 0, 2).is_none());
+    }
+
+    /// `open_image` reads every format compiled in: PNG (tiny_skia) and
+    /// XPM (our reader) on files written by the test itself.
+    #[test]
+    fn open_image_reads_png_and_xpm() {
+        let dir = temp_dir("open");
+        // 2 × 1 PNG: red then blue, written by tiny-skia's own encoder.
+        let mut src = Pixmap::new(2, 1).unwrap();
+        src.pixels_mut()[0] = PremultipliedColorU8::from_rgba(255, 0, 0, 255).unwrap();
+        src.pixels_mut()[1] = PremultipliedColorU8::from_rgba(0, 0, 255, 255).unwrap();
+        let png = dir.join("w.png");
+        src.save_png(&png).unwrap();
+        let p = open_image(&png).unwrap();
+        assert_eq!(p.pixel(0, 0).unwrap().red(), 255);
+        assert_eq!(p.pixel(1, 0).unwrap().blue(), 255);
+        // A minimal XPM, extension aside.
+        let xpm = dir.join("w.icon");
+        std::fs::write(
+            &xpm,
+            concat!(
+                "/* XPM */\n",
+                "static char *t = {\n",
+                "\"1 1 1 1\",\n",
+                "\"r c #FF0000\",\n",
+                "\"r\"};\n"
+            ),
+        )
+        .unwrap();
+        let p = open_image(&xpm).unwrap();
+        assert_eq!(p.pixel(0, 0).unwrap().red(), 255);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

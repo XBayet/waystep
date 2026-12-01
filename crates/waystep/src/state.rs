@@ -153,16 +153,47 @@ pub struct Waystep {
     pub suppressed_keys: HashSet<Keycode>,
     /// Newly created windows that will receive focus when first shown.
     pub pending_focus: Vec<WlSurface>,
+    /// Applications of the saved session, waiting for their window to
+    /// appear: pid of the launched process, then what to restore for each
+    /// of its windows, in order (position, size, workspace, miniaturized).
+    /// Consumed as the windows are first displayed (`crate::session`).
+    pub pending_restore: Vec<(u32, Vec<waystep_config::session::SessionApp>)>,
 
     pub theme: Theme,
     pub text: TextRenderer,
     pub icons: waystep_render::icon::IconFinder,
+    /// Icons taken from the applications themselves (`emulate-app-icon`):
+    /// for the moment, the `_NET_WM_ICON` property of X11 windows, keyed by
+    /// the window's class. Consulted by `render.rs` when an application
+    /// has no icon elsewhere.
+    pub emulated_icons: std::collections::HashMap<String, waystep_render::Pixmap>,
     /// Dock tiles, in order.
     pub dock: Vec<DockTile>,
+    /// Wallpapers already decoded and scaled to an output's physical size
+    /// (`backdrop` configuration), keyed by image path, width, height and
+    /// scale (`render::BackdropKey`); `None` while being decoded, or when
+    /// the file could not be read. Cleared when the configuration touches
+    /// the backdrops (`invalidate_backdrops`).
+    pub backdrops:
+        std::collections::HashMap<crate::render::BackdropKey, Option<crate::shell::Cached<()>>>,
+    /// Channel through which the decoding threads hand the wallpapers back
+    /// (created on first use, `render::decode_backdrop`).
+    pub backdrop_tx: Option<
+        smithay::reexports::calloop::channel::Sender<(
+            crate::render::BackdropKey,
+            Option<waystep_render::Pixmap>,
+        )>,
+    >,
     /// Miniaturized windows (their icon at the bottom of the screen).
     pub miniaturized: Vec<Miniaturized>,
     /// Last click (instant and target), to recognize a double-click.
     pub last_click: Option<(std::time::Instant, ClickTarget)>,
+    /// Pipe menus: last results, programs running (`crate::pipemenu`).
+    pub pipes: crate::pipemenu::PipeMenus,
+    /// Workspace switch being animated (`workspace-animation "slide"`):
+    /// start time, and the side the windows come in from (1: right, -1:
+    /// left). `None` once the animation is over.
+    pub workspace_slide: Option<(std::time::Instant, i32)>,
     /// Connected dock-apps (`waystep-dockapp-v1` protocol or XWayland).
     pub dockapps: Vec<crate::dockapp::DockApp>,
     /// Commands of the dock-apps launched at startup (state.kdl, otherwise configuration).
@@ -285,20 +316,28 @@ impl Waystep {
         let Some(command) = self.startup.take() else {
             return;
         };
+        // Saved session (Window Maker's restore), launched with the
+        // startup programs so that X11 applications find `DISPLAY`; their
+        // windows find their way back through `apply_restore`.
+        let restored = self.restore_session();
         match command {
             Some(command) => {
                 crate::spawn(&[command]);
             }
             None => {
-                let terminal = self.config.terminal_command();
-                if self.config.terminal.first() != terminal.command.first() {
-                    tracing::info!(
-                        configured = ?self.config.terminal,
-                        chosen = ?terminal.command,
-                        "terminal chosen among the installed ones"
-                    );
+                // The default terminal only opens on an empty session: a
+                // restored session brings its own windows back.
+                if restored == 0 {
+                    let terminal = self.config.terminal_command();
+                    if self.config.terminal.first() != terminal.command.first() {
+                        tracing::info!(
+                            configured = ?self.config.terminal,
+                            chosen = ?terminal.command,
+                            "terminal chosen among the installed ones"
+                        );
+                    }
+                    crate::spawn(&terminal.command);
                 }
-                crate::spawn(&terminal.command);
                 for cmd in &self.config.autostart {
                     crate::spawn(cmd);
                 }
@@ -440,6 +479,7 @@ impl Waystep {
             config,
             suppressed_keys: HashSet::new(),
             pending_focus: Vec::new(),
+            pending_restore: Vec::new(),
 
             theme,
             text: TextRenderer::new(),
@@ -447,6 +487,8 @@ impl Waystep {
             dock,
             miniaturized: Vec::new(),
             last_click: None,
+            pipes: Default::default(),
+            workspace_slide: None,
             dockapps: Vec::new(),
             dockapp_commands,
             dock_drag: None,
@@ -463,6 +505,9 @@ impl Waystep {
             hidden: Vec::new(),
             state_path: None,
             dockapp_slots: std::collections::HashMap::new(),
+            backdrops: std::collections::HashMap::new(),
+            backdrop_tx: None,
+            emulated_icons: std::collections::HashMap::new(),
             cursor_status: smithay::input::pointer::CursorImageStatus::default_named(),
             cursors: crate::cursor::CursorCache::default(),
             full_redraw: 0,

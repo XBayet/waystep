@@ -10,10 +10,5 @@
 use waystep_dockapps::{launch, puzzle::Puzzle};
 
 fn main() {
-    launch(
-        "waystep-puzzle",
-        "shuffled 4×4 sliding puzzle; a click on a tile next to the hole slides it.",
-        "waystep-puzzle",
-        |_, _| Puzzle::new(),
-    );
+    launch("waystep-puzzle", "waystep-puzzle", |_, _| Puzzle::new());
 }

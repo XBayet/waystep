@@ -93,6 +93,7 @@ mod cursor;
 mod dock;
 mod dockapp;
 mod edges;
+mod environment;
 mod focus;
 mod grabs;
 mod handlers;
@@ -105,9 +106,11 @@ mod layout;
 mod menu;
 mod output_management;
 mod outputs;
+mod pipemenu;
 mod render;
 mod rows;
 mod screencopy;
+mod session;
 mod shell;
 mod state;
 mod switcher;
@@ -575,6 +578,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("waystep: XDG_RUNTIME_DIR is not set (open a session through logind or seatd)");
         std::process::exit(1);
     }
+    // `waystep-prefs` and the dock-apps of the same build, even when run
+    // from a build folder that is not in the PATH.
+    environment::add_own_folder_to_path();
 
     // Step 4: event loop, `Display` object (the Wayland server itself, which
     // keeps the list of clients and their objects) and central state.

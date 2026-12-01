@@ -17,7 +17,7 @@
 use waystep_config::{
     ConfigEditor, Keyboard, Language, OutputConfig, OutputMode, OutputTransform, Placement,
 };
-use waystep_prefs::{locales, outputs, printers, session, xkb};
+use waystep_prefs::{locales, outputs, printers, session, wallpapers, xkb};
 
 /// Help text, printed by `--help` and returned as an error on incorrect
 /// usage. A `&str` in a constant implicitly has the `'static` lifetime:
@@ -26,7 +26,7 @@ use waystep_prefs::{locales, outputs, printers, session, xkb};
 pub const USAGE: &str = "\
 Usage:
   waystep-prefs                       open the preferences window
-  waystep-prefs list outputs|layouts|locales|printers
+  waystep-prefs list outputs|layouts|locales|printers|wallpapers
   waystep-prefs set <setting> <value…>    save and apply at once
   waystep-prefs default-printer <name>
 
@@ -42,6 +42,8 @@ Settings:
   theme next|brushed-metal|fedora|debian|ubuntu|mint|manjaro|arch
   xwayland true|false       edge-snapping true|false
   focus-mode click|sloppy   raise-delay <ms>     balloons true|false
+  double-click-delay <ms>   workspace-animation none|slide
+  background gradient|plain
   side-resize true|false
   edge-resistance <pt>      edge-workspace-delay <ms>   clip-attract true|false
   hot-corner.top-left|top-right|bottom-left|bottom-right <action KDL>|none
@@ -120,6 +122,12 @@ fn list(what: &str) -> Result<(), String> {
                     p.status,
                     if p.default { "\t(default)" } else { "" }
                 );
+            }
+        }
+        // Installed wallpapers: name and path.
+        "wallpapers" => {
+            for w in wallpapers::installed() {
+                println!("{}\t{}", w.name, w.path.display());
             }
         }
         _ => return Err(USAGE.to_owned()),
@@ -286,7 +294,21 @@ pub fn set(key: &str, values: &[String]) -> Result<(), String> {
         }
         // Positive integer settings, written under the setting's name. The
         // `u32` type annotated on `v` picks the instance of `number`.
-        "raise-delay" | "edge-resistance" | "edge-workspace-delay" => {
+        "background" => {
+            let v = one(values, key)?;
+            if v != "gradient" && v != "plain" {
+                return Err(format!("background: gradient or plain, not \"{v}\""));
+            }
+            editor.set_strings(key, &[v.to_owned()]).map_err(err)?;
+        }
+        "workspace-animation" => {
+            let v = one(values, key)?;
+            if v != "none" && v != "slide" {
+                return Err(format!("workspace-animation: none or slide, not \"{v}\""));
+            }
+            editor.set_strings(key, &[v.to_owned()]).map_err(err)?;
+        }
+        "raise-delay" | "edge-resistance" | "edge-workspace-delay" | "double-click-delay" => {
             let v: u32 = number(one(values, key)?, key)?;
             editor.set_int(key, v.into()).map_err(err)?;
         }

@@ -190,6 +190,17 @@ impl Waystep {
             return;
         }
         let serial = SERIAL_COUNTER.next_serial();
+        // Slide animation (`workspace-animation "slide"`): the windows of
+        // the new workspace come in from the right when moving forward,
+        // from the left when moving back (see `render::slide_offset`).
+        if self.config.workspace_animation == waystep_config::WorkspaceAnimation::Slide {
+            let from = if index > self.current_workspace {
+                1
+            } else {
+                -1
+            };
+            self.workspace_slide = Some((std::time::Instant::now(), from));
+        }
         // Set aside the windows of the current workspace.
         let focus = self.focused_window();
         // Windows present on all workspaces stay displayed.

@@ -136,7 +136,8 @@ impl Waystep {
                 Some(w) => crate::shell::close_window(&w),
                 None => tracing::debug!("close: no window has the focus"),
             },
-            Action::Quit => self.loop_signal.stop(),
+            // `quit` carries the "save on exit" preference.
+            Action::Quit => self.quit(),
             Action::Maximize => {
                 if let Some(w) = self.focused_window() {
                     let on = !crate::shell::window_data(&w).borrow().maximized;

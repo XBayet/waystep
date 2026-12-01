@@ -238,3 +238,98 @@ impl Dispatch<WaystepDockappV1, ()> for Waystep {
         });
     }
 }
+
+/// Adding and removing dock-apps while the session runs: the "Dock-apps"
+/// submenu, and a dock edited in `waystep-prefs` (applied on reload).
+impl Waystep {
+    /// Whether the dock lists the dock-app `command` (its program name,
+    /// whatever its arguments).
+    pub fn dockapp_in_dock(&self, command: &str) -> bool {
+        self.dockapp_commands
+            .iter()
+            .any(|c| c.first().map(String::as_str) == Some(command))
+    }
+
+    /// Adds the dock-app `command` at the end of the dock and starts it, or,
+    /// when the dock already has it, removes it and stops it. The dock is
+    /// saved (`state.kdl`).
+    pub fn toggle_dockapp(&mut self, command: &str) {
+        let mut wanted = self.dockapp_commands.clone();
+        match wanted
+            .iter()
+            .position(|c| c.first().map(String::as_str) == Some(command))
+        {
+            Some(i) => {
+                wanted.remove(i);
+            }
+            None => wanted.push(vec![command.to_owned()]),
+        }
+        self.sync_dockapps(wanted);
+        self.persist_state();
+    }
+
+    /// Makes the running dock-apps match the list `wanted` (commands in
+    /// dock order): the ones no longer listed are stopped, the new ones
+    /// started, the others keep running and only change rank.
+    ///
+    /// The old and new lists are matched entry by entry (a command listed
+    /// twice runs twice). Before the startup programs are launched
+    /// (`startup` still pending, XWayland not ready yet), only the list
+    /// changes: they will all start from it.
+    pub fn sync_dockapps(&mut self, wanted: Vec<Vec<String>>) {
+        if self.startup.is_some() {
+            self.dockapp_commands = wanted;
+            return;
+        }
+        let old = std::mem::take(&mut self.dockapp_commands);
+        // `moved[i]`: new rank of the old entry `i`, `None` if it goes.
+        let mut moved: Vec<Option<usize>> = vec![None; old.len()];
+        let mut to_start = Vec::new();
+        for (j, cmd) in wanted.iter().enumerate() {
+            match (0..old.len()).find(|&i| moved[i].is_none() && old[i] == *cmd) {
+                Some(i) => moved[i] = Some(j),
+                None => to_start.push(j),
+            }
+        }
+        // Stopped: the protocol's `closed` for a native dock-app (it then
+        // destroys itself and exits), a close request for an X11 one.
+        for (i, _) in moved.iter().enumerate().filter(|(_, m)| m.is_none()) {
+            self.dockapps.retain(|d| {
+                if d.slot != i {
+                    return true;
+                }
+                tracing::info!(app_id = %d.app_id, "dock-app removed from the dock");
+                match &d.source {
+                    DockAppSource::Native { resource, .. } => resource.closed(),
+                    DockAppSource::X11 { main, .. } => {
+                        let _ = main.close();
+                    }
+                }
+                false
+            });
+        }
+        // Ranks: those of the kept entries in the new list. Dock-apps not
+        // started by Waystep (`usize::MAX`) stay last.
+        let rank = |slot: usize| moved.get(slot).copied().flatten();
+        for d in &mut self.dockapps {
+            if let Some(j) = rank(d.slot) {
+                d.slot = j;
+            }
+        }
+        self.dockapp_slots.retain(|_, slot| rank(*slot).is_some());
+        for slot in self.dockapp_slots.values_mut() {
+            if let Some(j) = rank(*slot) {
+                *slot = j;
+            }
+        }
+        self.dockapp_commands = wanted;
+        for j in to_start {
+            if let Some(pid) = crate::spawn_dockapp(&self.dockapp_commands[j]) {
+                self.dockapp_slots.insert(pid, j);
+            }
+        }
+        self.dockapps.sort_by_key(|d| d.slot);
+        self.full_redraw = 2;
+        crate::udev::wake(self);
+    }
+}

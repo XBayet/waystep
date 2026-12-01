@@ -41,7 +41,7 @@ use resvg::tiny_skia::{
 };
 
 use crate::{
-    theme::{Rgba, Theme},
+    theme::{Gradient, GradientDirection, Rgba, Theme},
     to_physical, Rect, TextRenderer,
 };
 
@@ -53,6 +53,13 @@ use crate::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct TitlebarState {
     pub focused: bool,
+    /// The miniaturize button is not drawn (application attributes
+    /// `no-miniaturize-button` or `no-titlebar-buttons`); the compositor
+    /// routes the clicks that would have hit the button to the title.
+    pub hide_miniaturize: bool,
+    /// The close button is not drawn (`no-close-button` or
+    /// `no-titlebar-buttons`).
+    pub hide_close: bool,
 }
 
 /// Content of a tile (dock, appicon).
@@ -147,6 +154,58 @@ pub(crate) fn fill(p: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, c: Rgba) {
     }
 }
 
+/// A `w`×`h` pixmap filled with the gradient `g` (the desktop gradient,
+/// see [`Theme::desktop_gradient`]); `None` for an empty size.
+pub fn gradient_pixmap(g: &Gradient, w: u32, h: u32) -> Option<Pixmap> {
+    let mut p = Pixmap::new(w, h)?;
+    let first = g.colors.first().copied().unwrap_or(Rgba::rgb(0, 0, 0));
+    fill_texture(&mut p, (0.0, 0.0, w as f32, h as f32), first, Some(g));
+    Some(p)
+}
+
+/// Fills a rectangle with a gradient texture when there is one, otherwise
+/// with the flat color `c`.
+pub(crate) fn fill_texture(
+    p: &mut Pixmap,
+    (x, y, w, h): (f32, f32, f32, f32),
+    c: Rgba,
+    texture: Option<&Gradient>,
+) {
+    let Some(g) = texture.filter(|g| g.colors.len() >= 2) else {
+        fill(p, x, y, w, h, c);
+        return;
+    };
+    let end = match g.direction {
+        GradientDirection::Horizontal => Point::from_xy(x + w, y),
+        GradientDirection::Vertical => Point::from_xy(x, y + h),
+        GradientDirection::Diagonal => Point::from_xy(x + w, y + h),
+    };
+    let last = (g.colors.len() - 1) as f32;
+    let stops = g
+        .colors
+        .iter()
+        .enumerate()
+        .map(|(i, c)| GradientStop::new(i as f32 / last, c.skia()))
+        .collect();
+    let shader = LinearGradient::new(
+        Point::from_xy(x, y),
+        end,
+        stops,
+        SpreadMode::Pad,
+        Transform::identity(),
+    );
+    match (shader, SkRect::from_xywh(x, y, w, h)) {
+        (Some(shader), Some(r)) => {
+            let paint = Paint {
+                shader,
+                ..Paint::default()
+            };
+            p.fill_rect(r, &paint, Transform::identity(), None);
+        }
+        _ => fill(p, x, y, w, h, c),
+    }
+}
+
 /// NeXT-style bevel: light at the top and left, dark then black at the
 /// bottom and right.
 ///
@@ -235,45 +294,61 @@ pub fn titlebar(
 
     // Step 2: background according to focus. `if` is an expression in Rust:
     // here it returns a pair (background, text).
-    let (bg, fg) = if state.focused {
-        (theme.title_focused, theme.title_focused_text)
+    let (bg, fg, texture) = if state.focused {
+        (
+            theme.title_focused,
+            theme.title_focused_text,
+            theme.title_focused_texture.as_ref(),
+        )
     } else {
-        (theme.title_unfocused, theme.title_unfocused_text)
+        (
+            theme.title_unfocused,
+            theme.title_unfocused_text,
+            theme.title_unfocused_texture.as_ref(),
+        )
     };
-    fill(&mut p, 0.0, 0.0, w as f32, h as f32, bg);
+    fill_texture(&mut p, (0.0, 0.0, w as f32, h as f32), bg, texture);
     // Black edge around the bar.
     fill(&mut p, 0.0, 0.0, w as f32, t, theme.widget_black);
     fill(&mut p, 0.0, h as f32 - t, w as f32, t, theme.widget_black);
 
-    // Miniaturize button: a small hollow rectangle.
+    // Miniaturize button: a small hollow rectangle. Skipped entirely when
+    // the application asked for no button: the title keeps its own slot
+    // (the layout still reserves the button areas, so the bar is only a
+    // bit emptier), exactly what Window Maker does with NoTitlebarButtons.
     let (mx, my, ms, _) = px_rect(layout.miniaturize, scale);
-    button(&mut p, mx, my, ms, t, theme);
-    let g = ms * 0.3;
-    let gw = ms - 2.0 * g;
-    fill(&mut p, mx + g, my + g, gw, t, theme.glyph);
-    fill(&mut p, mx + g, my + ms - g - t, gw, t, theme.glyph);
-    fill(&mut p, mx + g, my + g, t, gw, theme.glyph);
-    fill(&mut p, mx + ms - g - t, my + g, t, gw, theme.glyph);
+    if !state.hide_miniaturize {
+        button(&mut p, mx, my, ms, t, theme);
+        let g = ms * 0.3;
+        let gw = ms - 2.0 * g;
+        fill(&mut p, mx + g, my + g, gw, t, theme.glyph);
+        fill(&mut p, mx + g, my + ms - g - t, gw, t, theme.glyph);
+        fill(&mut p, mx + g, my + g, t, gw, theme.glyph);
+        fill(&mut p, mx + ms - g - t, my + g, t, gw, theme.glyph);
+    }
 
     // Close button: a cross, drawn as two smoothed segments (`anti_alias`)
-    // since a diagonal on whole pixels would be jagged.
+    // since a diagonal on whole pixels would be jagged. Hidden exactly like
+    // the miniaturize one above.
     let (cx, cy, cs, _) = px_rect(layout.close, scale);
-    button(&mut p, cx, cy, cs, t, theme);
-    let m = cs * 0.3;
-    let mut pb = PathBuilder::new();
-    pb.move_to(cx + m, cy + m);
-    pb.line_to(cx + cs - m, cy + cs - m);
-    pb.move_to(cx + cs - m, cy + m);
-    pb.line_to(cx + m, cy + cs - m);
-    if let Some(path) = pb.finish() {
-        let mut paint = Paint::default();
-        paint.set_color(theme.glyph.skia());
-        paint.anti_alias = true;
-        let stroke = Stroke {
-            width: (1.6 * scale) as f32,
-            ..Stroke::default()
-        };
-        p.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+    if !state.hide_close {
+        button(&mut p, cx, cy, cs, t, theme);
+        let m = cs * 0.3;
+        let mut pb = PathBuilder::new();
+        pb.move_to(cx + m, cy + m);
+        pb.line_to(cx + cs - m, cy + cs - m);
+        pb.move_to(cx + cs - m, cy + m);
+        pb.line_to(cx + m, cy + cs - m);
+        if let Some(path) = pb.finish() {
+            let mut paint = Paint::default();
+            paint.set_color(theme.glyph.skia());
+            paint.anti_alias = true;
+            let stroke = Stroke {
+                width: (1.6 * scale) as f32,
+                ..Stroke::default()
+            };
+            p.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+        }
     }
     // Brushed texture over the background and buttons, but before the text
     // so as not to smear it.
@@ -559,6 +634,47 @@ mod tests {
         assert_eq!(pixel(&p, 4, 60), (w.0, w.1, w.2));
     }
 
+    /// A gradient texture fills the rectangle from its first color to its
+    /// last one, in the requested direction.
+    #[test]
+    fn gradient_textures() {
+        let red = Rgba::rgb(255, 0, 0);
+        let blue = Rgba::rgb(0, 0, 255);
+        let g = Gradient {
+            colors: vec![red, blue],
+            direction: GradientDirection::Horizontal,
+        };
+        let mut p = Pixmap::new(100, 10).unwrap();
+        fill_texture(
+            &mut p,
+            (0.0, 0.0, 100.0, 10.0),
+            Rgba::rgb(0, 0, 0),
+            Some(&g),
+        );
+        let (r0, _, b0) = pixel(&p, 0, 5);
+        let (r1, _, b1) = pixel(&p, 99, 5);
+        assert!(r0 > 240 && b0 < 15, "left is red");
+        assert!(r1 < 15 && b1 > 240, "right is blue");
+        // Vertical: same color along a row, changing down a column.
+        let g = Gradient {
+            direction: GradientDirection::Vertical,
+            ..g
+        };
+        let mut p = Pixmap::new(10, 100).unwrap();
+        fill_texture(
+            &mut p,
+            (0.0, 0.0, 10.0, 100.0),
+            Rgba::rgb(0, 0, 0),
+            Some(&g),
+        );
+        assert_eq!(pixel(&p, 0, 2), pixel(&p, 9, 2));
+        assert_ne!(pixel(&p, 0, 2), pixel(&p, 0, 97));
+        // No texture: the flat color.
+        let mut p = Pixmap::new(4, 4).unwrap();
+        fill_texture(&mut p, (0.0, 0.0, 4.0, 4.0), red, None);
+        assert_eq!(pixel(&p, 2, 2), (255, 0, 0));
+    }
+
     /// The physical size of the title bar follows `to_physical` exactly,
     /// fractional scales included.
     #[test]
@@ -589,7 +705,10 @@ mod tests {
             400.0,
             2.0,
             "",
-            TitlebarState { focused: true },
+            TitlebarState {
+                focused: true,
+                ..Default::default()
+            },
         );
         // Middle of the title area, without text: black background.
         assert_eq!(pixel(&p, 400, 22), (0, 0, 0));
@@ -599,7 +718,10 @@ mod tests {
             400.0,
             2.0,
             "",
-            TitlebarState { focused: false },
+            TitlebarState {
+                focused: false,
+                ..Default::default()
+            },
         );
         assert_eq!(pixel(&p, 400, 22), (170, 170, 170));
     }
@@ -617,7 +739,10 @@ mod tests {
             400.0,
             1.0,
             "Terminal",
-            TitlebarState { focused: true },
+            TitlebarState {
+                focused: true,
+                ..Default::default()
+            },
         );
         let row = 11;
         let lit = (100..300).filter(|&x| pixel(&p, x, row).0 > 128).count();

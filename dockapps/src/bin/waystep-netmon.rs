@@ -16,7 +16,6 @@ use waystep_dockapps::{
 fn main() {
     launch(
         "waystep-netmon",
-        "a green light per reachable host, red otherwise (TCP connection); a click checks again.",
         "waystep-netmon [--host HOTE[:PORT]]…",
         |args, _| NetMon::new(hosts_from_args(args)),
     );

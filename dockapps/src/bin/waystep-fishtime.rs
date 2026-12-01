@@ -10,10 +10,7 @@
 use waystep_dockapps::{fishtime::FishTime, launch};
 
 fn main() {
-    launch(
-        "waystep-fishtime",
-        "analog clock surrounded by fish swimming behind the dial.",
-        "waystep-fishtime",
-        |_, _| FishTime::new(),
-    );
+    launch("waystep-fishtime", "waystep-fishtime", |_, _| {
+        FishTime::new()
+    });
 }

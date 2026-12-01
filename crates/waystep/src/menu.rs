@@ -131,9 +131,35 @@ pub enum Command {
     RenameWorkspace(usize),
     /// Theme chosen in the menu: applied and saved in the configuration.
     Theme(String),
+    /// Dock-app of the "Dock-apps" submenu: added to the dock and started,
+    /// or removed from it and stopped (`Waystep::toggle_dockapp`).
+    ToggleDockApp(String),
     /// Removes the Window Maker theme layer (`wm-theme` of the
     /// configuration): back to the built-in theme alone.
     WmThemeOff,
+    /// Miniaturizes every window of the current workspace (Window
+    /// Maker's "Iconify All"): `crate::session`.
+    IconifyAll,
+    /// Hides every application but the focused one (Window Maker's
+    /// "Hide Others"): `crate::session`.
+    HideOthers,
+    /// Sorts the icons of the miniaturized windows (Window Maker's
+    /// "Arrange Icons"): `crate::session`.
+    ArrangeIcons,
+    /// Writes the session `session.kdl` (running applications, positions,
+    /// workspaces): `crate::session`.
+    SaveSession,
+    /// Deletes the session file: the next launch starts empty.
+    ClearSession,
+    /// Re-reads the configuration (Wayland's stand-in for Window Maker's
+    /// "Restart": the process cannot re-execute itself without cutting
+    /// the clients).
+    Restart,
+    /// Leaves Waystep; `save`: write the session first (the entry comes
+    /// from a confirmation submenu, so no dialog is needed).
+    Exit {
+        save: bool,
+    },
 }
 
 /// Kind of entry: command to run, submenu (contents already built, opened
@@ -413,6 +439,19 @@ fn snap_entries(
     entries
 }
 
+/// Confirmation submenu of "Exit". Plain data, no state: the same
+/// entries every time; writing the session happens if and only if the
+/// caller picks "Save session and exit" (`crate::session`).
+fn exit_menu() -> Menu {
+    Menu {
+        title: tr("Exit Waystep?").into(),
+        entries: vec![
+            command(tr("Save session and exit"), Command::Exit { save: true }),
+            command(tr("Exit without saving"), Command::Exit { save: false }),
+        ],
+    }
+}
+
 // `Waystep` methods related to menus. `&self`: a method that reads the
 // state; `&mut self`: a method that modifies it. The compiler guarantees
 // that no read happens during a modification.
@@ -424,7 +463,16 @@ impl Waystep {
     }
 
     /// Root menu according to the configuration.
-    pub fn root_menu(&self) -> Menu {
+    pub fn root_menu(&mut self) -> Menu {
+        // Pipe menus: their programs run now, in the background; the
+        // submenus show the last results meanwhile.
+        self.refresh_pipe_menus();
+        self.build_root_menu()
+    }
+
+    /// The root menu from the configuration and the known pipe menu
+    /// results, without starting anything.
+    fn build_root_menu(&self) -> Menu {
         Menu {
             title: tr(&self.config.menu.title).into(),
             entries: self.menu_entries(&self.config.menu.items),
@@ -466,6 +514,46 @@ impl Waystep {
                     label: tr("Themes").into(),
                     kind: EntryKind::Submenu(self.themes_menu()),
                 },
+                MenuItem::DockApps => Entry {
+                    label: tr("Dock-apps").into(),
+                    kind: EntryKind::Submenu(self.dockapps_menu()),
+                },
+                MenuItem::ArrangeIcons => command(tr("Arrange Icons"), Command::ArrangeIcons),
+                MenuItem::IconifyAll => command(tr("Iconify All"), Command::IconifyAll),
+                MenuItem::HideOthers => command(tr("Hide Others"), Command::HideOthers),
+                MenuItem::SaveSession => command(tr("Save Session"), Command::SaveSession),
+                MenuItem::ClearSession => command(tr("Clear Session"), Command::ClearSession),
+                MenuItem::Restart => command(tr("Restart"), Command::Restart),
+                // The confirmation is a submenu (the menus are already
+                // dismissed by clicking outside): saving is opt-in.
+                MenuItem::Pipe {
+                    label,
+                    command,
+                    format,
+                } => {
+                    let entries = match self.pipes.results.get(&(command.clone(), *format)) {
+                        Some(items) if !items.is_empty() => self.menu_entries(items),
+                        Some(_) => vec![Entry {
+                            label: tr("Empty").into(),
+                            kind: EntryKind::Disabled,
+                        }],
+                        None => vec![Entry {
+                            label: tr("Loading…").into(),
+                            kind: EntryKind::Disabled,
+                        }],
+                    };
+                    Entry {
+                        label: tr(label).into(),
+                        kind: EntryKind::Submenu(Menu {
+                            title: tr(label).into(),
+                            entries,
+                        }),
+                    }
+                }
+                MenuItem::Exit => Entry {
+                    label: tr("Exit").into(),
+                    kind: EntryKind::Submenu(exit_menu()),
+                },
             })
             .collect()
     }
@@ -502,6 +590,41 @@ impl Waystep {
         }
         Menu {
             title: tr("Themes").into(),
+            entries,
+        }
+    }
+
+    /// Installed dock-apps (`waystep_config::dockapps`): Waystep's, then
+    /// Window Maker's X11 ones, those in the dock checked. Read from the
+    /// disk each time the menu opens, so that a newly installed dock-app
+    /// shows up at once.
+    pub fn dockapps_menu(&self) -> Menu {
+        let own = std::env::current_exe()
+            .ok()
+            .and_then(|e| e.parent().map(std::path::Path::to_path_buf));
+        let mut entries: Vec<Entry> = waystep_config::dockapps::installed(own.as_deref())
+            .into_iter()
+            .map(|d| {
+                let label = if d.x11 {
+                    format!("{} (X11)", d.command)
+                } else {
+                    d.command.clone()
+                };
+                toggle(
+                    &label,
+                    self.dockapp_in_dock(&d.command),
+                    Command::ToggleDockApp(d.command),
+                )
+            })
+            .collect();
+        if entries.is_empty() {
+            entries.push(Entry {
+                label: tr("No installed dock-app found").into(),
+                kind: EntryKind::Disabled,
+            });
+        }
+        Menu {
+            title: tr("Dock-apps").into(),
             entries,
         }
     }
@@ -565,6 +688,12 @@ impl Waystep {
                 kind: EntryKind::Disabled,
             });
         }
+        // Window Maker's window operations, at the end of the list menu
+        // (they are also available as menu items in the configuration:
+        // `iconify-all`, `hide-others`, `arrange-icons`).
+        entries.push(command(tr("Iconify All"), Command::IconifyAll));
+        entries.push(command(tr("Hide Others"), Command::HideOthers));
+        entries.push(command(tr("Arrange Icons"), Command::ArrangeIcons));
         Menu {
             title: tr("Windows").into(),
             entries,
@@ -865,6 +994,46 @@ impl Waystep {
         let fit = (((out_h as f64 - th) / ih).floor().max(3.0)) as usize;
         let rows = menu.entries.len().min(fit);
         (w, (th + rows as f64 * ih).round() as i32, rows)
+    }
+
+    /// A pipe menu got a new result while the root menu may be open: the
+    /// root menu (first open menu with the root's title) is rebuilt, and
+    /// the open submenus are refreshed from it, level by level, matched by
+    /// title; each keeps its place, the sizes follow the new contents.
+    pub fn rebuild_open_root_menu(&mut self) {
+        let root = self.build_root_menu();
+        if self
+            .menus
+            .first()
+            .is_none_or(|m| m.menu.title != root.title)
+        {
+            return;
+        }
+        let mut fresh = root;
+        for level in 0..self.menus.len() {
+            let menu = fresh.clone();
+            let anchor = self.menus[level].rect.loc.to_f64();
+            let (w, h, rows) = self.fitted_menu_size(&menu, anchor);
+            let open = &mut self.menus[level];
+            open.menu = menu;
+            open.rect.size = (w, h).into();
+            open.rows = rows;
+            open.scroll = 0;
+            open.highlighted = open.highlighted.filter(|&i| i < open.menu.entries.len());
+            open.cache = None;
+            // The next level: the submenu with the same title as the open one.
+            let Some(next) = self.menus.get(level + 1).map(|m| m.menu.title.clone()) else {
+                break;
+            };
+            let sub = fresh.entries.iter().find_map(|e| match &e.kind {
+                EntryKind::Submenu(m) if m.title == next => Some(m.clone()),
+                _ => None,
+            });
+            match sub {
+                Some(m) => fresh = m,
+                None => break,
+            }
+        }
     }
 
     /// Closes all menus and stops auto-scrolling.
@@ -1215,6 +1384,7 @@ impl Waystep {
                     self.set_theme(crate::state::theme_from_config(&name, wm.as_deref()));
                 }
             }
+            Command::ToggleDockApp(command) => self.toggle_dockapp(&command),
             Command::WmThemeOff => {
                 self.config.wm_theme = None;
                 if let Some(path) = self.config_path() {
@@ -1228,6 +1398,29 @@ impl Waystep {
                 }
                 let name = self.config.theme.clone();
                 self.set_theme(crate::state::theme_from_config(&name, None));
+            }
+            Command::IconifyAll => self.iconify_all(),
+            Command::HideOthers => self.hide_others(),
+            Command::ArrangeIcons => self.arrange_icons(),
+            Command::SaveSession => self.save_session(),
+            Command::ClearSession => self.clear_session(),
+            Command::Restart => {
+                // Window Maker's "Restart" re-runs the window manager.
+                // Under Wayland that would cut every client (the socket
+                // dies with the process), so the equivalent is a full
+                // re-read of the configuration, like `waystep msg reload`.
+                if let Err(err) = self.reload_config() {
+                    tracing::warn!(%err, "restart: configuration reload failed");
+                }
+            }
+            Command::Exit { save } => {
+                // The submenu is an explicit choice: it overrides the
+                // `save-session-on-exit` preference (which applies to the
+                // `quit` shortcut only).
+                if save {
+                    self.save_session();
+                }
+                self.loop_signal.stop();
             }
             Command::TileSettings(i) => {
                 // Position of the tile's launcher among the dock launchers

@@ -2098,19 +2098,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Small applications in the dock tiles. Additions and removals take effect at the next start of Waystep.",
+        "Small applications in the dock tiles; additions and removals apply at once.",
         [
-            "Petites applications dans les tuiles du dock. Ajouts et retraits prennent effet au prochain démarrage de Waystep.",
-            "",
-            "",
-            "",
-            "",
-        ],
-    ),
-    (
-        "Add a dock-app…",
-        [
-            "Ajouter une dock-app…",
+            "Petites applications dans les tuiles du dock ; ajouts et retraits s'appliquent aussitôt.",
             "",
             "",
             "",
@@ -2755,6 +2745,668 @@ const TABLE: &[Row] = &[
             "",
             "",
             "",
+        ],
+    ),
+    (
+        "Arrange Icons",
+        [
+            "Ranger les icônes",
+            "Symbole ordnen",
+            "Ordina le icone",
+            "Ordenar iconos",
+            "Organizar íconos",
+        ],
+    ),
+    (
+        "Iconify All",
+        [
+            "Tout iconifier",
+            "Alle ikonifizieren",
+            "Riduci a icona tutte",
+            "Miniaturizar todas",
+            "Miniaturizar todas",
+        ],
+    ),
+    (
+        "Hide Others",
+        [
+            "Cacher les autres",
+            "Andere ausblenden",
+            "Nascondi le altre",
+            "Ocultar las otras",
+            "Ocultar as outras",
+        ],
+    ),
+    (
+        "Save Session",
+        [
+            "Sauver la session",
+            "Sitzung sichern",
+            "Salva la sessione",
+            "Guardar la sesión",
+            "Guardar a sessão",
+        ],
+    ),
+    (
+        "Clear Session",
+        [
+            "Effacer la session",
+            "Sitzung löschen",
+            "Cancella la sessione",
+            "Borrar la sesión",
+            "Limpar a sessão",
+        ],
+    ),
+    (
+        "Restart",
+        [
+            "Redémarrer",
+            "Neu starten",
+            "Riavvia",
+            "Reiniciar",
+            "Reiniciar",
+        ],
+    ),
+    ("Exit", ["Quitter", "Beenden", "Esci", "Salir", "Sair"]),
+    (
+        "Exit Waystep?",
+        [
+            "Quitter Waystep ?",
+            "Waystep beenden?",
+            "Uscire da Waystep?",
+            "¿Salir de Waystep?",
+            "Sair do Waystep?",
+        ],
+    ),
+    (
+        "Save session and exit",
+        [
+            "Sauver la session et quitter",
+            "Sitzung sichern und beenden",
+            "Salva la sessione ed esci",
+            "Guardar la sesión y salir",
+            "Guardar a sessão e sair",
+        ],
+    ),
+    (
+        "Exit without saving",
+        [
+            "Quitter sans sauver",
+            "Beenden ohne zu sichern",
+            "Esci senza salvare",
+            "Salir sin guardar",
+            "Sair sem guardar",
+        ],
+    ),
+    (
+        "Installed wallpapers…",
+        [
+            "Fonds d'écran installés…",
+            "Installierte Hintergrundbilder…",
+            "Sfondi installati…",
+            "Fondos de pantalla instalados…",
+            "Papéis de parede instalados…",
+        ],
+    ),
+    (
+        "Installed wallpapers",
+        [
+            "Fonds d'écran installés",
+            "Installierte Hintergrundbilder",
+            "Sfondi installati",
+            "Fondos de pantalla instalados",
+            "Papéis de parede instalados",
+        ],
+    ),
+    (
+        "No installed wallpaper found",
+        [
+            "Aucun fond d'écran installé",
+            "Keine installierten Hintergrundbilder gefunden",
+            "Nessuno sfondo installato trovato",
+            "No se encontró ningún fondo de pantalla instalado",
+            "Nenhum papel de parede instalado encontrado",
+        ],
+    ),
+    (
+        "dark",
+        [
+            "sombre",
+            "dunkel",
+            "scuro",
+            "oscuro",
+            "escuro",
+        ],
+    ),
+    (
+        "Gradient in the distribution's colors",
+        [
+            "Dégradé aux couleurs de la distribution",
+            "Farbverlauf in den Farben der Distribution",
+            "Sfumatura nei colori della distribuzione",
+            "Degradado con los colores de la distribución",
+            "Degradê nas cores da distribuição",
+        ],
+    ),
+    (
+        "Behind a workspace without an image; otherwise the plain background color.",
+        [
+            "Derrière un bureau sans image ; sinon la couleur de fond unie.",
+            "Hinter einer Arbeitsfläche ohne Bild; sonst die einfarbige Hintergrundfarbe.",
+            "Dietro un'area di lavoro senza immagine; altrimenti il colore di sfondo uniforme.",
+            "Detrás de un escritorio sin imagen; si no, el color de fondo liso.",
+            "Atrás de uma área de trabalho sem imagem; caso contrário, a cor de fundo lisa.",
+        ],
+    ),
+    // Dock-app descriptions (waystep_config::dockapps::NATIVE)
+    (
+        "battery level and state.",
+        [
+            "niveau et état de la batterie.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "binary clock; a click switches between columns (one digit per column) and rows (pure binary).",
+        [
+            "horloge binaire ; un clic bascule entre colonnes (un chiffre par colonne) et lignes (binaire pur).",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "memory and swap in a bottle, CPU activity bubbles, a duck on the surface.",
+        [
+            "mémoire et swap dans une bouteille, bulles d'activité du processeur, un canard à la surface.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "four-operation calculator; a click on the display clears it.",
+        [
+            "calculatrice à quatre opérations ; un clic sur l'affichage l'efface.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "large framed analog dial, readable date below.",
+        [
+            "grand cadran analogique encadré, date lisible en dessous.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "clock; a click switches between digits and hands.",
+        [
+            "horloge ; un clic bascule entre chiffres et aiguilles.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "state of the num lock, caps lock and scroll lock keys (three lamps), followed through Waystep's events; a left click on a lamp switches that lock.",
+        [
+            "état des touches Verr. Num, Verr. Maj et Arrêt défil (trois voyants), suivi par les événements de Waystep ; un clic gauche sur un voyant bascule ce verrou.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "CPU usage; a click shows one gauge per core.",
+        [
+            "charge du processeur ; un clic affiche une jauge par cœur.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "current CPU frequency, minimum and maximum range.",
+        [
+            "fréquence actuelle du processeur, plage minimale et maximale.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "calendar page; a click shows the month grid.",
+        [
+            "page de calendrier ; un clic affiche la grille du mois.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "disk usage; a click goes to the next mount point.",
+        [
+            "occupation des disques ; un clic passe au point de montage suivant.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "SNI notification area: application icons, in a horizontal row in registration order.",
+        [
+            "zone de notification SNI : icônes des applications, en ligne horizontale dans l'ordre d'enregistrement.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "animated fire, no text nor external data.",
+        [
+            "feu animé, sans texte ni donnée externe.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "analog clock surrounded by fish swimming behind the dial.",
+        [
+            "horloge analogique entourée de poissons nageant derrière le cadran.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "sentences drawn from a classic fortune file; a left click shows another one.",
+        [
+            "phrases tirées d'un fichier fortune classique ; un clic gauche en affiche une autre.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "needle gauge of a value read from a file (load average by default).",
+        [
+            "jauge à aiguille d'une valeur lue dans un fichier (charge moyenne par défaut).",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "stylized globe whose day/night line turns with the time and tilts with the seasons.",
+        [
+            "globe stylisé dont la ligne jour/nuit tourne avec l'heure et s'incline avec les saisons.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Conway's game of life; left click restarts a random soup, right click pauses.",
+        [
+            "jeu de la vie de Conway ; un clic gauche relance une soupe aléatoire, un clic droit met en pause.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "load average over 1, 5 and 15 minutes.",
+        [
+            "charge moyenne sur 1, 5 et 15 minutes.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "unread messages of an mbox or a Maildir; a click checks the mailbox.",
+        [
+            "messages non lus d'une mbox ou d'un Maildir ; un clic relève la boîte.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "digital rain of glyphs falling in columns; a click restarts the columns.",
+        [
+            "pluie numérique de glyphes tombant en colonnes ; un clic relance les colonnes.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "memory and swap used.",
+        [
+            "mémoire et swap utilisés.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "system volume; left click to mute, right/middle click to adjust.",
+        [
+            "volume du système ; clic gauche pour couper le son, clic droit ou du milieu pour régler.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Moon phase; a click switches between illumination and age of the lunation.",
+        [
+            "phase de la Lune ; un clic bascule entre éclairement et âge de la lunaison.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "mounted volumes with their usage and partitions to mount; the tile unfolds on a left click, a right click on a volume mounts or unmounts it.",
+        [
+            "volumes montés avec leur occupation et partitions à monter ; la tuile se déplie d'un clic gauche, un clic droit sur un volume le monte ou le démonte.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "network throughput; a click goes to the next interface.",
+        [
+            "débit réseau ; un clic passe à l'interface suivante.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "a green light per reachable host, red otherwise (TCP connection); a click checks again.",
+        [
+            "un voyant vert par hôte joignable, rouge sinon (connexion TCP) ; un clic vérifie à nouveau.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "shuffled 4×4 sliding puzzle; a click on a tile next to the hole slides it.",
+        [
+            "taquin 4×4 mélangé ; un clic sur une case voisine du trou la fait glisser.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "a vertical gauge per core, memory and swap at the bottom.",
+        [
+            "une jauge verticale par cœur, mémoire et swap en bas.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "today's sunrise and sunset, on an arc of sky.",
+        [
+            "lever et coucher du soleil du jour, sur un arc de ciel.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "uptime, memory, swap, interrupts and load average.",
+        [
+            "temps de fonctionnement, mémoire, swap, interruptions et charge moyenne.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "CPU temperature.",
+        [
+            "température du processeur.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "stopwatch, or countdown with --minutes/--seconds; left click start/pause, right click reset.",
+        [
+            "chronomètre, ou compte à rebours avec --minutes/--seconds ; clic gauche marche/pause, clic droit remise à zéro.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "the three processes that use the most; a click switches CPU/memory.",
+        [
+            "les trois processus les plus gourmands ; un clic bascule processeur/mémoire.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "time in several fixed-offset zones (UTC, New York, Tokyo by default).",
+        [
+            "heure dans plusieurs fuseaux à décalage fixe (UTC, New York, Tokyo par défaut).",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "volume manager: double click to unfold the list (fill ratio per volume), right click to mount/unmount; custom volumes (network drive…) are managed with --add/--remove/--list.",
+        [
+            "gestionnaire de volumes : double clic pour déplier la liste (taux de remplissage par volume), clic droit pour monter/démonter ; les volumes personnalisés (lecteur réseau…) se gèrent avec --add/--remove/--list.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Wi-Fi signal quality (graph and gauge); a click goes to the next interface.",
+        [
+            "qualité du signal Wi-Fi (graphe et jauge) ; un clic passe à l'interface suivante.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "today's weather (open-meteo); a click refreshes the readings.",
+        [
+            "météo du jour (open-meteo) ; un clic actualise les relevés.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "SNI notification area: application icons, in a vertical grid (two columns by default).",
+        [
+            "zone de notification SNI : icônes des applications, en grille verticale (deux colonnes par défaut).",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "compact SNI notification area: every application icon, shrunk to fit in the tile.",
+        [
+            "zone de notification SNI compacte : toutes les icônes d'applications, réduites pour tenir dans la tuile.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Window Maker dock-app (X11).",
+        [
+            "dock-app Window Maker (X11).",
+            "Window-Maker-Dock-App (X11).",
+            "dock-app di Window Maker (X11).",
+            "dock-app de Window Maker (X11).",
+            "dock-app do Window Maker (X11).",
+        ],
+    ),
+    (
+        "No installed dock-app found",
+        [
+            "Aucune dock-app installée",
+            "Keine installierten Dock-Apps gefunden",
+            "Nessuna dock-app installata trovata",
+            "No se encontró ninguna dock-app instalada",
+            "Nenhuma dock-app instalada encontrada",
+        ],
+    ),
+    (
+        "In the dock",
+        [
+            "Dans le dock",
+            "Im Dock",
+            "Nel dock",
+            "En el dock",
+            "No dock",
+        ],
+    ),
+    (
+        "Wallpaper",
+        [
+            "Fond d'écran",
+            "Hintergrundbild",
+            "Sfondo",
+            "Fondo de pantalla",
+            "Papel de parede",
+        ],
+    ),
+    (
+        "Image for every workspace (PNG, JPEG, SVG, XPM…), scaled to cover the screen; empty for none. One per workspace: backdrop N \"path\" in the configuration.",
+        [
+            "Image de tous les bureaux (PNG, JPEG, SVG, XPM…), mise à l'échelle pour couvrir l'écran ; vide pour aucune. Une par bureau : backdrop N \"chemin\" dans la configuration.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Double-click delay (ms)",
+        [
+            "Délai du double-clic (ms)",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Longest interval between the two clicks on a title bar, a tile or an icon.",
+        [
+            "Intervalle maximal entre les deux clics sur une barre de titre, une tuile ou une icône.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Slide between workspaces",
+        [
+            "Glissement entre les bureaux",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "The windows of the new workspace slide in from the side.",
+        [
+            "Les fenêtres du nouveau bureau arrivent en glissant depuis le côté.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Loading…",
+        [
+            "Chargement…",
+            "Wird geladen…",
+            "Caricamento…",
+            "Cargando…",
+            "A carregar…",
+        ],
+    ),
+    (
+        "Empty",
+        [
+            "Vide",
+            "Leer",
+            "Vuoto",
+            "Vacío",
+            "Vazio",
         ],
     ),
     (

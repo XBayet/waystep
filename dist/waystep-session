@@ -1,0 +1,20 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Starts a Waystep session: the command of dist/waystep.desktop, run by a
+# display manager (GDM, LightDM, SDDM…), or typed after logging in on a
+# text console (Ctrl+Alt+F3).
+#
+# Waystep draws on the screen itself (DRM/KMS backend, `--backend tty`);
+# its log goes to ~/.local/state/waystep/waystep.log (the previous one is
+# kept as waystep.log.old), where to look first if the session ends at
+# once. Extra arguments are passed to waystep.
+
+export XDG_CURRENT_DESKTOP="${XDG_CURRENT_DESKTOP:-Waystep}"
+export XDG_SESSION_DESKTOP="${XDG_SESSION_DESKTOP:-waystep}"
+export XDG_SESSION_TYPE=wayland
+
+state="${XDG_STATE_HOME:-$HOME/.local/state}/waystep"
+mkdir -p "$state"
+[ -f "$state/waystep.log" ] && mv -f "$state/waystep.log" "$state/waystep.log.old"
+
+exec waystep --backend tty "$@" >"$state/waystep.log" 2>&1

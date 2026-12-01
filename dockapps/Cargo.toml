@@ -8,6 +8,8 @@ rust-version.workspace = true
 
 [dependencies]
 waystep-dockapp = { path = "../crates/waystep-dockapp" }
+# Catalog of the dock-apps and their descriptions (`--help`).
+waystep-config = { path = "../crates/waystep-config" }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 rustix = { version = "1", features = ["fs"] }
 zbus = "5"

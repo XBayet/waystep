@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Session entry for display managers: install it as
+# /usr/share/wayland-sessions/waystep.desktop (see README, "Starting a
+# session").
+[Desktop Entry]
+Type=Application
+Name=Waystep
+Comment=Window Maker-like Wayland compositor
+Exec=waystep-session
+TryExec=waystep
+DesktopNames=Waystep

@@ -56,7 +56,8 @@ pub mod wmtheme;
 // Public API of the crate: drawing functions and description types
 // ("views") that the compositor fills in before asking for a rendering.
 pub use draw::{
-    clip_part, dim, resizebar, running_mark, tile, titlebar, ClipPart, TileContent, TitlebarState,
+    clip_part, dim, gradient_pixmap, resizebar, running_mark, tile, titlebar, ClipPart,
+    TileContent, TitlebarState,
 };
 pub use menu::{menu, menu_size, MenuEntryView, MenuView, ScrollArrow};
 pub use panel::{

@@ -17,7 +17,6 @@ use waystep_dockapps::{gauge::Gauge, launch, sources::Sys};
 fn main() {
     launch(
         "waystep-gauge",
-        "needle gauge of a value read from a file (load average by default).",
         "waystep-gauge [--file FILE] [--min N] [--max N]",
         |args, _| {
             let opt = |flag: &str| {

@@ -14,10 +14,7 @@
 use waystep_dockapps::{launch, leds::CnsLock};
 
 fn main() {
-    launch(
-        "waystep-cnslock",
-        "state of the num lock, caps lock and scroll lock keys (three lamps), followed through Waystep's events; a left click on a lamp switches that lock.",
-        "waystep-cnslock",
-        |_args, lang| CnsLock::new(lang),
-    );
+    launch("waystep-cnslock", "waystep-cnslock", |_args, lang| {
+        CnsLock::new(lang)
+    });
 }

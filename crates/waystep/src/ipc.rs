@@ -377,6 +377,12 @@ impl Waystep {
             },
             // `env!` reads the package version at compile time.
             "version" => format!("ok {}", env!("CARGO_PKG_VERSION")),
+            // `set-backdrop [N] path|off`: wallpaper of all the
+            // workspaces (no N) or of workspace N (written from 1);
+            // `off` withdraws it.
+            cmd if cmd.starts_with("set-backdrop ") => {
+                self.set_backdrop_ipc(&cmd["set-backdrop ".len()..])
+            }
             // `toggle-lock caps`: the lock key is pressed and released as
             // if typed, so the keymap, the focused client and the lamps
             // all see an ordinary Caps Lock press.
@@ -481,6 +487,68 @@ impl Waystep {
         crate::udev::wake(self);
     }
 
+    /// Throws away the decoded wallpapers: the next render re-reads and
+    /// re-scales them from the (possibly new) configuration. Called by the
+    /// configuration reload and by the `set-backdrop` command.
+    pub fn invalidate_backdrops(&mut self) {
+        self.backdrops.clear();
+    }
+
+    /// `set-backdrop [N] path|off`: applies a wallpaper right away and
+    /// keeps it in the configuration file.
+    ///
+    /// Without `N`, the image becomes the wallpaper of every workspace
+    /// that has none of its own; with `N` (written from 1), only that
+    /// workspace's. `off` instead of the path withdraws the entry of that
+    /// scope. Same three steps as for the application attributes: the
+    /// running configuration first (what the next frame shows), then the
+    /// caches, then the file (a `ConfigEditor` edit that only touches the
+    /// `backdrop` node concerned).
+    fn set_backdrop_ipc(&mut self, rest: &str) -> String {
+        // Parse `[N] path|off`. The optional number is the first token
+        // when it parses as one; the rest of the line is the path, spaces
+        // included (a wallpaper may well live in "Mes images").
+        let rest = rest.trim();
+        let (workspace, rest) = match rest.split_once(' ') {
+            Some((before, after)) => match before.parse::<usize>() {
+                Ok(n) if (1..=64).contains(&n) => (Some(n - 1), after.trim()),
+                Ok(_) => return "error workspace number between 1 and 64".to_owned(),
+                Err(_) => (None, rest),
+            },
+            None => (None, rest),
+        };
+        let remove = rest == "off";
+        if rest.is_empty() {
+            return "error image path expected".to_owned();
+        }
+        if !remove && !std::path::Path::new(rest).is_file() {
+            return format!("error file not found {rest}");
+        }
+        // Running configuration: a second setting of the same scope
+        // replaces the first (same rule as the parsing).
+        self.config.backdrops.retain(|b| b.workspace != workspace);
+        if !remove {
+            self.config.backdrops.push(waystep_config::Backdrop {
+                workspace,
+                path: rest.to_owned(),
+            });
+        }
+        // New image (or none): the caches no longer correspond.
+        self.invalidate_backdrops();
+        // Persistent configuration, best effort: a failure to write is
+        // logged, the running setting stays (same as `store_attributes`).
+        if let Some(path) = self.config_path() {
+            let saved = waystep_config::ConfigEditor::open(&path).and_then(|mut e| {
+                e.set_backdrop(workspace, if remove { None } else { Some(rest) })?;
+                e.save()
+            });
+            if let Err(err) = saved {
+                tracing::warn!(%err, "backdrop not kept in the configuration");
+            }
+        }
+        "ok".to_owned()
+    }
+
     /// Reads the configuration again and applies what can be applied without
     /// a restart. On error, the old configuration is kept.
     ///
@@ -520,7 +588,8 @@ impl Waystep {
         self.binds = crate::binds::compile(&config.binds);
 
         // Dock: launchers from state.kdl (which takes precedence), otherwise
-        // from the configuration; new dock-apps will start at the next session.
+        // from the configuration; dock-apps added there start now, removed
+        // ones stop (`sync_dockapps`).
         let state = self
             .state_path
             .as_deref()
@@ -530,13 +599,18 @@ impl Waystep {
         if launchers != self.launchers() {
             self.dock = Waystep::build_dock(&launchers);
         }
-        self.dockapp_commands = state.dockapps(&config).to_vec();
+        self.sync_dockapps(state.dockapps(&config).to_vec());
         // New icon theme: new icon lookup and tiles to redraw.
         if config.icon_theme != self.config.icon_theme {
             self.icons = waystep_render::icon::IconFinder::new(config.icon_theme.as_deref());
             for tile in &mut self.dock {
                 tile.cache = None;
             }
+        }
+        // Wallpapers: whatever changed in the file, re-decode them at the
+        // next render (cheap check, saving the diff logic).
+        if config.backdrops != self.config.backdrops {
+            self.invalidate_backdrops();
         }
 
         // Workspaces: names and count.

@@ -68,6 +68,8 @@ pub struct Import {
     pub settings: Vec<String>,
     /// Per-application attributes (`WMWindowAttributes`).
     pub apps: Vec<crate::AppAttributes>,
+    /// Wallpapers per workspace (`Backdrops` domain, written by `wmsetbg`).
+    pub backdrops: Vec<crate::Backdrop>,
     /// Files read.
     pub read: Vec<PathBuf>,
     /// What was not carried over, and why.
@@ -92,9 +94,15 @@ pub fn defaults_dir() -> Option<PathBuf> {
 /// Used on first launch to decide on an automatic import: it is enough
 /// for one of the three files to exist.
 pub fn present(dir: &Path) -> bool {
-    ["WindowMaker", "WMRootMenu", "WMState", "WMWindowAttributes"]
-        .iter()
-        .any(|f| dir.join(f).is_file())
+    [
+        "WindowMaker",
+        "WMRootMenu",
+        "WMState",
+        "WMWindowAttributes",
+        "Backdrops",
+    ]
+    .iter()
+    .any(|f| dir.join(f).is_file())
 }
 
 /// Reads and parses the file `name` in `dir`.
@@ -133,6 +141,9 @@ pub fn import(dir: &Path) -> Result<Import, ConfigError> {
     }
     if let Some(state) = read(dir, "WMState", &mut im)? {
         import_state(&state, &mut im);
+    }
+    if let Some(bd) = read(dir, "Backdrops", &mut im)? {
+        import_backdrops(&bd, &mut im);
     }
     // After WMState: workspace names given by name in StartWorkspace are
     // resolved against the imported workspaces.
@@ -177,6 +188,14 @@ fn import_window_attributes(d: &Plist, im: &mut Import) {
             start_maximized: value.bool_of("StartMaximized"),
             skip_window_list: value.bool_of("SkipWindowList"),
             no_appicon: value.bool_of("NoAppIcon"),
+            no_close_button: value.bool_of("NoCloseButton"),
+            no_miniaturize_button: value.bool_of("NoMiniaturizeButton"),
+            no_titlebar_buttons: value.bool_of("NoTitlebarButtons"),
+            no_resizebar: value.bool_of("NoResizebar"),
+            start_hidden: value.bool_of("StartHidden"),
+            skip_focus: value.bool_of("SkipFocus"),
+            full_maximize: value.bool_of("FullMaximize"),
+            emulate_app_icon: value.bool_of("EmulateAppIcon"),
             ..Default::default()
         };
         if a.keep_on_top && a.keep_at_bottom {
@@ -364,6 +383,10 @@ fn import_settings(d: &Plist, im: &mut Import) {
         im.settings
             .push(format!("raise-delay {}", ms.clamp(0, 10_000)));
     }
+    if let Some(ms) = int("DoubleClickTime") {
+        im.settings
+            .push(format!("double-click-delay {}", ms.clamp(100, 2_000)));
+    }
     if let Some(px) = int("EdgeResistance") {
         im.settings
             .push(format!("edge-resistance {}", px.clamp(0, 64)));
@@ -510,6 +533,15 @@ fn menu_entry(item: &[Plist], depth: usize, im: &mut Import) -> Option<String> {
         }
         ("EXIT" | "SHUTDOWN", _) => item("quit".into()),
         ("WORKSPACE_MENU", _) => Some(format!("{indent}workspaces\n")),
+        // Pipe menu: the program prints a property-list menu.
+        ("OPEN_PLMENU", Some(cmd)) => {
+            let args: Vec<String> = command(cmd, false).iter().map(|a| quote(a)).collect();
+            Some(format!(
+                "{indent}pipe {} {}\n",
+                quote(title),
+                args.join(" ")
+            ))
+        }
         ("WINDOWS_MENU", _) => Some(format!("{indent}windows\n")),
         (other, _) => {
             im.skipped
@@ -517,6 +549,25 @@ fn menu_entry(item: &[Plist], depth: usize, im: &mut Import) -> Option<String> {
             None
         }
     }
+}
+
+/// Entries of a property-list menu printed by a pipe menu's program
+/// (`OPEN_PLMENU`): the same translation as the root menu import, read
+/// back as Waystep menu items. Entries without an equivalent are left out.
+pub fn plmenu_items(text: &str) -> Result<Vec<crate::MenuItem>, ConfigError> {
+    let menu = plist::parse(text).map_err(|e| crate::invalid("plmenu", e.to_string()))?;
+    let Plist::Array(items) = menu else {
+        return Err(crate::invalid("plmenu", "a menu (array) is expected"));
+    };
+    let mut im = Import::default();
+    let mut body = String::new();
+    // The first element is the menu's title, the rest its entries.
+    for item in items.iter().skip(1) {
+        if let Some(item) = item.as_array() {
+            body += &menu_entry(item, 0, &mut im).unwrap_or_default();
+        }
+    }
+    crate::parse_menu_fragment(&body)
 }
 
 /// Translates `WMRootMenu` into a complete `menu` node.
@@ -594,6 +645,30 @@ fn is_dockapp(name: &str) -> bool {
     let (instance, class) = split_name(name);
     class == "DockApp"
         || (instance.starts_with("wm") && class.to_ascii_lowercase().starts_with("wm"))
+}
+
+/// Translates the `Backdrops` domain (the file `wmsetbg` maintains): a
+/// `Pixmap` per workspace, in the order of the `Workspaces` array. The
+/// workspace is identified by its position (Window Maker itself
+/// identifies its workspaces by position), index 0 first; an entry
+/// without a `Pixmap` is skipped.
+fn import_backdrops(d: &Plist, im: &mut Import) {
+    if let Some(ws) = d.get("Workspaces").and_then(Plist::as_array) {
+        for (i, w) in ws.iter().enumerate() {
+            if let Some(p) = w
+                .get("Backdrop")
+                .and_then(|b| b.str_of("Pixmap"))
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+            {
+                // `i` counts from 0, as `Backdrop.workspace`.
+                im.backdrops.push(crate::Backdrop {
+                    workspace: Some(i),
+                    path: p.to_owned(),
+                });
+            }
+        }
+    }
 }
 
 /// Translates `WMState`: dock contents, then workspaces and Clip.
@@ -725,6 +800,7 @@ impl Import {
             && self.clip.is_none()
             && self.settings.is_empty()
             && self.apps.is_empty()
+            && self.backdrops.is_empty()
     }
 
     /// Writes the import into the configuration (`editor`) and the state
@@ -759,6 +835,9 @@ impl Import {
         }
         if let Some(names) = &self.workspaces {
             editor.set_workspaces(names)?;
+        }
+        for b in &self.backdrops {
+            editor.set_backdrop(b.workspace, Some(&b.path))?;
         }
         for cmd in &self.autostart {
             let args: Vec<String> = cmd.iter().map(|a| quote(a)).collect();
@@ -803,6 +882,9 @@ impl Import {
                 self.apps.len()
             );
         }
+        if !self.backdrops.is_empty() {
+            r += &format!("{} backdrop(s) imported\n", self.backdrops.len());
+        }
         if self.menu.is_some() {
             r += "root menu imported\n";
         }
@@ -832,6 +914,27 @@ impl Import {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// OPEN_PLMENU entries become pipe menus; a plmenu printed by such a
+    /// program reads back as menu items.
+    #[test]
+    fn plmenu_pipes() {
+        let mut im = Import::default();
+        let line = menu_entry(
+            &[
+                Plist::String("Recent".into()),
+                Plist::String("OPEN_PLMENU".into()),
+                Plist::String("recent-files --plmenu".into()),
+            ],
+            1,
+            &mut im,
+        )
+        .unwrap();
+        assert_eq!(line, "    pipe Recent recent-files --plmenu\n");
+        let items =
+            plmenu_items(r#"("Recent", ("Notes", EXEC, "foot"), ("Gone", INFO_PANEL))"#).unwrap();
+        assert_eq!(items.len(), 1);
+    }
 
     /// Creates a temporary directory containing the given files (name,
     /// contents). The name includes the process ID so as not to collide

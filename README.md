@@ -8,12 +8,12 @@ A Wayland compositor written in Rust, in the spirit of Window Maker: a dock, app
 
 | Area | Features |
 | --- | --- |
-| Windows | Window Maker title bars (minimize, title, close), resize handles (bottom bar like Window Maker, plus invisible strips along the left and right sides — `side-resize #false` turns them off — and Alt + right drag from the nearest corner; Alt + left drag moves), smart placement outside the dock (or cascading/centered), maximize within the usable area (also vertically or horizontally only, like Window Maker's "Other maximization"), keyboard move and resize (window menu or `move-resize`: arrows move, Ctrl+arrows resize, Return keeps, Escape cancels), edge tiling (half-screen at the left/right edge, quarter-screen in a corner, full-screen at the top), fullscreen above the dock, application menus, and focus on open. Edge resistance snaps moving windows to screen and window edges; pushing a window to an edge can switch workspaces. Window menus include always-on-top, always-on-bottom, show-on-all-workspaces, no-titlebar and skip-window-list options. **Per-application attributes** (`app` blocks, like Window Maker's Attributes inspector) apply these options, an initial workspace, starting maximized or miniaturized, no appicon or a chosen icon to every window of an application; the window menu can remember a window's options for its application. |
-| Focus | Click-to-focus or sloppy focus (`focus-mode "sloppy"`) with delayed raise (`raise-delay`); Alt-Tab window switcher with icons and titles (Alt+Shift+Tab to go back, Esc to cancel); hot corners and tooltips for icons and truncated titles. |
-| Menus | Right-click the desktop for a configurable root menu with submenus and installed applications grouped by category from `.desktop` files. Middle-click lists windows. Right-click a title bar for window actions. Menus support mouse and keyboard navigation and scroll when taller than the screen. |
+| Windows | Window Maker title bars (minimize, title, close), resize handles (bottom bar like Window Maker, plus invisible strips along the left and right sides — `side-resize #false` turns them off — and Alt + right drag from the nearest corner; Alt + left drag moves), smart placement outside the dock (or cascading/centered), maximize within the usable area (also vertically or horizontally only, like Window Maker's "Other maximization"), keyboard move and resize (window menu or `move-resize`: arrows move, Ctrl+arrows resize, Return keeps, Escape cancels), edge tiling (half-screen at the left/right edge, quarter-screen in a corner, full-screen at the top), fullscreen above the dock, application menus, and focus on open. Edge resistance snaps moving windows to screen and window edges; pushing a window to an edge can switch workspaces. Window menus include always-on-top, always-on-bottom, show-on-all-workspaces, no-titlebar and skip-window-list options. **Per-application attributes** (`app` blocks, like Window Maker's Attributes inspector) apply these options, an initial workspace, starting maximized, miniaturized or hidden, no appicon or a chosen icon to every window of an application; the window menu can remember a window's options for its application. Window Maker's finer attributes are there too: remove the close or miniaturize button or both, remove the resize bar, keep a window out of the Alt-Tab cycle (`skip-focus`), maximize over the whole screen (`full-maximize`), or build the appicon from the application itself (`emulate-app-icon`, `_NET_WM_ICON` for X11). |
+| Focus | Click-to-focus or sloppy focus (`focus-mode "sloppy"`) with delayed raise (`raise-delay`); Alt-Tab window switcher with icons and titles (Alt+Shift+Tab to go back, Esc to cancel); hot corners and tooltips for icons and truncated titles. Configurable double-click delay (`double-click-delay`, imported from Window Maker's `DoubleClickTime`) and an optional slide animation between workspaces (`workspace-animation "slide"`; Window Maker has none). |
+| Menus | Right-click the desktop for a configurable root menu with submenus and installed applications grouped by category from `.desktop` files. Middle-click lists windows. Right-click a title bar for window actions. Menus support mouse and keyboard navigation and scroll when taller than the screen. **Pipe menus** (Window Maker's `OPEN_PLMENU`): `pipe "Label" "program" "args"…` runs a program each time the root menu opens and shows its output as a submenu — a Window Maker property-list menu (the default, so the existing plmenu scripts work as they are) or Waystep menu items (`format="kdl"`); the program runs in the background (5 s at most), the submenu showing the previous result meanwhile. |
 | Workspaces | Named virtual workspaces; a Window Maker-style Clip below the dock logo with workspace navigation and per-workspace icons, whose menu adds a workspace, removes the last one (its windows move to the previous one) or renames the current one (name typed in place); shortcuts for switching and moving windows; a window list spanning all workspaces. |
 | Dock | Right-edge columns, added when the screen fills; header tile, launchers, freedesktop theme icons and `.desktop` entries. Drag appicons onto the dock to pin apps; drag tiles to rearrange them. Context menus, launch-state indicators, and expandable drawers are supported. Each tile's **Settings…** panel (like Window Maker's) edits its command, icon (theme name or image file, with a preview and a file chooser), window identifier and launch at startup; for a drawer, its name and icon (`waystep-prefs --launcher N`, also reachable from the Dock page of the preferences). Dock state persists separately from the main configuration. |
-| Window Maker | `waystep import-wmaker` imports `~/GNUstep/Defaults` settings, including placement, focus, edge resistance, linked workspaces, shortcuts, root menu, dock, Clip, workspace names, and per-application attributes (`WMWindowAttributes`). Import is automatic on first launch if no configuration exists; the import itself never modifies the Window Maker files. `waystep export-wmaker` writes the settings back as `WMState` and `WMWindowAttributes` (round-trip compatibility), **merging** with the files already present so that what Waystep does not manage (per-application icons, dock and Clip settings) is kept, for a Window Maker session or for checking the conversion. |
+| Window Maker | `waystep import-wmaker` imports `~/GNUstep/Defaults` settings, including placement, focus, edge resistance, linked workspaces, shortcuts, root menu, dock, Clip, workspace names, per-workspace wallpapers (the `Backdrops` domain of `wmsetbg`) and per-application attributes (`WMWindowAttributes`). Import is automatic on first launch if no configuration exists; the import itself never modifies the Window Maker files. `waystep export-wmaker` writes the settings back as `WMState` and `WMWindowAttributes` (round-trip compatibility), **merging** with the files already present so that what Waystep does not manage (per-application icons, dock and Clip settings) is kept, for a Window Maker session or for checking the conversion. The root menu carries the Window Maker commands (`Arrange Icons`, `Iconify All`, `Hide Others` under **Windows**; `Save Session`, `Clear Session`, `Restart` and `Exit` — with a save-session confirmation — under **Session**): the saved session (`session.kdl`, written next to the configuration) holds one entry per running application with its workspace, position, size and command line, and is restored at startup (the applications are re-launched and put back); `save-session-on-exit` saves it when leaving through a shortcut or `quit`. |
 | Sounds | `waystep-wssound` ("Waystep sound", after Window Maker's `wmsound`): a daemon that plays a WAV for each session event, configured in Window Maker's own `~/GNUstep/Defaults/WMSound` file (keys `AppStart`, `Iconify`, `DeIconify`, `Maximize`, `WindowShade`, `WorkspaceChange`, `Shutdown`…, search path `SoundPath`). The compositor broadcasts its events on the command socket (a client that sends `events` receives `event <name>` lines); sounds are played by an external player (`paplay`, `pw-play` or `aplay`). |
 | Security | `wp-security-context-v1`: sandboxed applications (Flatpak) cannot access session locking, screen capture or configuration, layer-shell, task bars, or dockapps. Non-sandboxed applications are trusted, like in niri. |
 | Appicons | One appicon per running application without a dock tile. Double-click to raise; right-click for launch, hide/show, hide others, pin to dock, or close windows. Drag appicons to the dock, Clip, or a drawer. Minimized windows appear as appicons. An appicon dragged onto the desktop returns to its place in the appicon row (Window Maker would leave it where it was dropped); Window Maker has no persistent desktop launchers (launchers live only in the dock and the Clip). Persistent **desktop icons** are a Waystep extension: launchers pinned through the **Pin to desktop** menu entry of a dock tile or a Clip/drawer icon (or an `icons` block in `state.kdl`, per workspace), which survive the application and the session (removing a workspace moves its icons to the last remaining one); double-click relaunches, right-click offers Launch and Remove from desktop, and they can be dragged back onto the dock, the Clip or a drawer. |
@@ -23,7 +23,7 @@ A Wayland compositor written in Rust, in the spirit of Window Maker: a dock, app
 | Preferences | `waystep-prefs`, equivalent to WPrefs.app, is available from the root menu. Configure displays, keyboard and XKB, Waystep/application languages, printers, placement, workspaces, dock, terminal, icon and appearance themes, and XWayland. Changes are saved to `waystep.kdl` (comments preserved) and applied immediately; display changes are automatically reverted after 15 seconds unless confirmed. |
 | Dockapps | `waystep-dockapp-v1` protocol, `waystep-dockapp` SDK, and 40 included dockapps (see below). |
 | System tray | StatusNotifierItem (SNI) host over DBus: the three tray dockapps (`waystep-docker`, `waystep-wmsystemtray`, `waystep-wmsystray`) show icons published by applications (mail, chat, network…); "Passive" items are hidden, and if another SNI host already owns the watcher name the second dockapp falls back to read-only mode |
-| Themes | NeXT (default), Enlightenment DR16 brushed metal, and palettes inspired by Fedora, Debian, Ubuntu, Linux Mint, Manjaro, and Arch Linux. The header tile displays the installed distribution's logo when available. Choose in the root menu or `waystep-prefs`; changes apply immediately. **Window Maker themes**: `wm-theme "/path/Name.themed"` in the configuration loads a Window Maker theme pack (or a `.style` file) over the built-in theme — title bars, menus and dock tiles take the style's colors; textures are reduced to their representative color (average), fonts and the root background are ignored. `~/` is expanded; the theme appears checked in the root menu's Themes submenu, and choosing it removes the layer. |
+| Themes | NeXT (default), Enlightenment DR16 brushed metal, and palettes inspired by Fedora, Debian, Ubuntu, Linux Mint, Manjaro, and Arch Linux. The header tile displays the installed distribution's logo when available. Behind a workspace without a wallpaper image, a diagonal gradient in the distribution's colors (`background "gradient"`, the default; with NeXT or brushed metal, the installed distribution's, read from `/etc/os-release`; `background "plain"` for the flat color). Waystep ships no wallpaper image: **waystep-prefs** shows the ones installed by the distribution and the desktops as thumbnails (`backgrounds/`, KDE packages in `wallpapers/`, names from `gnome-background-properties/`, under the XDG data directories; `waystep-prefs list wallpapers`). GNOME's JPEG XL images are not listed (not decoded). Choose in the root menu or `waystep-prefs`; changes apply immediately. **Window Maker themes**: `wm-theme "/path/Name.themed"` in the configuration loads a Window Maker theme pack (or a `.style` file) over the built-in theme — title bars, menus and dock tiles take the style's colors; gradient textures (`hgradient`, `vgradient`, `dgradient`…) of the title bars (`FTitleBack`, `UTitleBack`) and menu titles (`MenuTitleBack`) are drawn as gradients, the other textures are reduced to their representative color (average); fonts and the root background are ignored. `~/` is expanded; the theme appears checked in the root menu's Themes submenu, and choosing it removes the layer. |
 | Keyboard | Configurable XKB layout and repeat settings. |
 | Languages | The interface (menus, preferences, dockapps) is written in English and translated into French, German, Italian, Spanish and Portuguese (`waystep-i18n`); the language follows `language` in the configuration, otherwise the locale. Preferences-window texts are translated into French so far; the other languages fall back to English there. |
 | HiDPI | Per-output integer or fractional scale; automatic scale based on pixel density in TTY mode. |
@@ -43,7 +43,7 @@ cargo build --release
 Debian / Ubuntu dependencies: `libwayland-dev libxkbcommon-dev libudev-dev libinput-dev libgbm-dev libseat-dev libegl-dev libgles-dev libgtk-4-dev libadwaita-1-dev`.
 Optional at runtime: `xwayland` (X11 applications), `cups` (printers).
 
-The build produces `target/release/waystep` (compositor), `target/release/waystep-prefs` (preferences), and `target/release/waystep-*` (dockapps). Waystep looks for dockapps beside its executable first, then in `PATH`.
+The build produces `target/release/waystep` (compositor), `target/release/waystep-prefs` (preferences), and `target/release/waystep-*` (dockapps). When the folder of the `waystep` executable is not in `PATH` (running from `target/release`), Waystep puts it first in the `PATH` of the programs it starts, so the preferences and dockapps of the same build are found.
 
 ## Preferences
 
@@ -75,6 +75,24 @@ waystep msg toggle-lock caps            # switch Caps Lock (also num, scroll)
 Requires `XDG_RUNTIME_DIR` (logind session) and seat access (logind or `seatd`; with seatd, the user must be in the `seat` group). Ctrl+Alt+F1…F12 switches consoles; `Super+Shift+E` exits. Useful variables: `WAYSTEP_DRM_DEVICE` (GPU to use), `XCURSOR_THEME`, `XCURSOR_SIZE`, `RUST_LOG=waystep=debug`.
 
 Other options: `--check-config`, `-c <program>`, `--config <file>`.
+
+In this mode Waystep is the session: unless already set, it exports `XDG_CURRENT_DESKTOP=Waystep` and `XDG_SESSION_TYPE=wayland`, and passes `WAYLAND_DISPLAY` (then `DISPLAY` once XWayland is ready) to D-Bus and systemd (`dbus-update-activation-environment --systemd`), so that portals and D-Bus-activated services find the display.
+
+### Starting a session from a display manager
+
+GDM, LightDM and SDDM list the sessions of `/usr/share/wayland-sessions`. Install the programs, the session script and its entry:
+
+```sh
+sudo install -Dm755 -t /usr/local/bin $(find target/release -maxdepth 1 -type f -executable -name 'waystep*' ! -name waystep-testclient)
+sudo install -Dm755 -t /usr/local/bin dist/waystep-session
+sudo install -Dm644 -t /usr/share/wayland-sessions dist/waystep.desktop
+```
+
+`waystep-session` sets the session variables and writes the log to `~/.local/state/waystep/waystep.log` (the previous one is kept as `waystep.log.old`). Try it first from a text console (Ctrl+Alt+F3, log in, run `waystep-session`): if something goes wrong there, you are back at the prompt with the log at hand, where a display manager would only show its login screen again.
+
+### Fonts
+
+Waystep draws its text in fontconfig's default sans-serif font (`fc-match sans-serif`) and only loads that font, its bold face, the fallback fonts fontconfig lists for it (`fc-match -s sans-serif`: other scripts, symbols) and the emoji font, instead of every installed font: startup stays fast with thousands of fonts installed. Without `fc-match`, all system fonts are loaded.
 
 ## Configuration
 
@@ -119,6 +137,8 @@ focus-mode "sloppy"        // "click" is the default
 raise-delay 300             // ms; 0: hovering does not raise windows
 edge-resistance 10          // points; 0: no snapping
 edge-workspace-delay 300    // ms at left/right edges; 0 (default): disabled
+double-click-delay 250      // ms between the two clicks (default 400; WM DoubleClickTime)
+workspace-animation "slide" // windows of the new workspace slide in; "none" (default)
 balloons #true
 side-resize #true          // resize strips along the window sides (#false: bottom bar only, like Window Maker)
 clip-attract #false
@@ -130,7 +150,9 @@ hot-corners {
 
 // Per-application attributes (Window Maker's "Attributes" inspector):
 // no-titlebar, keep-on-top, keep-at-bottom, omnipresent, workspace N,
-// start-maximized, start-miniaturized, skip-window-list, no-appicon, icon.
+// start-maximized, start-miniaturized, skip-window-list, no-appicon, icon,
+// no-close-button, no-miniaturize-button, no-titlebar-buttons, no-resizebar,
+// start-hidden, skip-focus, full-maximize, emulate-app-icon.
 // Window menu → Options → "Remember for this application" writes one.
 app "firefox" { workspace 2; }
 app "foot" { no-titlebar; icon "utilities-terminal"; }
@@ -154,6 +176,19 @@ dock {
     dockapp "waystep-cpu"
     dockapp "waystep-disk" "/" "/home"
 }
+
+// Wallpapers (the equivalent of `wmsetbg`): one image for all the
+// workspaces, or per workspace (number written from 1). The image is
+// scaled to cover the output, centered (PNG, JPEG, TIFF, XPM or SVG),
+// decoded in the background; `~/` is the home directory. Also set from
+// waystep-prefs (Windows & Workspaces page: the image for every
+// workspace) or `waystep msg set-backdrop [N] path|off`.
+backdrop "/usr/share/backgrounds/default.png"
+backdrop 2 "/usr/share/backgrounds/web.png"
+// Without an image: a gradient in the colors of the theme's distribution
+// (with "next" or "brushed-metal", of the installed one); "plain" for the
+// flat background color.
+background "gradient"
 
 // Per-output scale, resolution, rotation and position; "winit" is the
 // nested host window. Here, a landscape and portrait display sit side by side.
@@ -188,6 +223,8 @@ Without a `keyboard` block, the layout comes from `XKB_DEFAULT_LAYOUT` and `XKB_
 ## Included dockapps
 
 Original Rust rewrites with vector rendering, inspired by useful dockapps from [dockapps.net](https://www.dockapps.net/). Each occupies one tile, in the order of the `dockapp` entries in the configuration. Labels are localized in French, English, German, Italian, Spanish, or Portuguese.
+
+The root menu's **Settings → Dock-apps** submenu (`dockapps` menu item) lists the installed dockapps — Waystep's, then the Window Maker X11 dockapps recognized by name (`wmclock`, `wmcpuload`…) — with the ones in the dock checked: choosing one adds it to the dock and starts it, choosing it again removes and stops it, without restarting the session. In **waystep-prefs** (Dock page, *Installed dock-apps*), the same list shows each dockapp's description with an *in the dock* switch. A dock edited in `state.kdl` applies on `waystep msg reload`.
 
 | Dockapp | Display | Click | Inspired by |
 | --- | --- | --- | --- |

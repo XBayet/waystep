@@ -12,13 +12,8 @@
 use waystep_dockapps::{launch, sources::Sys, wave::Wave};
 
 fn main() {
-    launch(
-        "waystep-wave",
-        "Wi-Fi signal quality (graph and gauge); a click goes to the next interface.",
-        "waystep-wave [interface]",
-        |args, _| {
-            let iface = args.first().cloned().filter(|a| !a.starts_with('-'));
-            Wave::new(Sys::default(), iface)
-        },
-    );
+    launch("waystep-wave", "waystep-wave [interface]", |args, _| {
+        let iface = args.first().cloned().filter(|a| !a.starts_with('-'));
+        Wave::new(Sys::default(), iface)
+    });
 }

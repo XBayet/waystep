@@ -175,6 +175,28 @@ pub enum Error {
     EventLoop(String),
 }
 
+/// Whether the event loop failed because the connection to the compositor
+/// is closed: reading or writing the socket fails with a broken pipe or a
+/// reset (its other end is gone). The connection keeps that error, so
+/// flushing it tells as well when the loop's own error is less precise.
+fn compositor_gone(
+    err: &smithay_client_toolkit::reexports::calloop::Error,
+    conn: &Connection,
+) -> bool {
+    use std::io::ErrorKind;
+    let closed = |e: &std::io::Error| {
+        matches!(
+            e.kind(),
+            ErrorKind::BrokenPipe | ErrorKind::ConnectionReset | ErrorKind::UnexpectedEof
+        )
+    };
+    match (err, conn.flush()) {
+        (smithay_client_toolkit::reexports::calloop::Error::IoError(e), _) if closed(e) => true,
+        (_, Err(wayland_client::backend::WaylandError::Io(e))) => closed(&e),
+        _ => false,
+    }
+}
+
 /// Complete state of a running dock-app, passed by mutable reference to
 /// every event handler.
 ///
@@ -330,7 +352,7 @@ pub fn run<A: DockApp + 'static>(app: A) -> Result<(), Error> {
     // a source; its events are dispatched to `state`.
     let mut event_loop: EventLoop<State<A>> =
         EventLoop::try_new().map_err(|e| Error::EventLoop(e.to_string()))?;
-    WaylandSource::new(conn, event_queue)
+    WaylandSource::new(conn.clone(), event_queue)
         .insert(event_loop.handle())
         .map_err(|e| Error::EventLoop(e.to_string()))?;
     // Optional periodic timer. The `move` closure captures `every` by value
@@ -352,9 +374,15 @@ pub fn run<A: DockApp + 'static>(app: A) -> Result<(), Error> {
     // event; the redraw is done once after each pass, even if several
     // events asked for it.
     while !state.exit {
-        event_loop
-            .dispatch(Duration::from_millis(500), &mut state)
-            .map_err(|e| Error::EventLoop(e.to_string()))?;
+        if let Err(e) = event_loop.dispatch(Duration::from_millis(500), &mut state) {
+            // The compositor has gone (end of the session, or it was
+            // stopped): a normal end for a dock-app, not an error to
+            // print.
+            if compositor_gone(&e, &conn) {
+                return Ok(());
+            }
+            return Err(Error::EventLoop(e.to_string()));
+        }
         if state.dirty {
             state.redraw();
         }

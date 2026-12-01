@@ -137,7 +137,15 @@ pub fn menu(
     let px = |v: f64| (v * scale).round() as f32;
 
     // Title bar.
-    fill(&mut p, 0.0, 0.0, w as f32, px(th), theme.title_focused);
+    crate::draw::fill_texture(
+        &mut p,
+        (0.0, 0.0, w as f32, px(th)),
+        theme.title_focused,
+        theme
+            .menu_title_texture
+            .as_ref()
+            .or(theme.title_focused_texture.as_ref()),
+    );
     text.draw_aligned(
         &mut p,
         &view.title,

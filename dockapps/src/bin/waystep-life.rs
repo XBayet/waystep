@@ -10,10 +10,5 @@
 use waystep_dockapps::{launch, life::Life};
 
 fn main() {
-    launch(
-        "waystep-life",
-        "Conway's game of life; left click restarts a random soup, right click pauses.",
-        "waystep-life",
-        |_, _| Life::new(),
-    );
+    launch("waystep-life", "waystep-life", |_, _| Life::new());
 }

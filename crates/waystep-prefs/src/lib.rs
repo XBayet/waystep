@@ -23,5 +23,7 @@ pub mod outputs;
 pub mod printers;
 /// Talking to the running Waystep session through its command socket.
 pub mod session;
+/// Wallpapers installed on the system.
+pub mod wallpapers;
 /// Keyboard layouts and variants known to XKB.
 pub mod xkb;

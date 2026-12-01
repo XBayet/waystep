@@ -79,9 +79,6 @@ use crate::{
     Waystep,
 };
 
-/// Maximum delay between the two clicks of a double-click.
-const DOUBLE_CLICK_MS: u128 = 400;
-
 /// A cached texture, together with the key that produced it.
 ///
 /// Drawing a titlebar or a tile is expensive (software rendering): the image
@@ -100,6 +97,11 @@ pub struct DecoKey {
     pub title: String,
     pub focused: bool,
     pub scale: f64,
+    /// Titlebar buttons hidden (`no-close-button`, `no-miniaturize-button`
+    /// or `no-titlebar-buttons`): part of the cache key, so that toggling
+    /// the attributes redraws the bar.
+    pub hide_miniaturize: bool,
+    pub hide_close: bool,
 }
 
 /// Data that Waystep attaches to each window.
@@ -136,6 +138,22 @@ pub struct WindowData {
     pub no_titlebar: bool,
     /// Left out of the window list menu and of Alt-Tab.
     pub skip_window_list: bool,
+    /// Titlebar buttons removed (application attributes `no-close-button`
+    /// and `no-miniaturize-button`, both set from `no-titlebar-buttons`).
+    /// The titlebar itself stays: clicks in the freed slots act as clicks
+    /// on the title, exactly like Window Maker's NoCloseButton and
+    /// NoTitlebarButtons attributes.
+    pub no_close_button: bool,
+    pub no_miniaturize_button: bool,
+    /// Resizebar removed, titlebar kept (`no-resizebar`): the window keeps
+    /// its frame, only the bottom strip vanishes.
+    pub no_resizebar: bool,
+    /// Left out of the Alt-Tab switcher, but kept in the window list
+    /// (Window Maker's `SkipFocus`).
+    pub skip_focus: bool,
+    /// Maximize covers the whole output, ignoring the dock columns and the
+    /// layer-shell bars (`full-maximize`).
+    pub full_maximize: bool,
 }
 
 /// Waystep data of a window, created empty on first access.
@@ -505,11 +523,14 @@ impl Waystep {
 
     /// Frame of a window decorated by Waystep. `None` if the window is not in
     /// the space (other workspace, miniaturized).
+    ///
+    /// The heights come from [`Self::decoration_heights`], so a window with
+    /// the `no-resizebar` attribute gets an empty resize rectangle: nothing
+    /// to hit, nothing to draw.
     pub fn frame(&self, window: &Window) -> Option<Frame> {
         let loc = self.space.element_location(window)?;
         let size = window.geometry().size;
-        let th = self.theme.title_height.round() as i32;
-        let rh = self.theme.resizebar_height.round() as i32;
+        let (th, rh) = self.decoration_heights(window);
         Some(Frame {
             content: Rectangle::new(loc, size),
             title: Rectangle::new((loc.x, loc.y - th).into(), (size.w, th).into()),
@@ -622,19 +643,32 @@ impl Waystep {
             return None;
         }
         let frame = self.frame(window)?;
+        let (no_close, no_miniaturize, no_resizebar) = {
+            let data = window_data(window).borrow();
+            (
+                data.no_close_button,
+                data.no_miniaturize_button,
+                data.no_resizebar,
+            )
+        };
         if contains(frame.title) {
             let local = pos - frame.title.loc.to_f64();
             let layout = self.theme.titlebar_layout(frame.title.size.w as f64);
-            let part = if layout.miniaturize.contains(local.x, local.y) {
+            // A hidden button behaves like the rest of the titlebar: a
+            // double click shades the window, holding moves it.
+            let part = if layout.miniaturize.contains(local.x, local.y) && !no_miniaturize {
                 Part::Miniaturize
-            } else if layout.close.contains(local.x, local.y) {
+            } else if layout.close.contains(local.x, local.y) && !no_close {
                 Part::Close
             } else {
                 Part::Title
             };
             return Some(Target::Window(window.clone(), part));
         }
-        if !shaded && contains(frame.resize) {
+        // `frame.resize` already has a height of zero when the resizebar is
+        // removed (see `decoration_heights`); `no_resizebar` just makes the
+        // intent explicit here.
+        if !shaded && !no_resizebar && contains(frame.resize) {
             let local = pos - frame.resize.loc.to_f64();
             let layout = self.theme.resizebar_layout(frame.resize.size.w as f64);
             let edge = if layout.left.contains(local.x, local.y) {
@@ -864,8 +898,10 @@ impl Waystep {
     /// boolean.
     fn is_double_click(&mut self, target: ClickTarget) -> bool {
         let now = Instant::now();
+        // Longest interval between the two clicks: `double-click-delay`.
+        let limit = u128::from(self.config.double_click_delay);
         let double = matches!(&self.last_click,
-            Some((t, prev)) if *prev == target && now.duration_since(*t).as_millis() <= DOUBLE_CLICK_MS);
+            Some((t, prev)) if *prev == target && now.duration_since(*t).as_millis() <= limit);
         self.last_click = if double { None } else { Some((now, target)) };
         double
     }

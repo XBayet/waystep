@@ -16,7 +16,6 @@ use waystep_dockapps::{
 fn main() {
     launch(
         "waystep-mail",
-        "unread messages of an mbox or a Maildir; a click checks the mailbox.",
         "waystep-mail [--mbox FILE] [--maildir DIRECTORY]",
         |args, _| Mail::new(source_from_args(args)),
     );

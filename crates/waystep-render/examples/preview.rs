@@ -47,7 +47,10 @@ fn main() {
                 w,
                 scale,
                 "foot — ~/waystep",
-                TitlebarState { focused: true },
+                TitlebarState {
+                    focused: true,
+                    ..Default::default()
+                },
             ),
             titlebar(
                 &theme,
@@ -55,7 +58,10 @@ fn main() {
                 w,
                 scale,
                 "Firefox",
-                TitlebarState { focused: false },
+                TitlebarState {
+                    focused: false,
+                    ..Default::default()
+                },
             ),
             resizebar(&theme, w, scale),
         ];

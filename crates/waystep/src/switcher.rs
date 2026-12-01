@@ -94,6 +94,9 @@ impl Waystep {
             .filter(|w| !window_data(w).borrow().unmanaged)
             .chain(self.miniaturized.iter().map(|m| &m.window))
             .filter(|w| w.alive() && !window_data(w).borrow().skip_window_list)
+            // `skip-focus` (Window Maker's SkipFocus): the window stays in
+            // the window list, it is only skipped while cycling.
+            .filter(|w| !window_data(w).borrow().skip_focus)
             .cloned()
             .collect()
     }

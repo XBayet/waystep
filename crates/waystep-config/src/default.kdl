@@ -25,6 +25,11 @@
 // shows the distribution logo, if it is installed).
 // theme "next"
 
+// Behind a workspace without a wallpaper image: a gradient in the colors
+// of the theme's distribution (with next or brushed-metal, of the
+// installed distribution), or the plain background color.
+// background "plain"
+
 // Placement of new windows: smart (first free spot), cascade or center.
 // placement "smart"
 
@@ -81,7 +86,17 @@ workspaces 4
 // Root menu (right click on the desktop; middle click: window list).
 // item "label" { action; } with the shortcut actions; submenu "label" { … };
 // applications: installed applications by category; windows: the windows;
-// workspaces: the workspaces; themes: the themes (applied at once).
+// workspaces: the workspaces; themes: the themes (applied at once);
+// dockapps: the installed dock-apps, a click adds one to the dock or
+// removes it;
+// arrange-icons, iconify-all, hide-others: window operations, like Window
+// Maker's menu; save-session, clear-session, restart, exit: session.
+// pipe "Label" "program" "args"…: a submenu printed by a program each time
+// the menu opens (Window Maker's OPEN_PLMENU property-list format, or
+// format="kdl" for items written like these ones).
+// Saving the session when leaving through a shortcut or `quit` (the menu
+// asks anyway, through `exit`).
+save-session-on-exit #false
 menu "Waystep" {
     item "Terminal" { terminal; }
     applications
@@ -89,10 +104,14 @@ menu "Waystep" {
     workspaces
     submenu "Settings" {
         themes
+        dockapps
         item "Preferences" { spawn "waystep-prefs"; }
     }
     submenu "Session" {
-        item "Exit Waystep" { quit; }
+        save-session
+        clear-session
+        restart
+        exit
     }
 }
 
@@ -144,7 +163,7 @@ dock {
 // Per-application attributes (Window Maker's "Attributes" inspector),
 // applied to each window of the application when it appears. The name is
 // the app_id of a Wayland window, or the class (or instance) of an X11
-// window, ignoring case. Window menu → Options → "Retenir pour cette
+// window, ignoring case. Window menu → Options → "Remember for this
 // application" writes such a block from the window's current options.
 //   no-titlebar         neither titlebar nor resizebar
 //   keep-on-top / keep-at-bottom

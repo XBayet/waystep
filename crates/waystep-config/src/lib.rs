@@ -42,8 +42,10 @@
 
 use std::path::{Path, PathBuf};
 
+pub mod dockapps;
 pub mod edit;
 pub mod plist;
+pub mod session;
 pub mod state;
 pub mod wmaker;
 pub mod wmexport;
@@ -107,6 +109,11 @@ pub struct Config {
     /// Focus on hover: delay (ms) before raising the window;
     /// 0 = it stays where it is.
     pub raise_delay: u32,
+    /// Longest interval (ms) between the two clicks of a double click
+    /// (title bars, dock, Clip, appicons): Window Maker's DoubleClickTime.
+    pub double_click_delay: u32,
+    /// Animation when switching workspaces.
+    pub workspace_animation: WorkspaceAnimation,
     /// Distance (pt) at which a moved window sticks to the edges of the
     /// usable area and of other windows; 0 = never.
     pub edge_resistance: u32,
@@ -123,6 +130,15 @@ pub struct Config {
     pub side_resize: bool,
     /// The Clip attracts the appicons of applications launched on its workspace.
     pub clip_attract: bool,
+    /// Saving the session by leaving (bind or `quit`), the equivalent of
+    /// Window Maker's "Save session on exit": write `session.kdl` before
+    /// stopping. The menu keeps asking (its `Exit` submenu offers the
+    /// two choices explicitly).
+    pub save_session_on_exit: bool,
+    /// Desktop wallpapers ([`Backdrop`]), in file order.
+    pub backdrops: Vec<Backdrop>,
+    /// What shows behind a workspace without a wallpaper image.
+    pub background: Background,
     /// Per-application attributes (Window Maker's "Attributes" inspector),
     /// in file order.
     pub apps: Vec<AppAttributes>,
@@ -130,6 +146,61 @@ pub struct Config {
     pub language: Language,
     /// Locale passed to the programs launched by Waystep.
     pub locale: Locale,
+}
+
+/// What shows behind a workspace without a wallpaper image
+/// (`background`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Background {
+    /// A gradient in the colors of the distribution (the default): the
+    /// theme's distribution, or with a theme tied to none (NeXT, brushed
+    /// metal), the installed one.
+    #[default]
+    Gradient,
+    /// The plain background color.
+    Plain,
+}
+
+/// Animation when switching workspaces (`workspace-animation`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WorkspaceAnimation {
+    /// The new workspace shows at once (the default, like Window Maker).
+    #[default]
+    None,
+    /// The windows of the new workspace slide in from the side of the
+    /// switch (from the right when going to the next workspace).
+    Slide,
+}
+
+/// Desktop wallpaper of a workspace (Window Maker's per-workspace
+/// backdrops, the domain of `wmsetbg`).
+///
+/// The path points to an image file (PNG, XPM, SVG, JPEG or TIFF—however
+/// the `image` crate is configured); it is scaled to *cover* the output,
+/// like `wmsetbg -c` (centered, cropped). A wall without its own entry
+/// uses the `backdrop` node without a number; without any, the plain
+/// background colour.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Backdrop {
+    /// Workspace concerned (from 0; written from 1). `None`: all the
+    /// workspaces that have no entry of their own.
+    pub workspace: Option<usize>,
+    /// Image file path.
+    pub path: String,
+}
+
+impl Config {
+    /// Wallpaper configured for workspace `ws`, if any: the per-workspace
+    /// entry first (the last one written wins), then the one without a
+    /// workspace number.
+    pub fn backdrop_of(&self, ws: usize) -> Option<&str> {
+        self.backdrops
+            .iter()
+            .rev()
+            .find(|b| b.workspace == Some(ws))
+            .or_else(|| self.backdrops.iter().rev().find(|b| b.workspace.is_none()))
+            .map(|b| b.path.as_str())
+    }
 }
 
 /// Attributes of one application, applied to each of its windows when it
@@ -154,6 +225,32 @@ pub struct AppAttributes {
     pub skip_window_list: bool,
     /// No application appicon at the bottom of the screen.
     pub no_appicon: bool,
+    /// The close (X) button is not drawn (Window Maker's `NoCloseButton`).
+    pub no_close_button: bool,
+    /// The miniaturize button is not drawn (`NoMiniaturizeButton`).
+    pub no_miniaturize_button: bool,
+    /// Both titlebar buttons are not drawn (`NoTitlebarButtons`); implies
+    /// the two flags above.
+    pub no_titlebar_buttons: bool,
+    /// The resizebar is not drawn (`NoResizebar`); the titlebar stays.
+    pub no_resizebar: bool,
+    /// Opens miniaturized, like `start_miniaturized` (Window Maker's
+    /// `StartHidden`); kept apart so the name matches Window Maker's
+    /// attribute files on import and export.
+    pub start_hidden: bool,
+    /// Left out of the Alt-Tab switcher, but kept in the window list
+    /// (`SkipFocus`).
+    pub skip_focus: bool,
+    /// Maximized windows cover the whole output, ignoring the dock and
+    /// the layer-shell bars (`FullMaximize`).
+    pub full_maximize: bool,
+    /// `EmulateAppIcon`. In Window Maker, it gives an appicon to an
+    /// application that does not provide one; Waystep already gives one to
+    /// every application, so the flag means here: when nothing else gives
+    /// an icon (no `icon` attribute, nothing in the icon theme), build it
+    /// from the window itself — for an X11 window, its `_NET_WM_ICON`
+    /// property.
+    pub emulate_app_icon: bool,
     /// Icon name used for the appicons of this application.
     pub icon: Option<String>,
 }
@@ -180,6 +277,14 @@ impl AppAttributes {
             (self.start_maximized, "start-maximized"),
             (self.skip_window_list, "skip-window-list"),
             (self.no_appicon, "no-appicon"),
+            (self.no_close_button, "no-close-button"),
+            (self.no_miniaturize_button, "no-miniaturize-button"),
+            (self.no_titlebar_buttons, "no-titlebar-buttons"),
+            (self.no_resizebar, "no-resizebar"),
+            (self.start_hidden, "start-hidden"),
+            (self.skip_focus, "skip-focus"),
+            (self.full_maximize, "full-maximize"),
+            (self.emulate_app_icon, "emulate-app-icon"),
         ] {
             if on {
                 lines.push(name.to_owned());
@@ -454,6 +559,50 @@ pub enum MenuItem {
     Workspaces,
     /// "Themes" submenu: the chosen theme applies at once.
     Themes,
+    /// "Dock-apps" submenu: the installed dock-apps, checked when in the
+    /// dock; a click adds one to the dock (started at once) or removes
+    /// it.
+    DockApps,
+    /// Arranges the icons of the miniaturized windows (Window Maker's
+    /// "Arrange Icons").
+    ArrangeIcons,
+    /// Miniaturizes every window of the current workspace (Window
+    /// Maker's "Iconify All").
+    IconifyAll,
+    /// Hides every application but the focused one (Window Maker's
+    /// "Hide Others").
+    HideOthers,
+    /// Saves the running applications as the session to restore at
+    /// startup (`session.kdl`).
+    SaveSession,
+    /// Deletes the saved session (the next launch starts empty).
+    ClearSession,
+    /// Re-reads the configuration (Window Maker's "Restart"; under
+    /// Wayland the compositor cannot be re-executed without cutting the
+    /// clients, so the equivalent is a full configuration reload).
+    Restart,
+    /// Leaves Waystep, asking whether to save the session first.
+    Exit,
+    /// Submenu generated by a program each time the menu is opened (a
+    /// "pipe menu", Window Maker's `OPEN_PLMENU`): the program prints the
+    /// entries on its standard output, in `format`.
+    Pipe {
+        label: String,
+        command: Vec<String>,
+        format: PipeFormat,
+    },
+}
+
+/// Output format of a pipe menu's program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+pub enum PipeFormat {
+    /// A Window Maker property-list menu, as `OPEN_PLMENU` programs print
+    /// it: `("Title", ("Entry", EXEC, "command"), ("Submenu", …))`.
+    #[default]
+    Plmenu,
+    /// Waystep's own menu items, as inside a `menu` block of the
+    /// configuration (`item "Label" { spawn "cmd"; }`, `submenu …`).
+    Kdl,
 }
 
 /// Built-in themes: name in the configuration, label.
@@ -491,6 +640,7 @@ impl Default for Menu {
                     label: "Settings".into(),
                     items: vec![
                         MenuItem::Themes,
+                        MenuItem::DockApps,
                         MenuItem::Action {
                             label: "Preferences".into(),
                             action: Action::Spawn(vec!["waystep-prefs".into()]),
@@ -499,10 +649,12 @@ impl Default for Menu {
                 },
                 MenuItem::Submenu {
                     label: "Session".into(),
-                    items: vec![MenuItem::Action {
-                        label: "Exit Waystep".into(),
-                        action: Action::Quit,
-                    }],
+                    items: vec![
+                        MenuItem::SaveSession,
+                        MenuItem::ClearSession,
+                        MenuItem::Restart,
+                        MenuItem::Exit,
+                    ],
                 },
             ],
         }
@@ -1060,6 +1212,7 @@ impl Config {
         // Not to be confused with `Config::default()`, which parses the
         // embedded configuration (and calls this function).
         let mut config = Config {
+            backdrops: Vec::new(),
             terminal: Vec::new(),
             autostart: Vec::new(),
             binds: Vec::new(),
@@ -1077,12 +1230,16 @@ impl Config {
             edge_snapping: true,
             focus_mode: FocusMode::Click,
             raise_delay: 0,
+            double_click_delay: 400,
+            workspace_animation: WorkspaceAnimation::None,
+            background: Background::Gradient,
             edge_resistance: 10,
             edge_workspace_delay: 0,
             hot_corners: HotCorners::default(),
             balloons: true,
             side_resize: true,
             clip_attract: false,
+            save_session_on_exit: false,
             apps: Vec::new(),
             language: Language::default(),
             locale: Locale::default(),
@@ -1142,6 +1299,54 @@ impl Config {
                 }
                 "keyboard" => config.keyboard = parse_keyboard(node)?,
                 "icon-theme" => config.icon_theme = Some(single_string(node)?),
+                "backdrop" => {
+                    // `backdrop "path"` (all the workspaces), or
+                    // `backdrop N "path"` for workspace N (written from 1).
+                    let args: Vec<_> = node
+                        .entries()
+                        .iter()
+                        .filter(|e| e.name().is_none())
+                        .collect();
+                    let (first, path) = match args.as_slice() {
+                        [p] => (None, p),
+                        [n, p] => (Some(*n), p),
+                        _ => {
+                            return Err(invalid(
+                                "backdrop",
+                                "backdrop [workspace] \"image path\" expected",
+                            ))
+                        }
+                    };
+                    let workspace = match first.map(|e| e.value()) {
+                        None => None,
+                        Some(KdlValue::Integer(i)) => {
+                            // Same range as the `workspace` attribute of the
+                            // `app` blocks.
+                            if !(1..=64).contains(i) {
+                                return Err(invalid(
+                                    "backdrop",
+                                    "workspace number between 1 and 64 expected",
+                                ));
+                            }
+                            Some(*i as usize - 1)
+                        }
+                        Some(_) => {
+                            return Err(invalid("backdrop", "a workspace number is expected"))
+                        }
+                    };
+                    match path.value() {
+                        KdlValue::String(p) if !p.trim().is_empty() => {
+                            // A second setting for the same workspace
+                            // replaces the first (last wins, everywhere else).
+                            config.backdrops.retain(|b| b.workspace != workspace);
+                            config.backdrops.push(Backdrop {
+                                workspace,
+                                path: p.clone(),
+                            });
+                        }
+                        _ => return Err(invalid("backdrop", "an image path is expected")),
+                    }
+                }
                 // Theme: the name must appear in `THEMES`; the error
                 // message lists the allowed names.
                 "theme" => {
@@ -1214,6 +1419,27 @@ impl Config {
                 // lower bound is 0). `10_000`: the `_` separates the
                 // thousands for readability.
                 "raise-delay" => config.raise_delay = single_int(node, 0, 10_000)? as u32,
+                "double-click-delay" => {
+                    config.double_click_delay = single_int(node, 100, 2_000)? as u32
+                }
+                "workspace-animation" => {
+                    config.workspace_animation = match single_string(node)?.as_str() {
+                        "none" => WorkspaceAnimation::None,
+                        "slide" => WorkspaceAnimation::Slide,
+                        other => {
+                            return Err(invalid(other, "`none` or `slide` expected"));
+                        }
+                    }
+                }
+                "background" => {
+                    config.background = match single_string(node)?.as_str() {
+                        "gradient" => Background::Gradient,
+                        "plain" => Background::Plain,
+                        other => {
+                            return Err(invalid(other, "`gradient` or `plain` expected"));
+                        }
+                    }
+                }
                 "edge-resistance" => config.edge_resistance = single_int(node, 0, 64)? as u32,
                 "edge-workspace-delay" => {
                     config.edge_workspace_delay = single_int(node, 0, 10_000)? as u32
@@ -1221,6 +1447,7 @@ impl Config {
                 "balloons" => config.balloons = single_bool(node)?,
                 "side-resize" => config.side_resize = single_bool(node)?,
                 "clip-attract" => config.clip_attract = single_bool(node)?,
+                "save-session-on-exit" => config.save_session_on_exit = single_bool(node)?,
                 "hot-corners" => config.hot_corners = parse_hot_corners(node)?,
                 "app" => {
                     let attrs = parse_app(node)?;
@@ -1630,6 +1857,14 @@ fn parse_app(node: &KdlNode) -> Result<AppAttributes, ConfigError> {
             "start-maximized" => a.start_maximized = flag()?,
             "skip-window-list" => a.skip_window_list = flag()?,
             "no-appicon" => a.no_appicon = flag()?,
+            "no-close-button" => a.no_close_button = flag()?,
+            "no-miniaturize-button" => a.no_miniaturize_button = flag()?,
+            "no-titlebar-buttons" => a.no_titlebar_buttons = flag()?,
+            "no-resizebar" => a.no_resizebar = flag()?,
+            "start-hidden" => a.start_hidden = flag()?,
+            "skip-focus" => a.skip_focus = flag()?,
+            "full-maximize" => a.full_maximize = flag()?,
+            "emulate-app-icon" => a.emulate_app_icon = flag()?,
             "workspace" => a.workspace = Some(single_int(child, 1, 64)? as usize - 1),
             "icon" => a.icon = Some(single_string(child)?),
             other => {
@@ -1637,7 +1872,9 @@ fn parse_app(node: &KdlNode) -> Result<AppAttributes, ConfigError> {
                     other,
                     "unknown attribute: no-titlebar, keep-on-top, keep-at-bottom, omnipresent, \
                      workspace, start-miniaturized, start-maximized, skip-window-list, \
-                     no-appicon or icon",
+                     no-appicon, no-close-button, no-miniaturize-button, no-titlebar-buttons, \
+                     no-resizebar, start-hidden, skip-focus, full-maximize, emulate-app-icon \
+                     or icon",
                 ))
             }
         }
@@ -1752,15 +1989,64 @@ fn parse_menu_items(node: &KdlNode) -> Result<Vec<MenuItem>, ConfigError> {
             "windows" => MenuItem::Windows,
             "workspaces" => MenuItem::Workspaces,
             "themes" => MenuItem::Themes,
+            "dockapps" => MenuItem::DockApps,
+            "arrange-icons" => MenuItem::ArrangeIcons,
+            "iconify-all" => MenuItem::IconifyAll,
+            "hide-others" => MenuItem::HideOthers,
+            "save-session" => MenuItem::SaveSession,
+            "clear-session" => MenuItem::ClearSession,
+            "restart" => MenuItem::Restart,
+            "exit" => MenuItem::Exit,
+            // `pipe "Label" "program" "args"… format="plmenu"|"kdl"`.
+            "pipe" => {
+                let mut words = child
+                    .entries()
+                    .iter()
+                    .filter(|e| e.name().is_none())
+                    .map(|e| match e.value() {
+                        KdlValue::String(s) => Ok(s.clone()),
+                        _ => Err(invalid("pipe", "every argument must be a string")),
+                    })
+                    .collect::<Result<Vec<String>, ConfigError>>()?
+                    .into_iter();
+                let label = words
+                    .next()
+                    .ok_or_else(|| invalid("pipe", "a label is expected"))?;
+                let command: Vec<String> = words.collect();
+                if command.first().is_none_or(|c| c.trim().is_empty()) {
+                    return Err(invalid(&label, "a command is expected"));
+                }
+                let format = match child.get("format").map(|v| v.as_string()) {
+                    None | Some(Some("plmenu")) => PipeFormat::Plmenu,
+                    Some(Some("kdl")) => PipeFormat::Kdl,
+                    _ => return Err(invalid(&label, "format=\"plmenu\" or \"kdl\" expected")),
+                };
+                MenuItem::Pipe {
+                    label,
+                    command,
+                    format,
+                }
+            }
             other => {
                 return Err(invalid(
                     other,
-                    "item, submenu, applications, windows, workspaces or themes expected in a menu",
+                    "item, submenu, pipe, applications, windows, workspaces or themes expected in a menu",
                 ))
             }
         });
     }
     Ok(items)
+}
+
+/// Menu items written as inside a `menu` block (the output of a pipe
+/// menu in the `kdl` format): `item "Label" { spawn "cmd"; }` lines,
+/// `submenu`, and the other menu nodes.
+pub fn parse_menu_fragment(text: &str) -> Result<Vec<MenuItem>, ConfigError> {
+    let doc: KdlDocument = format!("menu \"pipe\" {{\n{text}\n}}").parse()?;
+    match doc.nodes().first() {
+        Some(node) => parse_menu_items(node),
+        None => Ok(Vec::new()),
+    }
 }
 
 /// Splits `Super+Shift+E` into modifiers and key.
@@ -1823,6 +2109,36 @@ mod tests {
         assert!(Config::parse(r#"app "x" { workspace 0; }"#).is_err());
         assert!(Config::parse(r#"app "x" { flying; }"#).is_err());
         assert!(Config::parse(r#"app "" { omnipresent; }"#).is_err());
+    }
+
+    /// The new Window Maker flags: parsed as bare nodes or `#true`, all
+    /// round-tripped through `to_kdl`, and written back under Window
+    /// Maker's names by the export.
+    #[test]
+    fn wmaker_attribute_flags() {
+        let c = Config::parse(
+            r#"app "Xyz" {
+                 no-close-button; no-miniaturize-button; no-titlebar-buttons;
+                 no-resizebar; start-hidden; skip-focus; full-maximize;
+                 emulate-app-icon;
+               }"#,
+        )
+        .unwrap();
+        let a = c.app_attributes(["xyz"]).unwrap();
+        assert!(
+            a.no_close_button
+                && a.no_miniaturize_button
+                && a.no_titlebar_buttons
+                && a.no_resizebar
+                && a.start_hidden
+                && a.skip_focus
+                && a.full_maximize
+                && a.emulate_app_icon
+        );
+        assert_eq!(Config::parse(&a.to_kdl()).unwrap().apps[0], *a);
+        // With an explicit `#false`, the flag is stored as false.
+        let c = Config::parse(r#"app "Xyz" { no-resizebar #false; }"#).unwrap();
+        assert!(!c.app_attributes(["xyz"]).unwrap().no_resizebar);
     }
 
     /// The embedded configuration parses without error (otherwise
@@ -2152,6 +2468,98 @@ mod tests {
         assert!(Config::parse("hot-corners { middle { quit; }; }").is_err());
         assert!(Config::parse(r#"focus-mode "auto""#).is_err());
         assert!(!Config::parse("edge-snapping #false").unwrap().edge_snapping);
+    }
+
+    /// Wallpapers: with or without a workspace number, replacement of a
+    /// scope (last wins), rejection of anything malformed, and lookup by
+    /// `backdrop_of` (the workspace entry in front of the global one).
+    /// Pipe menus: label, command, format; the KDL fragment parser.
+    #[test]
+    fn pipe_menus() {
+        let c = Config::parse(
+            r#"menu "M" {
+                pipe "Recent" "recent-files" "--plmenu"
+                pipe "Mine" "sh" "-c" "echo" format="kdl"
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            c.menu.items,
+            [
+                MenuItem::Pipe {
+                    label: "Recent".into(),
+                    command: vec!["recent-files".into(), "--plmenu".into()],
+                    format: PipeFormat::Plmenu,
+                },
+                MenuItem::Pipe {
+                    label: "Mine".into(),
+                    command: vec!["sh".into(), "-c".into(), "echo".into()],
+                    format: PipeFormat::Kdl,
+                },
+            ]
+        );
+        assert!(Config::parse(r#"menu "M" { pipe "Nothing"; }"#).is_err());
+        assert!(Config::parse(r#"menu "M" { pipe "X" "y" format="xml"; }"#).is_err());
+        let items = parse_menu_fragment(r#"item "A" { spawn "a"; }"#).unwrap();
+        assert_eq!(items.len(), 1);
+    }
+
+    #[test]
+    fn double_click_and_animation() {
+        let c = Config::parse("").unwrap();
+        assert_eq!(c.double_click_delay, 400);
+        assert_eq!(c.workspace_animation, WorkspaceAnimation::None);
+        let c = Config::parse("double-click-delay 250\nworkspace-animation \"slide\"").unwrap();
+        assert_eq!(c.double_click_delay, 250);
+        assert_eq!(c.workspace_animation, WorkspaceAnimation::Slide);
+        assert!(Config::parse("double-click-delay 50").is_err());
+        assert!(Config::parse("workspace-animation \"zoom\"").is_err());
+        assert_eq!(Config::default().background, Background::Gradient);
+        let c = Config::parse("background \"plain\"").unwrap();
+        assert_eq!(c.background, Background::Plain);
+        assert!(Config::parse("background \"photo\"").is_err());
+    }
+
+    #[test]
+    fn backdrops() {
+        assert!(Config::parse("").unwrap().backdrops.is_empty());
+        let c = Config::parse(
+            r#"backdrop "/global.png"
+               backdrop 1 "/first.png"
+               backdrop 2 "/second.png""#,
+        )
+        .unwrap();
+        assert_eq!(
+            c.backdrops,
+            [
+                Backdrop {
+                    workspace: None,
+                    path: "/global.png".into()
+                },
+                Backdrop {
+                    workspace: Some(0),
+                    path: "/first.png".into()
+                },
+                Backdrop {
+                    workspace: Some(1),
+                    path: "/second.png".into()
+                }
+            ]
+        );
+        assert_eq!(c.backdrop_of(0), Some("/first.png"));
+        assert_eq!(c.backdrop_of(1), Some("/second.png"));
+        assert_eq!(c.backdrop_of(2), Some("/global.png"));
+        // A second setting for the same workspace replaces the first.
+        let c = Config::parse(r#"backdrop 1 "a.png"; backdrop 1 "b.png""#).unwrap();
+        assert_eq!(c.backdrops.len(), 1);
+        assert_eq!(c.backdrop_of(0), Some("b.png"));
+        // Out of range, wrong types, empty paths: refused.
+        assert!(Config::parse(r#"backdrop 65 "x.png""#).is_err());
+        assert!(Config::parse(r#"backdrop 0 "x.png""#).is_err());
+        assert!(Config::parse(r#"backdrop "a" "b.png""#).is_err());
+        assert!(Config::parse(r#"backdrop 1"#).is_err());
+        assert!(Config::parse(r#"backdrop 1 """#).is_err());
+        assert!(Config::parse(r#"backdrop"#).is_err());
     }
 
     #[test]

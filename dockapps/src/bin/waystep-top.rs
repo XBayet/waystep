@@ -12,7 +12,6 @@ use waystep_dockapps::{launch, sources::Sys, top::Top};
 fn main() {
     launch(
         "waystep-top",
-        "the three processes that use the most; a click switches CPU/memory.",
         "waystep-top",
         |_, _| Top::new(Sys::default()),
     );

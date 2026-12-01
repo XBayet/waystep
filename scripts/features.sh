@@ -417,13 +417,58 @@ sleep 1
 shot 69b-killed
 check "… and its window disappears" "$BG" "$(pixel 69b-killed 10 40)"
 
-# Session → Quit Waystep.
+# Session → Save Session: session.kdl is written, Waystep keeps running.
 xdotool mousemove 600 400 click 3; sleep 1
 xdotool mousemove 630 521; sleep 1
 click 700 521
+sleep 1
+if test -f "$OUT/session.kdl"; then ok "Session → Save Session (session.kdl)"; else ko "Session → Save Session (session.kdl)"; fi
+# Session → Exit → confirmation submenu → "Save session and exit":
+# the session is rewritten, then Waystep leaves. Submenu entries are 20
+# points high: Save Session (521), Clear Session (541), Restart (561),
+# Exit (581); the confirmation opens to the right, its first entry
+# ("Save session and exit") facing the Exit entry.
+xdotool mousemove 600 400 click 3; sleep 1
+xdotool mousemove 630 521; sleep 1
+xdotool mousemove 700 581; sleep 1
+click 850 581
 sleep 2
-if kill -0 "$WS" 2>/dev/null; then ko "Session → Exit Waystep"; kill "$WS"; else ok "Session → Exit Waystep"; fi
+if kill -0 "$WS" 2>/dev/null; then ko "Session → Exit → Save session and exit"; kill "$WS"; else ok "Session → Exit → Save session and exit"; fi
 WS=""
+
+# --- Session restore on startup --------------------------------------------
+# Where Window Maker restarts the saved applications: a window is open and
+# moved, the session saved by the menu, Waystep quit by the shortcut
+# (without saving: the saved file stays as it is), Waystep restarted with
+# the same configuration — the saved application is re-launched and put
+# back where it was. (The re-launched process writes to Waystep's log, not
+# to client-save.log: the check is on screen.)
+echo "== Session restore"
+rm -f "$OUT/session.kdl"
+KEEP_STATE=1 start "$OUT/menu.kdl" -c true
+client save window --title Restored --color 5050c0
+expect_line "session window open" save "^configure "
+sleep 1
+SESSION_BLUE="srgb(80,80,192)"
+# Alt+drag by (0, +400): away from the place smart placement gives, and
+# clear of the root menu opened at (600,400).
+xdotool keydown alt; drag 100 100 100 500; xdotool keyup alt
+shot 70a-session-moved
+check "window moved before saving" "$SESSION_BLUE" "$(pixel 70a-session-moved 50 470)"
+xdotool mousemove 600 400 click 3; sleep 1
+xdotool mousemove 630 521; sleep 1
+click 700 521
+sleep 1
+check "Save Session writes the application" 1 "$(grep -c 'waystep-testclient' "$OUT/session.kdl" 2>/dev/null)"
+stop
+KEEP_STATE=1 start "$OUT/menu.kdl" -c true
+sleep 3
+shot 70b-session-restored
+check "session restored: application launched again, at its place" "$SESSION_BLUE" "$(pixel 70b-session-restored 50 470)"
+check "… not where a new window would open" "$BG" "$(pixel 70b-session-restored 60 60)"
+stop
+pkill -f -- '--title Restored' 2>/dev/null
+rm -f "$OUT/session.kdl"
 
 # --- Workspaces and Clip -----------------------------------------------------
 # Three named workspaces. The workspace is switched by shortcut, by the Clip
@@ -681,7 +726,7 @@ fi
 # Waystep and closed with its button, and keyboard input forwarded to the
 # focused X11 application (xev). `terminal "true"`: no terminal at
 # startup.
-echo "== XWayland et dock-apps Window Maker"
+echo "== XWayland and Window Maker dock-apps"
 if command -v Xwayland >/dev/null && command -v xeyes >/dev/null; then
     cat > "$OUT/x11.kdl" <<'K'
 terminal "true"
@@ -1275,6 +1320,57 @@ xdotool key --clearmodifiers ctrl+alt+2; sleep 1
 shot 182-workspace-2
 check "… but on workspace 2" "$GREEN" "$(pixel 182-workspace-2 100 150)"
 stop
+# Window Maker's per-window flags. Content of a decorated window: (48,70);
+# the resizebar occupies y 270–278, and the close button the right 22 px of
+# the titlebar (x 326–348). `no-titlebar-buttons` must leave the window
+# alive on a click where the close button would be (it then acts on the
+# title), and `no-resizebar` must uncover the background below the content.
+cat >"$OUT/attrs2.kdl" <<'KDL'
+terminal "foot"
+placement "cascade"
+balloons #false
+binds {
+    "Ctrl+Alt+Q" { quit; }
+    "Ctrl+Alt+M" { maximize; }
+}
+app "waystep-testclient" {
+    no-titlebar-buttons
+    no-resizebar
+}
+KDL
+start "$OUT/attrs2.kdl" -c true
+client atb window --color 3a7d44
+wait_line atb "^configure" 5 >/dev/null; sleep 1
+shot 183-no-buttons
+check "no-resizebar: nothing below the content" "$BG" "$(pixel 183-no-buttons 100 274)"
+: >"$OUT/client-atb.log"
+xdotool mousemove 336 59 click 1; sleep 1
+shot 184-click-no-button
+check "no-titlebar-buttons: a click where the close button was does not close" "$GREEN" "$(pixel 184-click-no-button 100 150)"
+stop
+# full-maximize: the window covers the whole host window (1280 wide),
+# not just the usable area (1216, the dock column left out).
+sed -i 's/    no-titlebar-buttons/    full-maximize/; /    no-resizebar/d' "$OUT/attrs2.kdl"
+start "$OUT/attrs2.kdl" -c true
+client atm window --color 3a7d44
+wait_line atm "^configure" 5 >/dev/null; sleep 1
+xdotool key --clearmodifiers ctrl+alt+m
+expect_line "full-maximize: the whole output" atm "^configure 1280 770 maximized=true"
+sleep 1
+shot 185-full-max
+stop
+# start-hidden (like StartMiniaturized): the window is iconified as soon
+# as it appears; only its appicon remains, at the bottom-left slot (0–64,
+# y 736–800).
+sed -i 's/    full-maximize/    start-hidden/' "$OUT/attrs2.kdl"
+start "$OUT/attrs2.kdl" -c true
+client ath window --color 3a7d44
+wait_line ath "^configure" 5 >/dev/null; sleep 1
+shot 186-hidden
+not_bg() { [ "$(pixel "$1" "$2" "$3")" = "$BG" ] && echo bg || echo other; }
+check "start-hidden: the window is not shown" "$BG" "$(pixel 186-hidden 100 150)"
+check "start-hidden: its appicon is at the bottom left" other "$(not_bg 186-hidden 32 768)"
+stop
 # Window menu → Options: "Always on top", then "Remember for this
 # application" writes the app block. Options is the 7th entry of the window
 # menu; in its submenu, "Remember" is the 6th.
@@ -1626,6 +1722,262 @@ xdotool mousemove 200 260; sleep 0.2; xdotool mousemove 200 300; sleep 0.2
 xdotool mouseup 3 keyup alt; sleep 1
 shot 232-alt-resize
 check "Alt + right drag: taller from the bottom corner" "$GREEN" "$(pixel 232-alt-resize 100 280)"
+stop
+
+# --- Wallpapers per workspace (wmsetbg) ---------------------------------------
+# `backdrop "image"` covers every workspace, `backdrop N "image"` only
+# workspace N (written from 1). The image is scaled to cover the output:
+# a 64 x 64 solid rectangle fills the whole 1280 x 800 host window.
+# Note: the general background srgb(84,89,110) stays valid for a workspace
+# without any entry (nothing changes for it).
+echo "== Wallpaper per workspace (wmsetbg)"
+convert -size 64x64 xc:red "$OUT/wall-red.png"
+convert -size 64x64 xc:'rgb(58,125,68)' "$OUT/wall-green.png"
+convert -size 64x64 xc:blue "$OUT/wall-blue.png"
+cat >"$OUT/backdrop.kdl" <<KDL
+terminal "foot"
+balloons #false
+binds {
+    "Ctrl+Alt+Q" { quit; }
+    "Ctrl+Alt+1" { workspace 1; }
+    "Ctrl+Alt+2" { workspace 2; }
+}
+backdrop "$OUT/wall-red.png"
+backdrop 2 "$OUT/wall-green.png"
+KDL
+start "$OUT/backdrop.kdl" -c true
+shot 190-backdrop
+check "global backdrop: workspace 1 is red" "srgb(255,0,0)" "$(pixel 190-backdrop 640 200)"
+# Workspace 2 has its own entry, which wins over the global one.
+xdotool key Ctrl+Alt+2; sleep 1
+shot 191-backdrop-ws2
+check "workspace 2 backdrop: green" "srgb(58,125,68)" "$(pixel 191-backdrop-ws2 640 200)"
+# Ctrl+Alt+1: back on workspace 1, the global red shows again.
+xdotool key Ctrl+Alt+1; sleep 1
+shot 192-backdrop-ws1
+check "back to workspace 1: red" "srgb(255,0,0)" "$(pixel 192-backdrop-ws1 640 200)"
+# IPC `set-backdrop N path`, on workspace 2 itself: applied right away,
+# kept in the file.
+xdotool key Ctrl+Alt+2; sleep 1
+WAYLAND_DISPLAY=$(socket) "$BIN" msg set-backdrop 2 "$OUT/wall-blue.png" >/dev/null
+sleep 1
+shot 193-backdrop-ipc
+check "set-backdrop: applied right away" "srgb(0,0,255)" "$(pixel 193-backdrop-ipc 640 200)"
+check "set-backdrop: kept in the file" 1 "$(grep -c "backdrop 2 \"$OUT/wall-blue.png\"" "$OUT/backdrop.kdl")"
+# `set-backdrop N off` withdraws the entry; the global image shows again.
+WAYLAND_DISPLAY=$(socket) "$BIN" msg set-backdrop 2 off >/dev/null
+sleep 1
+shot 194-backdrop-off
+check "set-backdrop off: workspace 2 falls back to the global image" "srgb(255,0,0)" "$(pixel 194-backdrop-off 640 200)"
+check "set-backdrop off: the entry is gone from the file" 0 "$(grep -c "backdrop 2 " "$OUT/backdrop.kdl")"
+stop
+
+# --- Double-click delay, workspace slide, gradient title bars ----------------
+# `double-click-delay 150`: two clicks 300 ms apart on the title are two
+# single clicks, 60 ms apart a double click (the window shades).
+# `workspace-animation "slide"`: right after switching back to workspace 1,
+# its window is still on its way in from the left (its right edge, x 295,
+# not reached yet); a second later it is in place. Window Maker theme with
+# horizontal gradient title bars: red on the left, blue on the right.
+echo "== Double-click delay, workspace slide, gradient title bars"
+mkdir -p "$OUT/grad.themed"
+echo '{ FTitleBack = (hgradient, red, blue); UTitleBack = (hgradient, red, blue); }' >"$OUT/grad.themed/style"
+cat >"$OUT/finesse.kdl" <<KDL
+terminal "foot"
+balloons #false
+double-click-delay 150
+workspace-animation "slide"
+wm-theme "$OUT/grad.themed"
+workspaces "One" "Two"
+binds {
+    "Ctrl+Alt+Q" { quit; }
+    "Ctrl+Alt+1" { workspace 1; }
+    "Ctrl+Alt+2" { workspace 2; }
+}
+KDL
+start "$OUT/finesse.kdl" -c true
+client fin window --color 3a7d44
+wait_line fin "^configure" 5 >/dev/null; sleep 1
+shot 210-gradient
+# Red or blue dominant in a pixel.
+hue() { pixel "$1" "$2" "$3" | tr -d 'srgb()' | awk -F, '{ print ($1 > $3) ? "red" : "blue" }'; }
+check "gradient title bar: red on the left" red "$(hue 210-gradient 40 5)"
+check "… blue on the right" blue "$(hue 210-gradient 260 5)"
+xdotool mousemove 150 11 click --repeat 2 --delay 300 1; sleep 1
+shot 211-slow-clicks
+check "double-click-delay 150: two clicks 300 ms apart do not shade" "$GREEN" "$(pixel 211-slow-clicks 100 100)"
+xdotool mousemove 150 11 click --repeat 2 --delay 60 1; sleep 1
+shot 212-fast-clicks
+check "… two clicks 60 ms apart do" "$BG" "$(pixel 212-fast-clicks 100 100)"
+xdotool mousemove 150 11 click --repeat 2 --delay 60 1; sleep 1
+xdotool key --clearmodifiers ctrl+alt+2; sleep 1
+xdotool key --clearmodifiers ctrl+alt+1; shot 213-sliding
+check "workspace slide: the window is still coming in" "$BG" "$(pixel 213-sliding 295 100)"
+sleep 1
+shot 214-slid
+check "… and reaches its place" "$GREEN" "$(pixel 214-slid 295 100)"
+stop
+
+# --- Pipe menus (OPEN_PLMENU) ------------------------------------------------
+# A `pipe` item runs its program when the root menu opens; the submenu
+# shows "Loading…" until the output arrives, then is rebuilt in place with
+# the generated entries (three here). The root menu opens at (600,400):
+# its only entry, "Generated", at y 421; the submenu opens to its right,
+# entries 20 high from y 421, checked near their right edge (x 770), clear
+# of the text. The first generated entry writes a file.
+echo "== Pipe menus"
+cat >"$OUT/pipe.sh" <<SH
+sleep 0.3
+printf 'item "One" { spawn "touch" "$OUT/pipe-one"; }\n'
+printf 'item "Two" { spawn "true"; }\n'
+printf 'item "Three" { spawn "true"; }\n'
+SH
+cat >"$OUT/pipe.kdl" <<KDL
+terminal "foot"
+balloons #false
+binds {
+    "Ctrl+Alt+Q" { quit; }
+}
+menu "Pipes" {
+    pipe "Generated" "sh" "$OUT/pipe.sh" format="kdl"
+}
+KDL
+rm -f "$OUT/pipe-one"
+start "$OUT/pipe.kdl" -c true
+MENU_GRAY="srgb(174,170,174)"
+xdotool mousemove 600 400 click 3; sleep 0.2
+xdotool mousemove 630 421; sleep 1.5
+shot 220-pipe
+check "pipe menu: generated entries (3rd one)" "$MENU_GRAY" "$(pixel 220-pipe 770 461)"
+check "… and no more" "$BG" "$(pixel 220-pipe 770 481)"
+click 700 421
+sleep 1
+check "… a generated entry runs its action" 1 "$(ls "$OUT/pipe-one" 2>/dev/null | wc -l)"
+stop
+
+# --- Desktop gradient and installed wallpapers --------------------------------
+# Without an image, `background "gradient"` (the default) draws a diagonal
+# gradient in the colors of the distribution: with the Debian theme, Debian
+# red in the top-left corner, a dark shade in the bottom-right one.
+# `waystep-prefs set background plain` brings back the plain color at once.
+# `waystep-prefs list wallpapers` finds the images of the data directories
+# (here a fake one through XDG_DATA_DIRS): loose under backgrounds/, a KDE
+# package (largest size), a name from a GNOME list.
+echo "== Desktop gradient and installed wallpapers"
+cat >"$OUT/gradient.kdl" <<'KDL'
+terminal "foot"
+theme "debian"
+background "gradient"
+binds {
+    "Ctrl+Alt+Q" { quit; }
+}
+KDL
+start "$OUT/gradient.kdl" -c true
+shot 230-gradient
+rgb() { pixel "$1" "$2" "$3" | tr -dc '0-9,'; }
+TL=$(rgb 230-gradient 20 20)
+BR=$(rgb 230-gradient 1270 795)
+if awk -F, '{ exit !($1 > 180 && $2 < 40 && $3 > 60) }' <<<"$TL"; then ok "gradient: Debian red top left"; else ko "gradient: Debian red top left ($TL)"; fi
+if awk -F, '{ exit !($1 < 80 && $2 < 20 && $3 < 40) }' <<<"$BR"; then ok "gradient: dark bottom right"; else ko "gradient: dark bottom right ($BR)"; fi
+PREFS="$(dirname "$BIN")/waystep-prefs"
+WAYLAND_DISPLAY=$(socket) "$PREFS" set background plain >/dev/null
+sleep 1.5
+shot 231-plain
+check "set background plain: plain color at once" "$BG" "$(pixel 231-plain 20 20)"
+check "… kept in the file" 1 "$(grep -cE '^background "?plain' "$OUT/gradient.kdl")"
+stop
+WP="$OUT/wp-share"
+rm -rf "$WP"
+mkdir -p "$WP/backgrounds/archlinux" "$WP/wallpapers/Next/contents/images" "$WP/gnome-background-properties"
+convert -size 8x8 xc:red "$WP/backgrounds/archlinux/archwave.png"
+convert -size 8x8 xc:red "$WP/backgrounds/blob.png"
+: >"$WP/backgrounds/adwaita-l.jxl"
+convert -size 8x8 xc:red "$WP/wallpapers/Next/contents/images/1280x800.png"
+convert -size 8x8 xc:red "$WP/wallpapers/Next/contents/images/3840x2160.png"
+echo '{ "KPlugin": { "Name": "Next" } }' >"$WP/wallpapers/Next/metadata.json"
+cat >"$WP/gnome-background-properties/blob.xml" <<XML
+<?xml version="1.0"?>
+<wallpapers><wallpaper deleted="false"><name>Blobs</name><filename>$WP/backgrounds/blob.png</filename></wallpaper></wallpapers>
+XML
+LIST=$(XDG_DATA_HOME="$WP" XDG_DATA_DIRS=/nonexistent "$PREFS" list wallpapers)
+check "list wallpapers: names, sorted" "archwave Blobs Next" "$(cut -f1 <<<"$LIST" | tr '\n' ' ' | sed 's/ $//')"
+check "list wallpapers: KDE package at its largest size" "$WP/wallpapers/Next/contents/images/3840x2160.png" "$(grep '^Next' <<<"$LIST" | cut -f2)"
+
+# --- Session environment, fonts, dock-app exit --------------------------------
+# Programs started by Waystep find the tools of the same build: the folder
+# of the waystep executable comes first in their PATH (it is not in the
+# test PATH). Fonts: only fontconfig's choice is loaded (default sans,
+# bold, fallbacks, emoji), fewer faces than installed. A dock-app whose
+# compositor stops exits quietly (no "event loop: Broken pipe"). The
+# terminal is `true` rather than `-c true`, which would also skip the
+# autostart programs and the dock-apps.
+echo "== Session environment, fonts, dock-app exit"
+rm -f "$OUT/env-path"
+cat >"$OUT/session-env.kdl" <<KDL
+terminal "true"
+autostart "sh" "-c" "echo \$PATH > $OUT/env-path"
+dock {
+    dockapp "waystep-clock"
+}
+binds {
+    "Ctrl+Alt+Q" { quit; }
+}
+KDL
+start "$OUT/session-env.kdl"
+check "executable folder first in the PATH of launched programs" "$(cd "$(dirname "$BIN")" && pwd -P)" "$(cut -d: -f1 "$OUT/env-path" 2>/dev/null)"
+FACES=$(sed 's/\x1b\[[0-9;]*m//g' "$OUT/waystep-session-env.log" | grep -o 'fonts loaded.*' | grep -o 'faces=[0-9]*' | head -1 | cut -d= -f2)
+TOTAL=$(fc-list | wc -l)
+if [ -n "$FACES" ] && [ "$FACES" -gt 0 ] && [ "$FACES" -lt "$TOTAL" ]; then ok "fonts: $FACES faces loaded out of $TOTAL installed"; else ko "fonts: faces loaded ($FACES) out of $TOTAL"; fi
+check "dock-app running" 1 "$(pgrep -fc 'waystep-clock$' || true)"
+stop
+sleep 1
+check "dock-app gone with the compositor" 0 "$(pgrep -fc 'waystep-clock$' || true)"
+check "dock-app exits quietly" 0 "$(grep -c 'waystep-clock:' "$OUT/waystep-session-env.log")"
+check "session script: valid shell" 0 "$(sh -n dist/waystep-session 2>&1 | wc -l)"
+if command -v desktop-file-validate >/dev/null; then
+    check "session entry: valid desktop file" "" "$(desktop-file-validate dist/waystep.desktop 2>&1)"
+else
+    echo "skip desktop-file-validate not installed"
+fi
+
+# --- Dock-apps submenu, dock-apps added and removed at once -------------------
+# The `dockapps` menu item lists the installed dock-apps (the first one,
+# alphabetically, is waystep-battery); choosing one adds it to the dock and
+# starts it, choosing it again removes and stops it; both are saved in
+# state.kdl. A dock edited in state.kdl (as waystep-prefs does) applies on
+# `waystep msg reload`, without restarting the session.
+echo "== Dock-apps submenu, dock-apps added and removed at once"
+cat >"$OUT/dockmenu.kdl" <<'KDL'
+terminal "true"
+balloons #false
+binds {
+    "Ctrl+Alt+Q" { quit; }
+}
+menu "Waystep" {
+    dockapps
+}
+KDL
+start "$OUT/dockmenu.kdl"
+# Root menu at (600,400), its only entry "Dock-apps", then the first
+# dock-app of the submenu.
+toggle_first_dockapp() {
+    xdotool mousemove 600 400 click 3; sleep 0.8
+    xdotool key Down Right; sleep 0.5
+    shot "$1"
+    xdotool key Return; sleep 2
+}
+toggle_first_dockapp 240-dockapps-menu
+check "menu: dock-app started" 1 "$(pgrep -fc 'waystep-battery$' || true)"
+check "… saved in state.kdl" 1 "$(grep -cE 'dockapp "?waystep-battery' "$OUT/state.kdl")"
+toggle_first_dockapp 241-dockapps-menu-checked
+check "menu again: dock-app stopped" 0 "$(pgrep -fc 'waystep-battery$' || true)"
+check "… removed from state.kdl" 0 "$(grep -cE 'dockapp "?waystep-battery' "$OUT/state.kdl")"
+printf 'dock {\n    dockapp "waystep-mem"\n}\n' >"$OUT/state.kdl"
+WAYLAND_DISPLAY=$(socket) "$BIN" msg reload >/dev/null; sleep 2
+check "reload: dock-app added to state.kdl starts" 1 "$(pgrep -fc 'waystep-mem$' || true)"
+printf 'dock {\n}\n' >"$OUT/state.kdl"
+WAYLAND_DISPLAY=$(socket) "$BIN" msg reload >/dev/null; sleep 2
+check "reload: dock-app removed from state.kdl stops" 0 "$(pgrep -fc 'waystep-mem$' || true)"
 stop
 
 exit $fail

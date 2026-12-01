@@ -77,6 +77,12 @@ impl Waystep {
             data.no_titlebar = a.no_titlebar;
             data.skip_window_list = a.skip_window_list;
             data.omnipresent = a.omnipresent;
+            // `no-titlebar-buttons` is Window Maker's both-at-once switch.
+            data.no_close_button = a.no_close_button || a.no_titlebar_buttons;
+            data.no_miniaturize_button = a.no_miniaturize_button || a.no_titlebar_buttons;
+            data.no_resizebar = a.no_resizebar;
+            data.skip_focus = a.skip_focus;
+            data.full_maximize = a.full_maximize;
             data.stacking = if a.keep_on_top {
                 1
             } else if a.keep_at_bottom {
@@ -95,6 +101,9 @@ impl Waystep {
         let Some(a) = self.attributes_of(window) else {
             return true;
         };
+        if a.emulate_app_icon {
+            self.emulate_app_icon(window);
+        }
         if a.start_maximized {
             self.set_maximized(window, true);
         }
@@ -104,7 +113,11 @@ impl Waystep {
                 return false;
             }
         }
-        if a.start_miniaturized {
+        // `start-hidden` (Window Maker's StartHidden) does exactly what
+        // `start-miniaturized` does (both open the window iconified); the
+        // two names exist because Window Maker's attribute files use two
+        // distinct attributes and the import must be able to produce either.
+        if a.start_miniaturized || a.start_hidden {
             self.miniaturize(window, SERIAL_COUNTER.next_serial());
             return false;
         }

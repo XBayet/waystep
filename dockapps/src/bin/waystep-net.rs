@@ -19,7 +19,6 @@ use waystep_dockapps::{
 fn main() {
     launch(
         "waystep-net",
-        "network throughput; a click goes to the next interface.",
         "waystep-net [INTERFACE]   (default: the most active)",
         |args, lang| NetApp::new(Net::new(Sys::default(), args.first().cloned(), lang)),
     );

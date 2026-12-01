@@ -637,6 +637,111 @@ fn confirm_screens(p: &Rc<Prefs>, wanted: Vec<outputs::Setting>, previous: Vec<o
     }
 }
 
+/// Dialog of the installed wallpapers, as thumbnails with their names; a
+/// click puts the image in the Wallpaper row (`row`) and applies it.
+fn wallpaper_gallery(anchor: &gtk::Button, row: adw::EntryRow) {
+    let found = waystep_prefs::wallpapers::installed();
+    let dialog = adw::Dialog::builder()
+        .title(tr("Installed wallpapers"))
+        .content_width(760)
+        .content_height(540)
+        .build();
+    let view = adw::ToolbarView::new();
+    view.add_top_bar(&adw::HeaderBar::new());
+    if found.is_empty() {
+        let status = adw::StatusPage::builder()
+            .icon_name("image-missing-symbolic")
+            .title(tr("No installed wallpaper found"))
+            .build();
+        view.set_content(Some(&status));
+    } else {
+        let flow = gtk::FlowBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .activate_on_single_click(true)
+            .homogeneous(true)
+            .min_children_per_line(2)
+            .max_children_per_line(6)
+            .row_spacing(12)
+            .column_spacing(12)
+            .margin_top(12)
+            .margin_bottom(12)
+            .margin_start(12)
+            .margin_end(12)
+            .valign(gtk::Align::Start)
+            .build();
+        for w in &found {
+            let picture = gtk::Picture::builder()
+                .width_request(192)
+                .height_request(108)
+                .content_fit(gtk::ContentFit::Cover)
+                .build();
+            let label = gtk::Label::builder()
+                .label(&w.name)
+                .ellipsize(gtk::pango::EllipsizeMode::End)
+                .max_width_chars(22)
+                .build();
+            let tile = gtk::Box::new(gtk::Orientation::Vertical, 4);
+            tile.append(&picture);
+            tile.append(&label);
+            tile.set_tooltip_text(Some(&w.path.to_string_lossy()));
+            flow.append(&tile);
+            load_thumbnail(&picture, w.path.clone());
+        }
+        let paths: Vec<std::path::PathBuf> = found.into_iter().map(|w| w.path).collect();
+        let d = dialog.clone();
+        flow.connect_child_activated(move |_, child| {
+            if let Some(path) = usize::try_from(child.index())
+                .ok()
+                .and_then(|i| paths.get(i))
+            {
+                row.set_text(&path.to_string_lossy());
+                row.emit_by_name::<()>("apply", &[]);
+            }
+            d.close();
+        });
+        let scroll = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .child(&flow)
+            .build();
+        view.set_content(Some(&scroll));
+    }
+    dialog.set_child(Some(&view));
+    dialog.present(Some(anchor));
+}
+
+/// Loads a small version of the image `path` into `picture`, off the main
+/// thread: gdk-pixbuf decodes at the reduced size (JPEG decodes directly
+/// at a fraction of its size), so a folder of 4K photos neither blocks the
+/// window nor fills the memory. A file gdk-pixbuf cannot read leaves the
+/// thumbnail empty.
+fn load_thumbnail(picture: &gtk::Picture, path: std::path::PathBuf) {
+    let picture = picture.downgrade();
+    glib::MainContext::default().spawn_local(async move {
+        let decoded = gio::spawn_blocking(move || {
+            let p = gtk::gdk_pixbuf::Pixbuf::from_file_at_scale(&path, 384, 216, true).ok()?;
+            Some((
+                p.read_pixel_bytes(),
+                p.width(),
+                p.height(),
+                p.rowstride(),
+                p.has_alpha(),
+            ))
+        })
+        .await;
+        let (Ok(Some((bytes, w, h, stride, alpha))), Some(picture)) = (decoded, picture.upgrade())
+        else {
+            return;
+        };
+        let format = if alpha {
+            gtk::gdk::MemoryFormat::R8g8b8a8
+        } else {
+            gtk::gdk::MemoryFormat::R8g8b8
+        };
+        let texture = gtk::gdk::MemoryTexture::new(w, h, format, &bytes, stride as usize);
+        picture.set_paintable(Some(&texture));
+    });
+}
+
 /// Translates an applied setting (`outputs::Setting`, protocol vocabulary)
 /// into an `output` block of the configuration (`OutputConfig`), starting
 /// from the existing block if there is one. The rotation goes through its
@@ -1168,6 +1273,88 @@ fn windows_page(p: &Rc<Prefs>) -> gtk::Widget {
         });
     });
 
+    // Wallpaper (`backdrop`, Window Maker's `wmsetbg`): the image shown
+    // behind every workspace that has no wallpaper of its own; one per
+    // workspace is set in the configuration (`backdrop N "path"`) or with
+    // `waystep msg set-backdrop N path`. Empty field: no wallpaper.
+    let global = config
+        .backdrops
+        .iter()
+        .rev()
+        .find(|b| b.workspace.is_none())
+        .map(|b| b.path.clone())
+        .unwrap_or_default();
+    let wall = adw::EntryRow::builder()
+        .title(tr("Wallpaper"))
+        .text(global)
+        .show_apply_button(true)
+        .build();
+    let choose = gtk::Button::from_icon_name("document-open-symbolic");
+    choose.set_valign(gtk::Align::Center);
+    choose.set_tooltip_text(Some(tr("Choose an image file…")));
+    choose.add_css_class("flat");
+    wall.add_suffix(&choose);
+    // Thumbnails of the wallpapers installed by the distribution and the
+    // desktops (`wallpapers.rs`).
+    let gallery = gtk::Button::from_icon_name("view-grid-symbolic");
+    gallery.set_valign(gtk::Align::Center);
+    gallery.set_tooltip_text(Some(tr("Installed wallpapers…")));
+    gallery.add_css_class("flat");
+    wall.add_suffix(&gallery);
+    g.add(&wall);
+    let hint = gtk::Label::new(Some(tr(
+        "Image for every workspace (PNG, JPEG, SVG, XPM…), scaled to cover the screen; empty for none. One per workspace: backdrop N \"path\" in the configuration.",
+    )));
+    hint.add_css_class("dim-label");
+    hint.set_xalign(0.0);
+    hint.set_wrap(true);
+    g.add(&hint);
+    // Without an image: the gradient in the distribution's colors (the
+    // default) or the plain color (`background`).
+    let gradient = adw::SwitchRow::builder()
+        .title(tr("Gradient in the distribution's colors"))
+        .subtitle(tr(
+            "Behind a workspace without an image; otherwise the plain background color.",
+        ))
+        .active(config.background == waystep_config::Background::Gradient)
+        .build();
+    g.add(&gradient);
+    let pc = p.clone();
+    gradient.connect_active_notify(move |r| {
+        let v = if r.is_active() { "gradient" } else { "plain" };
+        pc.commit(|e| e.set_strings("background", &[v.into()]));
+    });
+    let row = wall.clone();
+    gallery.connect_clicked(move |button| wallpaper_gallery(button, row.clone()));
+    let pc = p.clone();
+    wall.connect_apply(move |row| {
+        let text = row.text().trim().to_owned();
+        pc.commit(|e| e.set_backdrop(None, (!text.is_empty()).then_some(text.as_str())));
+    });
+    let row = wall.clone();
+    choose.connect_clicked(move |button| {
+        let dialog = gtk::FileDialog::builder()
+            .title(tr("Wallpaper"))
+            .modal(true)
+            .build();
+        let filter = gtk::FileFilter::new();
+        filter.set_name(Some(tr("Images")));
+        filter.add_pixbuf_formats();
+        filter.add_suffix("svg");
+        filter.add_suffix("xpm");
+        let filters = gio::ListStore::new::<gtk::FileFilter>();
+        filters.append(&filter);
+        dialog.set_filters(Some(&filters));
+        let row = row.clone();
+        let window = button.root().and_downcast::<gtk::Window>();
+        dialog.open(window.as_ref(), gio::Cancellable::NONE, move |result| {
+            if let Some(path) = result.ok().and_then(|f| f.path()) {
+                row.set_text(&path.to_string_lossy());
+                row.emit_by_name::<()>("apply", &[]);
+            }
+        });
+    });
+
     // Placement and edge snapping.
     let g = group(tr("New windows"), None);
     let placement = combo(
@@ -1289,6 +1476,26 @@ fn focus_group(p: &Rc<Prefs>, page: &adw::PreferencesPage, config: &waystep_conf
     );
     push.set_subtitle(tr("Delay against the left or right edge; 0: never."));
     g.add(&push);
+    let dclick = spin(
+        tr("Double-click delay (ms)"),
+        100.0,
+        2_000.0,
+        10.0,
+        config.double_click_delay as f64,
+        0,
+    );
+    dclick.set_subtitle(tr(
+        "Longest interval between the two clicks on a title bar, a tile or an icon.",
+    ));
+    g.add(&dclick);
+    let slide = adw::SwitchRow::builder()
+        .title(tr("Slide between workspaces"))
+        .subtitle(tr(
+            "The windows of the new workspace slide in from the side.",
+        ))
+        .active(config.workspace_animation == waystep_config::WorkspaceAnimation::Slide)
+        .build();
+    g.add(&slide);
     let balloons = adw::SwitchRow::builder()
         .title(tr("Help balloons"))
         .subtitle(tr("Dock icon names and truncated titles, on hover."))
@@ -1326,6 +1533,7 @@ fn focus_group(p: &Rc<Prefs>, page: &adw::PreferencesPage, config: &waystep_conf
         (raise, "raise-delay"),
         (resistance, "edge-resistance"),
         (push, "edge-workspace-delay"),
+        (dclick, "double-click-delay"),
     ] {
         let pc = p.clone();
         row.connect_value_notify(move |r| {
@@ -1333,6 +1541,11 @@ fn focus_group(p: &Rc<Prefs>, page: &adw::PreferencesPage, config: &waystep_conf
             pc.commit(|e| e.set_int(key, v));
         });
     }
+    let pc = p.clone();
+    slide.connect_active_notify(move |r| {
+        let v = if r.is_active() { "slide" } else { "none" };
+        pc.commit(|e| e.set_strings("workspace-animation", &[v.into()]));
+    });
     for (row, key) in [
         (balloons, "balloons"),
         (side, "side-resize"),
@@ -1472,33 +1685,89 @@ pub fn split_command(s: &str) -> Vec<String> {
     out
 }
 
-/// Installed Waystep dock-apps (waystep-clock…).
-///
-/// Looks in each `PATH` directory for executables whose name starts with
-/// `waystep-`, except the preferences tool and the test client. The two
-/// successive `flatten()` calls first flatten the directories into their
-/// entries, then drop unreadable entries (`Result` in error). Since the
-/// compositor itself is called `waystep`, without a dash, it is not kept.
-/// `matches!` is a macro that tests a value against a pattern and yields a
-/// `bool`.
-fn installed_dockapps() -> Vec<String> {
-    let mut found: Vec<String> = std::env::var_os("PATH")
-        .map(|path| {
-            std::env::split_paths(&path)
-                .filter_map(|d| std::fs::read_dir(d).ok())
-                .flatten()
-                .flatten()
-                .filter_map(|e| e.file_name().into_string().ok())
-                .filter(|n| {
-                    n.starts_with("waystep-")
-                        && !matches!(n.as_str(), "waystep-prefs" | "waystep-testclient")
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    found.sort();
-    found.dedup();
-    found
+/// Dialog of the installed dock-apps (`waystep_config::dockapps`): one
+/// row each with its description and an "in the dock" switch. A switch
+/// saves the dock at once and the compositor applies it on the reload
+/// (the dock-app starts or stops); the Dock page is rebuilt when the
+/// dialog closes.
+fn dockapp_gallery(p: &Rc<Prefs>, anchor: &adw::ActionRow) {
+    let own = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
+    let installed = waystep_config::dockapps::installed(own.as_deref());
+    let dialog = adw::Dialog::builder()
+        .title(tr("Installed dock-apps"))
+        .content_width(640)
+        .content_height(560)
+        .build();
+    let view = adw::ToolbarView::new();
+    view.add_top_bar(&adw::HeaderBar::new());
+    if installed.is_empty() {
+        let status = adw::StatusPage::builder()
+            .icon_name("application-x-executable-symbolic")
+            .title(tr("No installed dock-app found"))
+            .build();
+        view.set_content(Some(&status));
+    } else {
+        let page = adw::PreferencesPage::new();
+        let g = adw::PreferencesGroup::new();
+        let (_, in_dock) = p.dock();
+        for d in installed {
+            let about = match (d.about, d.x11) {
+                (Some(a), _) => capitalized(tr(a)),
+                (None, true) => capitalized(tr("Window Maker dock-app (X11).")),
+                (None, false) => String::new(),
+            };
+            let row = adw::ActionRow::builder()
+                .title(&d.command)
+                .subtitle(&about)
+                .build();
+            let switch = gtk::Switch::builder()
+                .valign(gtk::Align::Center)
+                .tooltip_text(tr("In the dock"))
+                .active(
+                    in_dock
+                        .iter()
+                        .any(|c| c.first().map(String::as_str) == Some(d.command.as_str())),
+                )
+                .build();
+            row.add_suffix(&switch);
+            row.set_activatable_widget(Some(&switch));
+            g.add(&row);
+            let pc = p.clone();
+            let command = d.command.clone();
+            switch.connect_active_notify(move |sw| {
+                let (launchers, mut apps) = pc.dock();
+                let at = apps
+                    .iter()
+                    .position(|c| c.first().map(String::as_str) == Some(command.as_str()));
+                match (sw.is_active(), at) {
+                    (true, None) => apps.push(vec![command.clone()]),
+                    (false, Some(i)) => {
+                        apps.remove(i);
+                    }
+                    _ => return,
+                }
+                pc.commit_dock(launchers, apps);
+            });
+        }
+        page.add(&g);
+        view.set_content(Some(&page));
+    }
+    dialog.set_child(Some(&view));
+    let pc = p.clone();
+    dialog.connect_closed(move |_| rebuild(&pc, "dock"));
+    dialog.present(Some(anchor));
+}
+
+/// `text` with its first letter in upper case (the catalog's descriptions
+/// start in lower case, to follow "name: " in `--help`).
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
 }
 
 /// "Dock" page: launchers (list, removal, addition by command) and
@@ -1578,7 +1847,9 @@ fn dock_page(p: &Rc<Prefs>) -> gtk::Widget {
     // Dock-apps.
     let dg = group(
         tr("Dock-apps"),
-        Some(tr("Small applications in the dock tiles. Additions and removals take effect at the next start of Waystep.")),
+        Some(tr(
+            "Small applications in the dock tiles; additions and removals apply at once.",
+        )),
     );
     for (i, d) in dockapps.iter().enumerate() {
         let row = adw::ActionRow::builder().title(d.join(" ")).build();
@@ -1598,29 +1869,16 @@ fn dock_page(p: &Rc<Prefs>) -> gtk::Widget {
             rebuild(&pc, "dock");
         });
     }
-    // List of installed dock-apps: entry 0 is only a prompt; choosing
-    // another entry adds the dock-app. `installed` is moved into the
-    // closure.
-    let installed = installed_dockapps();
-    if !installed.is_empty() {
-        let mut items = vec![tr("Add a dock-app…").to_owned()];
-        items.extend(installed.iter().cloned());
-        let choose = combo(tr("Installed dock-apps"), &items, 0);
-        dg.add(&choose);
-        let pc = p.clone();
-        choose.connect_selected_notify(move |row| {
-            let Some(name) = (row.selected() as usize)
-                .checked_sub(1)
-                .and_then(|i| installed.get(i).cloned())
-            else {
-                return;
-            };
-            let (launchers, mut apps) = pc.dock();
-            apps.push(vec![name]);
-            pc.commit_dock(launchers, apps);
-            rebuild(&pc, "dock");
-        });
-    }
+    // Installed dock-apps, with their description and an "in the dock"
+    // switch, in a dialog of their own (`dockapp_gallery`).
+    let gallery = adw::ActionRow::builder()
+        .title(tr("Installed dock-apps"))
+        .activatable(true)
+        .build();
+    gallery.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
+    dg.add(&gallery);
+    let pc = p.clone();
+    gallery.connect_activated(move |row| dockapp_gallery(&pc, row));
     let other = adw::EntryRow::builder()
         .title(tr("Other dock-app (command, e.g. wmclock)"))
         .show_apply_button(true)

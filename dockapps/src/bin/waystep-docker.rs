@@ -65,13 +65,8 @@ impl DockApp for Docker {
 }
 
 fn main() {
-    launch(
-        "waystep-docker",
-        "SNI notification area: application icons, in a horizontal row in registration order.",
-        "waystep-docker",
-        |_args, lang| Docker {
-            host: TrayHost::new(lang),
-            text: TextRenderer::new(),
-        },
-    );
+    launch("waystep-docker", "waystep-docker", |_args, lang| Docker {
+        host: TrayHost::new(lang),
+        text: TextRenderer::new(),
+    });
 }
