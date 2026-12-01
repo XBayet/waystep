@@ -1462,7 +1462,7 @@ impl Config {
                 "menu" => {
                     config.menu = Menu {
                         title: single_string(node)?,
-                        items: parse_menu_items(node)?,
+                        items: parse_menu_items(node, 0)?,
                     }
                 }
                 "placement" => {
@@ -1960,9 +1960,18 @@ fn parse_workspaces(node: &KdlNode) -> Result<Vec<String>, ConfigError> {
 
 /// Entries of a menu or submenu.
 ///
-/// Recursive: a `submenu` reads its own children through a new call.
+/// Recursive: a `submenu` reads its own children through a new call, one
+/// level deeper (`depth`). The depth is bounded: the text may come from an
+/// untrusted pipe-menu program, and an unbounded recursion would exhaust
+/// the stack and kill the process.
 /// For `item`, the label serves as context for the action's errors.
-fn parse_menu_items(node: &KdlNode) -> Result<Vec<MenuItem>, ConfigError> {
+fn parse_menu_items(node: &KdlNode, depth: usize) -> Result<Vec<MenuItem>, ConfigError> {
+    if depth > MAX_MENU_DEPTH {
+        return Err(invalid(
+            node.name().value(),
+            "menu nested too deeply (16 levels at most)",
+        ));
+    }
     let mut items = Vec::new();
     for child in node.children().map(|c| c.nodes()).unwrap_or_default() {
         let name = child.name().value();
@@ -1983,7 +1992,7 @@ fn parse_menu_items(node: &KdlNode) -> Result<Vec<MenuItem>, ConfigError> {
             }
             "submenu" => MenuItem::Submenu {
                 label: single_string(child)?,
-                items: parse_menu_items(child)?,
+                items: parse_menu_items(child, depth + 1)?,
             },
             "applications" => MenuItem::Applications,
             "windows" => MenuItem::Windows,
@@ -2038,15 +2047,74 @@ fn parse_menu_items(node: &KdlNode) -> Result<Vec<MenuItem>, ConfigError> {
     Ok(items)
 }
 
+/// Deepest menu nesting accepted. The root menu plus its submenus: a
+/// window-manager menu never goes deeper, and the bound keeps a hostile
+/// pipe-menu output from exhausting the stack.
+const MAX_MENU_DEPTH: usize = 16;
+
 /// Menu items written as inside a `menu` block (the output of a pipe
 /// menu in the `kdl` format): `item "Label" { spawn "cmd"; }` lines,
 /// `submenu`, and the other menu nodes.
+///
+/// Before handing the text to the KDL parser (which also recurses per
+/// nesting level), the nesting itself is bounded by [`nesting_depth`]:
+/// the KDL parser's own recursion is then bounded in turn.
 pub fn parse_menu_fragment(text: &str) -> Result<Vec<MenuItem>, ConfigError> {
+    if nesting_depth(text) > MAX_MENU_DEPTH {
+        return Err(invalid(
+            "pipe",
+            "menu nested too deeply (16 levels at most)",
+        ));
+    }
     let doc: KdlDocument = format!("menu \"pipe\" {{\n{text}\n}}").parse()?;
     match doc.nodes().first() {
-        Some(node) => parse_menu_items(node),
+        Some(node) => parse_menu_items(node, 0),
         None => Ok(Vec::new()),
     }
+}
+
+/// Deepest `{`, `[` or `(` nesting of `text`, double-quoted strings and
+/// `//` line comments excluded. A conservative measure of how deep the
+/// KDL parser will have to recurse: overcounting only makes a legal input
+/// fail early with a clear error instead of an overflow.
+fn nesting_depth(text: &str) -> usize {
+    let mut depth = 0usize;
+    let mut max = 0usize;
+    let mut chars = text.chars().peekable();
+    let mut in_string = false;
+    while let Some(c) = chars.next() {
+        match c {
+            '"' if !in_string => in_string = true,
+            '"' if in_string => {
+                // `"` inside a string: an escape, or the closing quote.
+                // Only the next character matters: `""` never occurs in
+                // KDL (that would be an empty node name).
+                in_string = false;
+            }
+            '\\' if in_string => {
+                // Escaped character inside a string: skip it, so that
+                // `\"` does not count as a closing quote.
+                chars.next();
+            }
+            '/' if !in_string && chars.peek() == Some(&'/') => {
+                // Line comment: until the end of the line.
+                for c in chars.by_ref() {
+                    if c == '\n' {
+                        break;
+                    }
+                }
+            }
+            '{' | '[' | '(' if !in_string => {
+                depth += 1;
+                max = max.max(depth);
+            }
+            '}' | ']' | ')' if !in_string => {
+                depth = depth.saturating_sub(1);
+            }
+            _ => {}
+        }
+    }
+    max
 }
 
 /// Splits `Super+Shift+E` into modifiers and key.
@@ -2502,6 +2570,38 @@ mod tests {
         assert!(Config::parse(r#"menu "M" { pipe "X" "y" format="xml"; }"#).is_err());
         let items = parse_menu_fragment(r#"item "A" { spawn "a"; }"#).unwrap();
         assert_eq!(items.len(), 1);
+    }
+
+    /// A pipe-menu output nested more than 16 levels is refused before
+    /// the KDL parser sees it: its own recursion is bounded in turn.
+    #[test]
+    fn menu_fragment_too_deeply_nested_is_refused() {
+        // 15 submenus plus the item's braces: at the limit, legal.
+        let deep = format!(
+            "{}item \"leaf\" {{ spawn \"x\"; }}{}",
+            "submenu \"s\" {\n".repeat(15),
+            "}\n".repeat(15)
+        );
+        assert!(parse_menu_fragment(&deep).is_ok());
+        // One more level: refused, with the bound in the message.
+        let deeper = format!(
+            "{}item \"leaf\" {{ spawn \"x\"; }}{}",
+            "submenu \"s\" {\n".repeat(16),
+            "}\n".repeat(16)
+        );
+        let err = parse_menu_fragment(&deeper).unwrap_err();
+        assert!(err.to_string().contains("nested too deeply"), "{err}");
+    }
+
+    /// `nesting_depth` counts braces, brackets and parentheses, but not
+    /// those inside double-quoted strings or `//` comments; an escaped
+    /// quote does not close a string.
+    #[test]
+    fn nesting_depth_ignores_strings_and_comments() {
+        assert_eq!(nesting_depth("{{}}"), 2);
+        assert_eq!(nesting_depth(r#"item "a { b (" // { {"#), 0);
+        assert_eq!(nesting_depth(r#""a \" b {""#), 0);
+        assert_eq!(nesting_depth(""), 0);
     }
 
     #[test]

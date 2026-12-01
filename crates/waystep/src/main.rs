@@ -243,7 +243,11 @@ pub fn spawn_dockapp(cmd: &[String]) -> Option<u32> {
         .then(|| std::env::current_exe().ok())
         .flatten()
         .and_then(|exe| exe.parent().map(|d| d.join(prog)))
-        .filter(|p| p.is_file());
+        .filter(|p| p.is_file())
+        // The folder next to the executable is only trusted when the
+        // user owns it and nobody else can write to it (same rule as for
+        // the `PATH` promotion, see `environment::safe_for_path`).
+        .filter(|p| crate::environment::safe_for_path(p.parent().unwrap_or(p)));
     let mut full = vec![local.map_or_else(|| prog.clone(), |p| p.to_string_lossy().into_owned())];
     full.extend(args.iter().cloned());
     spawn(&full)

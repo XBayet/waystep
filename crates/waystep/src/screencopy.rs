@@ -464,9 +464,28 @@ fn write_region(
     {
         return false;
     }
-    let needed = b.offset as usize + (b.stride * region.size.h) as usize;
-    if needed > len || b.width != region.size.w || b.height != region.size.h {
+    // The buffer numbers (`offset`, `stride`, `width`, `height`) come from
+    // the client, which may make them hostile: everything is computed in
+    // `u64` with checked operations, so that a product that wraps around
+    // `i32` cannot slip past the check and index the buffer out of its
+    // bounds. The last byte written is at
+    // `offset + (height - 1) × stride + width × 4 - 1`.
+    let (offset, stride) = match (u64::try_from(b.offset), u64::try_from(b.stride)) {
+        (Ok(o), Ok(s)) => (o, s),
+        // A negative offset or stride is nonsense: refuse the buffer.
+        _ => return false,
+    };
+    let rows = region.size.h.max(0) as u64;
+    let width_bytes = region.size.w.max(0) as u64 * 4;
+    let last_row_end = offset
+        .checked_add(rows.saturating_sub(1).saturating_mul(stride))
+        .and_then(|v| v.checked_add(width_bytes));
+    if b.width != region.size.w || b.height != region.size.h || stride < width_bytes {
         return false;
+    }
+    match last_row_end {
+        Some(v) if v > 0 && v <= len as u64 => {}
+        _ => return false,
     }
     // SAFETY: the range [offset, offset + stride × height) lies within the
     // pool (checked above); smithay guards the access against SIGBUS.
@@ -529,5 +548,70 @@ mod tests {
         // Area outside the image: rejected.
         let outside = Rectangle::new((2, 1).into(), (2, 1).into());
         assert!(!write_region(&pixels, outside, buf.as_mut_ptr(), len, b));
+    }
+
+    /// A hostile `BufferData` is refused without a panic and without
+    /// writing: the client controls `offset`, `stride`, `width` and
+    /// `height`, and the old `i32` arithmetic wrapped around on products
+    /// like `stride × (height - 1)`.
+    #[test]
+    fn hostile_buffer_geometry_is_refused() {
+        let pixels = Pixels {
+            width: 2,
+            height: 2,
+            rgba: vec![7u8; 4 * 4],
+        };
+        let region = Rectangle::new((0, 0).into(), (2, 2).into());
+        let mut buf = vec![0u8; 64];
+        let len = buf.len();
+        // `offset + stride × (height - 1)` overflows `i32`: the old
+        // math wrapped around and indexed the buffer out of its bounds;
+        // the checked `u64` math refuses it.
+        let overflow = smithay::wayland::shm::BufferData {
+            offset: 1 << 30,
+            width: 2,
+            height: 2,
+            stride: 1 << 30,
+            format: wl_shm::Format::Xrgb8888,
+        };
+        assert!(!write_region(
+            &pixels,
+            region,
+            buf.as_mut_ptr(),
+            len,
+            overflow
+        ));
+        // A stride below the useful width (8 bytes for a 2-pixel row).
+        let narrow = smithay::wayland::shm::BufferData {
+            offset: 0,
+            width: 2,
+            height: 2,
+            stride: 4,
+            format: wl_shm::Format::Xrgb8888,
+        };
+        assert!(!write_region(
+            &pixels,
+            region,
+            buf.as_mut_ptr(),
+            len,
+            narrow
+        ));
+        // A negative offset or stride: refused as well.
+        let negative = smithay::wayland::shm::BufferData {
+            offset: -8,
+            width: 2,
+            height: 2,
+            stride: 8,
+            format: wl_shm::Format::Xrgb8888,
+        };
+        assert!(!write_region(
+            &pixels,
+            region,
+            buf.as_mut_ptr(),
+            len,
+            negative
+        ));
+        // Nothing was written by any of the refused calls.
+        assert!(buf.iter().all(|&b| b == 0));
     }
 }

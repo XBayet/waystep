@@ -19,6 +19,9 @@ smithay-drm-extras = { version = "0.1", default-features = false }
 xcursor = "0.3"
 # Raw reading of WM_HINTS (the "withdrawn" state of dock-apps, which x11rb rejects).
 x11rb = { version = "0.13", default-features = false }
+# Tightening the umask around the bind of the command socket (`umask` is
+# not in the standard library).
+libc = "0.2"
 
 [dependencies.smithay]
 workspace = true

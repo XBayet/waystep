@@ -155,6 +155,7 @@ pub fn parse(text: &str) -> Result<Plist, PlistError> {
     let mut p = Parser {
         chars: text.chars().collect(),
         pos: 0,
+        depth: 0,
     };
     let value = p.value()?;
     p.skip();
@@ -174,7 +175,16 @@ pub fn parse(text: &str) -> Result<Plist, PlistError> {
 struct Parser {
     chars: Vec<char>,
     pos: usize,
+    /// Current nesting depth (dictionaries inside arrays inside…). Bounded:
+    /// the parser recurses once per level, and the input may be hostile (a
+    /// menu printed by a pipe program, a hand-edited Window Maker file) —
+    /// an unbounded recursion would exhaust the stack and kill the process.
+    depth: usize,
 }
+
+/// Deepest nesting the parser accepts. Window Maker settings never go past
+/// a handful of levels; a menu may nest a few more. Well below the stack.
+const MAX_DEPTH: usize = 100;
 
 /// Characters allowed in an unquoted string.
 fn bare(c: char) -> bool {
@@ -260,6 +270,19 @@ impl Parser {
     /// recognised by its allowed characters. `self.quoted().map(Plist::String)`
     /// wraps the string read in the `Plist::String` variant if parsing succeeds.
     fn value(&mut self) -> Result<Plist, PlistError> {
+        // The depth check happens before recursing, and the counter is
+        // restored even when the value fails to parse (`?` inside).
+        if self.depth >= MAX_DEPTH {
+            return Err(self.error("nesting too deep"));
+        }
+        self.depth += 1;
+        let result = self.value_unchecked();
+        self.depth -= 1;
+        result
+    }
+
+    /// Body of [`Self::value`], called with the depth already incremented.
+    fn value_unchecked(&mut self) -> Result<Plist, PlistError> {
         self.skip();
         match self.peek() {
             Some('{') => self.dict(),
@@ -579,7 +602,32 @@ fn write_string(s: &str) -> String {
 mod tests {
     use super::*;
 
-    /// Realistic excerpt of a `WMState`: nested dictionaries, arrays, bare
+    /// A hostile nesting depth is refused with an error, not a stack
+    /// overflow: a pipe-menu program (or a hand-edited Window Maker file)
+    /// may carry deeply nested structures.
+    #[test]
+    fn too_deep_nesting_is_an_error() {
+        // Just below the limit: accepted.
+        let shallow = format!(
+            "{}1{}",
+            "(".repeat(MAX_DEPTH - 1),
+            ")".repeat(MAX_DEPTH - 1)
+        );
+        assert!(parse(&shallow).is_ok());
+        // Just above: refused.
+        let deep = format!(
+            "{}1{}",
+            "(".repeat(MAX_DEPTH + 1),
+            ")".repeat(MAX_DEPTH + 1)
+        );
+        let err = parse(&deep).unwrap_err();
+        assert!(err.to_string().contains("nesting too deep"), "{err}");
+        // Same through dictionaries.
+        let dicts = "{ a = ".repeat(MAX_DEPTH + 1) + "1" + &"; }".repeat(MAX_DEPTH + 1);
+        assert!(parse(&dicts).is_err());
+    }
+
+    /// Realistic excerpt of a `WMState`: nested dictionaries, arrays, bare    /// Realistic excerpt of a `WMState`: nested dictionaries, arrays, bare
     /// and quoted strings, final `;` omitted, tabs, a `/* */` comment and
     /// binary data. The `r###"…"###` is a "raw" string: neither `\` nor `"`
     /// is interpreted in it.

@@ -3594,6 +3594,7 @@ name = "waystep"
 version = "0.1.0"
 dependencies = [
  "bitflags 2.13.2",
+ "libc",
  "smithay",
  "smithay-drm-extras",
  "thiserror 2.0.21",

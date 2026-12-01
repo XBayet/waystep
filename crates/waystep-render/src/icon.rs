@@ -259,6 +259,9 @@ fn svg_at(data: &[u8], size_px: u32) -> Option<Pixmap> {
         (ts.width() * k).round().max(1.0) as u32,
         (ts.height() * k).round().max(1.0) as u32,
     );
+    if w > MAX_IMAGE_DIM || h > MAX_IMAGE_DIM {
+        return None;
+    }
     let mut p = Pixmap::new(w, h)?;
     resvg::render(
         &tree,
@@ -298,7 +301,44 @@ fn scale_to(src: Pixmap, size_px: u32) -> Option<Pixmap> {
 /// Loads a PNG and scales it if its longest side does not already measure
 /// `size_px`.
 fn load_raster(path: &Path, size_px: u32) -> Option<Pixmap> {
-    scale_to(Pixmap::load_png(path).ok()?, size_px)
+    scale_to(load_png_bounded(path)?, size_px)
+}
+
+/// Largest side and most pixels accepted for a decoded image.
+///
+/// The files come from third parties (an icon of a `.desktop` entry, a
+/// theme pack, a shared wallpaper): without a bound, a `100000×100000`
+/// header would have the decoder allocate ~40 GiB before writing a single
+/// pixel (a "decompression bomb"). A 4K wallpaper is 8 Mpixels; 16× that
+/// leaves a large margin.
+const MAX_IMAGE_DIM: u32 = 16_384;
+const MAX_IMAGE_PIXELS: u64 = 268_435_456; // 268 Mpixels = 1 GiB of RGBA
+
+/// Reads the dimensions declared in a PNG header (signature + IHDR chunk),
+/// without decoding the image. `None` when the file is not a PNG.
+fn png_dimensions(path: &Path) -> Option<(u32, u32)> {
+    use std::io::Read;
+    let mut head = [0u8; 24];
+    std::fs::File::open(path).ok()?.read_exact(&mut head).ok()?;
+    if &head[0..8] != b"\x89PNG\r\n\x1a\n" || &head[12..16] != b"IHDR" {
+        return None;
+    }
+    Some((
+        u32::from_be_bytes(head[16..20].try_into().ok()?),
+        u32::from_be_bytes(head[20..24].try_into().ok()?),
+    ))
+}
+
+/// `Pixmap::load_png`, preceded by a check of the dimensions the file
+/// declares, so that a bomb header is refused before any allocation.
+fn load_png_bounded(path: &Path) -> Option<Pixmap> {
+    if let Some((w, h)) = png_dimensions(path) {
+        if w > MAX_IMAGE_DIM || h > MAX_IMAGE_DIM || u64::from(w) * u64::from(h) > MAX_IMAGE_PIXELS
+        {
+            return None;
+        }
+    }
+    Pixmap::load_png(path).ok()
 }
 
 /// Loads an XPM3 (text bitmap icon, common in X11 and in dockapps) and
@@ -366,7 +406,11 @@ pub fn parse_xpm(text: &str) -> Option<Pixmap> {
         dims.get(2)?.parse::<usize>().ok()?,
         dims.get(3)?.parse::<usize>().ok()?,
     );
-    if w == 0 || h == 0 || cpp == 0 || w * h > 4_194_304 {
+    // The numbers come from the file, which may be hostile (an icon of a
+    // third-party .desktop, a theme pack): the palette length and the
+    // characters-per-pixel are bounded, so that a huge `ncolors` cannot
+    // turn `with_capacity` into an allocation the machine cannot honor.
+    if w == 0 || h == 0 || cpp == 0 || cpp > 8 || ncolors > 65_536 || w * h > 4_194_304 {
         return None;
     }
     // Palette: sequence of `cpp` characters → color.
@@ -475,6 +519,11 @@ pub fn open_image(path: &Path) -> Option<Pixmap> {
         let ts = tree.size();
         let w = ts.width().round().max(1.0) as u32;
         let h = ts.height().round().max(1.0) as u32;
+        // A declared size is a claim, not a guarantee: bounded like the
+        // other formats (see MAX_IMAGE_DIM).
+        if w > MAX_IMAGE_DIM || h > MAX_IMAGE_DIM {
+            return None;
+        }
         let mut p = Pixmap::new(w, h)?;
         resvg::render(
             &tree,
@@ -483,12 +532,20 @@ pub fn open_image(path: &Path) -> Option<Pixmap> {
         );
         return Some(p);
     }
-    // PNG without a detour through the `image` crate.
-    if let Ok(p) = Pixmap::load_png(path) {
+    // PNG without a detour through the `image` crate (dimensions checked
+    // first, see [`load_png_bounded`]).
+    if let Some(p) = load_png_bounded(path) {
         return Some(p);
     }
-    // Binary formats compiled into the `image` crate (JPEG, TIFF…).
-    let img = image::open(path).ok()?.to_rgba8();
+    // Binary formats compiled into the `image` crate (JPEG, TIFF…), with
+    // the same limits as the PNG path.
+    let mut reader = image::ImageReader::open(path).ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_IMAGE_DIM);
+    limits.max_image_height = Some(MAX_IMAGE_DIM);
+    limits.max_alloc = Some(MAX_IMAGE_PIXELS * 4);
+    reader.limits(limits);
+    let img = reader.with_guessed_format().ok()?.decode().ok()?.to_rgba8();
     let (w, h) = (img.width(), img.height());
     let mut out = Pixmap::new(w, h)?;
     for (out_px, p) in out.pixels_mut().iter_mut().zip(img.pixels()) {
@@ -575,6 +632,44 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("waystep-icon-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// A hostile XPM header (`ncolors` huge) is refused instead of asking
+    /// `with_capacity` for an allocation the machine cannot honor.
+    #[test]
+    fn xpm_with_hostile_palette_is_refused() {
+        // `parse_xpm` only reads the quoted strings of each line: the
+        // header itself must arrive quoted.
+        assert!(parse_xpm(r#""1 1 4294967295 1""#).is_none());
+        assert!(parse_xpm(r#""1 1 1000000000 1""#).is_none());
+        // Same for a characters-per-pixel beyond what any icon uses.
+        assert!(parse_xpm(r#""1 1 1 1000""#).is_none());
+        // A small, honest header parses.
+        let ok = concat!(r#""1 1 1 1""#, "\n", r#""a c #FF0000""#, "\n", r#""a""#);
+        assert!(parse_xpm(ok).is_some());
+    }
+
+    /// An SVG (or PNG) claiming enormous dimensions is refused before any
+    /// allocation: the declared size is a claim, not a guarantee.
+    #[test]
+    fn oversized_svg_is_refused() {
+        let dir = temp_dir("bomb");
+        let svg = dir.join("bomb.svg");
+        std::fs::write(
+            &svg,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="65535" height="65535"></svg>"#,
+        )
+        .unwrap();
+        assert!(open_image(&svg).is_none());
+        // A reasonable SVG still renders.
+        let ok = dir.join("ok.svg");
+        std::fs::write(
+            &ok,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="red"/></svg>"#,
+        )
+        .unwrap();
+        assert!(open_image(&ok).is_some());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

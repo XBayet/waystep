@@ -592,20 +592,70 @@ pub(crate) fn write_atomic(path: &Path, text: &str) -> Result<(), ConfigError> {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    // Step 3: write the hidden temporary file (`.waystep.kdl.1234.tmp`)
+    // Step 3: write the hidden temporary file (`.waystep.kdl.1234.0.tmp`)
     // next to the target, with the old file's permissions, force it to
     // disk (`sync_all`), then rename it over the target.
+    //
+    // The name carries the process id *and* the current time in
+    // nanoseconds: two writers never collide, and a name cannot be
+    // predicted well enough to race the write.
+    //
+    // `create_new` (O_CREAT|O_EXCL) refuses to open an entry that already
+    // exists — including a symbolic link planted where the temporary file
+    // is expected: the write can then not land in a file chosen by someone
+    // else (a plain `File::create` would follow it). On a collision (a
+    // name already taken) the loop retries with the next attempt number.
     //
     // The operations are grouped in a closure that is called right away
     // (`(|| { … })()`): each `?` in it only leaves the closure, which lets
     // us collect the error in `result` and clean up before returning
     // it.
-    let tmp = target.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
+    let old_permissions = std::fs::metadata(&target).ok().map(|m| m.permissions());
+    // The temporary path lives outside the closure: the cleanup below
+    // removes it when the write failed.
+    let mut tmp = target.clone();
     let result = (|| {
-        let mut file = std::fs::File::create(&tmp)?;
-        if let Ok(meta) = std::fs::metadata(&target) {
-            file.set_permissions(meta.permissions())?;
+        use std::os::unix::fs::PermissionsExt;
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.subsec_nanos())
+            .unwrap_or(0);
+        let mut file = None;
+        for attempt in 0..3u32 {
+            tmp = target.with_file_name(format!(
+                ".{name}.{}.{}.{}.tmp",
+                std::process::id(),
+                nanos,
+                attempt
+            ));
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp)
+            {
+                Ok(f) => {
+                    file = Some(f);
+                    break;
+                }
+                // Name taken: retry with the next attempt number.
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            }
         }
+        let mut file = file.ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "no free temporary file name",
+            )
+        })?;
+        // A new file is owner-only (`0600`): the configuration and the
+        // saved session hold command lines, which may carry secrets. An
+        // existing file keeps its own permissions.
+        file.set_permissions(match &old_permissions {
+            Some(p) => p.clone(),
+            None => std::fs::Permissions::from_mode(0o600),
+        })?;
         file.write_all(text.as_bytes())?;
         file.sync_all()?;
         std::fs::rename(&tmp, &target)
@@ -755,6 +805,30 @@ mod tests {
         let mode = std::fs::metadata(&real).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
         assert_eq!(std::fs::read_dir(dir.join("dots")).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A file written for the first time (no previous version to inherit
+    /// the permissions of) is owner-only: the configuration and the saved
+    /// session carry command lines, which may hold secrets.
+    #[test]
+    fn first_write_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("waystep-atomic-new-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("session.kdl");
+        write_atomic(&target, "app \"foot\"\n").unwrap();
+        let mode = std::fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        // No temporary file left behind, and a second write keeps working
+        // (the loop that skips a taken temporary name is not confused).
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        write_atomic(&target, "app \"konsole\"\n").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&target).unwrap(),
+            "app \"konsole\"\n"
+        );
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
