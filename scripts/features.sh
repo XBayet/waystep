@@ -938,6 +938,19 @@ if [ -x "$PREFS" ]; then
     read -r BW BH BX BY <<<"$BTN"
     read -r OX OY <<<"$(find_word "$OUT/110-prefs.png" Orientation)"
     echo "     (Apply ${BW}x${BH} at ${BX},${BY}; Orientation at ${OX:-?},${OY:-?})"
+    # Not found: what the screen shows, to tell a missing window from an
+    # OCR or layout difference (the CI's screenshots are not always at hand).
+    if [ -z "$OX" ] || [ "${BW:-1}" -le 1 ]; then
+        echo "     OCR of 110-prefs:"
+        convert "$OUT/110-prefs.png" -resize 200% -colorspace Gray png:- 2>/dev/null |
+            tesseract - - --psm 11 -l eng tsv 2>/dev/null |
+            awk -F'\t' 'NR > 1 && $12 != "" {printf "%s ", $12} END {print ""}' | fold -w 150 | sed 's/^/       /'
+        echo "     most frequent colors:"
+        convert "$OUT/110-prefs.png" -format %c histogram:info:- 2>/dev/null |
+            sort -rn | head -6 | sed 's/^/       /'
+        echo "     prefs log:"
+        tail -15 "$OUT/prefs-gui.log" | sed 's/^/       /'
+    fi
     # rotate_portrait: opens the Orientation list, picks Portrait (both located
     # by OCR), moves the pointer away, then clicks the center of the Apply
     # button.
