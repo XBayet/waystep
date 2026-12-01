@@ -306,7 +306,15 @@ fn tile_pixmap(state: &mut Waystep, content: TileSource, scale: f64) -> Pixmap {
             let loaded = name
                 .as_deref()
                 .and_then(|n| icons.load(n, icon_px))
-                .or_else(|| icons.load_for_app(&fallback, icon_px));
+                .or_else(|| icons.load_for_app(&fallback, icon_px))
+                // Icon built from the application itself (`emulate-app-icon`),
+                // scaled to the physical size the other paths render at.
+                .or_else(|| {
+                    state
+                        .emulated_icons
+                        .get(&fallback)
+                        .map(|p| icon::scaled(p, icon_px))
+                });
             // When no icon is found, the tile shows the name's initials.
             match loaded {
                 Some(i) => waystep_render::tile(theme, text, scale, TileContent::Icon(&i)),
@@ -1099,11 +1107,17 @@ fn window_elements<R>(
     if ssd {
         if let Some(frame) = state.frame(window) {
             let (title, _) = title_and_app_id(window);
+            let (hide_miniaturize, hide_close) = {
+                let d = window_data(window).borrow();
+                (d.no_miniaturize_button, d.no_close_button)
+            };
             let key = DecoKey {
                 width: frame.title.size.w,
                 title,
                 focused: focused.is_some() && toplevel_surface(window).as_ref() == focused,
                 scale,
+                hide_miniaturize,
+                hide_close,
             };
             let mut data = window_data(window).borrow_mut();
             let data = &mut *data;
@@ -1120,6 +1134,8 @@ fn window_elements<R>(
                         &key.title,
                         TitlebarState {
                             focused: key.focused,
+                            hide_miniaturize: key.hide_miniaturize,
+                            hide_close: key.hide_close,
                         },
                     )
                 },
@@ -1132,7 +1148,10 @@ fn window_elements<R>(
                 (frame.title.size.w, frame.title.size.h),
                 scale,
             ));
-            if !shaded {
+            // No resizebar drawn (`no-resizebar`): the rectangle is
+            // already empty (see `decoration_heights`), we skip the whole
+            // upload for cleanliness.
+            if !shaded && !data.no_resizebar {
                 let rkey = (frame.resize.size.w, scale);
                 let ri = upsert(
                     &mut data.resize_cache,

@@ -111,6 +111,77 @@ fn raw_wm_hints(
     Some((icon.filter(|i| *i != 0), withdrawn))
 }
 
+/// Icon of an X11 window, from the `_NET_WM_ICON` property.
+///
+/// This property (an EWMH standard, the equivalent of the dock icon) is
+/// an array of 32-bit words, laid out as: width, height, then `width ×
+/// height` pixels in RGBA (0xAARRGGBB packed: alpha is the highest byte,
+/// red the one below, and so on). An application may put *several* icons
+/// of different sizes in the same array, end to end; we keep the largest.
+///
+/// Returns `None` when the window has no icon, or a malformed one; the
+/// caller then keeps the icon it would have used otherwise (icon theme,
+/// initials).
+fn net_wm_icon(
+    conn: &x11rb::rust_connection::RustConnection,
+    window: u32,
+) -> Option<waystep_render::Pixmap> {
+    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt};
+    // Atoms are interned strings: the X server gives a number once, which
+    // is what the requests carry. Ours here is the property's *name*;
+    // `CARDINAL` is predefined (`AtomEnum`).
+    let atom = conn
+        .intern_atom(false, b"_NET_WM_ICON")
+        .ok()?
+        .reply()
+        .ok()?
+        .atom;
+    let reply = conn
+        .get_property(false, window, atom, AtomEnum::CARDINAL, 0, u32::MAX)
+        .ok()?
+        .reply()
+        .ok()?;
+    let data: Vec<u32> = reply.value32()?.collect();
+    // Scans the array: skips each (width, height, pixels…) chunk until the
+    // largest icon is found.
+    let mut best: Option<(u32, u32, &[u32])> = None;
+    let mut rest = data.as_slice();
+    while rest.len() >= 2 {
+        let (w, h) = (rest[0], rest[1]);
+        let pixels = 2 + w as usize * h as usize;
+        if w == 0 || h == 0 || pixels > rest.len() {
+            break; // malformed or truncated: we keep what we have found.
+        }
+        if best
+            .is_none_or(|(bw, bh, _)| u64::from(w) * u64::from(h) > u64::from(bw) * u64::from(bh))
+        {
+            best = Some((w, h, &rest[2..pixels]));
+        }
+        rest = &rest[pixels..];
+    }
+    let (w, h, pixels) = best?;
+    // `Pixmap` is the drawing type of tiny-skia (premultiplied RGBA). The
+    // property gives straight ARGB: red, green and blue must be multiplied
+    // by the alpha (divided by 255) before being stored.
+    let mut p = waystep_render::Pixmap::new(w, h)?;
+    for (i, &v) in pixels.iter().enumerate() {
+        let a = (v >> 24) as u8;
+        let r = ((v >> 16) & 0xff) as u8;
+        let g = ((v >> 8) & 0xff) as u8;
+        let b = (v & 0xff) as u8;
+        // `u16` so that the product does not overflow, then back to `u8`.
+        let premul = |c: u8| ((c as u16 * a as u16 + 127) / 255) as u8;
+        let color = waystep_render::tiny_skia::PremultipliedColorU8::from_rgba(
+            premul(r),
+            premul(g),
+            premul(b),
+            a,
+        )?;
+        p.pixels_mut()[i] = color;
+    }
+    Some(p)
+}
+
 /// Launches XWayland; `on_ready` is called when it is ready, or if it could
 /// not start, or after 5 s at the latest.
 ///
@@ -251,6 +322,33 @@ impl Waystep {
                 .cloned()
                 .unwrap_or_else(|| window.clone()),
         )
+    }
+
+    /// Builds the appicon of a window from the window itself
+    /// (`emulate-app-icon`, Window Maker's EmulateAppIcon).
+    ///
+    /// For the moment only X11 windows have something to give: their
+    /// `_NET_WM_ICON` property. Wayland has no equivalent in wide use
+    /// (the `xdg-toplevel-icon` protocol is still uncommon), so a Wayland
+    /// window keeps its icon-theme or initials tile. The icon is read once
+    /// per window, when it first appears, and cached by identifier, in
+    /// `emulated_icons` (consulted by `render.rs` when no icon exists
+    /// elsewhere for this application).
+    pub fn emulate_app_icon(&mut self, window: &Window) {
+        let Some(x) = window.x11_surface() else {
+            return;
+        };
+        let id = crate::dock::window_id(window);
+        if id.is_empty() || self.emulated_icons.contains_key(&id) {
+            return;
+        }
+        let Some(conn) = self.xstate.conn.as_ref() else {
+            return;
+        };
+        let Some(icon) = net_wm_icon(conn, x.window_id()) else {
+            return;
+        };
+        self.emulated_icons.insert(id, icon);
     }
 
     /// Registers an X11 dock-app and gives it its tile.

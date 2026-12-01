@@ -1320,6 +1320,57 @@ xdotool key --clearmodifiers ctrl+alt+2; sleep 1
 shot 182-workspace-2
 check "… but on workspace 2" "$GREEN" "$(pixel 182-workspace-2 100 150)"
 stop
+# Window Maker's per-window flags. Content of a decorated window: (48,70);
+# the resizebar occupies y 270–278, and the close button the right 22 px of
+# the titlebar (x 326–348). `no-titlebar-buttons` must leave the window
+# alive on a click where the close button would be (it then acts on the
+# title), and `no-resizebar` must uncover the background below the content.
+cat >"$OUT/attrs2.kdl" <<'KDL'
+terminal "foot"
+placement "cascade"
+balloons #false
+binds {
+    "Ctrl+Alt+Q" { quit; }
+    "Ctrl+Alt+M" { maximize; }
+}
+app "waystep-testclient" {
+    no-titlebar-buttons
+    no-resizebar
+}
+KDL
+start "$OUT/attrs2.kdl" -c true
+client atb window --color 3a7d44
+wait_line atb "^configure" 5 >/dev/null; sleep 1
+shot 183-no-buttons
+check "no-resizebar: nothing below the content" "$BG" "$(pixel 183-no-buttons 100 274)"
+: >"$OUT/client-atb.log"
+xdotool mousemove 336 59 click 1; sleep 1
+shot 184-click-no-button
+check "no-titlebar-buttons: a click where the close button was does not close" "$GREEN" "$(pixel 184-click-no-button 100 150)"
+stop
+# full-maximize: the window covers the whole host window (1280 wide),
+# not just the usable area (1216, the dock column left out).
+sed -i 's/    no-titlebar-buttons/    full-maximize/; /    no-resizebar/d' "$OUT/attrs2.kdl"
+start "$OUT/attrs2.kdl" -c true
+client atm window --color 3a7d44
+wait_line atm "^configure" 5 >/dev/null; sleep 1
+xdotool key --clearmodifiers ctrl+alt+m
+expect_line "full-maximize: the whole output" atm "^configure 1280 770 maximized=true"
+sleep 1
+shot 185-full-max
+stop
+# start-hidden (like StartMiniaturized): the window is iconified as soon
+# as it appears; only its appicon remains, at the bottom-left slot (0–64,
+# y 736–800).
+sed -i 's/    full-maximize/    start-hidden/' "$OUT/attrs2.kdl"
+start "$OUT/attrs2.kdl" -c true
+client ath window --color 3a7d44
+wait_line ath "^configure" 5 >/dev/null; sleep 1
+shot 186-hidden
+not_bg() { [ "$(pixel "$1" "$2" "$3")" = "$BG" ] && echo bg || echo other; }
+check "start-hidden: the window is not shown" "$BG" "$(pixel 186-hidden 100 150)"
+check "start-hidden: its appicon is at the bottom left" other "$(not_bg 186-hidden 32 768)"
+stop
 # Window menu → Options: "Always on top", then "Remember for this
 # application" writes the app block. Options is the 7th entry of the window
 # menu; in its submenu, "Remember" is the 6th.

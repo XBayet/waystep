@@ -162,6 +162,11 @@ pub struct Waystep {
     pub theme: Theme,
     pub text: TextRenderer,
     pub icons: waystep_render::icon::IconFinder,
+    /// Icons taken from the applications themselves (`emulate-app-icon`):
+    /// for the moment, the `_NET_WM_ICON` property of X11 windows, keyed by
+    /// the window's class. Consulted by `render.rs` when an application
+    /// has no icon elsewhere.
+    pub emulated_icons: std::collections::HashMap<String, waystep_render::Pixmap>,
     /// Dock tiles, in order.
     pub dock: Vec<DockTile>,
     /// Miniaturized windows (their icon at the bottom of the screen).
@@ -477,6 +482,7 @@ impl Waystep {
             hidden: Vec::new(),
             state_path: None,
             dockapp_slots: std::collections::HashMap::new(),
+            emulated_icons: std::collections::HashMap::new(),
             cursor_status: smithay::input::pointer::CursorImageStatus::default_named(),
             cursors: crate::cursor::CursorCache::default(),
             full_redraw: 0,

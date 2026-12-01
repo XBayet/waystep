@@ -284,12 +284,18 @@ fn cascade(area: Rectangle<i32, Logical>, n: i32, size: Size<i32, Logical>) -> P
 // `Waystep` methods related to window geometry.
 impl Waystep {
     /// Heights of a window's titlebar and resizebar (zero without
-    /// decorations, or in fullscreen).
+    /// decorations or in fullscreen; the resizebar only when it is not
+    /// removed by the `no-resizebar` attribute).
     pub fn decoration_heights(&self, window: &Window) -> (i32, i32) {
         if self.decorated(window) {
+            let resize_bar = !window_data(window).borrow().no_resizebar;
             (
                 self.theme.title_height.round() as i32,
-                self.theme.resizebar_height.round() as i32,
+                if resize_bar {
+                    self.theme.resizebar_height.round() as i32
+                } else {
+                    0
+                },
             )
         } else {
             (0, 0)
@@ -466,10 +472,22 @@ impl Waystep {
             return None;
         }
         let mut area = self.usable_area(&self.output_of(window)?)?;
+        let no_resize = window_data(window).borrow().no_resizebar;
+        // `full-maximize` (Window Maker's FullMaximize): the maximized
+        // window covers everything, the dock columns and the layer-shell
+        // bars included. Fullscreen already does, and the snap and partial
+        // maximizations stay within the usable area.
+        if maximized && window_data(window).borrow().full_maximize {
+            area = self.space.output_geometry(&self.output_of(window)?)?;
+        }
         let (th, rh) = if self.will_be_decorated(window) {
             (
                 self.theme.title_height.round() as i32,
-                self.theme.resizebar_height.round() as i32,
+                if no_resize {
+                    0
+                } else {
+                    self.theme.resizebar_height.round() as i32
+                },
             )
         } else {
             (0, 0)

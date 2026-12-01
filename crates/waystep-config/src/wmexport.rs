@@ -305,6 +305,14 @@ fn build_attributes(config: &Config, export: &mut Export) -> String {
             (a.start_maximized, "StartMaximized"),
             (a.skip_window_list, "SkipWindowList"),
             (a.no_appicon, "NoAppIcon"),
+            (a.no_close_button, "NoCloseButton"),
+            (a.no_miniaturize_button, "NoMiniaturizeButton"),
+            (a.no_titlebar_buttons, "NoTitlebarButtons"),
+            (a.no_resizebar, "NoResizebar"),
+            (a.start_hidden, "StartHidden"),
+            (a.skip_focus, "SkipFocus"),
+            (a.full_maximize, "FullMaximize"),
+            (a.emulate_app_icon, "EmulateAppIcon"),
         ] {
             if on {
                 block.push((name.to_owned(), Plist::String("Yes".to_owned())));

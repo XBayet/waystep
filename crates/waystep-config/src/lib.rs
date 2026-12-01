@@ -156,6 +156,32 @@ pub struct AppAttributes {
     pub skip_window_list: bool,
     /// No application appicon at the bottom of the screen.
     pub no_appicon: bool,
+    /// The close (X) button is not drawn (Window Maker's `NoCloseButton`).
+    pub no_close_button: bool,
+    /// The miniaturize button is not drawn (`NoMiniaturizeButton`).
+    pub no_miniaturize_button: bool,
+    /// Both titlebar buttons are not drawn (`NoTitlebarButtons`); implies
+    /// the two flags above.
+    pub no_titlebar_buttons: bool,
+    /// The resizebar is not drawn (`NoResizebar`); the titlebar stays.
+    pub no_resizebar: bool,
+    /// Opens miniaturized, like `start_miniaturized` (Window Maker's
+    /// `StartHidden`); kept apart so the name matches Window Maker's
+    /// attribute files on import and export.
+    pub start_hidden: bool,
+    /// Left out of the Alt-Tab switcher, but kept in the window list
+    /// (`SkipFocus`).
+    pub skip_focus: bool,
+    /// Maximized windows cover the whole output, ignoring the dock and
+    /// the layer-shell bars (`FullMaximize`).
+    pub full_maximize: bool,
+    /// `EmulateAppIcon`. In Window Maker, it gives an appicon to an
+    /// application that does not provide one; Waystep already gives one to
+    /// every application, so the flag means here: when nothing else gives
+    /// an icon (no `icon` attribute, nothing in the icon theme), build it
+    /// from the window itself — for an X11 window, its `_NET_WM_ICON`
+    /// property.
+    pub emulate_app_icon: bool,
     /// Icon name used for the appicons of this application.
     pub icon: Option<String>,
 }
@@ -182,6 +208,14 @@ impl AppAttributes {
             (self.start_maximized, "start-maximized"),
             (self.skip_window_list, "skip-window-list"),
             (self.no_appicon, "no-appicon"),
+            (self.no_close_button, "no-close-button"),
+            (self.no_miniaturize_button, "no-miniaturize-button"),
+            (self.no_titlebar_buttons, "no-titlebar-buttons"),
+            (self.no_resizebar, "no-resizebar"),
+            (self.start_hidden, "start-hidden"),
+            (self.skip_focus, "skip-focus"),
+            (self.full_maximize, "full-maximize"),
+            (self.emulate_app_icon, "emulate-app-icon"),
         ] {
             if on {
                 lines.push(name.to_owned());
@@ -1654,6 +1688,14 @@ fn parse_app(node: &KdlNode) -> Result<AppAttributes, ConfigError> {
             "start-maximized" => a.start_maximized = flag()?,
             "skip-window-list" => a.skip_window_list = flag()?,
             "no-appicon" => a.no_appicon = flag()?,
+            "no-close-button" => a.no_close_button = flag()?,
+            "no-miniaturize-button" => a.no_miniaturize_button = flag()?,
+            "no-titlebar-buttons" => a.no_titlebar_buttons = flag()?,
+            "no-resizebar" => a.no_resizebar = flag()?,
+            "start-hidden" => a.start_hidden = flag()?,
+            "skip-focus" => a.skip_focus = flag()?,
+            "full-maximize" => a.full_maximize = flag()?,
+            "emulate-app-icon" => a.emulate_app_icon = flag()?,
             "workspace" => a.workspace = Some(single_int(child, 1, 64)? as usize - 1),
             "icon" => a.icon = Some(single_string(child)?),
             other => {
@@ -1661,7 +1703,9 @@ fn parse_app(node: &KdlNode) -> Result<AppAttributes, ConfigError> {
                     other,
                     "unknown attribute: no-titlebar, keep-on-top, keep-at-bottom, omnipresent, \
                      workspace, start-miniaturized, start-maximized, skip-window-list, \
-                     no-appicon or icon",
+                     no-appicon, no-close-button, no-miniaturize-button, no-titlebar-buttons, \
+                     no-resizebar, start-hidden, skip-focus, full-maximize, emulate-app-icon \
+                     or icon",
                 ))
             }
         }
@@ -1848,6 +1892,36 @@ mod tests {
         assert!(Config::parse(r#"app "x" { workspace 0; }"#).is_err());
         assert!(Config::parse(r#"app "x" { flying; }"#).is_err());
         assert!(Config::parse(r#"app "" { omnipresent; }"#).is_err());
+    }
+
+    /// The new Window Maker flags: parsed as bare nodes or `#true`, all
+    /// round-tripped through `to_kdl`, and written back under Window
+    /// Maker's names by the export.
+    #[test]
+    fn wmaker_attribute_flags() {
+        let c = Config::parse(
+            r#"app "Xyz" {
+                 no-close-button; no-miniaturize-button; no-titlebar-buttons;
+                 no-resizebar; start-hidden; skip-focus; full-maximize;
+                 emulate-app-icon;
+               }"#,
+        )
+        .unwrap();
+        let a = c.app_attributes(["xyz"]).unwrap();
+        assert!(
+            a.no_close_button
+                && a.no_miniaturize_button
+                && a.no_titlebar_buttons
+                && a.no_resizebar
+                && a.start_hidden
+                && a.skip_focus
+                && a.full_maximize
+                && a.emulate_app_icon
+        );
+        assert_eq!(Config::parse(&a.to_kdl()).unwrap().apps[0], *a);
+        // With an explicit `#false`, the flag is stored as false.
+        let c = Config::parse(r#"app "Xyz" { no-resizebar #false; }"#).unwrap();
+        assert!(!c.app_attributes(["xyz"]).unwrap().no_resizebar);
     }
 
     /// The embedded configuration parses without error (otherwise
