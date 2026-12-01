@@ -124,6 +124,10 @@ pub struct Config {
     pub hot_corners: HotCorners,
     /// Help balloons (truncated titles, dock tiles, appicons).
     pub balloons: bool,
+    /// Invisible strips along the left and right sides of decorated
+    /// windows resize them in width (Window Maker only resizes through the
+    /// bottom bar; `side-resize #false` restores that).
+    pub side_resize: bool,
     /// The Clip attracts the appicons of applications launched on its workspace.
     pub clip_attract: bool,
     /// Saving the session by leaving (bind or `quit`), the equivalent of
@@ -1233,6 +1237,7 @@ impl Config {
             edge_workspace_delay: 0,
             hot_corners: HotCorners::default(),
             balloons: true,
+            side_resize: true,
             clip_attract: false,
             save_session_on_exit: false,
             apps: Vec::new(),
@@ -1440,6 +1445,7 @@ impl Config {
                     config.edge_workspace_delay = single_int(node, 0, 10_000)? as u32
                 }
                 "balloons" => config.balloons = single_bool(node)?,
+                "side-resize" => config.side_resize = single_bool(node)?,
                 "clip-attract" => config.clip_attract = single_bool(node)?,
                 "save-session-on-exit" => config.save_session_on_exit = single_bool(node)?,
                 "hot-corners" => config.hot_corners = parse_hot_corners(node)?,
@@ -2077,6 +2083,12 @@ pub fn parse_combo(combo: &str) -> Result<(Modifiers, String), ConfigError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn side_resize_setting() {
+        assert!(Config::parse("").unwrap().side_resize);
+        assert!(!Config::parse("side-resize #false").unwrap().side_resize);
+    }
 
     #[test]
     fn app_blocks() {

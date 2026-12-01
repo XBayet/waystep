@@ -1502,6 +1502,14 @@ fn focus_group(p: &Rc<Prefs>, page: &adw::PreferencesPage, config: &waystep_conf
         .active(config.balloons)
         .build();
     g.add(&balloons);
+    let side = adw::SwitchRow::builder()
+        .title(tr("Resize from the window sides"))
+        .subtitle(tr(
+            "Besides the bottom bar (Window Maker's only handles); Alt + right drag resizes too.",
+        ))
+        .active(config.side_resize)
+        .build();
+    g.add(&side);
     let attract = adw::SwitchRow::builder()
         .title(tr("The Clip attracts icons"))
         .subtitle(tr(
@@ -1538,7 +1546,11 @@ fn focus_group(p: &Rc<Prefs>, page: &adw::PreferencesPage, config: &waystep_conf
         let v = if r.is_active() { "slide" } else { "none" };
         pc.commit(|e| e.set_strings("workspace-animation", &[v.into()]));
     });
-    for (row, key) in [(balloons, "balloons"), (attract, "clip-attract")] {
+    for (row, key) in [
+        (balloons, "balloons"),
+        (side, "side-resize"),
+        (attract, "clip-attract"),
+    ] {
         let pc = p.clone();
         row.connect_active_notify(move |r| {
             let on = r.is_active();

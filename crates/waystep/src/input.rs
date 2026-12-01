@@ -48,6 +48,7 @@ use smithay::{
         keyboard::{keysyms, FilterResult},
         pointer::{AxisFrame, ButtonEvent, MotionEvent, RelativeMotionEvent},
     },
+    utils::Rectangle,
     utils::{Logical, Point, SERIAL_COUNTER},
 };
 use waystep_config::Action;
@@ -275,7 +276,14 @@ impl Waystep {
                 Some(menu) => menu,
                 None => return false,
             },
-            (BTN_RIGHT, Target::Window(window, part)) if part != crate::shell::Part::Content => {
+            // (Alt + right drag resizes instead, see the press handling.)
+            (BTN_RIGHT, Target::Window(window, part))
+                if part != crate::shell::Part::Content
+                    && !self
+                        .seat
+                        .get_keyboard()
+                        .is_some_and(|k| k.modifier_state().alt) =>
+            {
                 self.focus_window(Some(&window), SERIAL_COUNTER.next_serial());
                 self.window_menu(&window)
             }
@@ -592,6 +600,16 @@ impl Waystep {
                         Target::Window(window, _) if button == BTN_LEFT && alt => {
                             self.focus_window(Some(&window), serial);
                             self.start_move(window, pos, button, serial);
+                        }
+                        // Alt + right click anywhere on a window: resize it
+                        // from the nearest corner.
+                        Target::Window(window, _) if button == BTN_RIGHT && alt => {
+                            self.focus_window(Some(&window), serial);
+                            if let Some(loc) = self.space.element_location(&window) {
+                                let rect = Rectangle::new(loc, window.geometry().size);
+                                let edges = crate::shell::nearest_corner(rect, pos);
+                                self.start_resize(window, edges, pos, button, serial);
+                            }
                         }
                         _ if button == BTN_LEFT => {
                             self.handle_left_press(pos, button, serial);

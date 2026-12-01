@@ -261,12 +261,12 @@ impl PointerGrab<Waystep> for ResizeSurfaceGrab {
     ) {
         handle.button(data, event);
 
-        // The button is a button code as defined in the
-        // Linux kernel's linux/input-event-codes.h header file, e.g. BTN_LEFT.
-        const BTN_LEFT: u32 = 0x110;
-
-        if !handle.current_pressed().contains(&BTN_LEFT) {
-            // No more buttons are pressed, release the grab (see `unset`).
+        // The grab lasts as long as the button that started it is held:
+        // the left one (resize bar, side strips, client request) or the
+        // right one (Alt + right drag). Codes from the kernel's
+        // linux/input-event-codes.h.
+        if !handle.current_pressed().contains(&self.start_data.button) {
+            // That button is released: end the grab (see `unset`).
             handle.unset_grab(self, data, event.serial, event.time, true);
         }
     }
