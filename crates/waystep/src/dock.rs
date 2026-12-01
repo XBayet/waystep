@@ -258,12 +258,7 @@ impl Waystep {
         .find(|a| a.matches(&id))
         {
             let command = if app.terminal {
-                self.config
-                    .terminal
-                    .iter()
-                    .cloned()
-                    .chain(app.exec)
-                    .collect()
+                self.config.terminal_command().running(app.exec)
             } else {
                 app.exec
             };

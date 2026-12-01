@@ -2318,6 +2318,16 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
+        "automatic",
+        [
+            "automatique",
+            "automatisch",
+            "automatico",
+            "automático",
+            "automático",
+        ],
+    ),
+    (
         "Automatic",
         [
             "Automatique",
