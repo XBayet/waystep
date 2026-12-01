@@ -43,7 +43,7 @@ cargo build --release
 Debian / Ubuntu dependencies: `libwayland-dev libxkbcommon-dev libudev-dev libinput-dev libgbm-dev libseat-dev libegl-dev libgles-dev libgtk-4-dev libadwaita-1-dev`.
 Optional at runtime: `xwayland` (X11 applications), `cups` (printers).
 
-The build produces `target/release/waystep` (compositor), `target/release/waystep-prefs` (preferences), and `target/release/waystep-*` (dockapps). Waystep looks for dockapps beside its executable first, then in `PATH`.
+The build produces `target/release/waystep` (compositor), `target/release/waystep-prefs` (preferences), and `target/release/waystep-*` (dockapps). When the folder of the `waystep` executable is not in `PATH` (running from `target/release`), Waystep puts it first in the `PATH` of the programs it starts, so the preferences and dockapps of the same build are found.
 
 ## Preferences
 
@@ -75,6 +75,24 @@ waystep msg toggle-lock caps            # switch Caps Lock (also num, scroll)
 Requires `XDG_RUNTIME_DIR` (logind session) and seat access (logind or `seatd`; with seatd, the user must be in the `seat` group). Ctrl+Alt+F1…F12 switches consoles; `Super+Shift+E` exits. Useful variables: `WAYSTEP_DRM_DEVICE` (GPU to use), `XCURSOR_THEME`, `XCURSOR_SIZE`, `RUST_LOG=waystep=debug`.
 
 Other options: `--check-config`, `-c <program>`, `--config <file>`.
+
+In this mode Waystep is the session: unless already set, it exports `XDG_CURRENT_DESKTOP=Waystep` and `XDG_SESSION_TYPE=wayland`, and passes `WAYLAND_DISPLAY` (then `DISPLAY` once XWayland is ready) to D-Bus and systemd (`dbus-update-activation-environment --systemd`), so that portals and D-Bus-activated services find the display.
+
+### Starting a session from a display manager
+
+GDM, LightDM and SDDM list the sessions of `/usr/share/wayland-sessions`. Install the programs, the session script and its entry:
+
+```sh
+sudo install -Dm755 -t /usr/local/bin $(find target/release -maxdepth 1 -type f -executable -name 'waystep*' ! -name waystep-testclient)
+sudo install -Dm755 -t /usr/local/bin dist/waystep-session
+sudo install -Dm644 -t /usr/share/wayland-sessions dist/waystep.desktop
+```
+
+`waystep-session` sets the session variables and writes the log to `~/.local/state/waystep/waystep.log` (the previous one is kept as `waystep.log.old`). Try it first from a text console (Ctrl+Alt+F3, log in, run `waystep-session`): if something goes wrong there, you are back at the prompt with the log at hand, where a display manager would only show its login screen again.
+
+### Fonts
+
+Waystep draws its text in fontconfig's default sans-serif font (`fc-match sans-serif`) and only loads that font, its bold face, the fallback fonts fontconfig lists for it (`fc-match -s sans-serif`: other scripts, symbols) and the emoji font, instead of every installed font: startup stays fast with thousands of fonts installed. Without `fc-match`, all system fonts are loaded.
 
 ## Configuration
 

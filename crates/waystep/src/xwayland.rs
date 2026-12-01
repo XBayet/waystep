@@ -233,6 +233,11 @@ pub fn start(event_loop: &mut EventLoop<'static, CalloopData>, state: &mut Wayst
                         .map_err(|err| tracing::warn!(%err, "X11 reading connection"))
                         .ok();
                         std::env::set_var("DISPLAY", format!(":{display_number}"));
+                        // A session of its own (TTY): D-Bus and systemd
+                        // services learn the X display too.
+                        if data.udev.is_some() {
+                            crate::environment::update_activation_environment(&["DISPLAY"]);
+                        }
                         tracing::info!(display_number, "XWayland ready");
                     }
                     Err(err) => tracing::warn!(%err, "cannot start the X11 window manager"),
