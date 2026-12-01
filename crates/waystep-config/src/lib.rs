@@ -69,7 +69,8 @@ pub const DEFAULT_CONFIG: &str = include_str!("default.kdl");
 /// from the file are set in `Config::parse`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
-    /// Terminal command (program, then arguments).
+    /// Terminal command (program, then arguments); empty: the first
+    /// installed terminal ([`Config::terminal_command`]).
     pub terminal: Vec<String>,
     /// Commands launched at startup.
     pub autostart: Vec<Vec<String>>,
@@ -283,7 +284,104 @@ impl AppAttributes {
     }
 }
 
+/// Terminals tried when the configuration names none (or names one that
+/// is not installed), in order, with the option that makes each run a
+/// command (`terminal-app -e htop`): none for foot and kitty, which take
+/// the command after their own options.
+pub const TERMINALS: &[(&str, &[&str])] = &[
+    ("foot", &[]),
+    ("konsole", &["-e"]),
+    ("kitty", &[]),
+    ("alacritty", &["-e"]),
+    ("gnome-terminal", &["--"]),
+    ("xfce4-terminal", &["-x"]),
+    ("terminology", &["-e"]),
+    ("xterm", &["-e"]),
+];
+
+/// Whether `program` can be run: a path to an executable file, or a name
+/// found in one of the `PATH` folders.
+pub fn installed(program: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let runnable = |p: &std::path::Path| {
+        std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    };
+    if program.contains('/') {
+        return runnable(std::path::Path::new(program));
+    }
+    std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| runnable(&dir.join(program))))
+}
+
+/// The terminal Waystep starts, and the arguments that make it run a
+/// command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Terminal {
+    /// Program and its arguments, as for opening a shell.
+    pub command: Vec<String>,
+    /// Arguments placed between `command` and a command to run in it
+    /// (`-e`…); empty for a configured terminal, whose command already
+    /// says how (`terminal "alacritty" "-e"`).
+    pub run_flag: Vec<String>,
+}
+
+impl Terminal {
+    /// Command line running `exec` in the terminal (an application with
+    /// `Terminal=true`, a menu entry).
+    pub fn running(&self, exec: impl IntoIterator<Item = String>) -> Vec<String> {
+        self.command
+            .iter()
+            .chain(&self.run_flag)
+            .cloned()
+            .chain(exec)
+            .collect()
+    }
+}
+
 impl Config {
+    /// The terminal to start: `terminal` from the configuration when its
+    /// program is installed; otherwise (none configured, or a program not
+    /// found — a mistyped `Konsole` for `konsole`), `$TERMINAL` when set
+    /// and installed, then the first installed of [`TERMINALS`]; `xterm` as
+    /// a last resort, so that a missing terminal shows in the log as a
+    /// failed launch.
+    pub fn terminal_command(&self) -> Terminal {
+        self.terminal_with(installed, std::env::var("TERMINAL").ok())
+    }
+
+    /// [`Config::terminal_command`] with the installation test and
+    /// `$TERMINAL` given, for the tests.
+    fn terminal_with(&self, installed: impl Fn(&str) -> bool, env: Option<String>) -> Terminal {
+        let flag = |name: &str| -> Vec<String> {
+            let base = name.rsplit('/').next().unwrap_or(name);
+            TERMINALS.iter().find(|(t, _)| *t == base).map_or_else(
+                || vec!["-e".to_owned()],
+                |(_, f)| f.iter().map(|a| (*a).to_owned()).collect(),
+            )
+        };
+        if let Some(program) = self.terminal.first() {
+            if installed(program) {
+                return Terminal {
+                    command: self.terminal.clone(),
+                    run_flag: Vec::new(),
+                };
+            }
+        }
+        let chosen = env
+            .filter(|t| !t.is_empty() && installed(t))
+            .or_else(|| {
+                TERMINALS
+                    .iter()
+                    .map(|(t, _)| (*t).to_owned())
+                    .find(|t| installed(t))
+            })
+            .unwrap_or_else(|| "xterm".to_owned());
+        Terminal {
+            run_flag: flag(&chosen),
+            command: vec![chosen],
+        }
+    }
+
     /// Attributes of the application with identifier `id` (any of the
     /// identifiers of a window: `app_id`, X11 class or instance).
     pub fn app_attributes<'a>(
@@ -1090,7 +1188,7 @@ impl Config {
         // embedded configuration (and calls this function).
         let mut config = Config {
             backdrops: Vec::new(),
-            terminal: vec!["foot".to_owned()],
+            terminal: Vec::new(),
             autostart: Vec::new(),
             binds: Vec::new(),
             dock: Vec::new(),
@@ -2004,8 +2102,38 @@ mod tests {
     #[test]
     fn default_config_parses() {
         let c = Config::default();
-        assert_eq!(c.terminal, vec!["foot"]);
+        // No terminal written: the first installed one is used.
+        assert!(c.terminal.is_empty());
         assert!(c.binds.iter().any(|b| b.action == Action::Quit));
+    }
+
+    #[test]
+    fn terminal_choice() {
+        let only = |names: &'static [&'static str]| move |p: &str| names.contains(&p);
+        let auto = Config::parse("").unwrap();
+        // Nothing configured: the first installed of the list.
+        let t = auto.terminal_with(only(&["xterm", "konsole"]), None);
+        assert_eq!(t.command, ["konsole"]);
+        assert_eq!(t.running(["htop".to_owned()]), ["konsole", "-e", "htop"]);
+        let t = auto.terminal_with(only(&["foot"]), None);
+        assert_eq!(t.running(["htop".to_owned()]), ["foot", "htop"]);
+        // $TERMINAL first when installed; unknown ones take -e.
+        let t = auto.terminal_with(only(&["foot", "st"]), Some("st".into()));
+        assert_eq!(t.running(["htop".to_owned()]), ["st", "-e", "htop"]);
+        let t = auto.terminal_with(only(&["foot"]), Some("missing".into()));
+        assert_eq!(t.command, ["foot"]);
+        // Nothing installed: xterm, to show up as a failed launch.
+        assert_eq!(auto.terminal_with(only(&[]), None).command, ["xterm"]);
+        // Configured and installed: as written, no flag added.
+        let c = Config::parse(r#"terminal "alacritty" "-e""#).unwrap();
+        let t = c.terminal_with(only(&["alacritty", "foot"]), None);
+        assert_eq!(t.running(["htop".to_owned()]), ["alacritty", "-e", "htop"]);
+        // Configured but not installed (wrong case): an installed one.
+        let c = Config::parse(r#"terminal "Konsole""#).unwrap();
+        assert_eq!(
+            c.terminal_with(only(&["konsole"]), None).command,
+            ["konsole"]
+        );
     }
 
     #[test]
