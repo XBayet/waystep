@@ -81,6 +81,8 @@ Other options: `--check-config`, `-c <program>`, `--config <file>`.
 Configuration file: `~/.config/waystep/waystep.kdl`. If it does not exist, [`default.kdl`](crates/waystep-config/src/default.kdl) is used.
 
 ```kdl
+// Without `terminal`: $TERMINAL, or the first installed of foot, konsole,
+// kitty, alacritty, gnome-terminal, xfce4-terminal, terminology, xterm.
 terminal "foot"
 
 keyboard {
