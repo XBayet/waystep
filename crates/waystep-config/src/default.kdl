@@ -1,8 +1,11 @@
 // Waystep default configuration.
 // Copy this file to ~/.config/waystep/waystep.kdl to customize it.
 
-// Terminal started at login and by the `terminal` action.
-terminal "foot"
+// Terminal started at login and by the `terminal` action. Without this
+// line (or when its program is not installed), Waystep takes $TERMINAL, or
+// else the first installed of foot, konsole, kitty, alacritty,
+// gnome-terminal, xfce4-terminal, terminology and xterm.
+// terminal "foot"
 
 // Keyboard: XKB layout and key repeat. Without this block, the layout comes
 // from XKB_DEFAULT_LAYOUT / XKB_DEFAULT_VARIANT, otherwise "us".
