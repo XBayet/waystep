@@ -12,10 +12,7 @@
 use waystep_dockapps::{bubble::Bubble, launch, sources::Sys};
 
 fn main() {
-    launch(
-        "waystep-bubble",
-        "memory and swap in a bottle, CPU activity bubbles, a duck on the surface.",
-        "waystep-bubble",
-        |_, _| Bubble::new(Sys::default()),
-    );
+    launch("waystep-bubble", "waystep-bubble", |_, _| {
+        Bubble::new(Sys::default())
+    });
 }

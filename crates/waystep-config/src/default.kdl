@@ -87,6 +87,8 @@ workspaces 4
 // item "label" { action; } with the shortcut actions; submenu "label" { … };
 // applications: installed applications by category; windows: the windows;
 // workspaces: the workspaces; themes: the themes (applied at once);
+// dockapps: the installed dock-apps, a click adds one to the dock or
+// removes it;
 // arrange-icons, iconify-all, hide-others: window operations, like Window
 // Maker's menu; save-session, clear-session, restart, exit: session.
 // pipe "Label" "program" "args"…: a submenu printed by a program each time
@@ -102,6 +104,7 @@ menu "Waystep" {
     workspaces
     submenu "Settings" {
         themes
+        dockapps
         item "Preferences" { spawn "waystep-prefs"; }
     }
     submenu "Session" {

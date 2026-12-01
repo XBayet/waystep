@@ -10,10 +10,5 @@
 use waystep_dockapps::{launch, matrix::Matrix};
 
 fn main() {
-    launch(
-        "waystep-matrix",
-        "digital rain of glyphs falling in columns; a click restarts the columns.",
-        "waystep-matrix",
-        |_, _| Matrix::new(),
-    );
+    launch("waystep-matrix", "waystep-matrix", |_, _| Matrix::new());
 }

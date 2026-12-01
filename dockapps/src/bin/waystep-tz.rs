@@ -17,7 +17,6 @@ use waystep_dockapps::{
 fn main() {
     launch(
         "waystep-tz",
-        "time in several fixed-offset zones (UTC, New York, Tokyo by default).",
         "waystep-tz [--zone \"Name=offset\"]…",
         |args, _| Tz::new(zones_from_args(args)),
     );

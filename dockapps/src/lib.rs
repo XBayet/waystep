@@ -75,7 +75,8 @@ pub use i18n::Lang;
 /// language, then runs it until Waystep removes it.
 ///
 /// Parameters:
-/// - `name`, `about`, `usage`: texts of the help (`--help`) and prefix of the
+/// - `name`, `usage`: texts of the help (`--help`, with the description of
+///   the catalog `waystep_config::dockapps::NATIVE`) and prefix of the
 ///   error messages;
 /// - `build`: closure (anonymous function, written `|args, lang| …` at the
 ///   call site) that receives the command-line arguments and the
@@ -100,7 +101,6 @@ pub use i18n::Lang;
 /// code 1.
 pub fn launch<A: waystep_dockapp::DockApp + 'static>(
     name: &str,
-    about: &str,
     usage: &str,
     build: impl FnOnce(&[String], Lang) -> A,
 ) {
@@ -112,6 +112,9 @@ pub fn launch<A: waystep_dockapp::DockApp + 'static>(
     // connecting to the compositor. `{name}` inside `println!` inserts the
     // variable of the same name (formatting macro).
     if args.iter().any(|a| a == "--help" || a == "-h") {
+        // The description comes from the catalog shared with the
+        // compositor and the preferences (`waystep_config::dockapps`).
+        let about = waystep_config::dockapps::about(name).unwrap_or("dock-app.");
         println!("{name}: {about}\nUsage: {usage}");
         return;
     }

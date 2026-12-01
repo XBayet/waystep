@@ -3635,6 +3635,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "rustix 1.1.6",
+ "waystep-config",
  "waystep-dockapp",
  "waystep-render",
  "zbus",

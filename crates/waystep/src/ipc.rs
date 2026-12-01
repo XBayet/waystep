@@ -588,7 +588,8 @@ impl Waystep {
         self.binds = crate::binds::compile(&config.binds);
 
         // Dock: launchers from state.kdl (which takes precedence), otherwise
-        // from the configuration; new dock-apps will start at the next session.
+        // from the configuration; dock-apps added there start now, removed
+        // ones stop (`sync_dockapps`).
         let state = self
             .state_path
             .as_deref()
@@ -598,7 +599,7 @@ impl Waystep {
         if launchers != self.launchers() {
             self.dock = Waystep::build_dock(&launchers);
         }
-        self.dockapp_commands = state.dockapps(&config).to_vec();
+        self.sync_dockapps(state.dockapps(&config).to_vec());
         // New icon theme: new icon lookup and tiles to redraw.
         if config.icon_theme != self.config.icon_theme {
             self.icons = waystep_render::icon::IconFinder::new(config.icon_theme.as_deref());

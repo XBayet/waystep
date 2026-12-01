@@ -223,6 +223,8 @@ Without a `keyboard` block, the layout comes from `XKB_DEFAULT_LAYOUT` and `XKB_
 
 Original Rust rewrites with vector rendering, inspired by useful dockapps from [dockapps.net](https://www.dockapps.net/). Each occupies one tile, in the order of the `dockapp` entries in the configuration. Labels are localized in French, English, German, Italian, Spanish, or Portuguese.
 
+The root menu's **Settings → Dock-apps** submenu (`dockapps` menu item) lists the installed dockapps — Waystep's, then the Window Maker X11 dockapps recognized by name (`wmclock`, `wmcpuload`…) — with the ones in the dock checked: choosing one adds it to the dock and starts it, choosing it again removes and stops it, without restarting the session. In **waystep-prefs** (Dock page, *Installed dock-apps*), the same list shows each dockapp's description with an *in the dock* switch. A dock edited in `state.kdl` applies on `waystep msg reload`.
+
 | Dockapp | Display | Click | Inspired by |
 | --- | --- | --- | --- |
 | `waystep-clock [--analog]` | Time and date | Digital ↔ analog | wmclock, wmtime |

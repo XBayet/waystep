@@ -131,6 +131,9 @@ pub enum Command {
     RenameWorkspace(usize),
     /// Theme chosen in the menu: applied and saved in the configuration.
     Theme(String),
+    /// Dock-app of the "Dock-apps" submenu: added to the dock and started,
+    /// or removed from it and stopped (`Waystep::toggle_dockapp`).
+    ToggleDockApp(String),
     /// Removes the Window Maker theme layer (`wm-theme` of the
     /// configuration): back to the built-in theme alone.
     WmThemeOff,
@@ -511,6 +514,10 @@ impl Waystep {
                     label: tr("Themes").into(),
                     kind: EntryKind::Submenu(self.themes_menu()),
                 },
+                MenuItem::DockApps => Entry {
+                    label: tr("Dock-apps").into(),
+                    kind: EntryKind::Submenu(self.dockapps_menu()),
+                },
                 MenuItem::ArrangeIcons => command(tr("Arrange Icons"), Command::ArrangeIcons),
                 MenuItem::IconifyAll => command(tr("Iconify All"), Command::IconifyAll),
                 MenuItem::HideOthers => command(tr("Hide Others"), Command::HideOthers),
@@ -583,6 +590,41 @@ impl Waystep {
         }
         Menu {
             title: tr("Themes").into(),
+            entries,
+        }
+    }
+
+    /// Installed dock-apps (`waystep_config::dockapps`): Waystep's, then
+    /// Window Maker's X11 ones, those in the dock checked. Read from the
+    /// disk each time the menu opens, so that a newly installed dock-app
+    /// shows up at once.
+    pub fn dockapps_menu(&self) -> Menu {
+        let own = std::env::current_exe()
+            .ok()
+            .and_then(|e| e.parent().map(std::path::Path::to_path_buf));
+        let mut entries: Vec<Entry> = waystep_config::dockapps::installed(own.as_deref())
+            .into_iter()
+            .map(|d| {
+                let label = if d.x11 {
+                    format!("{} (X11)", d.command)
+                } else {
+                    d.command.clone()
+                };
+                toggle(
+                    &label,
+                    self.dockapp_in_dock(&d.command),
+                    Command::ToggleDockApp(d.command),
+                )
+            })
+            .collect();
+        if entries.is_empty() {
+            entries.push(Entry {
+                label: tr("No installed dock-app found").into(),
+                kind: EntryKind::Disabled,
+            });
+        }
+        Menu {
+            title: tr("Dock-apps").into(),
             entries,
         }
     }
@@ -1342,6 +1384,7 @@ impl Waystep {
                     self.set_theme(crate::state::theme_from_config(&name, wm.as_deref()));
                 }
             }
+            Command::ToggleDockApp(command) => self.toggle_dockapp(&command),
             Command::WmThemeOff => {
                 self.config.wm_theme = None;
                 if let Some(path) = self.config_path() {

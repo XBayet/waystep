@@ -11,10 +11,5 @@
 use waystep_dockapps::{globe::Globe, launch};
 
 fn main() {
-    launch(
-        "waystep-globe",
-        "stylized globe whose day/night line turns with the time and tilts with the seasons.",
-        "waystep-globe",
-        |_, _| Globe::new(),
-    );
+    launch("waystep-globe", "waystep-globe", |_, _| Globe::new());
 }

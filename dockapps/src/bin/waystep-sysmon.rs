@@ -10,10 +10,7 @@
 use waystep_dockapps::{launch, sources::Sys, sysmon::SysMon};
 
 fn main() {
-    launch(
-        "waystep-sysmon",
-        "uptime, memory, swap, interrupts and load average.",
-        "waystep-sysmon",
-        |_, _| SysMon::new(Sys::default()),
-    );
+    launch("waystep-sysmon", "waystep-sysmon", |_, _| {
+        SysMon::new(Sys::default())
+    });
 }

@@ -42,6 +42,7 @@
 
 use std::path::{Path, PathBuf};
 
+pub mod dockapps;
 pub mod edit;
 pub mod plist;
 pub mod session;
@@ -554,6 +555,10 @@ pub enum MenuItem {
     Workspaces,
     /// "Themes" submenu: the chosen theme applies at once.
     Themes,
+    /// "Dock-apps" submenu: the installed dock-apps, checked when in the
+    /// dock; a click adds one to the dock (started at once) or removes
+    /// it.
+    DockApps,
     /// Arranges the icons of the miniaturized windows (Window Maker's
     /// "Arrange Icons").
     ArrangeIcons,
@@ -631,6 +636,7 @@ impl Default for Menu {
                     label: "Settings".into(),
                     items: vec![
                         MenuItem::Themes,
+                        MenuItem::DockApps,
                         MenuItem::Action {
                             label: "Preferences".into(),
                             action: Action::Spawn(vec!["waystep-prefs".into()]),
@@ -1977,6 +1983,7 @@ fn parse_menu_items(node: &KdlNode) -> Result<Vec<MenuItem>, ConfigError> {
             "windows" => MenuItem::Windows,
             "workspaces" => MenuItem::Workspaces,
             "themes" => MenuItem::Themes,
+            "dockapps" => MenuItem::DockApps,
             "arrange-icons" => MenuItem::ArrangeIcons,
             "iconify-all" => MenuItem::IconifyAll,
             "hide-others" => MenuItem::HideOthers,

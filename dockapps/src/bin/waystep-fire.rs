@@ -10,10 +10,5 @@
 use waystep_dockapps::{fire::Fire, launch};
 
 fn main() {
-    launch(
-        "waystep-fire",
-        "animated fire, no text nor external data.",
-        "waystep-fire",
-        |_, _| Fire::new(),
-    );
+    launch("waystep-fire", "waystep-fire", |_, _| Fire::new());
 }

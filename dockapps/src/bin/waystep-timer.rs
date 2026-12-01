@@ -18,7 +18,6 @@ use waystep_dockapps::{
 fn main() {
     launch(
         "waystep-timer",
-        "stopwatch, or countdown with --minutes/--seconds; left click start/pause, right click reset.",
         "waystep-timer [--minutes N] [--seconds N]",
         |args, _| match limit_from_args(args) {
             Some(limit) => Timer::countdown(limit),

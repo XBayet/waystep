@@ -10,10 +10,5 @@
 use waystep_dockapps::{calc::Calc, launch};
 
 fn main() {
-    launch(
-        "waystep-calc",
-        "four-operation calculator; a click on the display clears it.",
-        "waystep-calc",
-        |_, _| Calc::new(),
-    );
+    launch("waystep-calc", "waystep-calc", |_, _| Calc::new());
 }
