@@ -1700,4 +1700,52 @@ check "subscription: lock state sent at once" "event locks num=0 caps=0 scroll=0
 check "toggle-lock caps: Caps Lock on then off" "caps=1 caps=0" "$(grep -o 'caps=[01]' "$OUT/locks.log" | sed -n '2,3p' | tr '\n' ' ' | sed 's/ $//')"
 stop
 
+# --- Wallpapers per workspace (wmsetbg) ---------------------------------------
+# `backdrop "image"` covers every workspace, `backdrop N "image"` only
+# workspace N (written from 1). The image is scaled to cover the output:
+# a 64 x 64 solid rectangle fills the whole 1280 x 800 host window.
+# Note: the general background srgb(84,89,110) stays valid for a workspace
+# without any entry (nothing changes for it).
+echo "== Wallpaper per workspace (wmsetbg)"
+convert -size 64x64 xc:red "$OUT/wall-red.png"
+convert -size 64x64 xc:'rgb(58,125,68)' "$OUT/wall-green.png"
+convert -size 64x64 xc:blue "$OUT/wall-blue.png"
+cat >"$OUT/backdrop.kdl" <<KDL
+terminal "foot"
+balloons #false
+binds {
+    "Ctrl+Alt+Q" { quit; }
+    "Ctrl+Alt+1" { workspace 1; }
+    "Ctrl+Alt+2" { workspace 2; }
+}
+backdrop "$OUT/wall-red.png"
+backdrop 2 "$OUT/wall-green.png"
+KDL
+start "$OUT/backdrop.kdl" -c true
+shot 190-backdrop
+check "global backdrop: workspace 1 is red" "srgb(255,0,0)" "$(pixel 190-backdrop 640 200)"
+# Workspace 2 has its own entry, which wins over the global one.
+xdotool key Ctrl+Alt+2; sleep 1
+shot 191-backdrop-ws2
+check "workspace 2 backdrop: green" "srgb(58,125,68)" "$(pixel 191-backdrop-ws2 640 200)"
+# Ctrl+Alt+1: back on workspace 1, the global red shows again.
+xdotool key Ctrl+Alt+1; sleep 1
+shot 192-backdrop-ws1
+check "back to workspace 1: red" "srgb(255,0,0)" "$(pixel 192-backdrop-ws1 640 200)"
+# IPC `set-backdrop N path`, on workspace 2 itself: applied right away,
+# kept in the file.
+xdotool key Ctrl+Alt+2; sleep 1
+WAYLAND_DISPLAY=$(socket) "$BIN" msg set-backdrop 2 "$OUT/wall-blue.png" >/dev/null
+sleep 1
+shot 193-backdrop-ipc
+check "set-backdrop: applied right away" "srgb(0,0,255)" "$(pixel 193-backdrop-ipc 640 200)"
+check "set-backdrop: kept in the file" 1 "$(grep -c "backdrop 2 \"$OUT/wall-blue.png\"" "$OUT/backdrop.kdl")"
+# `set-backdrop N off` withdraws the entry; the global image shows again.
+WAYLAND_DISPLAY=$(socket) "$BIN" msg set-backdrop 2 off >/dev/null
+sleep 1
+shot 194-backdrop-off
+check "set-backdrop off: workspace 2 falls back to the global image" "srgb(255,0,0)" "$(pixel 194-backdrop-off 640 200)"
+check "set-backdrop off: the entry is gone from the file" 0 "$(grep -c "backdrop 2 " "$OUT/backdrop.kdl")"
+stop
+
 exit $fail

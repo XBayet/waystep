@@ -94,6 +94,8 @@ use smithay::{
 };
 use waystep_render::{icon, Pixmap, TileContent, TitlebarState};
 
+use std::collections::hash_map::Entry;
+
 use crate::{
     shell::{title_and_app_id, toplevel_surface, window_data, Cached, DecoKey},
     Waystep,
@@ -1002,6 +1004,11 @@ where
             }
         }
     }
+    // Wallpaper of the workspace (the `backdrop` configuration), at the
+    // very back: behind the desktop icons, the windows and even the
+    // layer-shell surfaces — a client that places itself at
+    // `Layer::Background` (a Wallpaper protocol client) draws in front.
+    backdrop_element(state, renderer, out_geo, output_loc, scale, &mut elements);
     layer_elements(state, renderer, output, Layer::Bottom, scale, &mut elements);
     layer_elements(
         state,
@@ -1012,6 +1019,115 @@ where
         &mut elements,
     );
     elements
+}
+
+/// Element of the workspace's wallpaper (equivalent of `wmsetbg`).
+///
+/// The configuration names an image file per workspace
+/// (`config.backdrop_of`, `~/` expanded); it is decoded and scaled to
+/// *cover* the output **on a background thread** — decoding and
+/// resampling a photo of several megapixels in software takes long
+/// enough to stall the compositor, so the first frames simply show the
+/// plain background until the image is ready (`backdrop_ready`). The
+/// result is kept in `state.backdrops`, keyed by image path, physical
+/// size and scale: workspaces sharing an image share one copy. `None` in
+/// the map means "being decoded" or "failed" (a missing or broken file
+/// is not re-read on every frame, only after a configuration change,
+/// `invalidate_backdrops` in `ipc.rs`).
+///
+/// Adds nothing when no wallpaper is configured for the workspace — the
+/// plain background colour then shows (the backends clear with it).
+#[allow(clippy::too_many_arguments)]
+fn backdrop_element<R>(
+    state: &mut Waystep,
+    renderer: &mut R,
+    out_geo: smithay::utils::Rectangle<i32, smithay::utils::Logical>,
+    output_loc: Point<i32, Logical>,
+    scale: f64,
+    elements: &mut Vec<WaystepElement<R>>,
+) where
+    R: Renderer + ImportAll + ImportMem,
+    R::TextureId: Send + Clone + 'static,
+{
+    let Some(path) = state
+        .config
+        .backdrop_of(state.current_workspace)
+        .map(expand_home)
+    else {
+        return;
+    };
+    // Target size in physical pixels: the pixmap is drawn 1 for 1.
+    let phys = out_geo
+        .size
+        .to_f64()
+        .to_physical(scale)
+        .to_i32_round::<i32>();
+    let (pw, ph) = (phys.w.max(1) as u32, phys.h.max(1) as u32);
+    // As hash key: the raw bits of the scale (a `f64` cannot be hashed).
+    let key = (path.clone(), phys.w, phys.h, scale.to_bits());
+    if let Entry::Vacant(slot) = state.backdrops.entry(key.clone()) {
+        slot.insert(None);
+        decode_backdrop(state, key.clone(), path, pw, ph);
+    }
+    if let Some(Some(cache)) = state.backdrops.get(&key) {
+        elements.extend(element(
+            renderer,
+            cache,
+            output_loc,
+            output_loc,
+            (out_geo.size.w, out_geo.size.h),
+            scale,
+        ));
+    }
+}
+
+/// `~/…` in a configured path: the home directory (the configuration is
+/// not read by a shell).
+fn expand_home(path: &str) -> String {
+    match (path.strip_prefix("~/"), std::env::var("HOME")) {
+        (Some(rest), Ok(home)) => format!("{home}/{rest}"),
+        _ => path.to_owned(),
+    }
+}
+
+/// Key of a decoded wallpaper: image path, physical width and height, scale
+/// bits.
+pub type BackdropKey = (String, i32, i32, u64);
+
+/// Decodes a wallpaper on a thread of its own; the result comes back to the
+/// event loop through a calloop channel, created on first use, which stores
+/// it and asks for a redraw.
+fn decode_backdrop(state: &mut Waystep, key: BackdropKey, path: String, w: u32, h: u32) {
+    use smithay::reexports::calloop::channel::{channel, Event};
+    if state.backdrop_tx.is_none() {
+        let (tx, rx) = channel::<(BackdropKey, Option<Pixmap>)>();
+        let inserted = state.loop_handle.insert_source(rx, |event, _, state| {
+            if let Event::Msg((key, pixmap)) = event {
+                // Still wanted (no configuration change in between)?
+                if let Some(slot) = state.backdrops.get_mut(&key) {
+                    *slot = pixmap.map(|p| cached((), &p));
+                    state.full_redraw = 2;
+                    crate::udev::wake(state);
+                }
+            }
+        });
+        if let Err(err) = inserted {
+            tracing::warn!(%err, "wallpaper channel");
+            return;
+        }
+        state.backdrop_tx = Some(tx);
+    }
+    let Some(tx) = state.backdrop_tx.clone() else {
+        return;
+    };
+    std::thread::spawn(move || {
+        let pixmap = waystep_render::icon::open_image(std::path::Path::new(&path))
+            .and_then(|p| waystep_render::icon::cover(&p, w, h));
+        if pixmap.is_none() {
+            tracing::warn!(%path, "wallpaper not readable");
+        }
+        let _ = tx.send((key, pixmap));
+    });
 }
 
 /// Elements of the layer-shell surfaces of one level, front to back.

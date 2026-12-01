@@ -169,6 +169,21 @@ pub struct Waystep {
     pub emulated_icons: std::collections::HashMap<String, waystep_render::Pixmap>,
     /// Dock tiles, in order.
     pub dock: Vec<DockTile>,
+    /// Wallpapers already decoded and scaled to an output's physical size
+    /// (`backdrop` configuration), keyed by image path, width, height and
+    /// scale (`render::BackdropKey`); `None` while being decoded, or when
+    /// the file could not be read. Cleared when the configuration touches
+    /// the backdrops (`invalidate_backdrops`).
+    pub backdrops:
+        std::collections::HashMap<crate::render::BackdropKey, Option<crate::shell::Cached<()>>>,
+    /// Channel through which the decoding threads hand the wallpapers back
+    /// (created on first use, `render::decode_backdrop`).
+    pub backdrop_tx: Option<
+        smithay::reexports::calloop::channel::Sender<(
+            crate::render::BackdropKey,
+            Option<waystep_render::Pixmap>,
+        )>,
+    >,
     /// Miniaturized windows (their icon at the bottom of the screen).
     pub miniaturized: Vec<Miniaturized>,
     /// Last click (instant and target), to recognize a double-click.
@@ -482,6 +497,8 @@ impl Waystep {
             hidden: Vec::new(),
             state_path: None,
             dockapp_slots: std::collections::HashMap::new(),
+            backdrops: std::collections::HashMap::new(),
+            backdrop_tx: None,
             emulated_icons: std::collections::HashMap::new(),
             cursor_status: smithay::input::pointer::CursorImageStatus::default_named(),
             cursors: crate::cursor::CursorCache::default(),

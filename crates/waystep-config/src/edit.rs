@@ -27,7 +27,7 @@
 
 use std::path::{Path, PathBuf};
 
-use kdl::{KdlDocument, KdlValue};
+use kdl::{KdlDocument, KdlNode, KdlValue};
 
 use crate::{
     Config, ConfigError, Keyboard, Language, Launcher, Locale, OutputConfig, OutputTransform,
@@ -143,18 +143,27 @@ impl ConfigEditor {
         // that is a programming error (callers always provide a node), not
         // a user error.
         let parsed: KdlDocument = snippet.parse()?;
-        let mut node = parsed
+        let node = parsed
             .nodes()
             .first()
             .cloned()
             .expect("KDL fragment of a single node");
-        // Step 2: find the node to replace, then borrow the node list for
-        // writing. The order matters: `find` borrows `self` for reading,
-        // which is impossible while `nodes` (a mutable borrow) is alive.
-        // The compiler forbids this overlap.
+        // Step 2: find the node to replace (the borrow ends there), then
+        // hand everything to `place` for writing.
         let index = self.find(name, first_arg);
+        self.place(index, node);
+        Ok(())
+    }
+
+    /// Writes `node` at position `index` of the root nodes, or appends it
+    /// at the end when `index` is `None`.
+    ///
+    /// The comments that preceded a replaced node are carried over to the
+    /// new one. Extracted from `put` so that a setter that locates its
+    /// node by itself (backdrop: its first argument is an integer, which
+    /// `find` does not match) reuses the same mechanics.
+    fn place(&mut self, index: Option<usize>, mut node: KdlNode) {
         let nodes = self.doc.nodes_mut();
-        // Step 3: replace in place, or append at the end of the document.
         match index {
             Some(i) => {
                 // The new node takes over what surrounded the old one: the
@@ -182,7 +191,6 @@ impl ConfigEditor {
                 nodes.push(node);
             }
         }
-        Ok(())
     }
 
     /// Index of the root node `name` (whose first string argument is
@@ -234,6 +242,56 @@ impl ConfigEditor {
         } else {
             self.put("app", Some(&attrs.id), &attrs.to_kdl())
         }
+    }
+
+    /// Desktop wallpaper of one workspace (`backdrop "path"` for all the
+    /// workspaces, `backdrop N "path"` for workspace N — written from 1),
+    /// or none to withdraw it.
+    ///
+    /// The other setters go through `put`, whose `find` only matches a
+    /// first *string* argument; here the first argument is an integer
+    /// (the workspace) or no first argument at all, so the matching is
+    /// done in this method and the writing delegates to `place`.
+    pub fn set_backdrop(
+        &mut self,
+        workspace: Option<usize>,
+        path: Option<&str>,
+    ) -> Result<(), ConfigError> {
+        // True for the `backdrop` nodes concerned by this scope:
+        // `backdrop N "…"` for workspace `workspace`, every
+        // `backdrop "…"` (no number) when `workspace` is `None`.
+        let is_scope = |n: &KdlNode| match workspace {
+            Some(ws) => matches!(
+                n.entries().first().map(|e| e.value()),
+                Some(KdlValue::Integer(i)) if *i == ws as i128 + 1
+            ),
+            None => !matches!(
+                n.entries().first().map(|e| e.value()),
+                Some(KdlValue::Integer(_))
+            ),
+        };
+        let is_backdrop = |n: &KdlNode| n.name().value() == "backdrop" && is_scope(n);
+        // Removal: `retain` keeps every node that is *not* one of ours.
+        // No scope without a number? Then there is only the per-workspace
+        // removal case — done here too, so `retain` handles both.
+        let Some(path) = path else {
+            self.doc.nodes_mut().retain(|n| !is_backdrop(n));
+            return Ok(());
+        };
+        // `workspace.map(...)`: the "1 " prefix of `backdrop 1 "path"`, or
+        // nothing for the scope of all the workspaces. The number written
+        // in the file is the workspace + 1 (the file is for humans).
+        let prefix = workspace.map(|w| format!("{} ", w + 1)).unwrap_or_default();
+        let snippet = format!("backdrop {prefix}{}", quote(path));
+        let parsed: KdlDocument = snippet.parse()?;
+        let node = parsed
+            .nodes()
+            .first()
+            .cloned()
+            .expect("fragment KDL d'un seul nœud");
+        let index = self.doc.nodes().iter().position(is_backdrop);
+        self.place(index, node);
+        Ok(())
     }
 
     /// Shortcut `combo` → `action` (KDL of an action, `workspace 2`) in
@@ -725,6 +783,33 @@ mod tests {
         let c = e.config().unwrap();
         assert!(c.app_attributes(["foot"]).is_none());
         assert_eq!(c.apps.len(), 1);
+    }
+
+    /// Backdrops: per-workspace and global entries, replacement of a
+    /// scope, withdrawal without touching the other scopes, and the
+    /// workspace number written from 1 in the file.
+    #[test]
+    fn backdrops_round_trip() {
+        let mut e = editor("terminal \"foot\"\n");
+        e.set_backdrop(None, Some("/usr/share/wall.png")).unwrap();
+        e.set_backdrop(Some(0), Some("/tmp/one.png")).unwrap();
+        let c = e.config().unwrap();
+        // The entry of the workspace wins over the global one.
+        assert_eq!(c.backdrop_of(0), Some("/tmp/one.png"));
+        assert_eq!(c.backdrop_of(2), Some("/usr/share/wall.png"));
+        // A second setting of the same workspace replaces the first.
+        e.set_backdrop(Some(0), Some("/tmp/deux.png")).unwrap();
+        assert_eq!(e.config().unwrap().backdrop_of(0), Some("/tmp/deux.png"));
+        // Withdrawal of the global scope: the workspace entry stays.
+        e.set_backdrop(None, None).unwrap();
+        let c = e.config().unwrap();
+        assert_eq!(c.backdrop_of(2), None);
+        assert_eq!(c.backdrop_of(0), Some("/tmp/deux.png"));
+        let text = e.text();
+        assert!(text.contains("backdrop 1 \"/tmp/deux.png\""), "{text}");
+        // Then that of the workspace: no backdrop node left in the file.
+        e.set_backdrop(Some(0), None).unwrap();
+        assert!(!e.text().contains("backdrop"));
     }
 
     #[test]

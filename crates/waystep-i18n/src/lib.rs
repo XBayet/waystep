@@ -2848,6 +2848,26 @@ const TABLE: &[Row] = &[
             "Sair sem guardar",
         ],
     ),
+    (
+        "Wallpaper",
+        [
+            "Fond d'écran",
+            "Hintergrundbild",
+            "Sfondo",
+            "Fondo de pantalla",
+            "Papel de parede",
+        ],
+    ),
+    (
+        "Image for every workspace (PNG, JPEG, SVG, XPM…), scaled to cover the screen; empty for none. One per workspace: backdrop N \"path\" in the configuration.",
+        [
+            "Image de tous les bureaux (PNG, JPEG, SVG, XPM…), mise à l'échelle pour couvrir l'écran ; vide pour aucune. Une par bureau : backdrop N \"chemin\" dans la configuration.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
 ];
 
 // Tests of the table (uniqueness, completeness), of translation and its

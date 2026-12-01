@@ -68,6 +68,8 @@ pub struct Import {
     pub settings: Vec<String>,
     /// Per-application attributes (`WMWindowAttributes`).
     pub apps: Vec<crate::AppAttributes>,
+    /// Wallpapers per workspace (`Backdrops` domain, written by `wmsetbg`).
+    pub backdrops: Vec<crate::Backdrop>,
     /// Files read.
     pub read: Vec<PathBuf>,
     /// What was not carried over, and why.
@@ -92,9 +94,15 @@ pub fn defaults_dir() -> Option<PathBuf> {
 /// Used on first launch to decide on an automatic import: it is enough
 /// for one of the three files to exist.
 pub fn present(dir: &Path) -> bool {
-    ["WindowMaker", "WMRootMenu", "WMState", "WMWindowAttributes"]
-        .iter()
-        .any(|f| dir.join(f).is_file())
+    [
+        "WindowMaker",
+        "WMRootMenu",
+        "WMState",
+        "WMWindowAttributes",
+        "Backdrops",
+    ]
+    .iter()
+    .any(|f| dir.join(f).is_file())
 }
 
 /// Reads and parses the file `name` in `dir`.
@@ -133,6 +141,9 @@ pub fn import(dir: &Path) -> Result<Import, ConfigError> {
     }
     if let Some(state) = read(dir, "WMState", &mut im)? {
         import_state(&state, &mut im);
+    }
+    if let Some(bd) = read(dir, "Backdrops", &mut im)? {
+        import_backdrops(&bd, &mut im);
     }
     // After WMState: workspace names given by name in StartWorkspace are
     // resolved against the imported workspaces.
@@ -604,6 +615,30 @@ fn is_dockapp(name: &str) -> bool {
         || (instance.starts_with("wm") && class.to_ascii_lowercase().starts_with("wm"))
 }
 
+/// Translates the `Backdrops` domain (the file `wmsetbg` maintains): a
+/// `Pixmap` per workspace, in the order of the `Workspaces` array. The
+/// workspace is identified by its position (Window Maker itself
+/// identifies its workspaces by position), index 0 first; an entry
+/// without a `Pixmap` is skipped.
+fn import_backdrops(d: &Plist, im: &mut Import) {
+    if let Some(ws) = d.get("Workspaces").and_then(Plist::as_array) {
+        for (i, w) in ws.iter().enumerate() {
+            if let Some(p) = w
+                .get("Backdrop")
+                .and_then(|b| b.str_of("Pixmap"))
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+            {
+                // `i` counts from 0, as `Backdrop.workspace`.
+                im.backdrops.push(crate::Backdrop {
+                    workspace: Some(i),
+                    path: p.to_owned(),
+                });
+            }
+        }
+    }
+}
+
 /// Translates `WMState`: dock contents, then workspaces and Clip.
 ///
 /// In `WMState`, each dock icon has a `Position` "column,row" and the
@@ -733,6 +768,7 @@ impl Import {
             && self.clip.is_none()
             && self.settings.is_empty()
             && self.apps.is_empty()
+            && self.backdrops.is_empty()
     }
 
     /// Writes the import into the configuration (`editor`) and the state
@@ -767,6 +803,9 @@ impl Import {
         }
         if let Some(names) = &self.workspaces {
             editor.set_workspaces(names)?;
+        }
+        for b in &self.backdrops {
+            editor.set_backdrop(b.workspace, Some(&b.path))?;
         }
         for cmd in &self.autostart {
             let args: Vec<String> = cmd.iter().map(|a| quote(a)).collect();
@@ -810,6 +849,9 @@ impl Import {
                 "attributes of {} application(s) imported\n",
                 self.apps.len()
             );
+        }
+        if !self.backdrops.is_empty() {
+            r += &format!("{} backdrop(s) imported\n", self.backdrops.len());
         }
         if self.menu.is_some() {
             r += "root menu imported\n";
