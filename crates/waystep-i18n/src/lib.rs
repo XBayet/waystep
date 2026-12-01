@@ -2757,6 +2757,97 @@ const TABLE: &[Row] = &[
             "",
         ],
     ),
+    (
+        "Arrange Icons",
+        [
+            "Ranger les icônes",
+            "Symbole ordnen",
+            "Ordina le icone",
+            "Ordenar iconos",
+            "Organizar íconos",
+        ],
+    ),
+    (
+        "Iconify All",
+        [
+            "Tout iconifier",
+            "Alle ikonifizieren",
+            "Riduci a icona tutte",
+            "Miniaturizar todas",
+            "Miniaturizar todas",
+        ],
+    ),
+    (
+        "Hide Others",
+        [
+            "Cacher les autres",
+            "Andere ausblenden",
+            "Nascondi le altre",
+            "Ocultar las otras",
+            "Ocultar as outras",
+        ],
+    ),
+    (
+        "Save Session",
+        [
+            "Sauver la session",
+            "Sitzung sichern",
+            "Salva la sessione",
+            "Guardar la sesión",
+            "Guardar a sessão",
+        ],
+    ),
+    (
+        "Clear Session",
+        [
+            "Effacer la session",
+            "Sitzung löschen",
+            "Cancella la sessione",
+            "Borrar la sesión",
+            "Limpar a sessão",
+        ],
+    ),
+    (
+        "Restart",
+        [
+            "Redémarrer",
+            "Neu starten",
+            "Riavvia",
+            "Reiniciar",
+            "Reiniciar",
+        ],
+    ),
+    ("Exit", ["Quitter", "Beenden", "Esci", "Salir", "Sair"]),
+    (
+        "Exit Waystep?",
+        [
+            "Quitter Waystep ?",
+            "Waystep beenden?",
+            "Uscire da Waystep?",
+            "¿Salir de Waystep?",
+            "Sair do Waystep?",
+        ],
+    ),
+    (
+        "Save session and exit",
+        [
+            "Sauver la session et quitter",
+            "Sitzung sichern und beenden",
+            "Salva la sessione ed esci",
+            "Guardar la sesión y salir",
+            "Guardar a sessão e sair",
+        ],
+    ),
+    (
+        "Exit without saving",
+        [
+            "Quitter sans sauver",
+            "Beenden ohne zu sichern",
+            "Esci senza salvare",
+            "Salir sin guardar",
+            "Sair sem guardar",
+        ],
+    ),
 ];
 
 // Tests of the table (uniqueness, completeness), of translation and its

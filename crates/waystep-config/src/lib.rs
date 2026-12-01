@@ -44,6 +44,7 @@ use std::path::{Path, PathBuf};
 
 pub mod edit;
 pub mod plist;
+pub mod session;
 pub mod state;
 pub mod wmaker;
 pub mod wmexport;
@@ -450,6 +451,26 @@ pub enum MenuItem {
     Workspaces,
     /// "Themes" submenu: the chosen theme applies at once.
     Themes,
+    /// Arranges the icons of the miniaturized windows (Window Maker's
+    /// "Arrange Icons").
+    ArrangeIcons,
+    /// Miniaturizes every window of the current workspace (Window
+    /// Maker's "Iconify All").
+    IconifyAll,
+    /// Hides every application but the focused one (Window Maker's
+    /// "Hide Others").
+    HideOthers,
+    /// Saves the running applications as the session to restore at
+    /// startup (`session.kdl`).
+    SaveSession,
+    /// Deletes the saved session (the next launch starts empty).
+    ClearSession,
+    /// Re-reads the configuration (Window Maker's "Restart"; under
+    /// Wayland the compositor cannot be re-executed without cutting the
+    /// clients, so the equivalent is a full configuration reload).
+    Restart,
+    /// Leaves Waystep, asking whether to save the session first.
+    Exit,
 }
 
 /// Built-in themes: name in the configuration, label.
@@ -495,10 +516,12 @@ impl Default for Menu {
                 },
                 MenuItem::Submenu {
                     label: "Session".into(),
-                    items: vec![MenuItem::Action {
-                        label: "Exit Waystep".into(),
-                        action: Action::Quit,
-                    }],
+                    items: vec![
+                        MenuItem::SaveSession,
+                        MenuItem::ClearSession,
+                        MenuItem::Restart,
+                        MenuItem::Exit,
+                    ],
                 },
             ],
         }
@@ -1746,6 +1769,13 @@ fn parse_menu_items(node: &KdlNode) -> Result<Vec<MenuItem>, ConfigError> {
             "windows" => MenuItem::Windows,
             "workspaces" => MenuItem::Workspaces,
             "themes" => MenuItem::Themes,
+            "arrange-icons" => MenuItem::ArrangeIcons,
+            "iconify-all" => MenuItem::IconifyAll,
+            "hide-others" => MenuItem::HideOthers,
+            "save-session" => MenuItem::SaveSession,
+            "clear-session" => MenuItem::ClearSession,
+            "restart" => MenuItem::Restart,
+            "exit" => MenuItem::Exit,
             other => {
                 return Err(invalid(
                     other,

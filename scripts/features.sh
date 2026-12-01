@@ -417,12 +417,23 @@ sleep 1
 shot 69b-killed
 check "… and its window disappears" "$BG" "$(pixel 69b-killed 10 40)"
 
-# Session → Quit Waystep.
+# Session → Save Session: session.kdl is written, Waystep keeps running.
 xdotool mousemove 600 400 click 3; sleep 1
 xdotool mousemove 630 521; sleep 1
 click 700 521
+sleep 1
+if test -f "$OUT/session.kdl"; then ok "Session → Save Session (session.kdl)"; else ko "Session → Save Session (session.kdl)"; fi
+# Session → Exit → confirmation submenu → "Save session and exit":
+# the session is rewritten, then Waystep leaves. Submenu entries are 20
+# points high: Save Session (521), Clear Session (541), Restart (561),
+# Exit (581); the confirmation opens to the right, its first entry
+# ("Save session and exit") facing the Exit entry.
+xdotool mousemove 600 400 click 3; sleep 1
+xdotool mousemove 630 521; sleep 1
+xdotool mousemove 700 581; sleep 1
+click 850 581
 sleep 2
-if kill -0 "$WS" 2>/dev/null; then ko "Session → Exit Waystep"; kill "$WS"; else ok "Session → Exit Waystep"; fi
+if kill -0 "$WS" 2>/dev/null; then ko "Session → Exit → Save session and exit"; kill "$WS"; else ok "Session → Exit → Save session and exit"; fi
 WS=""
 
 # --- Workspaces and Clip -----------------------------------------------------

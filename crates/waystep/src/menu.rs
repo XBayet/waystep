@@ -134,6 +134,29 @@ pub enum Command {
     /// Removes the Window Maker theme layer (`wm-theme` of the
     /// configuration): back to the built-in theme alone.
     WmThemeOff,
+    /// Miniaturizes every window of the current workspace (Window
+    /// Maker's "Iconify All"): `crate::session`.
+    IconifyAll,
+    /// Hides every application but the focused one (Window Maker's
+    /// "Hide Others"): `crate::session`.
+    HideOthers,
+    /// Sorts the icons of the miniaturized windows (Window Maker's
+    /// "Arrange Icons"): `crate::session`.
+    ArrangeIcons,
+    /// Writes the session `session.kdl` (running applications, positions,
+    /// workspaces): `crate::session`.
+    SaveSession,
+    /// Deletes the session file: the next launch starts empty.
+    ClearSession,
+    /// Re-reads the configuration (Wayland's stand-in for Window Maker's
+    /// "Restart": the process cannot re-execute itself without cutting
+    /// the clients).
+    Restart,
+    /// Leaves Waystep; `save`: write the session first (the entry comes
+    /// from a confirmation submenu, so no dialog is needed).
+    Exit {
+        save: bool,
+    },
 }
 
 /// Kind of entry: command to run, submenu (contents already built, opened
@@ -413,6 +436,19 @@ fn snap_entries(
     entries
 }
 
+/// Confirmation submenu of "Exit". Plain data, no state: the same
+/// entries every time; writing the session happens if and only if the
+/// caller picks "Save session and exit" (`crate::session`).
+fn exit_menu() -> Menu {
+    Menu {
+        title: tr("Exit Waystep?").into(),
+        entries: vec![
+            command(tr("Save session and exit"), Command::Exit { save: true }),
+            command(tr("Exit without saving"), Command::Exit { save: false }),
+        ],
+    }
+}
+
 // `Waystep` methods related to menus. `&self`: a method that reads the
 // state; `&mut self`: a method that modifies it. The compiler guarantees
 // that no read happens during a modification.
@@ -465,6 +501,18 @@ impl Waystep {
                 MenuItem::Themes => Entry {
                     label: tr("Themes").into(),
                     kind: EntryKind::Submenu(self.themes_menu()),
+                },
+                MenuItem::ArrangeIcons => command(tr("Arrange Icons"), Command::ArrangeIcons),
+                MenuItem::IconifyAll => command(tr("Iconify All"), Command::IconifyAll),
+                MenuItem::HideOthers => command(tr("Hide Others"), Command::HideOthers),
+                MenuItem::SaveSession => command(tr("Save Session"), Command::SaveSession),
+                MenuItem::ClearSession => command(tr("Clear Session"), Command::ClearSession),
+                MenuItem::Restart => command(tr("Restart"), Command::Restart),
+                // The confirmation is a submenu (the menus are already
+                // dismissed by clicking outside): saving is opt-in.
+                MenuItem::Exit => Entry {
+                    label: tr("Exit").into(),
+                    kind: EntryKind::Submenu(exit_menu()),
                 },
             })
             .collect()
@@ -565,6 +613,12 @@ impl Waystep {
                 kind: EntryKind::Disabled,
             });
         }
+        // Window Maker's window operations, at the end of the list menu
+        // (they are also available as menu items in the configuration:
+        // `iconify-all`, `hide-others`, `arrange-icons`).
+        entries.push(command(tr("Iconify All"), Command::IconifyAll));
+        entries.push(command(tr("Hide Others"), Command::HideOthers));
+        entries.push(command(tr("Arrange Icons"), Command::ArrangeIcons));
         Menu {
             title: tr("Windows").into(),
             entries,
@@ -1228,6 +1282,28 @@ impl Waystep {
                 }
                 let name = self.config.theme.clone();
                 self.set_theme(crate::state::theme_from_config(&name, None));
+            }
+            Command::IconifyAll => self.iconify_all(),
+            Command::HideOthers => self.hide_others(),
+            Command::ArrangeIcons => self.arrange_icons(),
+            Command::SaveSession => self.save_session(),
+            Command::ClearSession => self.clear_session(),
+            Command::Restart => {
+                // Window Maker's "Restart" re-runs the window manager.
+                // Under Wayland that would cut every client (the socket
+                // dies with the process), so the equivalent is a full
+                // re-read of the configuration, like `waystep msg reload`.
+                if let Err(err) = self.reload_config() {
+                    tracing::warn!(%err, "restart: configuration reload failed");
+                }
+            }
+            Command::Exit { save } => {
+                if save {
+                    self.save_session();
+                }
+                // Same as the `quit` shortcut; the session, if wanted, is
+                // already written.
+                self.loop_signal.stop();
             }
             Command::TileSettings(i) => {
                 // Position of the tile's launcher among the dock launchers
