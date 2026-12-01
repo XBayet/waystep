@@ -2,7 +2,7 @@
 
 A Wayland compositor written in Rust, in the spirit of Window Maker: a dock, appicons, NeXTSTEP title bars, crisp rendering from 1× to 3× (up to 4K), and native HiDPI dockapps.
 
-**Status: M2 milestone.** Usable as a nested compositor. The TTY backend (full-screen, without another session) is implemented but **has not yet been tested on real hardware**.
+**Status:** usable as a nested compositor; the TTY backend (full-screen, without another session) is implemented but **has not yet been tested on real hardware**. Milestones, gates and next steps: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Features
 
@@ -99,6 +99,8 @@ Waystep draws its text in fontconfig's default sans-serif font (`fc-match sans-s
 Configuration file: `~/.config/waystep/waystep.kdl`. If it does not exist, [`default.kdl`](crates/waystep-config/src/default.kdl) is used.
 
 ```kdl
+// Without `terminal`: $TERMINAL, or the first installed of foot, konsole,
+// kitty, alacritty, gnome-terminal, xfce4-terminal, terminology, xterm.
 terminal "foot"
 
 keyboard {

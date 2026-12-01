@@ -1945,8 +1945,15 @@ fn general_page(p: &Rc<Prefs>) -> gtk::Widget {
     // server started by the compositor for legacy X11 applications; it only
     // starts when the session opens.
     let g = group(tr("Applications"), None);
+    // Empty: the first installed terminal (`Config::terminal_command`),
+    // named in the field's title.
+    let detected = config.terminal_command().command.join(" ");
     let terminal = adw::EntryRow::builder()
-        .title(tr("Terminal"))
+        .title(format!(
+            "{} ({}: {detected})",
+            tr("Terminal"),
+            tr("automatic")
+        ))
         .text(config.terminal.join(" "))
         .show_apply_button(true)
         .build();
@@ -1954,7 +1961,12 @@ fn general_page(p: &Rc<Prefs>) -> gtk::Widget {
     let pc = p.clone();
     terminal.connect_apply(move |row| {
         let cmd = split_command(&row.text());
-        if !cmd.is_empty() {
+        if cmd.is_empty() {
+            pc.commit(|e| {
+                e.remove("terminal", None);
+                Ok(())
+            });
+        } else {
             pc.commit(|e| e.set_strings("terminal", &cmd));
         }
     });
