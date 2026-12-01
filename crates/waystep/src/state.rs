@@ -302,7 +302,15 @@ impl Waystep {
                 // The default terminal only opens on an empty session: a
                 // restored session brings its own windows back.
                 if restored == 0 {
-                    crate::spawn(&self.config.terminal);
+                    let terminal = self.config.terminal_command();
+                    if self.config.terminal.first() != terminal.command.first() {
+                        tracing::info!(
+                            configured = ?self.config.terminal,
+                            chosen = ?terminal.command,
+                            "terminal chosen among the installed ones"
+                        );
+                    }
+                    crate::spawn(&terminal.command);
                 }
                 for cmd in &self.config.autostart {
                     crate::spawn(cmd);
