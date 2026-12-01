@@ -1191,7 +1191,7 @@ impl Waystep {
             Command::Action(action) => self.run_action(action),
             Command::Launch { exec, terminal } => {
                 let cmd = if terminal {
-                    self.config.terminal.iter().cloned().chain(exec).collect()
+                    self.config.terminal_command().running(exec)
                 } else {
                     exec
                 };

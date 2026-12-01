@@ -771,8 +771,12 @@ K
         sleep 1
         check "… copied on the Wayland side, a Wayland window in front" secret \
             "$(WAYLAND_DISPLAY=$(socket) timeout 5 wl-paste -n 2>/dev/null)"
-        check "… an X11 application in the background does not read the clipboard" "" \
-            "$(DISPLAY=":$XDISP" timeout 5 xclip -o -selection clipboard 2>/dev/null)"
+        # What matters is that the Wayland text does not reach X11: the X
+        # side may still answer with an older X11 selection of its own
+        # (the earlier xclip may still own it), which leaks nothing.
+        X_READ=$(DISPLAY=":$XDISP" timeout 5 xclip -o -selection clipboard 2>/dev/null)
+        check "… an X11 application in the background does not read the clipboard" protected \
+            "$([ "$X_READ" = secret ] && echo leaked || echo protected)"
     fi
     stop
 else
@@ -945,6 +949,21 @@ if [ -x "$PREFS" ]; then
     read -r BW BH BX BY <<<"$BTN"
     read -r OX OY <<<"$(find_word "$OUT/110-prefs.png" Orientation)"
     echo "     (Apply ${BW}x${BH} at ${BX},${BY}; Orientation at ${OX:-?},${OY:-?})"
+    # Not found: what the screen shows, to tell a missing window from an
+    # OCR or layout difference (the CI's screenshots are not always at hand).
+    if [ -z "$OX" ] || [ "${BW:-1}" -le 1 ]; then
+        echo "     OCR of 110-prefs:"
+        convert "$OUT/110-prefs.png" -resize 200% -colorspace Gray png:- 2>/dev/null |
+            tesseract - - --psm 11 -l eng tsv 2>/dev/null |
+            awk -F'\t' 'NR > 1 && $12 != "" {printf "%s ", $12} END {print ""}' | fold -w 150 | sed 's/^/       /'
+        echo "     most frequent colors:"
+        convert "$OUT/110-prefs.png" -format %c histogram:info:- 2>/dev/null |
+            sort -rn | head -6 | sed 's/^/       /'
+        # The screenshot itself, small, as base64 between markers.
+        echo "     SCREENSHOT-BEGIN $(convert "$OUT/110-prefs.png" -resize 50% -colors 32 png:- | base64 -w0) SCREENSHOT-END"
+        echo "     prefs log:"
+        tail -15 "$OUT/prefs-gui.log" | sed 's/^/       /'
+    fi
     # rotate_portrait: opens the Orientation list, picks Portrait (both located
     # by OCR), moves the pointer away, then clicks the center of the Apply
     # button.
