@@ -2908,6 +2908,26 @@ const TABLE: &[Row] = &[
             "",
         ],
     ),
+    (
+        "Loading…",
+        [
+            "Chargement…",
+            "Wird geladen…",
+            "Caricamento…",
+            "Cargando…",
+            "A carregar…",
+        ],
+    ),
+    (
+        "Empty",
+        [
+            "Vide",
+            "Leer",
+            "Vuoto",
+            "Vacío",
+            "Vazio",
+        ],
+    ),
 ];
 
 // Tests of the table (uniqueness, completeness), of translation and its

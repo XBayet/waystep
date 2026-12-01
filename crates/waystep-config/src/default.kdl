@@ -84,6 +84,9 @@ workspaces 4
 // workspaces: the workspaces; themes: the themes (applied at once);
 // arrange-icons, iconify-all, hide-others: window operations, like Window
 // Maker's menu; save-session, clear-session, restart, exit: session.
+// pipe "Label" "program" "args"…: a submenu printed by a program each time
+// the menu opens (Window Maker's OPEN_PLMENU property-list format, or
+// format="kdl" for items written like these ones).
 // Saving the session when leaving through a shortcut or `quit` (the menu
 // asks anyway, through `exit`).
 save-session-on-exit #false

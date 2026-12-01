@@ -460,7 +460,16 @@ impl Waystep {
     }
 
     /// Root menu according to the configuration.
-    pub fn root_menu(&self) -> Menu {
+    pub fn root_menu(&mut self) -> Menu {
+        // Pipe menus: their programs run now, in the background; the
+        // submenus show the last results meanwhile.
+        self.refresh_pipe_menus();
+        self.build_root_menu()
+    }
+
+    /// The root menu from the configuration and the known pipe menu
+    /// results, without starting anything.
+    fn build_root_menu(&self) -> Menu {
         Menu {
             title: tr(&self.config.menu.title).into(),
             entries: self.menu_entries(&self.config.menu.items),
@@ -510,6 +519,30 @@ impl Waystep {
                 MenuItem::Restart => command(tr("Restart"), Command::Restart),
                 // The confirmation is a submenu (the menus are already
                 // dismissed by clicking outside): saving is opt-in.
+                MenuItem::Pipe {
+                    label,
+                    command,
+                    format,
+                } => {
+                    let entries = match self.pipes.results.get(&(command.clone(), *format)) {
+                        Some(items) if !items.is_empty() => self.menu_entries(items),
+                        Some(_) => vec![Entry {
+                            label: tr("Empty").into(),
+                            kind: EntryKind::Disabled,
+                        }],
+                        None => vec![Entry {
+                            label: tr("Loading…").into(),
+                            kind: EntryKind::Disabled,
+                        }],
+                    };
+                    Entry {
+                        label: tr(label).into(),
+                        kind: EntryKind::Submenu(Menu {
+                            title: tr(label).into(),
+                            entries,
+                        }),
+                    }
+                }
                 MenuItem::Exit => Entry {
                     label: tr("Exit").into(),
                     kind: EntryKind::Submenu(exit_menu()),
@@ -919,6 +952,46 @@ impl Waystep {
         let fit = (((out_h as f64 - th) / ih).floor().max(3.0)) as usize;
         let rows = menu.entries.len().min(fit);
         (w, (th + rows as f64 * ih).round() as i32, rows)
+    }
+
+    /// A pipe menu got a new result while the root menu may be open: the
+    /// root menu (first open menu with the root's title) is rebuilt, and
+    /// the open submenus are refreshed from it, level by level, matched by
+    /// title; each keeps its place, the sizes follow the new contents.
+    pub fn rebuild_open_root_menu(&mut self) {
+        let root = self.build_root_menu();
+        if self
+            .menus
+            .first()
+            .is_none_or(|m| m.menu.title != root.title)
+        {
+            return;
+        }
+        let mut fresh = root;
+        for level in 0..self.menus.len() {
+            let menu = fresh.clone();
+            let anchor = self.menus[level].rect.loc.to_f64();
+            let (w, h, rows) = self.fitted_menu_size(&menu, anchor);
+            let open = &mut self.menus[level];
+            open.menu = menu;
+            open.rect.size = (w, h).into();
+            open.rows = rows;
+            open.scroll = 0;
+            open.highlighted = open.highlighted.filter(|&i| i < open.menu.entries.len());
+            open.cache = None;
+            // The next level: the submenu with the same title as the open one.
+            let Some(next) = self.menus.get(level + 1).map(|m| m.menu.title.clone()) else {
+                break;
+            };
+            let sub = fresh.entries.iter().find_map(|e| match &e.kind {
+                EntryKind::Submenu(m) if m.title == next => Some(m.clone()),
+                _ => None,
+            });
+            match sub {
+                Some(m) => fresh = m,
+                None => break,
+            }
+        }
     }
 
     /// Closes all menus and stops auto-scrolling.

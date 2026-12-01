@@ -105,6 +105,7 @@ mod layout;
 mod menu;
 mod output_management;
 mod outputs;
+mod pipemenu;
 mod render;
 mod rows;
 mod screencopy;
