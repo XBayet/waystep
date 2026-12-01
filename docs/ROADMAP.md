@@ -148,7 +148,9 @@ Not planned in any pull request yet. Items 1 to 3 are needed for gate G3.
    (tap-to-click, natural scrolling, per-device acceleration), dock-app
    protocol v2 (scroll wheel, right click, theme colors, restart of a
    crashed dock-app), the `AppExit` sound and sounds for events Waystep
-   does not emit, then the other missing features above.
+   does not emit, the Displays page of `waystep-prefs` without
+   `gsettings-desktop-schemas` (content squeezed into a narrow column),
+   then the other missing features above.
 
 ## Deliberate equivalents
 
@@ -168,6 +170,6 @@ additions; not gaps.
 
 ## Tests
 
-318 unit tests, about 45 smoke checks and 383 end-to-end checks
+322 unit tests, 45 smoke checks and 384 end-to-end checks
 (`scripts/features.sh`) run under Xvfb in nested mode. The TTY backend has
 no automated test.
