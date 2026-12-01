@@ -4,7 +4,7 @@ Where Waystep stands against the milestones of its specification (v0.1,
 5 November 2026). Each milestone closes with a **gate**: a check done on
 the target machine, not in the test suite.
 
-*State on 27 November 2026: `main` plus the open pull requests #17–#26.*
+*State on 1 December 2026: `main`, with every pull request up to #27 merged.*
 
 ## Summary
 
@@ -47,7 +47,7 @@ smoke test under Xvfb, CI.
 
 - **G1** — *daily session possible in pure Wayland on the 4K screen*:
   **open.** Next step: start a session from a text console with
-  `waystep-session` (PR #25) on the Arch machine, then from the display
+  `waystep-session` on the Arch machine, then from the display
   manager.
 
 ### M2 · X11 and menus — features done, gate not verified
@@ -87,7 +87,7 @@ smoke test under Xvfb, CI.
 | Preferences (`waystep-prefs`, GTK 4 / libadwaita) | ✅ |
 | Session lock (`ext-session-lock`), idle (`ext-idle-notify`), hot corners | ✅ |
 | Screenshots (`wlr-screencopy`, grim) | ✅ Portal (xdg-desktop-portal-wlr) not tested |
-| Display-manager session entry | 🟡 PR #25 |
+| Display-manager session entry | ✅ `dist/waystep-session`, `dist/waystep.desktop` |
 | AUR package (PKGBUILD) | ❌ |
 
 ## Delivered beyond the specification
