@@ -1748,4 +1748,50 @@ check "set-backdrop off: workspace 2 falls back to the global image" "srgb(255,0
 check "set-backdrop off: the entry is gone from the file" 0 "$(grep -c "backdrop 2 " "$OUT/backdrop.kdl")"
 stop
 
+# --- Double-click delay, workspace slide, gradient title bars ----------------
+# `double-click-delay 150`: two clicks 300 ms apart on the title are two
+# single clicks, 60 ms apart a double click (the window shades).
+# `workspace-animation "slide"`: right after switching back to workspace 1,
+# its window is still on its way in from the left (its right edge, x 295,
+# not reached yet); a second later it is in place. Window Maker theme with
+# horizontal gradient title bars: red on the left, blue on the right.
+echo "== Double-click delay, workspace slide, gradient title bars"
+mkdir -p "$OUT/grad.themed"
+echo '{ FTitleBack = (hgradient, red, blue); UTitleBack = (hgradient, red, blue); }' >"$OUT/grad.themed/style"
+cat >"$OUT/finesse.kdl" <<KDL
+terminal "foot"
+balloons #false
+double-click-delay 150
+workspace-animation "slide"
+wm-theme "$OUT/grad.themed"
+workspaces "One" "Two"
+binds {
+    "Ctrl+Alt+Q" { quit; }
+    "Ctrl+Alt+1" { workspace 1; }
+    "Ctrl+Alt+2" { workspace 2; }
+}
+KDL
+start "$OUT/finesse.kdl" -c true
+client fin window --color 3a7d44
+wait_line fin "^configure" 5 >/dev/null; sleep 1
+shot 210-gradient
+# Red or blue dominant in a pixel.
+hue() { pixel "$1" "$2" "$3" | tr -d 'srgb()' | awk -F, '{ print ($1 > $3) ? "red" : "blue" }'; }
+check "gradient title bar: red on the left" red "$(hue 210-gradient 40 5)"
+check "… blue on the right" blue "$(hue 210-gradient 260 5)"
+xdotool mousemove 150 11 click --repeat 2 --delay 300 1; sleep 1
+shot 211-slow-clicks
+check "double-click-delay 150: two clicks 300 ms apart do not shade" "$GREEN" "$(pixel 211-slow-clicks 100 100)"
+xdotool mousemove 150 11 click --repeat 2 --delay 60 1; sleep 1
+shot 212-fast-clicks
+check "… two clicks 60 ms apart do" "$BG" "$(pixel 212-fast-clicks 100 100)"
+xdotool mousemove 150 11 click --repeat 2 --delay 60 1; sleep 1
+xdotool key --clearmodifiers ctrl+alt+2; sleep 1
+xdotool key --clearmodifiers ctrl+alt+1; shot 213-sliding
+check "workspace slide: the window is still coming in" "$BG" "$(pixel 213-sliding 295 100)"
+sleep 1
+shot 214-slid
+check "… and reaches its place" "$GREEN" "$(pixel 214-slid 295 100)"
+stop
+
 exit $fail

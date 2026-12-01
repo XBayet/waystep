@@ -108,6 +108,11 @@ pub struct Config {
     /// Focus on hover: delay (ms) before raising the window;
     /// 0 = it stays where it is.
     pub raise_delay: u32,
+    /// Longest interval (ms) between the two clicks of a double click
+    /// (title bars, dock, Clip, appicons): Window Maker's DoubleClickTime.
+    pub double_click_delay: u32,
+    /// Animation when switching workspaces.
+    pub workspace_animation: WorkspaceAnimation,
     /// Distance (pt) at which a moved window sticks to the edges of the
     /// usable area and of other windows; 0 = never.
     pub edge_resistance: u32,
@@ -134,6 +139,17 @@ pub struct Config {
     pub language: Language,
     /// Locale passed to the programs launched by Waystep.
     pub locale: Locale,
+}
+
+/// Animation when switching workspaces (`workspace-animation`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WorkspaceAnimation {
+    /// The new workspace shows at once (the default, like Window Maker).
+    #[default]
+    None,
+    /// The windows of the new workspace slide in from the side of the
+    /// switch (from the right when going to the next workspace).
+    Slide,
 }
 
 /// Desktop wallpaper of a workspace (Window Maker's per-workspace
@@ -1169,6 +1185,8 @@ impl Config {
             edge_snapping: true,
             focus_mode: FocusMode::Click,
             raise_delay: 0,
+            double_click_delay: 400,
+            workspace_animation: WorkspaceAnimation::None,
             edge_resistance: 10,
             edge_workspace_delay: 0,
             hot_corners: HotCorners::default(),
@@ -1354,6 +1372,18 @@ impl Config {
                 // lower bound is 0). `10_000`: the `_` separates the
                 // thousands for readability.
                 "raise-delay" => config.raise_delay = single_int(node, 0, 10_000)? as u32,
+                "double-click-delay" => {
+                    config.double_click_delay = single_int(node, 100, 2_000)? as u32
+                }
+                "workspace-animation" => {
+                    config.workspace_animation = match single_string(node)?.as_str() {
+                        "none" => WorkspaceAnimation::None,
+                        "slide" => WorkspaceAnimation::Slide,
+                        other => {
+                            return Err(invalid(other, "`none` or `slide` expected"));
+                        }
+                    }
+                }
                 "edge-resistance" => config.edge_resistance = single_int(node, 0, 64)? as u32,
                 "edge-workspace-delay" => {
                     config.edge_workspace_delay = single_int(node, 0, 10_000)? as u32
@@ -2338,6 +2368,18 @@ mod tests {
     /// Wallpapers: with or without a workspace number, replacement of a
     /// scope (last wins), rejection of anything malformed, and lookup by
     /// `backdrop_of` (the workspace entry in front of the global one).
+    #[test]
+    fn double_click_and_animation() {
+        let c = Config::parse("").unwrap();
+        assert_eq!(c.double_click_delay, 400);
+        assert_eq!(c.workspace_animation, WorkspaceAnimation::None);
+        let c = Config::parse("double-click-delay 250\nworkspace-animation \"slide\"").unwrap();
+        assert_eq!(c.double_click_delay, 250);
+        assert_eq!(c.workspace_animation, WorkspaceAnimation::Slide);
+        assert!(Config::parse("double-click-delay 50").is_err());
+        assert!(Config::parse("workspace-animation \"zoom\"").is_err());
+    }
+
     #[test]
     fn backdrops() {
         assert!(Config::parse("").unwrap().backdrops.is_empty());

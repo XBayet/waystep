@@ -383,6 +383,10 @@ fn import_settings(d: &Plist, im: &mut Import) {
         im.settings
             .push(format!("raise-delay {}", ms.clamp(0, 10_000)));
     }
+    if let Some(ms) = int("DoubleClickTime") {
+        im.settings
+            .push(format!("double-click-delay {}", ms.clamp(100, 2_000)));
+    }
     if let Some(px) = int("EdgeResistance") {
         im.settings
             .push(format!("edge-resistance {}", px.clamp(0, 64)));

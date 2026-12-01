@@ -1347,6 +1347,26 @@ fn focus_group(p: &Rc<Prefs>, page: &adw::PreferencesPage, config: &waystep_conf
     );
     push.set_subtitle(tr("Delay against the left or right edge; 0: never."));
     g.add(&push);
+    let dclick = spin(
+        tr("Double-click delay (ms)"),
+        100.0,
+        2_000.0,
+        10.0,
+        config.double_click_delay as f64,
+        0,
+    );
+    dclick.set_subtitle(tr(
+        "Longest interval between the two clicks on a title bar, a tile or an icon.",
+    ));
+    g.add(&dclick);
+    let slide = adw::SwitchRow::builder()
+        .title(tr("Slide between workspaces"))
+        .subtitle(tr(
+            "The windows of the new workspace slide in from the side.",
+        ))
+        .active(config.workspace_animation == waystep_config::WorkspaceAnimation::Slide)
+        .build();
+    g.add(&slide);
     let balloons = adw::SwitchRow::builder()
         .title(tr("Help balloons"))
         .subtitle(tr("Dock icon names and truncated titles, on hover."))
@@ -1376,6 +1396,7 @@ fn focus_group(p: &Rc<Prefs>, page: &adw::PreferencesPage, config: &waystep_conf
         (raise, "raise-delay"),
         (resistance, "edge-resistance"),
         (push, "edge-workspace-delay"),
+        (dclick, "double-click-delay"),
     ] {
         let pc = p.clone();
         row.connect_value_notify(move |r| {
@@ -1383,6 +1404,11 @@ fn focus_group(p: &Rc<Prefs>, page: &adw::PreferencesPage, config: &waystep_conf
             pc.commit(|e| e.set_int(key, v));
         });
     }
+    let pc = p.clone();
+    slide.connect_active_notify(move |r| {
+        let v = if r.is_active() { "slide" } else { "none" };
+        pc.commit(|e| e.set_strings("workspace-animation", &[v.into()]));
+    });
     for (row, key) in [(balloons, "balloons"), (attract, "clip-attract")] {
         let pc = p.clone();
         row.connect_active_notify(move |r| {

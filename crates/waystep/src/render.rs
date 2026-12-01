@@ -83,6 +83,7 @@ use smithay::{
                 memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement},
                 solid::SolidColorRenderElement,
                 surface::{render_elements_from_surface_tree, WaylandSurfaceRenderElement},
+                utils::{Relocate, RelocateRenderElement},
                 AsRenderElements, Kind,
             },
             ImportAll, ImportMem, Renderer,
@@ -122,6 +123,50 @@ render_elements! {
     Surface = WaylandSurfaceRenderElement<R>,
     Memory = MemoryRenderBufferRenderElement<R>,
     Solid = SolidColorRenderElement,
+    // The same three kinds, shifted (workspace slide animation).
+    SlidSurface = RelocateRenderElement<WaylandSurfaceRenderElement<R>>,
+    SlidMemory = RelocateRenderElement<MemoryRenderBufferRenderElement<R>>,
+    SlidSolid = RelocateRenderElement<SolidColorRenderElement>,
+}
+
+/// Duration of the workspace slide animation.
+const SLIDE: std::time::Duration = std::time::Duration::from_millis(180);
+
+/// Horizontal shift (logical) of the windows of a workspace being slid in,
+/// or `None` when no animation runs (it is cleared once over). Ease-out:
+/// fast at first, slowing down as the windows reach their place.
+fn slide_offset(state: &mut Waystep, width: i32) -> Option<i32> {
+    let (start, from) = state.workspace_slide?;
+    let t = start.elapsed().as_secs_f64() / SLIDE.as_secs_f64();
+    if t >= 1.0 {
+        state.workspace_slide = None;
+        return None;
+    }
+    let remaining = (1.0 - t).powi(3);
+    Some((f64::from(from * width) * remaining).round() as i32)
+}
+
+/// Shifts already built elements by `by` (physical pixels).
+fn shifted<R>(elements: Vec<WaystepElement<R>>, by: Point<i32, Physical>) -> Vec<WaystepElement<R>>
+where
+    R: Renderer + ImportAll + ImportMem,
+    R::TextureId: Send + Clone + 'static,
+{
+    elements
+        .into_iter()
+        .map(|e| match e {
+            WaystepElement::Surface(e) => WaystepElement::SlidSurface(
+                RelocateRenderElement::from_element(e, by, Relocate::Relative),
+            ),
+            WaystepElement::Memory(e) => WaystepElement::SlidMemory(
+                RelocateRenderElement::from_element(e, by, Relocate::Relative),
+            ),
+            WaystepElement::Solid(e) => WaystepElement::SlidSolid(
+                RelocateRenderElement::from_element(e, by, Relocate::Relative),
+            ),
+            other => other,
+        })
+        .collect()
 }
 
 /// Uploads a tiny-skia pixmap (premultiplied RGBA) into a memory buffer.
@@ -726,6 +771,10 @@ where
     let focused = state.focused_window().and_then(|w| toplevel_surface(&w));
     let windows: Vec<_> = state.space.elements().rev().cloned().collect();
     let (above, below) = windows.split_at(state.windows_above_dock());
+    // Workspace slide: the windows of the new workspace (not the
+    // omnipresent ones, which stay put) are drawn shifted.
+    let slide = slide_offset(state, out_geo.size.w)
+        .map(|dx| Point::<i32, Logical>::from((dx, 0)).to_physical_precise_round(scale));
     layer_elements(
         state,
         renderer,
@@ -735,6 +784,7 @@ where
         &mut elements,
     );
     for window in above {
+        let first = elements.len();
         window_elements(
             state,
             renderer,
@@ -744,6 +794,10 @@ where
             focused.as_ref(),
             &mut elements,
         );
+        if let Some(by) = slide.filter(|_| !window_data(window).borrow().omnipresent) {
+            let moved = shifted(elements.split_off(first), by);
+            elements.extend(moved);
+        }
     }
 
     layer_elements(state, renderer, output, Layer::Top, scale, &mut elements);
@@ -948,6 +1002,7 @@ where
     // The solid background (`CLEAR_COLOR`) is applied by the backend under
     // everything.
     for window in below {
+        let first = elements.len();
         window_elements(
             state,
             renderer,
@@ -957,6 +1012,10 @@ where
             focused.as_ref(),
             &mut elements,
         );
+        if let Some(by) = slide.filter(|_| !window_data(window).borrow().omnipresent) {
+            let moved = shifted(elements.split_off(first), by);
+            elements.extend(moved);
+        }
     }
     // Persistent desktop icons, behind the windows and in front of the
     // backdrop: same drawing as the miniaturized appicons (key = the

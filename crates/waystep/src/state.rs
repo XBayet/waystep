@@ -188,6 +188,10 @@ pub struct Waystep {
     pub miniaturized: Vec<Miniaturized>,
     /// Last click (instant and target), to recognize a double-click.
     pub last_click: Option<(std::time::Instant, ClickTarget)>,
+    /// Workspace switch being animated (`workspace-animation "slide"`):
+    /// start time, and the side the windows come in from (1: right, -1:
+    /// left). `None` once the animation is over.
+    pub workspace_slide: Option<(std::time::Instant, i32)>,
     /// Connected dock-apps (`waystep-dockapp-v1` protocol or XWayland).
     pub dockapps: Vec<crate::dockapp::DockApp>,
     /// Commands of the dock-apps launched at startup (state.kdl, otherwise configuration).
@@ -481,6 +485,7 @@ impl Waystep {
             dock,
             miniaturized: Vec::new(),
             last_click: None,
+            workspace_slide: None,
             dockapps: Vec::new(),
             dockapp_commands,
             dock_drag: None,

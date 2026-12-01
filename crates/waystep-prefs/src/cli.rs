@@ -42,6 +42,7 @@ Settings:
   theme next|brushed-metal|fedora|debian|ubuntu|mint|manjaro|arch
   xwayland true|false       edge-snapping true|false
   focus-mode click|sloppy   raise-delay <ms>     balloons true|false
+  double-click-delay <ms>   workspace-animation none|slide
   edge-resistance <pt>      edge-workspace-delay <ms>   clip-attract true|false
   hot-corner.top-left|top-right|bottom-left|bottom-right <action KDL>|none
   hot-corner.delay <ms>";
@@ -285,7 +286,14 @@ pub fn set(key: &str, values: &[String]) -> Result<(), String> {
         }
         // Positive integer settings, written under the setting's name. The
         // `u32` type annotated on `v` picks the instance of `number`.
-        "raise-delay" | "edge-resistance" | "edge-workspace-delay" => {
+        "workspace-animation" => {
+            let v = one(values, key)?;
+            if v != "none" && v != "slide" {
+                return Err(format!("workspace-animation: none or slide, not \"{v}\""));
+            }
+            editor.set_strings(key, &[v.to_owned()]).map_err(err)?;
+        }
+        "raise-delay" | "edge-resistance" | "edge-workspace-delay" | "double-click-delay" => {
             let v: u32 = number(one(values, key)?, key)?;
             editor.set_int(key, v.into()).map_err(err)?;
         }

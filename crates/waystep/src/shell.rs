@@ -79,9 +79,6 @@ use crate::{
     Waystep,
 };
 
-/// Maximum delay between the two clicks of a double-click.
-const DOUBLE_CLICK_MS: u128 = 400;
-
 /// A cached texture, together with the key that produced it.
 ///
 /// Drawing a titlebar or a tile is expensive (software rendering): the image
@@ -846,8 +843,10 @@ impl Waystep {
     /// boolean.
     fn is_double_click(&mut self, target: ClickTarget) -> bool {
         let now = Instant::now();
+        // Longest interval between the two clicks: `double-click-delay`.
+        let limit = u128::from(self.config.double_click_delay);
         let double = matches!(&self.last_click,
-            Some((t, prev)) if *prev == target && now.duration_since(*t).as_millis() <= DOUBLE_CLICK_MS);
+            Some((t, prev)) if *prev == target && now.duration_since(*t).as_millis() <= limit);
         self.last_click = if double { None } else { Some((now, target)) };
         double
     }
