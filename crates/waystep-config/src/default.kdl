@@ -84,6 +84,9 @@ workspaces 4
 // workspaces: the workspaces; themes: the themes (applied at once);
 // arrange-icons, iconify-all, hide-others: window operations, like Window
 // Maker's menu; save-session, clear-session, restart, exit: session.
+// Saving the session when leaving through a shortcut or `quit` (the menu
+// asks anyway, through `exit`).
+save-session-on-exit #false
 menu "Waystep" {
     item "Terminal" { terminal; }
     applications

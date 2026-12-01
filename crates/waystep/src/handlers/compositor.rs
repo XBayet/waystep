@@ -114,6 +114,10 @@ impl CompositorHandler for Waystep {
                     // window after; a window sent elsewhere takes no focus.
                     self.attributes_before_placement(&window);
                     self.place_new_window(&window);
+                    // Session restore: this may be the window of an
+                    // application re-launched by `restore_session` (the
+                    // saved state then overrides the placement).
+                    self.apply_restore(&window);
                     if self.attributes_after_placement(&window) {
                         self.focus_window(
                             Some(&window),

@@ -89,6 +89,10 @@ start() { # configuration file [waystep options…]
     # state.kdl (dock, workspace) from a previous section: deleted, unless
     # KEEP_STATE=1 (persistence test).
     [ "${KEEP_STATE:-0}" = 1 ] || rm -f "$(dirname "$config")/state.kdl"
+    # Same for the saved session: a section must not inherit the
+    # applications of the one before (the restore test keeps it with
+    # KEEP_STATE=1).
+    [ "${KEEP_STATE:-0}" = 1 ] || rm -f "$(dirname "$config")/session.kdl"
     "$BIN" --config "$config" --check-config >/dev/null || { ko "configuration $config"; exit 1; }
     RUST_LOG=${RUST_LOG:-waystep=debug} "$BIN" --config "$config" "$@" >"$OUT/waystep-$(basename "$config" .kdl).log" 2>&1 &
     WS=$!

@@ -120,6 +120,11 @@ pub struct Config {
     pub balloons: bool,
     /// The Clip attracts the appicons of applications launched on its workspace.
     pub clip_attract: bool,
+    /// Saving the session by leaving (bind or `quit`), the equivalent of
+    /// Window Maker's "Save session on exit": write `session.kdl` before
+    /// stopping. The menu keeps asking (its `Exit` submenu offers the
+    /// two choices explicitly).
+    pub save_session_on_exit: bool,
     /// Per-application attributes (Window Maker's "Attributes" inspector),
     /// in file order.
     pub apps: Vec<AppAttributes>,
@@ -1101,6 +1106,7 @@ impl Config {
             hot_corners: HotCorners::default(),
             balloons: true,
             clip_attract: false,
+            save_session_on_exit: false,
             apps: Vec::new(),
             language: Language::default(),
             locale: Locale::default(),
@@ -1238,6 +1244,7 @@ impl Config {
                 }
                 "balloons" => config.balloons = single_bool(node)?,
                 "clip-attract" => config.clip_attract = single_bool(node)?,
+                "save-session-on-exit" => config.save_session_on_exit = single_bool(node)?,
                 "hot-corners" => config.hot_corners = parse_hot_corners(node)?,
                 "app" => {
                     let attrs = parse_app(node)?;

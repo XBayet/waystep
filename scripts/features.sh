@@ -436,6 +436,40 @@ sleep 2
 if kill -0 "$WS" 2>/dev/null; then ko "Session → Exit → Save session and exit"; kill "$WS"; else ok "Session → Exit → Save session and exit"; fi
 WS=""
 
+# --- Session restore on startup --------------------------------------------
+# Where Window Maker restarts the saved applications: a window is open and
+# moved, the session saved by the menu, Waystep quit by the shortcut
+# (without saving: the saved file stays as it is), Waystep restarted with
+# the same configuration — the saved application is re-launched and put
+# back where it was. (The re-launched process writes to Waystep's log, not
+# to client-save.log: the check is on screen.)
+echo "== Session restore"
+rm -f "$OUT/session.kdl"
+KEEP_STATE=1 start "$OUT/menu.kdl" -c true
+client save window --title Restored --color 5050c0
+expect_line "session window open" save "^configure "
+sleep 1
+SESSION_BLUE="srgb(80,80,192)"
+# Alt+drag by (0, +400): away from the place smart placement gives, and
+# clear of the root menu opened at (600,400).
+xdotool keydown alt; drag 100 100 100 500; xdotool keyup alt
+shot 70a-session-moved
+check "window moved before saving" "$SESSION_BLUE" "$(pixel 70a-session-moved 50 470)"
+xdotool mousemove 600 400 click 3; sleep 1
+xdotool mousemove 630 521; sleep 1
+click 700 521
+sleep 1
+check "Save Session writes the application" 1 "$(grep -c 'waystep-testclient' "$OUT/session.kdl" 2>/dev/null)"
+stop
+KEEP_STATE=1 start "$OUT/menu.kdl" -c true
+sleep 3
+shot 70b-session-restored
+check "session restored: application launched again, at its place" "$SESSION_BLUE" "$(pixel 70b-session-restored 50 470)"
+check "… not where a new window would open" "$BG" "$(pixel 70b-session-restored 60 60)"
+stop
+pkill -f -- '--title Restored' 2>/dev/null
+rm -f "$OUT/session.kdl"
+
 # --- Workspaces and Clip -----------------------------------------------------
 # Three named workspaces. The workspace is switched by shortcut, by the Clip
 # arrows (tile under the dock logo), by the window list and by the

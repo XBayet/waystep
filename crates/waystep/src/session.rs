@@ -41,6 +41,109 @@ use crate::{shell, Waystep};
 use waystep_config::session::{Session, SessionApp};
 
 impl Waystep {
+    /// Leaves Waystep: optionally writes the session first, then stops
+    /// the event loop. The "default" path (a shortcut, a bind `quit`):
+    /// the `Exit` menu entry, for its part, asks and overrides.
+    pub fn quit(&mut self) {
+        if self.config.save_session_on_exit {
+            self.save_session();
+        }
+        self.loop_signal.stop();
+    }
+
+    /// Restores the saved session (`session.kdl`, written by "Save
+    /// Session" or by an exit with saving). Called once, with the startup
+    /// programs (`launch_startup_programs`, once XWayland is ready): one
+    /// process per distinct command line, each one tagged with the saved
+    /// placements of its windows, in order, so that they can be put back
+    /// where they were (`apply_restore`, called when a window is first
+    /// displayed). An application saved with three windows is launched
+    /// once, not three times.
+    ///
+    /// Returns the number of applications launched. A missing file starts
+    /// an empty session; a corrupt file is reported and ignored (the
+    /// compositor still starts).
+    ///
+    /// Known limit: a launcher that hands over to another process (a
+    /// shell script that `exec`s is fine, one that forks and exits is
+    /// not; single-instance applications that pass the request to a
+    /// running instance) gives windows whose pid is not the one launched:
+    /// they open, but where the placement policy puts them.
+    pub fn restore_session(&mut self) -> usize {
+        let Some(config) = self.config_path() else {
+            return 0;
+        };
+        let path = Session::path_for(&config);
+        let session = match Session::load(&path) {
+            Ok(s) => s,
+            Err(err) => {
+                tracing::warn!(%err, "unreadable session, ignored");
+                return 0;
+            }
+        };
+        let groups = group_by_command(session.apps);
+        if groups.is_empty() {
+            return 0;
+        }
+        tracing::info!(
+            count = groups.len(),
+            "restoring the session ({})",
+            path.display()
+        );
+        let mut launched = 0;
+        for (command, placements) in groups {
+            if let Some(pid) = crate::spawn(&command) {
+                self.pending_restore.push((pid, placements));
+                launched += 1;
+            } else {
+                tracing::warn!(?command, "session: cannot launch");
+            }
+        }
+        launched
+    }
+
+    /// Puts a newly displayed window back where its saved session entry
+    /// says — matched by the pid of its Wayland client (the pid recorded
+    /// when the process was spawned). Workspace, position, size, and
+    /// the miniaturized state; the saved workspace is approximate in
+    /// Window Maker too (an application may open several windows).
+    ///
+    /// Called from the first-content commit (`handlers/compositor.rs`),
+    /// right after the normal placement: `relocate` moves the window,
+    /// `move_to_workspace` files it away if the saved workspace is not
+    /// the current one.
+    pub fn apply_restore(&mut self, window: &Window) {
+        let Some(pid) = pid_of(window, &self.display_handle) else {
+            return;
+        };
+        let Some(idx) = self.pending_restore.iter().position(|(p, _)| *p == pid) else {
+            return;
+        };
+        // The next saved window of that process; the entry goes once all
+        // its windows are placed.
+        let app = self.pending_restore[idx].1.remove(0);
+        if self.pending_restore[idx].1.is_empty() {
+            self.pending_restore.remove(idx);
+        }
+        let serial = smithay::utils::SERIAL_COUNTER.next_serial();
+        if app.x != 0 || app.y != 0 {
+            self.relocate(window, Point::new(app.x, app.y));
+        }
+        // A zero size in the file means "keep the application's own".
+        if app.width > 0 && app.height > 0 {
+            restore_size(self, window, app.width, app.height);
+        }
+        if app.workspace != self.current_workspace {
+            self.move_to_workspace(window, app.workspace);
+        }
+        // Iconified when saved: only possible on the workspace being
+        // displayed (a window already filed on another workspace is
+        // hidden until its workspace is visited).
+        if app.miniaturized && self.workspace_of(window) == Some(self.current_workspace) {
+            self.miniaturize(window, serial);
+        }
+    }
+
     /// Miniaturizes every window of the current workspace (Window
     /// Maker's "Iconify All").
     ///
@@ -239,6 +342,37 @@ fn session_entry(
     })
 }
 
+/// Saved entries grouped by command line, in order of first appearance:
+/// one launch per distinct command, with the placements of its windows.
+pub fn group_by_command(apps: Vec<SessionApp>) -> Vec<(Vec<String>, Vec<SessionApp>)> {
+    let mut groups: Vec<(Vec<String>, Vec<SessionApp>)> = Vec::new();
+    for app in apps {
+        match groups.iter_mut().find(|(c, _)| *c == app.command) {
+            Some((_, placements)) => placements.push(app),
+            None => groups.push((app.command.clone(), vec![app])),
+        }
+    }
+    groups
+}
+
+/// Asks a client to take the given size, as the resize grab does: an X11
+/// window is resized at once, a Wayland one receives a `configure` (best
+/// effort, the application may refuse or clamp to its own limits).
+fn restore_size(state: &mut Waystep, window: &Window, width: i32, height: i32) {
+    let size = smithay::utils::Size::from((width, height));
+    if let Some(x) = window.x11_surface() {
+        let loc = state
+            .space
+            .element_location(window)
+            .unwrap_or_else(|| Point::new(0, 0));
+        let _ = x.configure(Rectangle::new(loc, size));
+        state.space.map_element(window.clone(), loc, true);
+    } else if let Some(xdg) = window.toplevel() {
+        xdg.with_pending_state(|s| s.size = Some(size));
+        xdg.send_pending_configure();
+    }
+}
+
 /// Command line of the client that owns the window, from `/proc`.
 ///
 /// The Wayland connection carries the client's pid; for a well-behaved
@@ -279,4 +413,42 @@ fn pid_of(
     let surface = shell::toplevel_surface(window)?;
     let client = surface.client()?;
     client.get_credentials(display).ok().map(|c| c.pid as u32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app(cmd: &str, x: i32) -> SessionApp {
+        SessionApp {
+            command: cmd.split(' ').map(str::to_owned).collect(),
+            x,
+            ..Default::default()
+        }
+    }
+
+    /// Three windows of one application: one launch, three placements in
+    /// order; a different command line is another launch.
+    #[test]
+    fn one_launch_per_command() {
+        let groups = group_by_command(vec![
+            app("foot", 1),
+            app("firefox", 2),
+            app("foot", 3),
+            app("foot -e htop", 4),
+            app("foot", 5),
+        ]);
+        let summary: Vec<(String, Vec<i32>)> = groups
+            .iter()
+            .map(|(c, p)| (c.join(" "), p.iter().map(|a| a.x).collect()))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("foot".to_owned(), vec![1, 3, 5]),
+                ("firefox".to_owned(), vec![2]),
+                ("foot -e htop".to_owned(), vec![4]),
+            ]
+        );
+    }
 }
