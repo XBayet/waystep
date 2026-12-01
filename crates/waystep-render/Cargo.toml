@@ -12,6 +12,6 @@ cosmic-text = "0.19"
 freedesktop-icons = "0.4"
 # Textures of Window Maker themes: XPM has its own reader (`icon.rs`),
 # the two other formats used by theme packs are decoded here.
-image = { version = "0.25", default-features = false, features = ["png", "tiff", "jpeg"] }
+image = { version = "0.25", default-features = false, features = ["png", "tiff", "jpeg", "webp"] }
 tracing.workspace = true
 waystep-config = { path = "../waystep-config" }

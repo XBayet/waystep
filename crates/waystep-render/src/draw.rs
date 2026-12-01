@@ -154,6 +154,15 @@ pub(crate) fn fill(p: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, c: Rgba) {
     }
 }
 
+/// A `w`×`h` pixmap filled with the gradient `g` (the desktop gradient,
+/// see [`Theme::desktop_gradient`]); `None` for an empty size.
+pub fn gradient_pixmap(g: &Gradient, w: u32, h: u32) -> Option<Pixmap> {
+    let mut p = Pixmap::new(w, h)?;
+    let first = g.colors.first().copied().unwrap_or(Rgba::rgb(0, 0, 0));
+    fill_texture(&mut p, (0.0, 0.0, w as f32, h as f32), first, Some(g));
+    Some(p)
+}
+
 /// Fills a rectangle with a gradient texture when there is one, otherwise
 /// with the flat color `c`.
 pub(crate) fn fill_texture(

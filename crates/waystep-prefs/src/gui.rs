@@ -637,6 +637,111 @@ fn confirm_screens(p: &Rc<Prefs>, wanted: Vec<outputs::Setting>, previous: Vec<o
     }
 }
 
+/// Dialog of the installed wallpapers, as thumbnails with their names; a
+/// click puts the image in the Wallpaper row (`row`) and applies it.
+fn wallpaper_gallery(anchor: &gtk::Button, row: adw::EntryRow) {
+    let found = waystep_prefs::wallpapers::installed();
+    let dialog = adw::Dialog::builder()
+        .title(tr("Installed wallpapers"))
+        .content_width(760)
+        .content_height(540)
+        .build();
+    let view = adw::ToolbarView::new();
+    view.add_top_bar(&adw::HeaderBar::new());
+    if found.is_empty() {
+        let status = adw::StatusPage::builder()
+            .icon_name("image-missing-symbolic")
+            .title(tr("No installed wallpaper found"))
+            .build();
+        view.set_content(Some(&status));
+    } else {
+        let flow = gtk::FlowBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .activate_on_single_click(true)
+            .homogeneous(true)
+            .min_children_per_line(2)
+            .max_children_per_line(6)
+            .row_spacing(12)
+            .column_spacing(12)
+            .margin_top(12)
+            .margin_bottom(12)
+            .margin_start(12)
+            .margin_end(12)
+            .valign(gtk::Align::Start)
+            .build();
+        for w in &found {
+            let picture = gtk::Picture::builder()
+                .width_request(192)
+                .height_request(108)
+                .content_fit(gtk::ContentFit::Cover)
+                .build();
+            let label = gtk::Label::builder()
+                .label(&w.name)
+                .ellipsize(gtk::pango::EllipsizeMode::End)
+                .max_width_chars(22)
+                .build();
+            let tile = gtk::Box::new(gtk::Orientation::Vertical, 4);
+            tile.append(&picture);
+            tile.append(&label);
+            tile.set_tooltip_text(Some(&w.path.to_string_lossy()));
+            flow.append(&tile);
+            load_thumbnail(&picture, w.path.clone());
+        }
+        let paths: Vec<std::path::PathBuf> = found.into_iter().map(|w| w.path).collect();
+        let d = dialog.clone();
+        flow.connect_child_activated(move |_, child| {
+            if let Some(path) = usize::try_from(child.index())
+                .ok()
+                .and_then(|i| paths.get(i))
+            {
+                row.set_text(&path.to_string_lossy());
+                row.emit_by_name::<()>("apply", &[]);
+            }
+            d.close();
+        });
+        let scroll = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .child(&flow)
+            .build();
+        view.set_content(Some(&scroll));
+    }
+    dialog.set_child(Some(&view));
+    dialog.present(Some(anchor));
+}
+
+/// Loads a small version of the image `path` into `picture`, off the main
+/// thread: gdk-pixbuf decodes at the reduced size (JPEG decodes directly
+/// at a fraction of its size), so a folder of 4K photos neither blocks the
+/// window nor fills the memory. A file gdk-pixbuf cannot read leaves the
+/// thumbnail empty.
+fn load_thumbnail(picture: &gtk::Picture, path: std::path::PathBuf) {
+    let picture = picture.downgrade();
+    glib::MainContext::default().spawn_local(async move {
+        let decoded = gio::spawn_blocking(move || {
+            let p = gtk::gdk_pixbuf::Pixbuf::from_file_at_scale(&path, 384, 216, true).ok()?;
+            Some((
+                p.read_pixel_bytes(),
+                p.width(),
+                p.height(),
+                p.rowstride(),
+                p.has_alpha(),
+            ))
+        })
+        .await;
+        let (Ok(Some((bytes, w, h, stride, alpha))), Some(picture)) = (decoded, picture.upgrade())
+        else {
+            return;
+        };
+        let format = if alpha {
+            gtk::gdk::MemoryFormat::R8g8b8a8
+        } else {
+            gtk::gdk::MemoryFormat::R8g8b8
+        };
+        let texture = gtk::gdk::MemoryTexture::new(w, h, format, &bytes, stride as usize);
+        picture.set_paintable(Some(&texture));
+    });
+}
+
 /// Translates an applied setting (`outputs::Setting`, protocol vocabulary)
 /// into an `output` block of the configuration (`OutputConfig`), starting
 /// from the existing block if there is one. The rotation goes through its
@@ -1189,6 +1294,13 @@ fn windows_page(p: &Rc<Prefs>) -> gtk::Widget {
     choose.set_tooltip_text(Some(tr("Choose an image file…")));
     choose.add_css_class("flat");
     wall.add_suffix(&choose);
+    // Thumbnails of the wallpapers installed by the distribution and the
+    // desktops (`wallpapers.rs`).
+    let gallery = gtk::Button::from_icon_name("view-grid-symbolic");
+    gallery.set_valign(gtk::Align::Center);
+    gallery.set_tooltip_text(Some(tr("Installed wallpapers…")));
+    gallery.add_css_class("flat");
+    wall.add_suffix(&gallery);
     g.add(&wall);
     let hint = gtk::Label::new(Some(tr(
         "Image for every workspace (PNG, JPEG, SVG, XPM…), scaled to cover the screen; empty for none. One per workspace: backdrop N \"path\" in the configuration.",
@@ -1197,6 +1309,23 @@ fn windows_page(p: &Rc<Prefs>) -> gtk::Widget {
     hint.set_xalign(0.0);
     hint.set_wrap(true);
     g.add(&hint);
+    // Without an image: the gradient in the distribution's colors (the
+    // default) or the plain color (`background`).
+    let gradient = adw::SwitchRow::builder()
+        .title(tr("Gradient in the distribution's colors"))
+        .subtitle(tr(
+            "Behind a workspace without an image; otherwise the plain background color.",
+        ))
+        .active(config.background == waystep_config::Background::Gradient)
+        .build();
+    g.add(&gradient);
+    let pc = p.clone();
+    gradient.connect_active_notify(move |r| {
+        let v = if r.is_active() { "gradient" } else { "plain" };
+        pc.commit(|e| e.set_strings("background", &[v.into()]));
+    });
+    let row = wall.clone();
+    gallery.connect_clicked(move |button| wallpaper_gallery(button, row.clone()));
     let pc = p.clone();
     wall.connect_apply(move |row| {
         let text = row.text().trim().to_owned();
