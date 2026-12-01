@@ -126,7 +126,7 @@ impl Waystep {
     pub fn run_action(&mut self, action: Action) {
         match action {
             Action::Terminal => {
-                let cmd = self.config.terminal.clone();
+                let cmd = self.config.terminal_command().command;
                 crate::spawn(&cmd);
             }
             Action::Spawn(cmd) => {
