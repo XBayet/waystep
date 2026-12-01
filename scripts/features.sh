@@ -948,6 +948,8 @@ if [ -x "$PREFS" ]; then
         echo "     most frequent colors:"
         convert "$OUT/110-prefs.png" -format %c histogram:info:- 2>/dev/null |
             sort -rn | head -6 | sed 's/^/       /'
+        # The screenshot itself, small, as base64 between markers.
+        echo "     SCREENSHOT-BEGIN $(convert "$OUT/110-prefs.png" -resize 50% -colors 32 png:- | base64 -w0) SCREENSHOT-END"
         echo "     prefs log:"
         tail -15 "$OUT/prefs-gui.log" | sed 's/^/       /'
     fi
