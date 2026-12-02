@@ -185,9 +185,10 @@ impl Session {
         text
     }
 
-    /// Writes the file (atomic replacement, like `state.kdl`).
+    /// Writes the file (atomic replacement, like `state.kdl`), always
+    /// owner-only: the command lines may carry secrets.
     pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
-        crate::edit::write_atomic(path, &self.to_kdl())
+        crate::edit::write_private(path, &self.to_kdl())
     }
 }
 

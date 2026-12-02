@@ -571,6 +571,19 @@ impl ConfigEditor {
 /// `pub(crate)`: usable by `state.rs`, but not exported outside the
 /// library.
 pub(crate) fn write_atomic(path: &Path, text: &str) -> Result<(), ConfigError> {
+    write_atomic_mode(path, text, false)
+}
+
+/// [`write_atomic`] for a file that must stay private whatever it was
+/// before: written owner-only (`0600`) every time, so that a file created
+/// readable by all by an older version is tightened on its next write.
+/// For `session.kdl`, whose command lines may carry secrets.
+pub(crate) fn write_private(path: &Path, text: &str) -> Result<(), ConfigError> {
+    write_atomic_mode(path, text, true)
+}
+
+/// Body of [`write_atomic`] and [`write_private`].
+fn write_atomic_mode(path: &Path, text: &str, private: bool) -> Result<(), ConfigError> {
     // `use` placed inside the function: the `Write` trait (which provides
     // `write_all`) is imported only here. In Rust, a trait method can
     // only be called if the trait is in scope.
@@ -653,8 +666,8 @@ pub(crate) fn write_atomic(path: &Path, text: &str) -> Result<(), ConfigError> {
         // saved session hold command lines, which may carry secrets. An
         // existing file keeps its own permissions.
         file.set_permissions(match &old_permissions {
-            Some(p) => p.clone(),
-            None => std::fs::Permissions::from_mode(0o600),
+            Some(p) if !private => p.clone(),
+            _ => std::fs::Permissions::from_mode(0o600),
         })?;
         file.write_all(text.as_bytes())?;
         file.sync_all()?;
@@ -811,6 +824,26 @@ mod tests {
     /// A file written for the first time (no previous version to inherit
     /// the permissions of) is owner-only: the configuration and the saved
     /// session carry command lines, which may hold secrets.
+    #[test]
+    fn private_file_is_tightened() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("waystep-private-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("session.kdl");
+        // Written readable by all by an older version.
+        std::fs::write(&target, "old").unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).unwrap();
+        write_private(&target, "app \"foot\"\n").unwrap();
+        let mode = std::fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        // An ordinary write keeps the permissions it finds.
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o640)).unwrap();
+        write_atomic(&target, "x").unwrap();
+        let mode = std::fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o640);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn first_write_is_owner_only() {
         use std::os::unix::fs::PermissionsExt;
