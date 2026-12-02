@@ -35,7 +35,6 @@ use std::path::Path;
 
 use waystep_config::plist::{self, Plist};
 
-use crate::icon::parse_xpm;
 use crate::theme::{Gradient, GradientDirection, Rgba, Theme};
 
 /// Loads a Window Maker theme and maps it onto Waystep's [`Theme`].
@@ -392,36 +391,24 @@ fn named_color(name: &str) -> Option<Rgba> {
 /// Average of the *opaque* pixels of an image referenced by a texture.
 ///
 /// Window Maker themes mostly reference XPM images (a text format, read
-/// by [`parse_xpm`]), but older theme packs use TIFF and recent ones
+/// by [`crate::icon::parse_xpm`]), but older theme packs use TIFF and recent ones
 /// PNG: the `image` crate decodes those two formats. The average is the
 /// same as for gradients (per channel, opaque pixels only), since
 /// Waystep draws a texture as one representative color.
 fn image_average(dir: &Path, file: &str) -> Option<Rgba> {
-    let path = dir.join(file);
-    // XPM first: one text read, no image decoder involved. A file that
-    // exists but is not a valid XPM falls through to the decoders below.
-    if let Ok(text) = std::fs::read_to_string(&path) {
-        if let Some(p) = parse_xpm(&text) {
-            // `demultiply()` undoes the premultiplication tiny-skia
-            // stores, giving the true RGB; its accessors return f32
-            // values in 0..1, scaled back to 0..255 here.
-            return Some(average(p.pixels().iter().filter(|c| c.alpha() > 0).map(
-                |c| {
-                    let c = c.demultiply();
-                    Rgba(c.red(), c.green(), c.blue(), 255)
-                },
-            )));
-        }
-    }
-    // Binary image (TIFF, PNG…). `image::open` guesses the format from
-    // the file's content; only the formats compiled in (`png`, `tiff`
-    // features) are recognized.
-    let img = image::open(&path).ok()?.to_rgba8();
-    Some(average(
-        img.pixels()
-            .filter(|p| p[3] > 0)
-            .map(|p| Rgba(p[0], p[1], p[2], 255)),
-    ))
+    // `open_image` reads every format (XPM, SVG, PNG, TIFF…) within the
+    // bounds of a third-party image (`Bounds::IMAGE`): a theme pack is
+    // downloaded, its pictures may be hostile.
+    let p = crate::icon::open_image(&dir.join(file))?;
+    // `demultiply()` undoes the premultiplication tiny-skia stores, giving
+    // the true RGB; its accessors return f32 values in 0..1, scaled back
+    // to 0..255 here.
+    Some(average(p.pixels().iter().filter(|c| c.alpha() > 0).map(
+        |c| {
+            let c = c.demultiply();
+            Rgba(c.red(), c.green(), c.blue(), 255)
+        },
+    )))
 }
 
 /// Relative luminance of a color (Rec. 709 weights, sRGB gamma undone).

@@ -244,7 +244,7 @@ pub fn load(name: &str, size_px: u32) -> Option<Pixmap> {
 /// drawing's longest side to `size_px` is computed, then resvg draws
 /// directly at that scale (no loss of sharpness).
 fn load_svg(path: &Path, size_px: u32) -> Option<Pixmap> {
-    svg_at(&std::fs::read(path).ok()?, size_px)
+    svg_at(&read_capped(path, Bounds::ICON.file)?, size_px)
 }
 
 /// Rasterizes SVG `data` so that its longest side measures `size_px`.
@@ -259,7 +259,7 @@ fn svg_at(data: &[u8], size_px: u32) -> Option<Pixmap> {
         (ts.width() * k).round().max(1.0) as u32,
         (ts.height() * k).round().max(1.0) as u32,
     );
-    if w > MAX_IMAGE_DIM || h > MAX_IMAGE_DIM {
+    if !Bounds::ICON.fits(w, h) {
         return None;
     }
     let mut p = Pixmap::new(w, h)?;
@@ -301,50 +301,94 @@ fn scale_to(src: Pixmap, size_px: u32) -> Option<Pixmap> {
 /// Loads a PNG and scales it if its longest side does not already measure
 /// `size_px`.
 fn load_raster(path: &Path, size_px: u32) -> Option<Pixmap> {
-    scale_to(load_png_bounded(path)?, size_px)
+    let data = read_capped(path, Bounds::ICON.file)?;
+    scale_to(png_bounded(&data, Bounds::ICON)?, size_px)
 }
 
-/// Largest side and most pixels accepted for a decoded image.
+/// Limits on an image read from a file.
 ///
-/// The files come from third parties (an icon of a `.desktop` entry, a
-/// theme pack, a shared wallpaper): without a bound, a `100000×100000`
-/// header would have the decoder allocate ~40 GiB before writing a single
-/// pixel (a "decompression bomb"). A 4K wallpaper is 8 Mpixels; 16× that
-/// leaves a large margin.
-const MAX_IMAGE_DIM: u32 = 16_384;
-const MAX_IMAGE_PIXELS: u64 = 268_435_456; // 268 Mpixels = 1 GiB of RGBA
+/// The files come from third parties — the icon of a `.desktop` entry
+/// (exported by a sandboxed application), a theme pack, a shared
+/// wallpaper — and a header is a claim, not a guarantee: without bounds a
+/// `100000×100000` PNG would have the decoder allocate ~40 GiB before
+/// writing a single pixel (a "decompression bomb"), and a multi-gigabyte
+/// "icon" would be read whole into memory.
+#[derive(Debug, Clone, Copy)]
+pub struct Bounds {
+    /// Longest side, in pixels.
+    pub dim: u32,
+    /// Most pixels (width × height).
+    pub pixels: u64,
+    /// Largest file, in bytes.
+    pub file: u64,
+}
 
-/// Reads the dimensions declared in a PNG header (signature + IHDR chunk),
-/// without decoding the image. `None` when the file is not a PNG.
-fn png_dimensions(path: &Path) -> Option<(u32, u32)> {
+impl Bounds {
+    /// Icons (dock, menus, appicons): drawn at 64 pt, 192 px at most at
+    /// scale 3; the largest themed icons are 1024 px. 4096 px and 16
+    /// Mpixels (64 MiB of RGBA) leave a wide margin while keeping a hostile
+    /// icon cheap — icons are decoded on the compositor's main thread.
+    pub const ICON: Bounds = Bounds {
+        dim: 4096,
+        pixels: 16 << 20,
+        file: 16 << 20,
+    };
+    /// Wallpapers and theme textures: an 8K photo is 33 Mpixels; 64
+    /// Mpixels (256 MiB of RGBA) and 16384 px per side cover it, and a
+    /// 128 MiB file covers an uncompressed 8K PNG.
+    pub const IMAGE: Bounds = Bounds {
+        dim: 16_384,
+        pixels: 64 << 20,
+        file: 128 << 20,
+    };
+
+    /// Whether a `w`×`h` image fits.
+    fn fits(self, w: u32, h: u32) -> bool {
+        w <= self.dim && h <= self.dim && u64::from(w) * u64::from(h) <= self.pixels
+    }
+}
+
+/// The bytes of `path`, `None` when it cannot be read or is larger than
+/// `max` bytes (checked on the file's size before reading, and again on
+/// what is read, in case the file grows meanwhile).
+fn read_capped(path: &Path, max: u64) -> Option<Vec<u8>> {
     use std::io::Read;
-    let mut head = [0u8; 24];
-    std::fs::File::open(path).ok()?.read_exact(&mut head).ok()?;
-    if &head[0..8] != b"\x89PNG\r\n\x1a\n" || &head[12..16] != b"IHDR" {
+    let file = std::fs::File::open(path).ok()?;
+    if file.metadata().ok()?.len() > max {
+        return None;
+    }
+    let mut data = Vec::new();
+    file.take(max + 1).read_to_end(&mut data).ok()?;
+    (data.len() as u64 <= max).then_some(data)
+}
+
+/// Dimensions declared in a PNG header (signature + IHDR chunk), without
+/// decoding the image. `None` when the data is not a PNG.
+fn png_dimensions(data: &[u8]) -> Option<(u32, u32)> {
+    if data.len() < 24 || &data[0..8] != b"\x89PNG\r\n\x1a\n" || &data[12..16] != b"IHDR" {
         return None;
     }
     Some((
-        u32::from_be_bytes(head[16..20].try_into().ok()?),
-        u32::from_be_bytes(head[20..24].try_into().ok()?),
+        u32::from_be_bytes(data[16..20].try_into().ok()?),
+        u32::from_be_bytes(data[20..24].try_into().ok()?),
     ))
 }
 
-/// `Pixmap::load_png`, preceded by a check of the dimensions the file
-/// declares, so that a bomb header is refused before any allocation.
-fn load_png_bounded(path: &Path) -> Option<Pixmap> {
-    if let Some((w, h)) = png_dimensions(path) {
-        if w > MAX_IMAGE_DIM || h > MAX_IMAGE_DIM || u64::from(w) * u64::from(h) > MAX_IMAGE_PIXELS
-        {
-            return None;
-        }
+/// A PNG decoded by tiny-skia, after a check of the dimensions it
+/// declares: a bomb header is refused before any allocation.
+fn png_bounded(data: &[u8], bounds: Bounds) -> Option<Pixmap> {
+    let (w, h) = png_dimensions(data)?;
+    if !bounds.fits(w, h) {
+        return None;
     }
-    Pixmap::load_png(path).ok()
+    Pixmap::decode_png(data).ok()
 }
 
 /// Loads an XPM3 (text bitmap icon, common in X11 and in dockapps) and
 /// scales it like the other bitmaps.
 fn load_xpm(path: &Path, size_px: u32) -> Option<Pixmap> {
-    scale_to(parse_xpm(&std::fs::read_to_string(path).ok()?)?, size_px)
+    let text = String::from_utf8(read_capped(path, Bounds::ICON.file)?).ok()?;
+    scale_to(parse_xpm(&text)?, size_px)
 }
 
 /// XPM color: `None` (transparent), `#RGB`/`#RRGGBB` or a short common color
@@ -410,7 +454,10 @@ pub fn parse_xpm(text: &str) -> Option<Pixmap> {
     // third-party .desktop, a theme pack): the palette length and the
     // characters-per-pixel are bounded, so that a huge `ncolors` cannot
     // turn `with_capacity` into an allocation the machine cannot honor.
-    if w == 0 || h == 0 || cpp == 0 || cpp > 8 || ncolors > 65_536 || w * h > 4_194_304 {
+    // `checked_mul`: two huge sides could otherwise wrap around to a small
+    // product (and panic in a debug build).
+    let pixels = w.checked_mul(h)?;
+    if w == 0 || h == 0 || cpp == 0 || cpp > 8 || ncolors > 65_536 || pixels > 4_194_304 {
         return None;
     }
     // Palette: sequence of `cpp` characters → color.
@@ -499,29 +546,30 @@ pub fn scaled(src: &Pixmap, px: u32) -> Pixmap {
 ///   form here (each channel multiplied by the alpha, exactly what
 ///   `emulate-app-icon` does on `_NET_WM_ICON`).
 pub fn open_image(path: &Path) -> Option<Pixmap> {
+    // One bounded read; every decoder below works on these bytes.
+    let data = read_capped(path, Bounds::IMAGE.file)?;
+    let bounds = Bounds::IMAGE;
     // XPM first. A JPEG read as text just fails (not valid UTF-8), which
     // falls through to the binary decoders below — the same order as
     // `wmtheme.rs` for the textures of Window Maker themes.
-    if let Ok(text) = std::fs::read_to_string(path) {
-        if let Some(p) = parse_xpm(&text) {
+    if let Ok(text) = std::str::from_utf8(&data) {
+        if let Some(p) = parse_xpm(text) {
             return Some(p);
         }
     }
-    // Vector format: the SVG file re-read as bytes, rendered at its own
-    // size (the callers scale later — `cover` for the backdrops).
+    // Vector format, rendered at its own size (the callers scale later —
+    // `cover` for the backdrops).
     if path
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("svg"))
     {
-        let data = std::fs::read(path).ok()?;
         let tree = usvg::Tree::from_data(&data, &usvg::Options::default()).ok()?;
         let ts = tree.size();
         let w = ts.width().round().max(1.0) as u32;
         let h = ts.height().round().max(1.0) as u32;
-        // A declared size is a claim, not a guarantee: bounded like the
-        // other formats (see MAX_IMAGE_DIM).
-        if w > MAX_IMAGE_DIM || h > MAX_IMAGE_DIM {
+        // A declared size is a claim, not a guarantee.
+        if !bounds.fits(w, h) {
             return None;
         }
         let mut p = Pixmap::new(w, h)?;
@@ -533,19 +581,27 @@ pub fn open_image(path: &Path) -> Option<Pixmap> {
         return Some(p);
     }
     // PNG without a detour through the `image` crate (dimensions checked
-    // first, see [`load_png_bounded`]).
-    if let Some(p) = load_png_bounded(path) {
-        return Some(p);
+    // first, see [`png_bounded`]).
+    if let Some((w, h)) = png_dimensions(&data) {
+        if !bounds.fits(w, h) {
+            return None;
+        }
+        if let Ok(p) = Pixmap::decode_png(&data) {
+            return Some(p);
+        }
+        // A PNG tiny-skia cannot read: the `image` crate below may.
     }
     // Binary formats compiled into the `image` crate (JPEG, TIFF…), with
     // the same limits as the PNG path.
-    let mut reader = image::ImageReader::open(path).ok()?;
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(&data[..]))
+        .with_guessed_format()
+        .ok()?;
     let mut limits = image::Limits::default();
-    limits.max_image_width = Some(MAX_IMAGE_DIM);
-    limits.max_image_height = Some(MAX_IMAGE_DIM);
-    limits.max_alloc = Some(MAX_IMAGE_PIXELS * 4);
+    limits.max_image_width = Some(bounds.dim);
+    limits.max_image_height = Some(bounds.dim);
+    limits.max_alloc = Some(bounds.pixels * 4);
     reader.limits(limits);
-    let img = reader.with_guessed_format().ok()?.decode().ok()?.to_rgba8();
+    let img = reader.decode().ok()?.to_rgba8();
     let (w, h) = (img.width(), img.height());
     let mut out = Pixmap::new(w, h)?;
     for (out_px, p) in out.pixels_mut().iter_mut().zip(img.pixels()) {
@@ -670,6 +726,39 @@ mod tests {
         .unwrap();
         assert!(open_image(&ok).is_some());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A PNG header claiming 100000×100000 is refused without decoding
+    /// (a real one would ask ~40 GiB); the file cap refuses a file larger
+    /// than the bound before reading it.
+    #[test]
+    fn png_bomb_and_big_file_are_refused() {
+        let dir = temp_dir("pngbomb");
+        // Signature + IHDR header with absurd dimensions; no pixel data.
+        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+        png.extend_from_slice(&100_000u32.to_be_bytes());
+        png.extend_from_slice(&100_000u32.to_be_bytes());
+        png.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+        let bomb = dir.join("bomb.png");
+        std::fs::write(&bomb, &png).unwrap();
+        assert!(open_image(&bomb).is_none());
+        assert!(load_raster(&bomb, 64).is_none());
+        // An icon above the icon bounds but within the wallpaper ones.
+        assert!(!Bounds::ICON.fits(8192, 8192));
+        assert!(Bounds::IMAGE.fits(7680, 4320));
+        // File cap.
+        let big = dir.join("big.xpm");
+        std::fs::write(&big, vec![b' '; 1024]).unwrap();
+        assert!(read_capped(&big, 1023).is_none());
+        assert_eq!(read_capped(&big, 1024).map(|d| d.len()), Some(1024));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Two huge XPM sides whose product wraps around `usize` are refused.
+    #[test]
+    fn xpm_wrapping_size_is_refused() {
+        let wrap = format!("\"{} 4 1 1\"", (1usize << 62) + 2);
+        assert!(parse_xpm(&wrap).is_none());
     }
 
     #[test]
