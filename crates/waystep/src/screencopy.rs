@@ -465,7 +465,11 @@ fn write_region(
         return false;
     }
     // The buffer numbers (`offset`, `stride`, `width`, `height`) come from
-    // the client, which may make them hostile: everything is computed in
+    // the client. Smithay already validates them when the buffer is
+    // created (`wl_shm_pool.create_buffer`: offset not negative, stride
+    // wide enough, stride × height within `i32` and within the pool);
+    // this check is defense in depth, in case that changes: everything is
+    // computed in
     // `u64` with checked operations, so that a product that wraps around
     // `i32` cannot slip past the check and index the buffer out of its
     // bounds. The last byte written is at
