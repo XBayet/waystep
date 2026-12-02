@@ -48,10 +48,13 @@ pub fn add_own_folder_to_path() {
 }
 
 /// Whether a folder may be put first in the `PATH` (or used to resolve a
-/// program name): owned by the current user, and not writable by the group
-/// or the others. A folder that someone else can write to would let them
-/// shadow any program Waystep starts (`waystep-prefs`, a terminal, a
-/// dock-app…) with one of their own.
+/// program name): owned by the current user, not writable by the others,
+/// and writable by its group only when that group is the user's own
+/// private group (the usual setup with a `002` umask, Debian or Ubuntu:
+/// every user has a group of the same name with no other member). A folder
+/// that someone else can write to would let them shadow any program
+/// Waystep starts (`waystep-prefs`, a terminal, a dock-app…) with one of
+/// their own.
 ///
 /// Installation folders (`/usr/bin`, owned by root) fail the ownership
 /// test — but they are already in the `PATH`, where [`path_with`] skips
@@ -62,9 +65,41 @@ pub(crate) fn safe_for_path(dir: &Path) -> bool {
     let Ok(meta) = std::fs::metadata(dir) else {
         return false;
     };
+    let mode = meta.permissions().mode();
     meta.is_dir()
         && meta.uid() == unsafe { libc::getuid() }
-        && meta.permissions().mode() & 0o022 == 0
+        && mode & 0o002 == 0
+        && (mode & 0o020 == 0 || private_group(meta.gid()))
+}
+
+/// Whether `gid` is the current user's private group: their primary
+/// group, named like them, with no member listed besides.
+///
+/// `getpwuid` and `getgrgid` return pointers into static buffers of the C
+/// library; they are read at once, on the thread that called them (the
+/// main thread: startup and spawning).
+fn private_group(gid: u32) -> bool {
+    use std::ffi::CStr;
+    // SAFETY: the pointers are checked for null and read immediately,
+    // before any other call that could reuse the C library's buffers.
+    unsafe {
+        let uid = libc::getuid();
+        if gid != libc::getgid() {
+            return false;
+        }
+        let pw = libc::getpwuid(uid);
+        if pw.is_null() {
+            return false;
+        }
+        let user = CStr::from_ptr((*pw).pw_name).to_owned();
+        let gr = libc::getgrgid(gid);
+        if gr.is_null() {
+            return false;
+        }
+        let group = CStr::from_ptr((*gr).gr_name);
+        let members = (*gr).gr_mem;
+        group == user.as_c_str() && (members.is_null() || (*members).is_null())
+    }
 }
 
 /// `PATH` with `dir` first, or `None` when `dir` is already one of its
@@ -155,9 +190,14 @@ mod tests {
         // Writable by the others: not safe.
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).unwrap();
         assert!(!safe_for_path(&dir));
-        // Group-writable only: not safe either.
+        // Writable by the group: safe only when it is the user's private
+        // group (the folder gets the user's primary group here).
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o770)).unwrap();
+        let gid = std::os::unix::fs::MetadataExt::gid(&std::fs::metadata(&dir).unwrap());
+        assert_eq!(safe_for_path(&dir), private_group(gid));
+        // Readable by the group only (0750): safe.
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o750)).unwrap();
-        assert!(!safe_for_path(&dir));
+        assert!(safe_for_path(&dir));
         // A file, whatever its mode: only folders may be promoted.
         let file = dir.join("file");
         std::fs::write(&file, b"x").unwrap();

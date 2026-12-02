@@ -188,8 +188,9 @@ pub fn listen(event_loop: &mut EventLoop<'static, CalloopData>, state: &mut Ways
     // owner-only *from birth*: between the bind and the `chmod` below
     // there would otherwise be a window where the permissions depend on
     // the umask and another process of the same session could connect.
-    // `umask` is process-global: `listen` runs at startup, before any
-    // thread is started (see `add_own_folder_to_path`, same constraint).
+    // `umask` is process-global: a file another thread created in the
+    // meantime (in TTY mode, the `dbus-update-activation-environment`
+    // helper is already running) would only get stricter permissions.
     // The `PermissionsExt` trait adds `from_mode` to permissions: this is
     // how Rust exposes Unix-specific functions.
     let old_umask = unsafe { libc::umask(0o077) };

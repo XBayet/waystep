@@ -627,7 +627,7 @@ mod tests {
         assert!(parse(&dicts).is_err());
     }
 
-    /// Realistic excerpt of a `WMState`: nested dictionaries, arrays, bare    /// Realistic excerpt of a `WMState`: nested dictionaries, arrays, bare
+    /// Realistic excerpt of a `WMState`: nested dictionaries, arrays, bare
     /// and quoted strings, final `;` omitted, tabs, a `/* */` comment and
     /// binary data. The `r###"…"###` is a "raw" string: neither `\` nor `"`
     /// is interpreted in it.
