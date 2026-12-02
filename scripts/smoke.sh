@@ -69,7 +69,9 @@ for i in 3 5 6 7 8 9 10 11; do
     check "dock-app in tile $i: screen shown" "$LCD" "$(pixel 01-startup 1224 $((64 * i + 8)))"
 done
 check "dock-app in tile 12: second column" "$LCD" "$(pixel 01-startup 1160 8)"
-check "dock order: the calendar is in tile 4" "srgb(196,58,48)" "$(pixel 01-startup 1224 264)"
+# The red header of the calendar, sampled above its text: the weekday
+# name changes width (WEDNESDAY reaches x 1224 at y 264).
+check "dock order: the calendar is in tile 4" "srgb(196,58,48)" "$(pixel 01-startup 1224 262)"
 # A click on the calendar (the "date" dock-app) is forwarded to it: it
 # replaces its red banner with the month grid, hence the LCD screen at the
 # point that used to be red.
