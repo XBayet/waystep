@@ -2073,45 +2073,98 @@ pub fn parse_menu_fragment(text: &str) -> Result<Vec<MenuItem>, ConfigError> {
     }
 }
 
-/// Deepest `{`, `[` or `(` nesting of `text`, double-quoted strings and
-/// `//` line comments excluded. A conservative measure of how deep the
-/// KDL parser will have to recurse: overcounting only makes a legal input
-/// fail early with a clear error instead of an overflow.
+/// Deepest `{` nesting of `text`, read as KDL v2 so that braces inside
+/// strings and comments do not count: an **upper bound** of how deep the
+/// KDL parser will recurse (children blocks are its only nesting).
+///
+/// The bound must hold for any input the parser accepts, hostile ones
+/// included: a lexer that mistook where a string ends would let braces
+/// through uncounted. Every KDL v2 string form is therefore recognized —
+/// quoted with escapes (`"a\"b"`), multi-line (`"""…"""`), raw with any
+/// number of `#` (`#"…"#`, `##"…"##`, where `\` escapes nothing) and raw
+/// multi-line — as well as `//` and nested `/* */` comments. Where the
+/// lexer is unsure (an unterminated string), it errs on counting, never on
+/// skipping. The `nesting_bound_is_sound` test checks the bound against
+/// the real parser on generated inputs.
 fn nesting_depth(text: &str) -> usize {
-    let mut depth = 0usize;
-    let mut max = 0usize;
-    let mut chars = text.chars().peekable();
-    let mut in_string = false;
-    while let Some(c) = chars.next() {
-        match c {
-            '"' if !in_string => in_string = true,
-            '"' if in_string => {
-                // `"` inside a string: an escape, or the closing quote.
-                // Only the next character matters: `""` never occurs in
-                // KDL (that would be an empty node name).
-                in_string = false;
+    let b = text.as_bytes();
+    let (mut i, mut depth, mut max) = (0usize, 0usize, 0usize);
+    // Position just after the end of the string starting at `i` (on its
+    // opening `"`), or `None` when it never ends; `hashes` is the number
+    // of `#` before a raw string, `raw` whether escapes are disabled.
+    let string_end = |i: usize, hashes: usize, raw: bool| -> Option<usize> {
+        let multi = b[i..].starts_with(b"\"\"\"");
+        let quote: &[u8] = if multi { b"\"\"\"" } else { b"\"" };
+        let mut j = i + quote.len();
+        while j < b.len() {
+            if !raw && b[j] == b'\\' {
+                j += 2;
+                continue;
             }
-            '\\' if in_string => {
-                // Escaped character inside a string: skip it, so that
-                // `\"` does not count as a closing quote.
-                chars.next();
+            if b[j..].starts_with(quote)
+                && b[j + quote.len()..]
+                    .iter()
+                    .take(hashes)
+                    .filter(|&&c| c == b'#')
+                    .count()
+                    == hashes
+            {
+                return Some(j + quote.len() + hashes);
             }
-            '/' if !in_string && chars.peek() == Some(&'/') => {
-                // Line comment: until the end of the line.
-                for c in chars.by_ref() {
-                    if c == '\n' {
-                        break;
-                    }
+            j += 1;
+        }
+        None
+    };
+    while i < b.len() {
+        match b[i] {
+            b'"' => match string_end(i, 0, false) {
+                Some(end) => i = end,
+                // Unterminated: the rest is not counted as a string.
+                None => i += 1,
+            },
+            b'#' => {
+                let hashes = b[i..].iter().take_while(|&&c| c == b'#').count();
+                let quote = i + hashes;
+                match (b.get(quote) == Some(&b'"'))
+                    .then(|| string_end(quote, hashes, true))
+                    .flatten()
+                {
+                    Some(end) => i = end,
+                    // A keyword (`#true`), or an unterminated raw string.
+                    None => i += hashes,
                 }
             }
-            '{' | '[' | '(' if !in_string => {
+            b'/' if b.get(i + 1) == Some(&b'/') => {
+                while i < b.len() && b[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'/' if b.get(i + 1) == Some(&b'*') => {
+                // Nested block comment; unterminated: counted as text.
+                let (mut j, mut level) = (i + 2, 1usize);
+                while j < b.len() && level > 0 {
+                    if b[j..].starts_with(b"/*") {
+                        level += 1;
+                        j += 2;
+                    } else if b[j..].starts_with(b"*/") {
+                        level -= 1;
+                        j += 2;
+                    } else {
+                        j += 1;
+                    }
+                }
+                i = if level == 0 { j } else { i + 2 };
+            }
+            b'{' => {
                 depth += 1;
                 max = max.max(depth);
+                i += 1;
             }
-            '}' | ']' | ')' if !in_string => {
+            b'}' => {
                 depth = depth.saturating_sub(1);
+                i += 1;
             }
-            _ => {}
+            _ => i += 1,
         }
     }
     max
@@ -2593,15 +2646,116 @@ mod tests {
         assert!(err.to_string().contains("nested too deeply"), "{err}");
     }
 
-    /// `nesting_depth` counts braces, brackets and parentheses, but not
-    /// those inside double-quoted strings or `//` comments; an escaped
-    /// quote does not close a string.
+    /// `nesting_depth` skips braces inside every KDL string form and
+    /// comment, and counts the others.
     #[test]
-    fn nesting_depth_ignores_strings_and_comments() {
-        assert_eq!(nesting_depth("{{}}"), 2);
-        assert_eq!(nesting_depth(r#"item "a { b (" // { {"#), 0);
-        assert_eq!(nesting_depth(r#""a \" b {""#), 0);
+    fn nesting_depth_reads_strings_and_comments() {
+        assert_eq!(nesting_depth("a { b { } }"), 2);
+        assert_eq!(nesting_depth(r#"item "a { b" // { {"#), 0);
+        assert_eq!(nesting_depth(r#"a "x \" {" { }"#), 1);
+        // Raw strings: `\` escapes nothing, so `#"\"#` ends right there
+        // and the braces after it count (the bypass of the first version).
+        assert_eq!(nesting_depth("a #\"\\\"# { b { } }"), 2);
+        assert_eq!(nesting_depth(r###"a ##"x "# {"## { }"###), 1);
+        assert_eq!(nesting_depth("a \"\"\"\n{ \" {\n\"\"\" { }"), 1);
+        assert_eq!(nesting_depth("/* { /* { */ { */ a { }"), 1);
+        assert_eq!(nesting_depth("a #true { }"), 1);
         assert_eq!(nesting_depth(""), 0);
+    }
+
+    /// Depth of the children blocks of a parsed document.
+    fn tree_depth(doc: &KdlDocument) -> usize {
+        doc.nodes()
+            .iter()
+            .map(|n| n.children().map_or(0, |c| 1 + tree_depth(c)))
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Soundness of the pre-check: on generated inputs mixing every
+    /// string form, escapes, comments and braces, whenever the real KDL
+    /// parser accepts the text, its tree is never deeper than what
+    /// `nesting_depth` measured. A lexer mistake (a string believed to
+    /// last longer than it does) would show up here as a deeper tree.
+    #[test]
+    fn nesting_bound_is_sound() {
+        const PIECES: &[&str] = &[
+            "a",
+            " ",
+            "\n",
+            "{",
+            "}",
+            ";",
+            "\"",
+            "\\",
+            "#",
+            "##",
+            "/",
+            "*",
+            "x {",
+            "}\n",
+            "\"\"\"",
+            "#\"",
+            "\"#",
+            "//",
+            "/*",
+            "*/",
+            "#true",
+            // Whole tokens the parser accepts, so that strings and
+            // comments appear complete often enough.
+            "#\"\\\"#",
+            "\"\\\"\"",
+            "##\"\"#\"##",
+            "\"x\"",
+            "/* { */",
+            "#\"\"\"\n{\n\"\"\"#",
+        ];
+        // A small deterministic generator (xorshift): reproducible runs.
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let mut accepted = 0;
+        for _ in 0..60_000 {
+            let len = 1 + next() as usize % 24;
+            let text: String = (0..len)
+                .map(|_| PIECES[next() as usize % PIECES.len()])
+                .collect();
+            if let Ok(doc) = text.parse::<KdlDocument>() {
+                accepted += 1;
+                assert!(
+                    tree_depth(&doc) <= nesting_depth(&text),
+                    "depth {} > bound {} for {text:?}",
+                    tree_depth(&doc),
+                    nesting_depth(&text)
+                );
+            }
+        }
+        // The generator must reach the parser, or the test proves nothing.
+        assert!(accepted > 1_000, "only {accepted} inputs parsed");
+    }
+
+    /// The bypass of the first version: a raw string ending in `\`, then
+    /// thousands of levels without any quote. Refused before parsing (on a
+    /// small stack, an overflow would abort the whole test process).
+    #[test]
+    fn raw_string_cannot_hide_nesting() {
+        let n = 100_000;
+        let text = format!(
+            "item #\"\\\"#\n{}item leaf {{ spawn x; }}\n{}",
+            "submenu s {\n".repeat(n),
+            "}\n".repeat(n)
+        );
+        let refused = std::thread::Builder::new()
+            .stack_size(256 << 10)
+            .spawn(move || parse_menu_fragment(&text).is_err())
+            .unwrap()
+            .join()
+            .unwrap();
+        assert!(refused);
     }
 
     #[test]
