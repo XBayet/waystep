@@ -182,18 +182,27 @@ pub fn listen(event_loop: &mut EventLoop<'static, CalloopData>, state: &mut Ways
     };
     // A socket left behind by a previous session that crashed.
     let _ = std::fs::remove_file(&path);
-    let listener = match UnixListener::bind(&path) {
+    // Step 2: access rights.
+    //
+    // The umask is tightened around the `bind`, so that the socket is
+    // owner-only *from birth*: between the bind and the `chmod` below
+    // there would otherwise be a window where the permissions depend on
+    // the umask and another process of the same session could connect.
+    // `umask` is process-global: a file another thread created in the
+    // meantime (in TTY mode, the `dbus-update-activation-environment`
+    // helper is already running) would only get stricter permissions.
+    // The `PermissionsExt` trait adds `from_mode` to permissions: this is
+    // how Rust exposes Unix-specific functions.
+    let old_umask = unsafe { libc::umask(0o077) };
+    let listener = UnixListener::bind(&path);
+    unsafe { libc::umask(old_umask) };
+    let listener = match listener {
         Ok(l) => l,
         Err(err) => {
             tracing::warn!(%err, path = %path.display(), "command channel unavailable");
             return;
         }
     };
-    // Step 2: access rights.
-    // Restricted to the user, whatever the umask and the directory.
-    // The `PermissionsExt` trait (imported only in this block) adds
-    // `from_mode` to permissions: this is how Rust exposes Unix-specific
-    // functions.
     {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));

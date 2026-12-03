@@ -1462,7 +1462,7 @@ impl Config {
                 "menu" => {
                     config.menu = Menu {
                         title: single_string(node)?,
-                        items: parse_menu_items(node)?,
+                        items: parse_menu_items(node, 0)?,
                     }
                 }
                 "placement" => {
@@ -1960,9 +1960,18 @@ fn parse_workspaces(node: &KdlNode) -> Result<Vec<String>, ConfigError> {
 
 /// Entries of a menu or submenu.
 ///
-/// Recursive: a `submenu` reads its own children through a new call.
+/// Recursive: a `submenu` reads its own children through a new call, one
+/// level deeper (`depth`). The depth is bounded: the text may come from an
+/// untrusted pipe-menu program, and an unbounded recursion would exhaust
+/// the stack and kill the process.
 /// For `item`, the label serves as context for the action's errors.
-fn parse_menu_items(node: &KdlNode) -> Result<Vec<MenuItem>, ConfigError> {
+fn parse_menu_items(node: &KdlNode, depth: usize) -> Result<Vec<MenuItem>, ConfigError> {
+    if depth > MAX_MENU_DEPTH {
+        return Err(invalid(
+            node.name().value(),
+            "menu nested too deeply (16 levels at most)",
+        ));
+    }
     let mut items = Vec::new();
     for child in node.children().map(|c| c.nodes()).unwrap_or_default() {
         let name = child.name().value();
@@ -1983,7 +1992,7 @@ fn parse_menu_items(node: &KdlNode) -> Result<Vec<MenuItem>, ConfigError> {
             }
             "submenu" => MenuItem::Submenu {
                 label: single_string(child)?,
-                items: parse_menu_items(child)?,
+                items: parse_menu_items(child, depth + 1)?,
             },
             "applications" => MenuItem::Applications,
             "windows" => MenuItem::Windows,
@@ -2038,15 +2047,127 @@ fn parse_menu_items(node: &KdlNode) -> Result<Vec<MenuItem>, ConfigError> {
     Ok(items)
 }
 
+/// Deepest menu nesting accepted. The root menu plus its submenus: a
+/// window-manager menu never goes deeper, and the bound keeps a hostile
+/// pipe-menu output from exhausting the stack.
+const MAX_MENU_DEPTH: usize = 16;
+
 /// Menu items written as inside a `menu` block (the output of a pipe
 /// menu in the `kdl` format): `item "Label" { spawn "cmd"; }` lines,
 /// `submenu`, and the other menu nodes.
+///
+/// Before handing the text to the KDL parser (which also recurses per
+/// nesting level), the nesting itself is bounded by [`nesting_depth`]:
+/// the KDL parser's own recursion is then bounded in turn.
 pub fn parse_menu_fragment(text: &str) -> Result<Vec<MenuItem>, ConfigError> {
+    if nesting_depth(text) > MAX_MENU_DEPTH {
+        return Err(invalid(
+            "pipe",
+            "menu nested too deeply (16 levels at most)",
+        ));
+    }
     let doc: KdlDocument = format!("menu \"pipe\" {{\n{text}\n}}").parse()?;
     match doc.nodes().first() {
-        Some(node) => parse_menu_items(node),
+        Some(node) => parse_menu_items(node, 0),
         None => Ok(Vec::new()),
     }
+}
+
+/// Deepest `{` nesting of `text`, read as KDL v2 so that braces inside
+/// strings and comments do not count: an **upper bound** of how deep the
+/// KDL parser will recurse (children blocks are its only nesting).
+///
+/// The bound must hold for any input the parser accepts, hostile ones
+/// included: a lexer that mistook where a string ends would let braces
+/// through uncounted. Every KDL v2 string form is therefore recognized —
+/// quoted with escapes (`"a\"b"`), multi-line (`"""…"""`), raw with any
+/// number of `#` (`#"…"#`, `##"…"##`, where `\` escapes nothing) and raw
+/// multi-line — as well as `//` and nested `/* */` comments. Where the
+/// lexer is unsure (an unterminated string), it errs on counting, never on
+/// skipping. The `nesting_bound_is_sound` test checks the bound against
+/// the real parser on generated inputs.
+fn nesting_depth(text: &str) -> usize {
+    let b = text.as_bytes();
+    let (mut i, mut depth, mut max) = (0usize, 0usize, 0usize);
+    // Position just after the end of the string starting at `i` (on its
+    // opening `"`), or `None` when it never ends; `hashes` is the number
+    // of `#` before a raw string, `raw` whether escapes are disabled.
+    let string_end = |i: usize, hashes: usize, raw: bool| -> Option<usize> {
+        let multi = b[i..].starts_with(b"\"\"\"");
+        let quote: &[u8] = if multi { b"\"\"\"" } else { b"\"" };
+        let mut j = i + quote.len();
+        while j < b.len() {
+            if !raw && b[j] == b'\\' {
+                j += 2;
+                continue;
+            }
+            if b[j..].starts_with(quote)
+                && b[j + quote.len()..]
+                    .iter()
+                    .take(hashes)
+                    .filter(|&&c| c == b'#')
+                    .count()
+                    == hashes
+            {
+                return Some(j + quote.len() + hashes);
+            }
+            j += 1;
+        }
+        None
+    };
+    while i < b.len() {
+        match b[i] {
+            b'"' => match string_end(i, 0, false) {
+                Some(end) => i = end,
+                // Unterminated: the rest is not counted as a string.
+                None => i += 1,
+            },
+            b'#' => {
+                let hashes = b[i..].iter().take_while(|&&c| c == b'#').count();
+                let quote = i + hashes;
+                match (b.get(quote) == Some(&b'"'))
+                    .then(|| string_end(quote, hashes, true))
+                    .flatten()
+                {
+                    Some(end) => i = end,
+                    // A keyword (`#true`), or an unterminated raw string.
+                    None => i += hashes,
+                }
+            }
+            b'/' if b.get(i + 1) == Some(&b'/') => {
+                while i < b.len() && b[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'/' if b.get(i + 1) == Some(&b'*') => {
+                // Nested block comment; unterminated: counted as text.
+                let (mut j, mut level) = (i + 2, 1usize);
+                while j < b.len() && level > 0 {
+                    if b[j..].starts_with(b"/*") {
+                        level += 1;
+                        j += 2;
+                    } else if b[j..].starts_with(b"*/") {
+                        level -= 1;
+                        j += 2;
+                    } else {
+                        j += 1;
+                    }
+                }
+                i = if level == 0 { j } else { i + 2 };
+            }
+            b'{' => {
+                depth += 1;
+                max = max.max(depth);
+                i += 1;
+            }
+            b'}' => {
+                depth = depth.saturating_sub(1);
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    max
 }
 
 /// Splits `Super+Shift+E` into modifiers and key.
@@ -2502,6 +2623,139 @@ mod tests {
         assert!(Config::parse(r#"menu "M" { pipe "X" "y" format="xml"; }"#).is_err());
         let items = parse_menu_fragment(r#"item "A" { spawn "a"; }"#).unwrap();
         assert_eq!(items.len(), 1);
+    }
+
+    /// A pipe-menu output nested more than 16 levels is refused before
+    /// the KDL parser sees it: its own recursion is bounded in turn.
+    #[test]
+    fn menu_fragment_too_deeply_nested_is_refused() {
+        // 15 submenus plus the item's braces: at the limit, legal.
+        let deep = format!(
+            "{}item \"leaf\" {{ spawn \"x\"; }}{}",
+            "submenu \"s\" {\n".repeat(15),
+            "}\n".repeat(15)
+        );
+        assert!(parse_menu_fragment(&deep).is_ok());
+        // One more level: refused, with the bound in the message.
+        let deeper = format!(
+            "{}item \"leaf\" {{ spawn \"x\"; }}{}",
+            "submenu \"s\" {\n".repeat(16),
+            "}\n".repeat(16)
+        );
+        let err = parse_menu_fragment(&deeper).unwrap_err();
+        assert!(err.to_string().contains("nested too deeply"), "{err}");
+    }
+
+    /// `nesting_depth` skips braces inside every KDL string form and
+    /// comment, and counts the others.
+    #[test]
+    fn nesting_depth_reads_strings_and_comments() {
+        assert_eq!(nesting_depth("a { b { } }"), 2);
+        assert_eq!(nesting_depth(r#"item "a { b" // { {"#), 0);
+        assert_eq!(nesting_depth(r#"a "x \" {" { }"#), 1);
+        // Raw strings: `\` escapes nothing, so `#"\"#` ends right there
+        // and the braces after it count (the bypass of the first version).
+        assert_eq!(nesting_depth("a #\"\\\"# { b { } }"), 2);
+        assert_eq!(nesting_depth(r###"a ##"x "# {"## { }"###), 1);
+        assert_eq!(nesting_depth("a \"\"\"\n{ \" {\n\"\"\" { }"), 1);
+        assert_eq!(nesting_depth("/* { /* { */ { */ a { }"), 1);
+        assert_eq!(nesting_depth("a #true { }"), 1);
+        assert_eq!(nesting_depth(""), 0);
+    }
+
+    /// Depth of the children blocks of a parsed document.
+    fn tree_depth(doc: &KdlDocument) -> usize {
+        doc.nodes()
+            .iter()
+            .map(|n| n.children().map_or(0, |c| 1 + tree_depth(c)))
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Soundness of the pre-check: on generated inputs mixing every
+    /// string form, escapes, comments and braces, whenever the real KDL
+    /// parser accepts the text, its tree is never deeper than what
+    /// `nesting_depth` measured. A lexer mistake (a string believed to
+    /// last longer than it does) would show up here as a deeper tree.
+    #[test]
+    fn nesting_bound_is_sound() {
+        const PIECES: &[&str] = &[
+            "a",
+            " ",
+            "\n",
+            "{",
+            "}",
+            ";",
+            "\"",
+            "\\",
+            "#",
+            "##",
+            "/",
+            "*",
+            "x {",
+            "}\n",
+            "\"\"\"",
+            "#\"",
+            "\"#",
+            "//",
+            "/*",
+            "*/",
+            "#true",
+            // Whole tokens the parser accepts, so that strings and
+            // comments appear complete often enough.
+            "#\"\\\"#",
+            "\"\\\"\"",
+            "##\"\"#\"##",
+            "\"x\"",
+            "/* { */",
+            "#\"\"\"\n{\n\"\"\"#",
+        ];
+        // A small deterministic generator (xorshift): reproducible runs.
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let mut accepted = 0;
+        for _ in 0..60_000 {
+            let len = 1 + next() as usize % 24;
+            let text: String = (0..len)
+                .map(|_| PIECES[next() as usize % PIECES.len()])
+                .collect();
+            if let Ok(doc) = text.parse::<KdlDocument>() {
+                accepted += 1;
+                assert!(
+                    tree_depth(&doc) <= nesting_depth(&text),
+                    "depth {} > bound {} for {text:?}",
+                    tree_depth(&doc),
+                    nesting_depth(&text)
+                );
+            }
+        }
+        // The generator must reach the parser, or the test proves nothing.
+        assert!(accepted > 1_000, "only {accepted} inputs parsed");
+    }
+
+    /// The bypass of the first version: a raw string ending in `\`, then
+    /// thousands of levels without any quote. Refused before parsing (on a
+    /// small stack, an overflow would abort the whole test process).
+    #[test]
+    fn raw_string_cannot_hide_nesting() {
+        let n = 100_000;
+        let text = format!(
+            "item #\"\\\"#\n{}item leaf {{ spawn x; }}\n{}",
+            "submenu s {\n".repeat(n),
+            "}\n".repeat(n)
+        );
+        let refused = std::thread::Builder::new()
+            .stack_size(256 << 10)
+            .spawn(move || parse_menu_fragment(&text).is_err())
+            .unwrap()
+            .join()
+            .unwrap();
+        assert!(refused);
     }
 
     #[test]

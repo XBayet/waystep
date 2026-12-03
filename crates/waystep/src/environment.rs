@@ -24,7 +24,8 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 /// Puts the folder of the running executable first in the `PATH` if it is
-/// not there yet. Called at startup, before any thread is started.
+/// not there yet — and only if the folder is [safe for that]
+/// ([`safe_for_path`]). Called at startup, before any thread is started.
 pub fn add_own_folder_to_path() {
     let Some(dir) = std::env::current_exe()
         .ok()
@@ -32,10 +33,72 @@ pub fn add_own_folder_to_path() {
     else {
         return;
     };
+    if !safe_for_path(&dir) {
+        tracing::debug!(
+            dir = %dir.display(),
+            "executable folder not added to PATH (not owned by the user, or writable by others)"
+        );
+        return;
+    }
     let current = std::env::var_os("PATH").unwrap_or_default();
     if let Some(path) = path_with(&dir, &current) {
         tracing::debug!(dir = %dir.display(), "executable folder added to PATH");
         std::env::set_var("PATH", path);
+    }
+}
+
+/// Whether a folder may be put first in the `PATH` (or used to resolve a
+/// program name): owned by the current user, not writable by the others,
+/// and writable by its group only when that group is the user's own
+/// private group (the usual setup with a `002` umask, Debian or Ubuntu:
+/// every user has a group of the same name with no other member). A folder
+/// that someone else can write to would let them shadow any program
+/// Waystep starts (`waystep-prefs`, a terminal, a dock-app…) with one of
+/// their own.
+///
+/// Installation folders (`/usr/bin`, owned by root) fail the ownership
+/// test — but they are already in the `PATH`, where [`path_with`] skips
+/// them; the check only gates the *promotion* of a private folder (a
+/// build folder) to the front.
+pub(crate) fn safe_for_path(dir: &Path) -> bool {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let Ok(meta) = std::fs::metadata(dir) else {
+        return false;
+    };
+    let mode = meta.permissions().mode();
+    meta.is_dir()
+        && meta.uid() == unsafe { libc::getuid() }
+        && mode & 0o002 == 0
+        && (mode & 0o020 == 0 || private_group(meta.gid()))
+}
+
+/// Whether `gid` is the current user's private group: their primary
+/// group, named like them, with no member listed besides.
+///
+/// `getpwuid` and `getgrgid` return pointers into static buffers of the C
+/// library; they are read at once, on the thread that called them (the
+/// main thread: startup and spawning).
+fn private_group(gid: u32) -> bool {
+    use std::ffi::CStr;
+    // SAFETY: the pointers are checked for null and read immediately,
+    // before any other call that could reuse the C library's buffers.
+    unsafe {
+        let uid = libc::getuid();
+        if gid != libc::getgid() {
+            return false;
+        }
+        let pw = libc::getpwuid(uid);
+        if pw.is_null() {
+            return false;
+        }
+        let user = CStr::from_ptr((*pw).pw_name).to_owned();
+        let gr = libc::getgrgid(gid);
+        if gr.is_null() {
+            return false;
+        }
+        let group = CStr::from_ptr((*gr).gr_name);
+        let members = (*gr).gr_mem;
+        group == user.as_c_str() && (members.is_null() || (*members).is_null())
     }
 }
 
@@ -111,5 +174,37 @@ mod tests {
             path_with(dir, &OsString::new()),
             Some(OsString::from("/opt/waystep-test-build/release"))
         );
+    }
+
+    /// `safe_for_path` requires a folder owned by the current user and
+    /// not writable by the group or the others.
+    #[test]
+    fn safe_for_path_checks_ownership_and_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("waystep-env-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // A private folder (0700) owned by the current user: safe.
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(safe_for_path(&dir));
+        // Writable by the others: not safe.
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(!safe_for_path(&dir));
+        // Writable by the group: safe only when it is the user's private
+        // group (the folder gets the user's primary group here).
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o770)).unwrap();
+        let gid = std::os::unix::fs::MetadataExt::gid(&std::fs::metadata(&dir).unwrap());
+        assert_eq!(safe_for_path(&dir), private_group(gid));
+        // Readable by the group only (0750): safe.
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o750)).unwrap();
+        assert!(safe_for_path(&dir));
+        // A file, whatever its mode: only folders may be promoted.
+        let file = dir.join("file");
+        std::fs::write(&file, b"x").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(!safe_for_path(&file));
+        // A path that does not exist: not safe.
+        assert!(!safe_for_path(&dir.join("does-not-exist")));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
