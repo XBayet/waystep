@@ -2,7 +2,7 @@
 
 A Wayland compositor written in Rust, in the spirit of Window Maker: a dock, appicons, NeXTSTEP title bars, crisp rendering from 1× to 3× (up to 4K), and native HiDPI dockapps.
 
-**Status:** usable as a nested compositor; the TTY backend (full-screen, without another session) is implemented but **has not yet been tested on real hardware**. Milestones, gates and next steps: [docs/ROADMAP.md](docs/ROADMAP.md).
+**Status:** usable as a session of its own (TTY backend, started from a display manager or a text console) on real hardware, at scale 1; HiDPI is tested in nested mode only. Milestones, gates and next steps: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Features
 
@@ -27,7 +27,7 @@ A Wayland compositor written in Rust, in the spirit of Window Maker: a dock, app
 | Keyboard | Configurable XKB layout and repeat settings. |
 | Languages | The interface (menus, preferences, dockapps) is written in English and translated into French, German, Italian, Spanish and Portuguese (`waystep-i18n`); the language follows `language` in the configuration, otherwise the locale. Preferences-window texts are translated into French so far; the other languages fall back to English there. |
 | HiDPI | Per-output integer or fractional scale; automatic scale based on pixel density in TTY mode. |
-| Backends | `winit` (nested, tested); `tty` (DRM/KMS + libinput + libseat, not tested on hardware). |
+| Backends | `winit` (nested, tested); `tty` (DRM/KMS + libinput + libseat, tested on an AMD GPU at 1920×1080). |
 
 Applications that support `xdg-decoration` (foot, Qt, Firefox, etc.) receive Waystep decorations; others (GTK) keep their own.
 
@@ -102,6 +102,8 @@ Configuration file: `~/.config/waystep/waystep.kdl`. If it does not exist, [`def
 // Without `terminal`: $TERMINAL, or the first installed of foot, konsole,
 // kitty, alacritty, gnome-terminal, xfce4-terminal, terminology, xterm.
 terminal "foot"
+// Opened at login when no saved session is restored; #false: empty desktop.
+startup-terminal #false
 
 keyboard {
     layout "fr"
@@ -326,7 +328,7 @@ See [`AGENTS.md`](AGENTS.md): everything (code, comments, documentation, commit 
 - Window Maker export (`export-wmaker`) writes the dock, dock-apps, workspaces, Clip icons and per-application attributes, but not drawers, custom dock icon names or themes (no equivalent in `WMState`); an `app-id` containing a dot is split by Window Maker's `instance.class` convention on re-import. The export report lists skipped items. The export **merges** with the `WMState` / `WMWindowAttributes` files already present: what Waystep does not manage (per-application icons, dock or Clip tiles and settings) is kept. The merge is additive: tiles and workspaces removed in Waystep are not removed from the Window Maker files.
 - X11 applications render at scale 1 and are then enlarged on HiDPI displays (blurry).
 - X11 dockapp shapes (SHAPE) are not applied, so the window background covers the tile. Under XWayland an icon window that is a child of the main window has no independent surface, so the main window is displayed instead (the same applies to wmgeneral dockapps).
-- The `tty` backend has never been run on real hardware.
+- The `tty` backend has been run on one machine only (AMD GPU, one 1920×1080 screen): HiDPI and several screens are untested in a real session.
 - Theme pixmap textures and theme fonts of Window Maker themes are not drawn, menus cannot be torn off, and a few other Window Maker features are missing: see [docs/ROADMAP.md](docs/ROADMAP.md#missing-window-maker-features).
 - Without `gsettings-desktop-schemas` (present on any desktop), the Displays page of `waystep-prefs` squeezes its content into a narrow column.
 - Sounds (`waystep-wssound`) need an external player (`paplay`, `pw-play` or `aplay`) and are limited to the events the compositor emits: applications started, workspace change, iconify/deiconify, maximize/unmaximize, shade/unshade and shutdown. There is no `AppExit` sound (tracking child exits would add bookkeeping for little gain), and no Waystep-native audio backend.

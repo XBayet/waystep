@@ -741,12 +741,27 @@ where
                 .map(|item| row_key(state, item))
                 .and_then(|key| state.row_cache.get(&key))
                 .and_then(|c| element(renderer, c, drag.at, output_loc, (tile, tile), scale)),
-            crate::dock::DragSource::AppIcon(w) => state
-                .miniaturized
-                .iter()
-                .find(|m| &m.window == w)
-                .and_then(|m| m.cache.as_ref())
-                .and_then(|c| element(renderer, c, drag.at, output_loc, (tile, tile), scale)),
+            // The icon of a miniaturized window, otherwise the appicon of
+            // its running application (bottom left row, keyed by the
+            // lowercase window identifier).
+            crate::dock::DragSource::AppIcon(w) => {
+                match state.miniaturized.iter().find(|m| &m.window == w) {
+                    Some(m) => m.cache.as_ref().and_then(|c| {
+                        element(renderer, c, drag.at, output_loc, (tile, tile), scale)
+                    }),
+                    None => {
+                        let app_id = crate::dock::window_id(w).to_lowercase();
+                        state
+                            .app_icons
+                            .iter()
+                            .find(|a| a.id == app_id)
+                            .and_then(|a| a.cache.as_ref())
+                            .and_then(|c| {
+                                element(renderer, c, drag.at, output_loc, (tile, tile), scale)
+                            })
+                    }
+                }
+            }
             crate::dock::DragSource::Desktop(i) => state
                 .workspaces
                 .get(state.current_workspace)

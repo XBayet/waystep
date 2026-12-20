@@ -124,6 +124,11 @@ impl Mixer {
     /// arguments are borrowed (`&[&str]`): the function does not need to own
     /// them to pass them on.
     fn run(backend: Backend, args: &[&str]) -> Option<String> {
+        // Unit tests never reach the system mixer: on a machine with a
+        // sound server, they used to mute it and set it to 50 %.
+        if cfg!(test) {
+            return None;
+        }
         let (cmd, rest) = match backend {
             Backend::Pactl => ("pactl", args),
             Backend::Amixer => ("amixer", args),

@@ -247,7 +247,9 @@ impl Waystep {
         // Case 3: press elsewhere. The menu depends on the button and on the
         // element under the pointer (`target_at`, `shell.rs`);
         // `_ => return false` lets every other click through.
-        let menu = match (button, self.target_at(pos)) {
+        let target = self.target_at(pos);
+        tracing::debug!(button, ?target, "press outside a menu");
+        let menu = match (button, target) {
             (BTN_RIGHT, Target::Background) => self.root_menu(),
             (BTN_MIDDLE, Target::Background) => self.window_list_menu(),
             // A layer-shell wallpaper behaves like the desktop.

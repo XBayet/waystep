@@ -229,13 +229,16 @@ impl XdgShellHandler for Waystep {
         };
 
         let wl_surface = surface.wl_surface();
+        tracing::debug!(?edges, ?serial, "client resize request");
 
         if let Some(start_data) = check_grab(&seat, wl_surface, serial) {
             let (Some(pointer), Some(window)) = (seat.get_pointer(), self.window_for(wl_surface))
             else {
+                tracing::debug!("resize request ignored: window not displayed");
                 return;
             };
             if !self.can_move_or_resize(&window, false) {
+                tracing::debug!("resize request ignored: fullscreen window");
                 return;
             }
             let Some(initial_window_location) = self.space.element_location(&window) else {
@@ -340,16 +343,24 @@ fn check_grab(
 
     // Check that this surface has a click grab.
     if !pointer.has_grab(serial) {
+        tracing::debug!(
+            ?serial,
+            "move/resize request refused: no pointer grab with that serial"
+        );
         return None;
     }
 
     let start_data = pointer.grab_start_data()?;
 
-    let (focus, _) = start_data.focus.as_ref()?;
+    let Some((focus, _)) = start_data.focus.as_ref() else {
+        tracing::debug!("move/resize request refused: the grab has no focus");
+        return None;
+    };
     // If the focus was for a different surface, ignore the request.
     // (In practice we compare clients: a subsurface of the same client is
     // enough.)
     if !smithay::wayland::seat::WaylandFocus::same_client_as(focus, &surface.id()) {
+        tracing::debug!("move/resize request refused: the grab belongs to another client");
         return None;
     }
 

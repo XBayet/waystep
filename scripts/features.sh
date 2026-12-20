@@ -1130,6 +1130,35 @@ click $((WX + 60)) $((WY - 11 + 161))
 check "window menu: Keep in dock" 1 "$(grep -c 'waystep-testclient' "$STATE")"
 stop
 
+# --- Dragging the appicon of a running application ------------------------
+# A running application without a tile has an appicon at the bottom left
+# too (not only a miniaturized window). While it is dragged, its icon must
+# follow the pointer: the ghost was only looked up among miniaturized
+# windows, so nothing was drawn until the drop (live run, 2026-12-20). The
+# drag is split so that the screenshot is taken with the button held.
+echo "== Dragging the appicon of a running application"
+cat >"$OUT/appdrag.kdl" <<'EOF'
+terminal "foot"
+binds {
+    "Ctrl+Alt+Q" { quit; }
+}
+dock {
+    launcher "foot"
+}
+EOF
+start "$OUT/appdrag.kdl" -c true
+client ad window --color 3060c8
+wait_line ad "^configure" 5 >/dev/null; sleep 1
+shot 127-appicon-running
+expect_fg "running application: appicon at the bottom left" 127-appicon-running 32 768
+xdotool mousemove 32 768 mousedown 1 mousemove 300 600 mousemove 600 400; sleep 1
+shot 128-appicon-dragged
+expect_fg "dragging it: the icon follows the pointer" 128-appicon-dragged 600 400
+# Dropped under foot (lower half of the foot tile, x 1216–1280, y 128–192).
+xdotool mousemove 1248 180 mouseup 1; sleep 1.5
+check "… dropped on the dock: docked in state.kdl" 1 "$(grep -c 'launcher .*waystep-testclient' "$OUT/state.kdl" 2>/dev/null)"
+stop
+
 # --- Settings panel of a dock icon (waystep-prefs --launcher N) --------------------
 # The panel of the first launcher ("foot") opens in its own window; the
 # "Command" field is replaced, then Return ("Save"): the

@@ -536,10 +536,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
+    // Logs go to stderr, so that `waystep 2> waystep.log` captures them;
+    // colors only when stderr is a terminal, so that the file stays plain.
+    let ansi = std::io::IsTerminal::is_terminal(&std::io::stderr());
+    let logs = tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_ansi(ansi);
     if let Ok(env_filter) = tracing_subscriber::EnvFilter::try_from_default_env() {
-        tracing_subscriber::fmt().with_env_filter(env_filter).init();
+        logs.with_env_filter(env_filter).init();
     } else {
-        tracing_subscriber::fmt().init();
+        logs.init();
     }
 
     // First launch by a former Window Maker user: their settings are
