@@ -7,6 +7,10 @@
 // gnome-terminal, xfce4-terminal, terminology and xterm.
 // terminal "foot"
 
+// Opening that terminal at login when no saved session is restored;
+// #false starts on an empty desktop, as Window Maker does.
+// startup-terminal #false
+
 // Keyboard: XKB layout and key repeat. Without this block, the layout comes
 // from XKB_DEFAULT_LAYOUT / XKB_DEFAULT_VARIANT, otherwise "us".
 // keyboard {

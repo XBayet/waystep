@@ -4,23 +4,24 @@ Where Waystep stands against the milestones of its specification (v0.1,
 5 November 2026). Each milestone closes with a **gate**: a check done on
 the target machine, not in the test suite.
 
-*State on 1 December 2026: `main`, with every pull request up to #27 merged.*
+*State on 9 December 2026: `main`, with every pull request up to #28 merged;
+gates G1 and G2 passed on real hardware.*
 
 ## Summary
 
 | Milestone | Scope | Features | Gate |
 | --- | --- | --- | --- |
 | **M0** Skeleton | Nested compositor, xdg-shell, move/resize, KDL, CI | ✅ Done | ✅ G0 passed |
-| **M1** MVP | Window Maker decorations, dock, native clock, focus, shortcuts, integer and fractional scale, TTY backend | ✅ Done | ⏳ G1 open |
-| **M2** X11 and menus | XWayland, appicons, root and window menus, workspaces, legacy dock-app bridge | ✅ Done | ⏳ G2 not verified |
+| **M1** MVP | Window Maker decorations, dock, native clock, focus, shortcuts, integer and fractional scale, TTY backend | ✅ Done | ✅ G1 passed |
+| **M2** X11 and menus | XWayland, appicons, root and window menus, workspaces, legacy dock-app bridge | ✅ Done | ✅ G2 passed |
 | **M3** Fidelity | Clip, Window Maker themes and plist import, mixed multi-output, native dock-apps | 🟡 Mostly done | ❌ G3 not passed |
 | **M4** Daily use | Preferences, lock, idle, hot corners, screenshots, package | 🟡 Mostly done | — |
 
 **In one sentence:** the features of all five milestones are largely
-there, but only the first gate has been passed. Everything has been tested
-in nested mode (inside another session); Waystep has **never run as a
-session of its own on real hardware**, which is what gate G1 asks for and
-what blocks the following ones.
+there, and the first three gates have been passed: Waystep runs as a
+session of its own on real hardware (TTY backend, started from SDDM or a
+text console), X11 applications and dock-apps included. Gate G3 (themes)
+is still open.
 
 ## Milestones
 
@@ -43,14 +44,18 @@ smoke test under Xvfb, CI.
 | Native clock over `waystep-dockapp-v1` | ✅ |
 | Click and sloppy focus, configurable shortcuts, Alt+drag | ✅ |
 | Integer and fractional scale per output | ✅ |
-| TTY backend (DRM/KMS, libinput, libseat) | 🟡 Written, never run on hardware |
+| TTY backend (DRM/KMS, libinput, libseat) | ✅ Run on hardware (AMD RX 6700, 1920×1080 HDMI) |
 
-- **G1** — *daily session possible in pure Wayland on the 4K screen*:
-  **open.** Next step: start a session from a text console with
-  `waystep-session` on the Arch machine, then from the display
-  manager.
+- **G1** — *daily session possible in pure Wayland*: **passed** on
+  9 December 2026, on the Arch machine (AMD RX 6700, one 1920×1080 screen
+  over HDMI, scale 1). Started from a text console with `waystep-session`
+  and from SDDM; menus, windows (miniaturize, shade, restore), console
+  switching and a clean exit work, with no error in the log. The gate
+  named a 4K screen, which this machine does not have: integer and
+  fractional scales are covered by the nested tests only, and a HiDPI
+  screen remains to be tried in a real session.
 
-### M2 · X11 and menus — features done, gate not verified
+### M2 · X11 and menus — done, gate passed
 
 | Item | State |
 | --- | --- |
@@ -58,11 +63,15 @@ smoke test under Xvfb, CI.
 | Appicons, miniaturization to the icon | ✅ |
 | Root menu (XDG applications, submenus, keyboard), window list | ✅ |
 | Workspaces (shortcuts, Clip, edges, names) | ✅ |
-| Legacy dock-app bridge (`wmclock` in a tile) | ✅ Works at scale 1 |
+| Legacy dock-app bridge (`wmclock` in a tile) | ✅ Works at scales 1 and 2 |
 
-- **G2** — *`wmclock` sharp at ×2 in a tile*: **not verified.** The bridge
-  is tested at scale 1 only. Known gaps: X11 shapes (SHAPE) are not
-  applied, and a dock-app whose icon window is a child of its main window
+- **G2** — *`wmclock` sharp at ×2 in a tile*: **passed** on 9 December
+  2026, in a real session on the Arch machine with the output forced to
+  scale 2: `wmclock` sits in its tile with sharp pixels. In the same
+  session, an X11 application (decorations, focus, clipboard both ways),
+  miniaturization to an appicon and back, new workspaces, moving windows
+  between them, the Clip and the window list work. Known gaps, outside
+  the gate: X11 shapes (SHAPE) are not applied, and a dock-app whose icon window is a child of its main window
   shows the main window instead (wmgeneral-based dock-apps).
 - Menus are not detachable ("tear-off"), which the specification listed.
 
@@ -130,26 +139,37 @@ Not planned in any pull request yet. Items 1 to 3 are needed for gate G3.
     items (`MenuTextBack`) are always one color.
 13. **Crash dialog** — Window Maker offers "Restart / Exit" when it
     crashes; Waystep does not (minor).
+14. **Keep new windows on screen** — Window Maker keeps a new window
+    inside the screen; Waystep lets one open larger than the usable area
+    or overflow it (seen in the live run: Firefox opened at 1264 × 812 in a
+    1216 × 800 nested output, its bottom-right corner out of reach).
+15. **Launcher ↔ window matching by reverse-DNS app_id** — without
+    `app-id=`, a launcher's identifier is its program name (`konsole`),
+    while many applications announce a reverse-DNS app_id
+    (`org.kde.konsole`): no "running" indicator, and a double click
+    launches a new instance instead of raising the running one. Also
+    match an app_id ending in `.` + program name, in one shared function
+    (the comparison is spread over the dock, Clip, drawers, appicons and
+    menus), with unit tests. Workaround: `app-id="org.kde.konsole"`.
 
 ## Next steps, in order
 
-1. **G1 on real hardware** — the TTY session has never been run on the
-   Arch machine: start it with `waystep-session` from a text console (log
-   in `~/.local/state/waystep/waystep.log`), then from GDM/LightDM; fix
-   what comes up. Everything else waits on this.
-2. **G2** — e2e check of `wmclock` at scale 2; SHAPE support for X11
-   dock-apps.
-3. **Multi-output** — two real screens with different scales.
-4. **G3** — items 1 to 3 of the missing features (pixmap textures, theme
+1. **X11 dock-apps** — an e2e check of `wmclock` at scale 2 (verified by
+   hand for G2 only); SHAPE support.
+2. **Multi-output** — two real screens with different scales.
+3. **G3** — items 1 to 3 of the missing features (pixmap textures, theme
    fonts, `WorkspaceBack`).
-5. **Packaging** — PKGBUILD for the AUR.
-6. **Open items** — sharp X11 applications on HiDPI
+4. **Packaging** — PKGBUILD for the AUR.
+5. **Open items** — sharp X11 applications on HiDPI
    (`_XWAYLAND_GLOBAL_OUTPUT_SCALE`, still to evaluate), input settings
    (tap-to-click, natural scrolling, per-device acceleration), dock-app
    protocol v2 (scroll wheel, right click, theme colors, restart of a
    crashed dock-app), the `AppExit` sound and sounds for events Waystep
    does not emit, the Displays page of `waystep-prefs` without
    `gsettings-desktop-schemas` (content squeezed into a narrow column),
+   the Keyboard page of `waystep-prefs` showing the technical variant name
+   next to XKB's description ("French (alt.) — oss": `oss` is hard to find
+   among "alt.", "legacy, alt." and "alt., Latin-9 only"),
    then the other missing features above.
 
 ## Deliberate equivalents
@@ -172,4 +192,4 @@ additions; not gaps.
 
 322 unit tests, 45 smoke checks and 384 end-to-end checks
 (`scripts/features.sh`) run under Xvfb in nested mode. The TTY backend has
-no automated test.
+no automated test; it is checked by hand (gate G1).

@@ -327,7 +327,7 @@ impl Waystep {
             None => {
                 // The default terminal only opens on an empty session: a
                 // restored session brings its own windows back.
-                if restored == 0 {
+                if restored == 0 && self.config.startup_terminal {
                     let terminal = self.config.terminal_command();
                     if self.config.terminal.first() != terminal.command.first() {
                         tracing::info!(

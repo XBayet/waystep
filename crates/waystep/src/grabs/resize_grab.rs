@@ -111,6 +111,7 @@ impl ResizeSurfaceGrab {
         initial_window_rect: Rectangle<i32, Logical>,
     ) -> Self {
         let initial_rect = initial_window_rect;
+        tracing::debug!(?edges, ?initial_rect, "resize grab started");
 
         if let Some(t) = window.toplevel() {
             ResizeSurfaceState::with(t.wl_surface(), |state| {
@@ -239,7 +240,8 @@ impl PointerGrab<Waystep> for ResizeSurfaceGrab {
             state.size = Some(self.last_window_size);
         });
 
-        xdg.send_pending_configure();
+        let sent = xdg.send_pending_configure();
+        tracing::trace!(size = ?self.last_window_size, ?sent, "resize configure");
     }
 
     fn relative_motion(
@@ -367,6 +369,7 @@ impl PointerGrab<Waystep> for ResizeSurfaceGrab {
     /// will answer this last configure, and it is on that commit that the
     /// position is corrected one last time. Nothing to do for an X11 window.
     fn unset(&mut self, _data: &mut Waystep) {
+        tracing::debug!(size = ?self.last_window_size, "resize grab ended");
         let Some(xdg) = self.window.toplevel() else {
             return;
         };

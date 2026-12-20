@@ -73,6 +73,10 @@ pub struct Config {
     /// Terminal command (program, then arguments); empty: the first
     /// installed terminal ([`Config::terminal_command`]).
     pub terminal: Vec<String>,
+    /// Opening the terminal at startup when no saved session is restored
+    /// (`startup-terminal #false`: start on an empty desktop, as Window
+    /// Maker does).
+    pub startup_terminal: bool,
     /// Commands launched at startup.
     pub autostart: Vec<Vec<String>>,
     /// Keyboard shortcuts.
@@ -1214,6 +1218,7 @@ impl Config {
         let mut config = Config {
             backdrops: Vec::new(),
             terminal: Vec::new(),
+            startup_terminal: true,
             autostart: Vec::new(),
             binds: Vec::new(),
             dock: Vec::new(),
@@ -1253,6 +1258,7 @@ impl Config {
             let name = node.name().value();
             match name {
                 "terminal" => config.terminal = command_args(node)?,
+                "startup-terminal" => config.startup_terminal = single_bool(node)?,
                 "autostart" => config.autostart.push(command_args(node)?),
                 // Blocks with children: `children()` returns `None` for a
                 // node without braces, hence the `if let Some(…)`.
@@ -2204,6 +2210,17 @@ pub fn parse_combo(combo: &str) -> Result<(Modifiers, String), ConfigError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_terminal_setting() {
+        assert!(Config::parse("").unwrap().startup_terminal);
+        assert!(
+            !Config::parse("startup-terminal #false")
+                .unwrap()
+                .startup_terminal
+        );
+        assert!(Config::parse("startup-terminal 1").is_err());
+    }
 
     #[test]
     fn side_resize_setting() {

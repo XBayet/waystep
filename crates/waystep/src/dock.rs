@@ -577,6 +577,14 @@ impl Waystep {
         let Some(pointer) = self.seat.get_pointer() else {
             return;
         };
+        // Short label: the `Debug` form of a window is pages long.
+        let kind = match &source {
+            DragSource::Tile(i) => format!("tile {i}"),
+            DragSource::Row(_, k) => format!("row icon {k}"),
+            DragSource::AppIcon(w) => format!("appicon {}", window_id(w)),
+            DragSource::Desktop(i) => format!("desktop icon {i}"),
+        };
+        tracing::debug!(source = %kind, ?pos, "dock drag started");
         let grab = DockDragGrab {
             start_data: GrabStartData {
                 focus: None,
@@ -749,6 +757,9 @@ impl PointerGrab<Waystep> for DockDragGrab {
         if !self.moved && delta.x.hypot(delta.y) < DRAG_DISTANCE {
             return;
         }
+        if !self.moved {
+            tracing::debug!(location = ?event.location, "dock drag past the threshold");
+        }
         self.moved = true;
         let at = event.location - self.offset;
         data.dock_drag = Some(DockDrag {
@@ -787,6 +798,7 @@ impl PointerGrab<Waystep> for DockDragGrab {
             let at: Point<i32, Logical> = (corner.x.round() as i32, corner.y.round() as i32).into();
             // After the grab: changing the dock refreshes the pointer focus,
             // whose lock is held here.
+            tracing::debug!(?pos, moved, "dock drag dropped");
             data.loop_handle.insert_idle(move |state| {
                 if moved {
                     state.finish_dock_drag(source, pos, at);

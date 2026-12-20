@@ -182,13 +182,27 @@ impl ConfigEditor {
                 }
                 nodes[i] = node;
             }
-            // New node: preceded by an empty line, to separate it visually
-            // from what comes before.
+            // New node: at the very end of the file, after the comments
+            // that follow the last node (the default file ends with a long
+            // block of commented-out settings), preceded by an empty line
+            // and ended by a line break. Left before those comments and
+            // without a line ending, it was glued to the first of them.
             None => {
+                let trailing = self
+                    .doc
+                    .format_mut()
+                    .map(|f| std::mem::take(&mut f.trailing))
+                    .unwrap_or_default();
+                let trailing = trailing.trim_end();
                 if let Some(f) = node.format_mut() {
-                    f.leading = "\n".into();
+                    f.leading = if trailing.is_empty() {
+                        "\n".into()
+                    } else {
+                        format!("{trailing}\n\n")
+                    };
+                    f.terminator = "\n".into();
                 }
-                nodes.push(node);
+                self.doc.nodes_mut().push(node);
             }
         }
     }
@@ -985,6 +999,54 @@ mod tests {
         let mut e = editor("terminal \"a\"\nterminal \"b\"\n");
         e.set_strings("terminal", &["c".into()]).unwrap();
         assert_eq!(e.config().unwrap().terminal, ["c"]);
+    }
+
+    /// Nodes appended to the default file go after its closing block of
+    /// comments, one per line with an empty line before each, and leave
+    /// that block intact (they used to land in front of it, glued to its
+    /// first line).
+    #[test]
+    fn appended_nodes_go_after_trailing_comments() {
+        let default = include_str!("default.kdl");
+        let mut e = editor(default);
+        e.set_strings("theme", &["brushed-metal".into()]).unwrap();
+        e.set_keyboard(&Keyboard {
+            layout: "fr".into(),
+            ..Keyboard::default()
+        })
+        .unwrap();
+        e.set_output(&OutputConfig {
+            name: "HDMI-A-1".into(),
+            scale: Some(2.0),
+            mode: None,
+            transform: None,
+            position: None,
+        })
+        .unwrap();
+        let text = e.text();
+        // The original file, comments included, is untouched; the new
+        // nodes follow it.
+        let (head, tail) = text.split_at(default.trim_end().len());
+        assert_eq!(head, default.trim_end(), "{text}");
+        assert!(
+            tail.starts_with("\n\ntheme brushed-metal\n\nkeyboard {\n"),
+            "{tail}"
+        );
+        assert!(
+            tail.ends_with("}\n\noutput HDMI-A-1 {\n    scale 2.0\n}\n"),
+            "{tail}"
+        );
+        let c = e.config().unwrap();
+        assert_eq!(c.theme, "brushed-metal");
+        assert_eq!(c.keyboard.layout, "fr");
+        assert_eq!(c.output("HDMI-A-1").unwrap().scale, Some(2.0));
+        // Replacing an appended node keeps the layout.
+        e.set_strings("theme", &["next".into()]).unwrap();
+        assert!(
+            e.text().contains("\n\ntheme next\n\nkeyboard {\n"),
+            "{}",
+            e.text()
+        );
     }
 
     /// Every `set_…` method knows how to add its node when it is missing;
