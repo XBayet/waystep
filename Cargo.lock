@@ -3600,6 +3600,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "tracing-subscriber",
+ "wayland-server",
  "waystep-config",
  "waystep-i18n",
  "waystep-protocols",

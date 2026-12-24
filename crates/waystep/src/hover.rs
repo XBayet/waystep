@@ -312,9 +312,11 @@ impl Waystep {
                     .title
                     .w
                     - 8.0;
-                let width = self
-                    .text
-                    .measure(&title, self.theme.title_font_size as f32, true);
+                let width = self.text.measure(
+                    &title,
+                    self.theme.title_font_size as f32,
+                    &self.theme.title_face,
+                );
                 (width as f64 > room).then_some((title, frame.title))
             }
             _ => None,

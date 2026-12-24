@@ -489,10 +489,12 @@ impl Waystep {
             data.title_cache.clear();
             data.resize_cache.clear();
         }
-        // Step 3: menus, then wake up rendering.
+        // Step 3: menus and the desktop (a Window Maker theme may bring
+        // its own background, `WorkspaceBack`), then wake up rendering.
         for m in &mut self.menus {
             m.cache = None;
         }
+        self.invalidate_backdrops();
         crate::udev::wake(self);
     }
 

@@ -56,15 +56,15 @@ pub mod wmtheme;
 // Public API of the crate: drawing functions and description types
 // ("views") that the compositor fills in before asking for a rendering.
 pub use draw::{
-    clip_part, dim, gradient_pixmap, resizebar, running_mark, tile, titlebar, ClipPart,
-    TileContent, TitlebarState,
+    clip_part, dim, gradient_pixmap, resizebar, running_mark, texture_pixmap, tile, titlebar,
+    ClipPart, TileContent, TitlebarState,
 };
 pub use menu::{menu, menu_size, MenuEntryView, MenuView, ScrollArrow};
 pub use panel::{
     balloon, balloon_width, switch_panel, switch_panel_capacity, switch_panel_size, BALLOON_HEIGHT,
 };
-pub use text::{Align, TextRenderer};
-pub use theme::Theme;
+pub use text::{Align, Face, TextRenderer};
+pub use theme::{PixmapMode, Texture, Theme};
 pub use tiny_skia::Pixmap;
 
 /// Rectangle in logical units, relative to the element that contains it.

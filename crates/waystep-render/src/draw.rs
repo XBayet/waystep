@@ -36,12 +36,12 @@
 //!   values.
 
 use resvg::tiny_skia::{
-    Color, GradientStop, LinearGradient, Paint, PathBuilder, Pixmap, PixmapPaint, Point,
-    Rect as SkRect, Shader, SpreadMode, Stroke, Transform,
+    Color, FilterQuality, GradientStop, LinearGradient, Paint, PathBuilder, Pattern, Pixmap,
+    PixmapPaint, Point, Rect as SkRect, Shader, SpreadMode, Stroke, Transform,
 };
 
 use crate::{
-    theme::{Gradient, GradientDirection, Rgba, Theme},
+    theme::{Gradient, GradientDirection, PixmapMode, Rgba, Texture, Theme},
     to_physical, Rect, TextRenderer,
 };
 
@@ -159,22 +159,146 @@ pub(crate) fn fill(p: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, c: Rgba) {
 pub fn gradient_pixmap(g: &Gradient, w: u32, h: u32) -> Option<Pixmap> {
     let mut p = Pixmap::new(w, h)?;
     let first = g.colors.first().copied().unwrap_or(Rgba::rgb(0, 0, 0));
-    fill_texture(&mut p, (0.0, 0.0, w as f32, h as f32), first, Some(g));
+    fill_gradient(&mut p, (0.0, 0.0, w as f32, h as f32), first, g);
     Some(p)
 }
 
-/// Fills a rectangle with a gradient texture when there is one, otherwise
-/// with the flat color `c`.
+/// A `w`×`h` pixmap filled with `texture` at output scale `scale` (a
+/// Window Maker `WorkspaceBack`); `None` for an empty size.
+pub fn texture_pixmap(texture: &Texture, w: u32, h: u32, scale: f64) -> Option<Pixmap> {
+    let mut p = Pixmap::new(w, h)?;
+    let base = match texture {
+        Texture::Gradient(g) => g.colors.first().copied().unwrap_or(Rgba::rgb(0, 0, 0)),
+        Texture::Image { fallback, .. } => *fallback,
+    };
+    fill_texture(
+        &mut p,
+        (0.0, 0.0, w as f32, h as f32),
+        base,
+        Some(texture),
+        scale,
+    );
+    Some(p)
+}
+
+/// Fills a rectangle (physical coordinates) with a texture when there is
+/// one, otherwise with the flat color `c`.
+///
+/// Images are drawn at the output scale: a theme pixel covers `scale`
+/// physical pixels, so a tiled title bar looks the same at 1× and 2×.
+/// Theme images are bitmaps: enlarged pixel for pixel at whole scales,
+/// with smoothing at fractional ones.
 pub(crate) fn fill_texture(
     p: &mut Pixmap,
-    (x, y, w, h): (f32, f32, f32, f32),
+    rect: (f32, f32, f32, f32),
     c: Rgba,
-    texture: Option<&Gradient>,
+    texture: Option<&Texture>,
+    scale: f64,
 ) {
-    let Some(g) = texture.filter(|g| g.colors.len() >= 2) else {
+    match texture {
+        Some(Texture::Gradient(g)) => fill_gradient(p, rect, c, g),
+        Some(Texture::Image {
+            image,
+            mode,
+            fallback,
+            under,
+        }) => {
+            let (x, y, w, h) = rect;
+            match under {
+                Some((g, _)) => fill_gradient(p, rect, *fallback, g),
+                None => fill(p, x, y, w, h, *fallback),
+            }
+            let opacity = under.as_ref().map_or(1.0, |(_, o)| f32::from(*o) / 255.0);
+            fill_image(p, rect, image, *mode, opacity, scale);
+        }
+        None => {
+            let (x, y, w, h) = rect;
+            fill(p, x, y, w, h, c);
+        }
+    }
+}
+
+/// Lays `image` over a rectangle according to `mode` (see
+/// [`PixmapMode`]), clipped to the rectangle.
+///
+/// tiny-skia paints an image through a *pattern* shader: a fill whose
+/// color at each point is read from the image through a transform
+/// (image coordinates → pixmap coordinates). `Repeat` tiles it, `Pad`
+/// draws it once (the rectangle filled is then the image's own,
+/// intersected with the target).
+fn fill_image(
+    p: &mut Pixmap,
+    (x, y, w, h): (f32, f32, f32, f32),
+    image: &Pixmap,
+    mode: PixmapMode,
+    opacity: f32,
+    scale: f64,
+) {
+    let (iw, ih) = (image.width() as f32, image.height() as f32);
+    if iw == 0.0 || ih == 0.0 || w <= 0.0 || h <= 0.0 {
+        return;
+    }
+    let s = scale as f32;
+    // Size of the drawn image, then its top-left corner.
+    let (dw, dh) = match mode {
+        PixmapMode::Tile | PixmapMode::Center => (iw * s, ih * s),
+        PixmapMode::Scale => (w, h),
+        PixmapMode::Maximize | PixmapMode::Fill => {
+            let k = if mode == PixmapMode::Maximize {
+                (w / iw).min(h / ih)
+            } else {
+                (w / iw).max(h / ih)
+            };
+            (iw * k, ih * k)
+        }
+    };
+    let (dx, dy) = match mode {
+        PixmapMode::Tile | PixmapMode::Scale => (x, y),
+        _ => (x + ((w - dw) / 2.0).round(), y + ((h - dh) / 2.0).round()),
+    };
+    // Pixel for pixel when the enlargement is whole (crisp theme
+    // bitmaps), smoothed otherwise.
+    let whole = |k: f32| (k - k.round()).abs() < 1e-3;
+    let quality = if whole(dw / iw) && whole(dh / ih) {
+        FilterQuality::Nearest
+    } else {
+        FilterQuality::Bilinear
+    };
+    let spread = if mode == PixmapMode::Tile {
+        SpreadMode::Repeat
+    } else {
+        SpreadMode::Pad
+    };
+    let transform = Transform::from_row(dw / iw, 0.0, 0.0, dh / ih, dx, dy);
+    let shader = Pattern::new(image.as_ref(), spread, quality, opacity, transform);
+    // Area painted: the whole rectangle for a tiled image, otherwise the
+    // image's own rectangle within it.
+    let area = if mode == PixmapMode::Tile {
+        SkRect::from_xywh(x, y, w, h)
+    } else {
+        SkRect::from_ltrb(
+            dx.max(x),
+            dy.max(y),
+            (dx + dw).min(x + w),
+            (dy + dh).min(y + h),
+        )
+    };
+    if let Some(area) = area {
+        let paint = Paint {
+            shader,
+            ..Paint::default()
+        };
+        p.fill_rect(area, &paint, Transform::identity(), None);
+    }
+}
+
+/// Fills a rectangle with a gradient (two colors or more), otherwise with
+/// the flat color `c`.
+fn fill_gradient(p: &mut Pixmap, (x, y, w, h): (f32, f32, f32, f32), c: Rgba, g: &Gradient) {
+    if g.colors.len() < 2 {
         fill(p, x, y, w, h, c);
         return;
-    };
+    }
     let end = match g.direction {
         GradientDirection::Horizontal => Point::from_xy(x + w, y),
         GradientDirection::Vertical => Point::from_xy(x, y + h),
@@ -307,7 +431,7 @@ pub fn titlebar(
             theme.title_unfocused_texture.as_ref(),
         )
     };
-    fill_texture(&mut p, (0.0, 0.0, w as f32, h as f32), bg, texture);
+    fill_texture(&mut p, (0.0, 0.0, w as f32, h as f32), bg, texture, scale);
     // Black edge around the bar.
     fill(&mut p, 0.0, 0.0, w as f32, t, theme.widget_black);
     fill(&mut p, 0.0, h as f32 - t, w as f32, t, theme.widget_black);
@@ -363,7 +487,7 @@ pub fn titlebar(
         &mut p,
         title,
         (theme.title_font_size * scale) as f32,
-        true,
+        &theme.title_face,
         fg,
         tx + pad,
         (tw - 2.0 * pad).max(0.0),
@@ -649,7 +773,8 @@ mod tests {
             &mut p,
             (0.0, 0.0, 100.0, 10.0),
             Rgba::rgb(0, 0, 0),
-            Some(&g),
+            Some(&Texture::Gradient(g.clone())),
+            1.0,
         );
         let (r0, _, b0) = pixel(&p, 0, 5);
         let (r1, _, b1) = pixel(&p, 99, 5);
@@ -665,14 +790,174 @@ mod tests {
             &mut p,
             (0.0, 0.0, 10.0, 100.0),
             Rgba::rgb(0, 0, 0),
-            Some(&g),
+            Some(&Texture::Gradient(g)),
+            1.0,
         );
         assert_eq!(pixel(&p, 0, 2), pixel(&p, 9, 2));
         assert_ne!(pixel(&p, 0, 2), pixel(&p, 0, 97));
         // No texture: the flat color.
         let mut p = Pixmap::new(4, 4).unwrap();
-        fill_texture(&mut p, (0.0, 0.0, 4.0, 4.0), red, None);
+        fill_texture(&mut p, (0.0, 0.0, 4.0, 4.0), red, None, 1.0);
         assert_eq!(pixel(&p, 2, 2), (255, 0, 0));
+    }
+
+    /// A 2×2 checkerboard image: red, green on the first row, blue, white
+    /// on the second.
+    fn checker() -> std::sync::Arc<Pixmap> {
+        let mut img = Pixmap::new(2, 2).unwrap();
+        fill(&mut img, 0.0, 0.0, 1.0, 1.0, Rgba::rgb(255, 0, 0));
+        fill(&mut img, 1.0, 0.0, 1.0, 1.0, Rgba::rgb(0, 255, 0));
+        fill(&mut img, 0.0, 1.0, 1.0, 1.0, Rgba::rgb(0, 0, 255));
+        fill(&mut img, 1.0, 1.0, 1.0, 1.0, Rgba::rgb(255, 255, 255));
+        std::sync::Arc::new(img)
+    }
+
+    fn image(mode: PixmapMode) -> Texture {
+        Texture::Image {
+            image: checker(),
+            mode,
+            fallback: Rgba::rgb(0, 0, 0),
+            under: None,
+        }
+    }
+
+    /// Image textures at 1× and 2×: tiled from the corner, one theme pixel
+    /// per `scale` physical pixels, the same pattern at both scales.
+    #[test]
+    fn tiled_images_follow_the_scale() {
+        let (red, green, blue) = ((255, 0, 0), (0, 255, 0), (0, 0, 255));
+        // 1×: the 2×2 pattern repeats every 2 pixels.
+        let mut p = Pixmap::new(8, 4).unwrap();
+        fill_texture(
+            &mut p,
+            (0.0, 0.0, 8.0, 4.0),
+            Rgba::rgb(0, 0, 0),
+            Some(&image(PixmapMode::Tile)),
+            1.0,
+        );
+        assert_eq!(pixel(&p, 0, 0), red);
+        assert_eq!(pixel(&p, 1, 0), green);
+        assert_eq!(pixel(&p, 0, 1), blue);
+        assert_eq!(pixel(&p, 2, 0), red, "repeated");
+        assert_eq!(pixel(&p, 7, 3), (255, 255, 255));
+        // 2×: each image pixel covers 2×2 physical pixels, pixel for
+        // pixel (no smoothing at a whole scale).
+        let mut p = Pixmap::new(16, 8).unwrap();
+        fill_texture(
+            &mut p,
+            (0.0, 0.0, 16.0, 8.0),
+            Rgba::rgb(0, 0, 0),
+            Some(&image(PixmapMode::Tile)),
+            2.0,
+        );
+        assert_eq!(pixel(&p, 0, 0), red);
+        assert_eq!(pixel(&p, 1, 1), red);
+        assert_eq!(pixel(&p, 2, 0), green);
+        assert_eq!(pixel(&p, 3, 1), green);
+        assert_eq!(pixel(&p, 0, 2), blue);
+        assert_eq!(pixel(&p, 4, 0), red, "repeated every 4 physical pixels");
+        // A tile starts at the rectangle's corner, not the pixmap's.
+        let mut p = Pixmap::new(8, 4).unwrap();
+        fill_texture(
+            &mut p,
+            (3.0, 1.0, 4.0, 2.0),
+            Rgba::rgb(0, 0, 0),
+            Some(&image(PixmapMode::Tile)),
+            1.0,
+        );
+        assert_eq!(pixel(&p, 3, 1), red);
+        assert_eq!(pixel(&p, 4, 1), green);
+        assert_eq!(pixel(&p, 0, 0), (0, 0, 0), "nothing outside the rectangle");
+    }
+
+    /// Scaled, centered, maximized and filled images.
+    #[test]
+    fn placed_images() {
+        let (red, white, black) = ((255, 0, 0), (255, 255, 255), (0, 0, 0));
+        // Scaled to 8×4: each image pixel becomes 4×2, the corners keep
+        // their colors (sampled away from the smoothed edges).
+        let mut p = Pixmap::new(8, 4).unwrap();
+        fill_texture(
+            &mut p,
+            (0.0, 0.0, 8.0, 4.0),
+            Rgba::rgb(0, 0, 0),
+            Some(&image(PixmapMode::Scale)),
+            1.0,
+        );
+        assert_eq!(pixel(&p, 0, 0), red);
+        assert_eq!(pixel(&p, 7, 3), white);
+        // Centered at 1× in 6×6: the image covers (2,2)–(4,4), the rest is
+        // the fallback color.
+        let mut p = Pixmap::new(6, 6).unwrap();
+        fill_texture(
+            &mut p,
+            (0.0, 0.0, 6.0, 6.0),
+            Rgba::rgb(9, 9, 9),
+            Some(&image(PixmapMode::Center)),
+            1.0,
+        );
+        assert_eq!(
+            pixel(&p, 0, 0),
+            black,
+            "the fallback of the texture, not `c`"
+        );
+        assert_eq!(pixel(&p, 2, 2), red);
+        assert_eq!(pixel(&p, 3, 3), white);
+        // Maximized in 8×4: square, 4×4, centered horizontally; black bars.
+        let mut p = Pixmap::new(8, 4).unwrap();
+        fill_texture(
+            &mut p,
+            (0.0, 0.0, 8.0, 4.0),
+            Rgba::rgb(0, 0, 0),
+            Some(&image(PixmapMode::Maximize)),
+            1.0,
+        );
+        assert_eq!(pixel(&p, 0, 0), black);
+        assert_eq!(pixel(&p, 2, 0), red);
+        assert_eq!(pixel(&p, 5, 3), white);
+        assert_eq!(pixel(&p, 7, 3), black);
+        // Filled in 8×4: 8×8, cropped to its middle rows; no bars.
+        let mut p = Pixmap::new(8, 4).unwrap();
+        fill_texture(
+            &mut p,
+            (0.0, 0.0, 8.0, 4.0),
+            Rgba::rgb(0, 0, 0),
+            Some(&image(PixmapMode::Fill)),
+            1.0,
+        );
+        assert_eq!(pixel(&p, 0, 0), red);
+        assert_eq!(pixel(&p, 7, 3), white);
+    }
+
+    /// A tiled image over a gradient (`thgradient`): at opacity 0 only the
+    /// gradient shows, at 255 only the image.
+    #[test]
+    fn textured_gradients_blend_image_and_gradient() {
+        let g = Gradient {
+            colors: vec![Rgba::rgb(0, 0, 0), Rgba::rgb(0, 0, 0)],
+            direction: GradientDirection::Horizontal,
+        };
+        let draw = |opacity| {
+            let t = Texture::Image {
+                image: checker(),
+                mode: PixmapMode::Tile,
+                fallback: Rgba::rgb(0, 0, 0),
+                under: Some((g.clone(), opacity)),
+            };
+            let mut p = Pixmap::new(4, 4).unwrap();
+            fill_texture(
+                &mut p,
+                (0.0, 0.0, 4.0, 4.0),
+                Rgba::rgb(0, 0, 0),
+                Some(&t),
+                1.0,
+            );
+            pixel(&p, 0, 0)
+        };
+        assert_eq!(draw(0), (0, 0, 0));
+        assert_eq!(draw(255), (255, 0, 0));
+        let (r, _, _) = draw(128);
+        assert!((120..=136).contains(&r), "half red: {r}");
     }
 
     /// The physical size of the title bar follows `to_physical` exactly,

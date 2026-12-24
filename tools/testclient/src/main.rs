@@ -4,7 +4,7 @@
 //! standard output, one line per event, for end-to-end tests.
 //!
 //! ```text
-//! waystep-testclient window [--title T] [--color RRGGBB] [--size WxH]
+//! waystep-testclient window [--title T] [--app-id ID] [--color RRGGBB] [--size WxH]
 //!                           [--maximize] [--fullscreen] [--popup]
 //! waystep-testclient layer  [--layer background|bottom|top|overlay]
 //!                           [--anchor top,bottom,left,right] [--size WxH]
@@ -162,6 +162,8 @@ struct Args {
     /// `lock` subcommand: session lock.
     lock_mode: bool,
     title: String,
+    /// Application identifier announced to the compositor (`--app-id`).
+    app_id: String,
     /// Fill color, 0xRRGGBB.
     color: u32,
     /// Requested size (width, height); the compositor may impose another one.
@@ -190,6 +192,7 @@ fn parse_args() -> Result<Args, String> {
     let mut it = std::env::args().skip(1);
     let mut a = Args {
         title: "waystep-testclient".into(),
+        app_id: "waystep-testclient".into(),
         color: 0x3a7d44,
         size: (300, 200),
         layer_mode: false,
@@ -221,6 +224,7 @@ fn parse_args() -> Result<Args, String> {
         let mut value = || it.next().ok_or(format!("{opt} expects a value"));
         match opt.as_str() {
             "--title" => a.title = value()?,
+            "--app-id" => a.app_id = value()?,
             "--color" => a.color = u32::from_str_radix(&value()?, 16).map_err(|e| e.to_string())?,
             "--size" => {
                 let v = value()?;
@@ -510,7 +514,7 @@ fn main() {
         let xdg = XdgShell::bind(&globals, &qh).expect("xdg_wm_base");
         let window = xdg.create_window(surface, WindowDecorations::RequestServer, &qh);
         window.set_title(args.title.clone());
-        window.set_app_id("waystep-testclient");
+        window.set_app_id(args.app_id.clone());
         if args.maximize {
             window.set_maximized();
         }
@@ -589,8 +593,9 @@ impl WindowHandler for App {
     }
 
     /// The compositor dictates size and states. We log a line
-    /// `configure W H maximized=… fullscreen=… activated=… ssd=… tiled=…`,
-    /// then redraw at the new size.
+    /// `configure W H maximized=… fullscreen=… activated=… ssd=… tiled=…`
+    /// (preceded by `bounds W H` when the compositor sends bounds), then
+    /// redraw at the new size.
     ///
     /// `new_size` is `(None, None)` when the compositor lets the client
     /// choose: the current size is then kept. `tiled` sums up the tiled
@@ -605,6 +610,13 @@ impl WindowHandler for App {
     ) {
         if let (Some(w), Some(h)) = c.new_size {
             self.size = (w.get(), h.get());
+        }
+        // Largest size the compositor advises (`configure_bounds`), on its
+        // own line so as not to change the `configure` line. The client does
+        // not follow it: the scripts check what the compositor does with a
+        // window that ignores it.
+        if let Some((w, h)) = c.suggested_bounds {
+            emit(&format!("bounds {w} {h}"));
         }
         // Iterator chain: for each (flag, letter) pair, `map` yields the
         // letter or `-`, and `collect` assembles the result into a `String`.

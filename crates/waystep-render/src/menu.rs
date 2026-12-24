@@ -97,12 +97,17 @@ const MAX_WIDTH: f64 = 420.0;
 /// is the title bar plus one row per entry. Texts are measured at scale 1:
 /// the compositor positions menus in logical units.
 pub fn menu_size(theme: &Theme, text: &mut TextRenderer, view: &MenuView) -> (f64, f64) {
-    let title_w = text.measure(&view.title, theme.title_font_size as f32, true) as f64 + 2.0 * PAD;
+    let title_w = text.measure(
+        &view.title,
+        theme.menu_title_font_size as f32,
+        &theme.menu_title_face,
+    ) as f64
+        + 2.0 * PAD;
     let entries_w = view
         .entries
         .iter()
         .map(|e| {
-            text.measure(&e.label, theme.menu_font_size as f32, false) as f64
+            text.measure(&e.label, theme.menu_font_size as f32, &theme.menu_face) as f64
                 + 2.0 * PAD
                 + ARROW_SPACE
         })
@@ -145,12 +150,13 @@ pub fn menu(
             .menu_title_texture
             .as_ref()
             .or(theme.title_focused_texture.as_ref()),
+        scale,
     );
     text.draw_aligned(
         &mut p,
         &view.title,
-        (theme.title_font_size * scale) as f32,
-        true,
+        (theme.menu_title_font_size * scale) as f32,
+        &theme.menu_title_face,
         theme.title_focused_text,
         px(PAD),
         (w as f32 - 2.0 * px(PAD)).max(0.0),
@@ -212,7 +218,7 @@ pub fn menu(
             &mut p,
             &entry.label,
             (theme.menu_font_size * scale) as f32,
-            false,
+            &theme.menu_face,
             fg,
             px(PAD),
             (w as f32 - 2.0 * px(PAD) - arrow_w).max(0.0),

@@ -599,6 +599,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut event_loop: EventLoop<'static, CalloopData> = EventLoop::try_new()?;
 
     let display: Display<Waystep> = Display::new()?;
+    // Room for the events of a client that does not read its socket for a
+    // while (see `CLIENT_BUFFER_SIZE`).
+    display
+        .handle()
+        .set_default_max_buffer_size(state::CLIENT_BUFFER_SIZE);
     let mut data = Waystep::new(&mut event_loop, display, config);
 
     // Step 5: choose and initialize the backend. Without `--backend`, the

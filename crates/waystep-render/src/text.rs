@@ -28,7 +28,9 @@
 //!   variables. `draw_aligned` passes one to cosmic-text, which calls it for
 //!   each piece of glyph to paint.
 
-use cosmic_text::{Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, SwashCache, Weight};
+use cosmic_text::{
+    Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, Style, SwashCache, Weight,
+};
 use resvg::tiny_skia::{Pixmap, PremultipliedColorU8};
 
 use crate::theme::Rgba;
@@ -139,6 +141,54 @@ pub enum Align {
     Right,
 }
 
+/// Font face of a text: a family (`None`: the default sans-serif), bold,
+/// italic.
+///
+/// Window Maker themes name their fonts (`TitlebarFont`,
+/// `MenuTextFont`…); [`crate::theme::Theme`] keeps one `Face` per kind of
+/// text. The other callers (dock-apps, tile labels) only choose bold or
+/// not: `From<bool>` lets them keep passing `true` / `false`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub struct Face {
+    /// Family name as written by the theme (`DejaVu Sans`, `helvetica`);
+    /// fontconfig picks the closest installed family.
+    pub family: Option<String>,
+    pub bold: bool,
+    pub italic: bool,
+}
+
+impl Face {
+    /// Default sans-serif, regular weight.
+    pub const REGULAR: Face = Face {
+        family: None,
+        bold: false,
+        italic: false,
+    };
+    /// Default sans-serif, bold.
+    pub const BOLD: Face = Face {
+        family: None,
+        bold: true,
+        italic: false,
+    };
+}
+
+/// `true` → bold default sans-serif, `false` → regular.
+impl From<bool> for Face {
+    fn from(bold: bool) -> Face {
+        Face {
+            bold,
+            ..Face::REGULAR
+        }
+    }
+}
+
+/// A borrowed face is copied (the family name is short).
+impl From<&Face> for Face {
+    fn from(face: &Face) -> Face {
+        face.clone()
+    }
+}
+
 /// Fonts + glyph cache. The fonts are read once per process (see
 /// [`font_database`]); the compositor keeps one instance, each dock-app
 /// its own.
@@ -148,6 +198,10 @@ pub enum Align {
 pub struct TextRenderer {
     fonts: FontSystem,
     cache: SwashCache,
+    /// Family asked for by a theme → family loaded in `fonts` (fontconfig's
+    /// closest match), `None` when nothing could be loaded (the default
+    /// sans-serif is used). Filled on first use of each family.
+    families: std::collections::HashMap<String, Option<String>>,
 }
 
 /// Allows `TextRenderer::default()`, equivalent to `TextRenderer::new()`.
@@ -166,7 +220,26 @@ impl TextRenderer {
         TextRenderer {
             fonts: FontSystem::new_with_locale_and_db(locale, font_database().clone()),
             cache: SwashCache::new(),
+            families: std::collections::HashMap::new(),
         }
+    }
+
+    /// Family to shape `face` with: the name fontconfig matched for the
+    /// theme's family, whose files are loaded into the font database the
+    /// first time; `None` for the default sans-serif.
+    ///
+    /// A free function over the two fields rather than a method: the
+    /// caller keeps borrowing `self.fonts` mutably right after.
+    fn family_of(
+        fonts: &mut FontSystem,
+        families: &mut std::collections::HashMap<String, Option<String>>,
+        face: &Face,
+    ) -> Option<String> {
+        let wanted = face.family.as_deref()?;
+        families
+            .entry(wanted.to_owned())
+            .or_insert_with(|| load_family(fonts.db_mut(), wanted))
+            .clone()
     }
 
     /// Width in physical pixels of a text of a given size (physical px).
@@ -175,13 +248,20 @@ impl TextRenderer {
     /// (`set_size(None, None)`, hence no line wrapping), then returns the
     /// width of the longest line. The text is not drawn. The line height of
     /// 1.3 times the size is the one also used for drawing.
-    pub fn measure(&mut self, text: &str, size_px: f32, bold: bool) -> f32 {
+    pub fn measure(&mut self, text: &str, size_px: f32, face: impl Into<Face>) -> f32 {
+        let face = face.into();
+        let family = Self::family_of(&mut self.fonts, &mut self.families, &face);
         let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(size_px, size_px * 1.3));
         // `borrow_with` temporarily ties the buffer to the font database,
         // which it needs for every shaping operation.
         let mut b = buffer.borrow_with(&mut self.fonts);
         b.set_size(None, None);
-        b.set_text(text, &attrs(bold), Shaping::Advanced, None);
+        b.set_text(
+            text,
+            &attrs(&face, family.as_deref()),
+            Shaping::Advanced,
+            None,
+        );
         // Iterator chain: for each shaped line (`layout_runs`), take its
         // width (`map`) and keep the largest (`fold`, which accumulates a
         // value starting from 0).
@@ -194,14 +274,15 @@ impl TextRenderer {
     /// followed by "…" that fits, or an empty string if even "…" alone is too
     /// wide. The result is a `String` (owned, allocated text) and not a
     /// `&str` (borrowed text), because it may be a new string.
-    pub fn fit(&mut self, text: &str, size_px: f32, bold: bool, max_w: f32) -> String {
+    pub fn fit(&mut self, text: &str, size_px: f32, face: impl Into<Face>, max_w: f32) -> String {
+        let face = face.into();
         // An oversized title (nothing bounds that of an X11 window) is first
         // shortened: no title bar displays 512 characters. The work is done
         // on `char`s (Unicode characters) and not on bytes: cutting a UTF-8
         // string in the middle of a character would be invalid.
         let chars: Vec<char> = text.chars().take(512).collect();
         let whole = chars.len() == text.chars().count();
-        if whole && self.measure(text, size_px, bold) <= max_w {
+        if whole && self.measure(text, size_px, &face) <= max_w {
             return text.to_owned();
         }
         // Closure building the candidate "first n characters + …".
@@ -213,14 +294,14 @@ impl TextRenderer {
         let (mut lo, mut hi) = (0usize, chars.len());
         while lo < hi {
             let mid = (lo + hi).div_ceil(2);
-            if self.measure(&candidate(mid), size_px, bold) <= max_w {
+            if self.measure(&candidate(mid), size_px, &face) <= max_w {
                 lo = mid;
             } else {
                 hi = mid - 1;
             }
         }
         // No character fits: "…" alone is shown only if it fits.
-        if lo == 0 && self.measure("…", size_px, bold) > max_w {
+        if lo == 0 && self.measure("…", size_px, &face) > max_w {
             return String::new();
         }
         candidate(lo)
@@ -238,7 +319,7 @@ impl TextRenderer {
         pixmap: &mut Pixmap,
         text: &str,
         size_px: f32,
-        bold: bool,
+        face: impl Into<Face>,
         color: Rgba,
         x: f32,
         w: f32,
@@ -248,7 +329,7 @@ impl TextRenderer {
             pixmap,
             text,
             size_px,
-            bold,
+            face,
             color,
             x,
             w,
@@ -269,24 +350,25 @@ impl TextRenderer {
         pixmap: &mut Pixmap,
         text: &str,
         size_px: f32,
-        bold: bool,
+        face: impl Into<Face>,
         color: Rgba,
         x: f32,
         w: f32,
         center_y: f32,
         align: Align,
     ) {
+        let face = face.into();
         // Step 1: truncate the text to the available width. The new `text`
         // variable hides the parameter of the same name ("shadowing"), which
         // is common in Rust.
-        let text = self.fit(text, size_px, bold, w);
+        let text = self.fit(text, size_px, &face, w);
         if text.is_empty() {
             return;
         }
         // Step 2: position of the top-left corner of the text, according to
         // the horizontal alignment and centering the line vertically.
         let line_h = size_px * 1.3;
-        let text_w = self.measure(&text, size_px, bold);
+        let text_w = self.measure(&text, size_px, &face);
         let free = (w - text_w).max(0.0);
         let ox = x + match align {
             Align::Left => 0.0,
@@ -296,10 +378,16 @@ impl TextRenderer {
         let oy = center_y - line_h / 2.0;
 
         // Step 3: shaping of the truncated text.
+        let family = Self::family_of(&mut self.fonts, &mut self.families, &face);
         let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(size_px, line_h));
         let mut b = buffer.borrow_with(&mut self.fonts);
         b.set_size(None, None);
-        b.set_text(&text, &attrs(bold), Shaping::Advanced, None);
+        b.set_text(
+            &text,
+            &attrs(&face, family.as_deref()),
+            Shaping::Advanced,
+            None,
+        );
         let base = Color::rgba(color.0, color.1, color.2, color.3);
         // Direct compositing into the pixmap ("source over", premultiplied
         // alpha): much faster than one rectangle per glyph pixel.
@@ -342,19 +430,70 @@ impl TextRenderer {
     }
 }
 
-/// Font attributes: sans-serif, bold if requested.
+/// Font attributes of `face`: the loaded `family` (else the default
+/// sans-serif), bold and italic if requested.
 ///
-/// `Attrs<'static>`: `Attrs` holds references, and `'static` states that
-/// they only point to data valid for the whole program (here, no dynamic
-/// font name). The result can therefore be used freely, without any tie to
-/// a local variable.
-fn attrs(bold: bool) -> Attrs<'static> {
-    let a = Attrs::new().family(Family::SansSerif);
-    if bold {
-        a.weight(Weight::BOLD)
-    } else {
-        a
+/// `Attrs<'a>` holds a reference to the family name: the result may not
+/// outlive `family`.
+fn attrs<'a>(face: &Face, family: Option<&'a str>) -> Attrs<'a> {
+    let mut a = Attrs::new().family(family.map_or(Family::SansSerif, Family::Name));
+    if face.bold {
+        a = a.weight(Weight::BOLD);
     }
+    if face.italic {
+        a = a.style(Style::Italic);
+    }
+    a
+}
+
+/// Loads the files of the installed family closest to `wanted` (as
+/// fontconfig sees it: `helvetica` gives Nimbus Sans or Liberation Sans)
+/// into `db`, regular and bold, and returns that family's name; `None`
+/// if `fc-match` is missing or finds nothing loadable.
+///
+/// fontconfig always answers something: for an unknown name it falls
+/// back to the default font, which is fine — a theme naming a font the
+/// system lacks then looks like it would under Window Maker.
+fn load_family(db: &mut cosmic_text::fontdb::Database, wanted: &str) -> Option<String> {
+    let run = |pattern: &str, format: &str| -> String {
+        std::process::Command::new("fc-match")
+            .args(["-f", format, pattern])
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .unwrap_or_default()
+    };
+    // fontconfig patterns escape `-` and `:` in family names.
+    let escaped = wanted
+        .replace('\\', "\\\\")
+        .replace('-', "\\-")
+        .replace(':', "\\:");
+    let family = run(&escaped, "%{family[0]}").trim().to_owned();
+    if family.is_empty() {
+        return None;
+    }
+    let mut loaded = false;
+    for style in [
+        "",
+        ":weight=bold",
+        ":slant=italic",
+        ":weight=bold:slant=italic",
+    ] {
+        let file = run(&format!("{escaped}{style}"), "%{file}");
+        let file = std::path::Path::new(file.trim());
+        if file.as_os_str().is_empty() {
+            continue;
+        }
+        let known = db.faces().any(|f| match &f.source {
+            cosmic_text::fontdb::Source::File(p) => p == file,
+            _ => false,
+        });
+        loaded |= known || db.load_font_file(file).is_ok();
+    }
+    tracing::debug!(wanted, family, loaded, "theme font");
+    loaded.then_some(family)
 }
 
 #[cfg(test)]
@@ -381,6 +520,40 @@ mod tests {
             ]
         );
         assert_eq!(parse_choice("", ""), FontChoice::default());
+    }
+
+    /// A theme's family is resolved once and remembered; whatever is
+    /// installed, a text in a named face (even an unknown one, which
+    /// fontconfig replaces by its default) still has a width, and
+    /// `bool` and `Face` arguments give the same result for the default
+    /// family.
+    #[test]
+    fn named_faces_measure_text() {
+        let mut t = TextRenderer::new();
+        let named = Face {
+            family: Some("No Such Font Family 1234".into()),
+            bold: true,
+            italic: true,
+        };
+        assert!(t.measure("Window Maker", 12.0, &named) > 0.0);
+        assert!(t.families.contains_key("No Such Font Family 1234"));
+        assert_eq!(
+            t.measure("Window Maker", 12.0, true),
+            t.measure("Window Maker", 12.0, &Face::BOLD)
+        );
+        let mut p = Pixmap::new(200, 30).unwrap();
+        t.draw_aligned(
+            &mut p,
+            "Title",
+            12.0,
+            &named,
+            Rgba::rgb(0, 0, 0),
+            0.0,
+            200.0,
+            15.0,
+            Align::Left,
+        );
+        assert!(p.pixels().iter().any(|px| px.alpha() > 0), "text drawn");
     }
 
     /// On this machine, the database holds at least the default font, and
