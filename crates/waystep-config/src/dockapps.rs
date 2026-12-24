@@ -147,6 +147,38 @@ pub fn installed(own: Option<&Path>) -> Vec<Available> {
     scan(&dirs)
 }
 
+/// Whether `path` is an executable file.
+fn executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+/// Whether the dock-app `program` (first word of a `dockapp` line) can be
+/// started the way the compositor starts it: an executable path, or a
+/// bare name found in `own` (folder of the running Waystep program) or in
+/// the `PATH`. A typo, or a build folder's `waystep-clock.d` dependency
+/// list, gives `false`.
+pub fn runnable(program: &str, own: Option<&Path>) -> bool {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let dirs: Vec<PathBuf> = own
+        .map(Path::to_path_buf)
+        .into_iter()
+        .chain(std::env::split_paths(&path))
+        .collect();
+    runnable_in(program, &dirs)
+}
+
+/// [`runnable`] over the folders `dirs`.
+pub fn runnable_in(program: &str, dirs: &[PathBuf]) -> bool {
+    if program.is_empty() {
+        return false;
+    }
+    if program.contains('/') {
+        return executable(Path::new(program));
+    }
+    dirs.iter().any(|d| executable(&d.join(program)))
+}
+
 /// [`installed`] over the folders `dirs`.
 pub fn scan(dirs: &[PathBuf]) -> Vec<Available> {
     let mut names: Vec<String> = dirs
@@ -156,11 +188,7 @@ pub fn scan(dirs: &[PathBuf]) -> Vec<Available> {
         .flatten()
         // Executable files only: a build folder also holds
         // `waystep-clock.d` dependency lists.
-        .filter(|e| {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::metadata(e.path())
-                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-        })
+        .filter(|e| executable(&e.path()))
         .filter_map(|e| e.file_name().into_string().ok())
         .filter(|n| {
             (n.starts_with("waystep-") && !n.contains('.') && !NOT_DOCKAPPS.contains(&n.as_str()))
@@ -235,6 +263,32 @@ mod tests {
                 ("wmclock", false, true),
             ]
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_executable_dockapps_are_runnable() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("waystep-runnable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, mode) in [("waystep-binclock", 0o755), ("waystep-binclock.d", 0o644)] {
+            let p = dir.join(name);
+            std::fs::write(&p, b"").unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+        let dirs = [dir.clone()];
+        assert!(runnable_in("waystep-binclock", &dirs));
+        // The build folder's dependency list next to it is not a program.
+        assert!(!runnable_in("waystep-binclock.d", &dirs));
+        assert!(!runnable_in("waystep-nosuchapp", &dirs));
+        assert!(!runnable_in("", &dirs));
+        let full = dir.join("waystep-binclock");
+        assert!(runnable_in(full.to_str().unwrap(), &[]));
+        assert!(!runnable_in(
+            dir.join("waystep-binclock.d").to_str().unwrap(),
+            &[]
+        ));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

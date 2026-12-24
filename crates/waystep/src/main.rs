@@ -243,7 +243,9 @@ pub fn spawn_dockapp(cmd: &[String]) -> Option<u32> {
         .then(|| std::env::current_exe().ok())
         .flatten()
         .and_then(|exe| exe.parent().map(|d| d.join(prog)))
-        .filter(|p| p.is_file())
+        // An executable file only: a build folder also holds
+        // `waystep-clock.d` dependency lists.
+        .filter(|p| waystep_config::dockapps::runnable_in(&p.to_string_lossy(), &[]))
         // The folder next to the executable is only trusted when the
         // user owns it and nobody else can write to it (same rule as for
         // the `PATH` promotion, see `environment::safe_for_path`).

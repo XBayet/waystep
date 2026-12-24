@@ -2128,6 +2128,26 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
+        "Not installed: this dock-app cannot start",
+        [
+            "Non installée : cette dock-app ne peut pas démarrer",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "\"{}\" is not an installed program",
+        [
+            "« {} » n'est pas un programme installé",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
         "Close the window",
         [
             "Fermer la fenêtre",
