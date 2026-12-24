@@ -5,8 +5,7 @@ Where Waystep stands against the milestones of its specification (v0.1,
 the target machine, not in the test suite.
 
 *State on 24 December 2026: `main`, with every pull request up to #29 merged;
-gates G1 and G2 passed on real hardware; G3's features done, its check
-on the target machine pending.*
+gates G1, G2 and G3 passed on real hardware.*
 
 ## Summary
 
@@ -15,14 +14,14 @@ on the target machine pending.*
 | **M0** Skeleton | Nested compositor, xdg-shell, move/resize, KDL, CI | ✅ Done | ✅ G0 passed |
 | **M1** MVP | Window Maker decorations, dock, native clock, focus, shortcuts, integer and fractional scale, TTY backend | ✅ Done | ✅ G1 passed |
 | **M2** X11 and menus | XWayland, appicons, root and window menus, workspaces, legacy dock-app bridge | ✅ Done | ✅ G2 passed |
-| **M3** Fidelity | Clip, Window Maker themes and plist import, mixed multi-output, native dock-apps | 🟡 Mostly done | ⏳ G3 to check |
+| **M3** Fidelity | Clip, Window Maker themes and plist import, mixed multi-output, native dock-apps | 🟡 Mostly done | ✅ G3 passed |
 | **M4** Daily use | Preferences, lock, idle, hot corners, screenshots, package | 🟡 Mostly done | — |
 
 **In one sentence:** the features of all five milestones are largely
-there, and the first three gates have been passed: Waystep runs as a
+there, and the first four gates have been passed: Waystep runs as a
 session of its own on real hardware (TTY backend, started from SDDM or a
-text console), X11 applications and dock-apps included. Gate G3 (themes)
-is ready to be checked on the target machine.
+text console), X11 applications and dock-apps included, and draws
+Window Maker themes (pixmap title bars, theme fonts, `WorkspaceBack`).
 
 ## Milestones
 
@@ -87,10 +86,13 @@ smoke test under Xvfb, CI.
 | Native dock-apps (CPU, memory, network, battery…) | ✅ 40 dock-apps |
 
 - **G3** — *an imported Window Maker theme renders correctly at 1× and
-  2×*: **not passed yet**. Pixmap textures, theme fonts and the
-  workspace background (`WorkspaceBack`) are now drawn (unit-tested at
-  1× and 2×); the gate still needs the check on the target machine,
-  with a few real theme packs.
+  2×*: **passed** on 24 December 2026, in the real TTY session on the
+  Arch machine, with a theme pack written for the check: title bars
+  tiled from an `.xpm` image (`tpixmap`, focused and unfocused), title
+  bar and menu fonts (`TitlebarFont`, `MenuTitleFont`, `MenuTextFont`;
+  the title bar grows with its font) and a solid `WorkspaceBack` as the
+  desktop, at 1× and 2× (image pixels stay sharp). Real theme packs
+  from the `windowmaker` package were not tried.
 
 ### M4 · Daily use — mostly done
 
@@ -147,9 +149,8 @@ Not planned in any pull request yet.
 1. **X11 dock-apps** — an e2e check of `wmclock` at scale 2 (verified by
    hand for G2 only); SHAPE support.
 2. **Multi-output** — two real screens with different scales.
-3. **G3** — check on the target machine: a few real theme packs (pixmap
-   title bars, theme fonts, `WorkspaceBack`) at 1× and 2× (nested output
-   at scale 2).
+3. **Themes** — try a few real theme packs (`windowmaker` package,
+   `/usr/share/WindowMaker/Themes`) beyond the G3 test pack.
 4. **Packaging** — publish `dist/aur/waystep-git` on the AUR; a
    versioned `waystep` package once there is a release tag.
 5. **Open items** — sharp X11 applications on HiDPI
