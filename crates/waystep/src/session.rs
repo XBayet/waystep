@@ -430,6 +430,51 @@ fn pid_of(
     client.get_credentials(display).ok().map(|c| c.pid as u32)
 }
 
+/// What [`Waystep::power`] asks of the computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PowerVerb {
+    Suspend,
+    Hibernate,
+    Reboot,
+    PowerOff,
+}
+
+impl PowerVerb {
+    /// The `systemctl` verb.
+    pub fn systemctl(self) -> &'static str {
+        match self {
+            PowerVerb::Suspend => "suspend",
+            PowerVerb::Hibernate => "hibernate",
+            PowerVerb::Reboot => "reboot",
+            PowerVerb::PowerOff => "poweroff",
+        }
+    }
+}
+
+/// Whether systemd-logind can hibernate the computer now (`CanHibernate`
+/// is "yes"): it needs a swap area large enough for the memory in use, so
+/// the answer changes with the open applications. Asked each time the
+/// Power submenu is built; any failure (no logind, no `busctl`) is a "no".
+pub fn can_hibernate() -> bool {
+    std::process::Command::new("busctl")
+        .args([
+            "call",
+            "org.freedesktop.login1",
+            "/org/freedesktop/login1",
+            "org.freedesktop.login1.Manager",
+            "CanHibernate",
+        ])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .is_ok_and(|out| out.status.success() && logind_says_yes(&out.stdout))
+}
+
+/// A `busctl call` answer of "yes" (`s "yes"`); "no", "na" and
+/// "challenge" (a password would be asked) are not.
+fn logind_says_yes(answer: &[u8]) -> bool {
+    String::from_utf8_lossy(answer).trim() == "s \"yes\""
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -475,49 +520,4 @@ mod tests {
             ]
         );
     }
-}
-
-/// What [`Waystep::power`] asks of the computer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PowerVerb {
-    Suspend,
-    Hibernate,
-    Reboot,
-    PowerOff,
-}
-
-impl PowerVerb {
-    /// The `systemctl` verb.
-    pub fn systemctl(self) -> &'static str {
-        match self {
-            PowerVerb::Suspend => "suspend",
-            PowerVerb::Hibernate => "hibernate",
-            PowerVerb::Reboot => "reboot",
-            PowerVerb::PowerOff => "poweroff",
-        }
-    }
-}
-
-/// Whether systemd-logind can hibernate the computer now (`CanHibernate`
-/// is "yes"): it needs a swap area large enough for the memory in use, so
-/// the answer changes with the open applications. Asked each time the
-/// Power submenu is built; any failure (no logind, no `busctl`) is a "no".
-pub fn can_hibernate() -> bool {
-    std::process::Command::new("busctl")
-        .args([
-            "call",
-            "org.freedesktop.login1",
-            "/org/freedesktop/login1",
-            "org.freedesktop.login1.Manager",
-            "CanHibernate",
-        ])
-        .stderr(std::process::Stdio::null())
-        .output()
-        .is_ok_and(|out| out.status.success() && logind_says_yes(&out.stdout))
-}
-
-/// A `busctl call` answer of "yes" (`s "yes"`); "no", "na" and
-/// "challenge" (a password would be asked) are not.
-fn logind_says_yes(answer: &[u8]) -> bool {
-    String::from_utf8_lossy(answer).trim() == "s \"yes\""
 }
