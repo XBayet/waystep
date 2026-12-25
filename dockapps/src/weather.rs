@@ -7,8 +7,10 @@
 //!
 //! The binary `src/bin/waystep-weather.rs` reads the location with
 //! [`config_from_args`], then launches a [`Weather`] through
-//! [`crate::launch`]. The SDK calls `tick` every minute; the network request
-//! is only made if the last report is more than thirty minutes old.
+//! [`crate::launch`]. The first request starts with the dock-app, in a
+//! background thread so the tile never waits on the network; the SDK calls
+//! `tick` every two seconds to collect its answer, and a new request is only
+//! made once the last one is thirty minutes old.
 //!
 //! Rather than a full JSON parser, [`json_number`] looks for the few useful
 //! numbers directly in the text: open-meteo's response has a fixed, flat
@@ -28,6 +30,8 @@
 //!   quotes.
 
 use std::process::Command;
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use waystep_dockapp::{
@@ -135,7 +139,8 @@ pub fn parse_report(text: &str) -> Option<Report> {
 /// most every thirty minutes, and on click.
 ///
 /// `city` is the title shown at the top of the tile; `fetched` is the
-/// instant of the last request, successful or not.
+/// instant of the last request, successful or not; `rx` receives the
+/// answer of the request in progress.
 pub struct Weather {
     text: TextRenderer,
     pub lat: f64,
@@ -143,6 +148,7 @@ pub struct Weather {
     pub city: String,
     report: Option<Report>,
     fetched: Option<Instant>,
+    rx: Option<Receiver<Option<Report>>>,
 }
 
 /// Minimum interval between two automatic requests.
@@ -160,7 +166,16 @@ impl Weather {
             city: city.unwrap_or_else(|| crate::i18n::Lang::from_env().weather().into()),
             report: None,
             fetched: None,
+            rx: None,
         }
+    }
+
+    /// [`Weather::new`] with the first request already on its way: the
+    /// report shows up within seconds of the start.
+    pub fn started(lat: f64, lon: f64, city: Option<String>) -> Self {
+        let mut app = Self::new(lat, lon, city);
+        app.request();
+        app
     }
 
     /// Frozen state (gallery, tests): no network.
@@ -172,6 +187,7 @@ impl Weather {
             city: city.into(),
             report: Some(report),
             fetched: Some(Instant::now()),
+            rx: None,
         }
     }
 
@@ -188,32 +204,55 @@ impl Weather {
         )
     }
 
-    /// Queries open-meteo and updates the report; returns `true` if the
-    /// display changes.
-    ///
-    /// `curl -fsS` fails on an HTTP error and only prints errors;
-    /// `--max-time 8` caps the wait. The call is blocking: the dock-app does
-    /// not respond during the request. On failure, the last report is kept
-    /// and the request time is still updated, so the next automatic attempt
-    /// happens thirty minutes later.
-    pub fn fetch(&mut self) -> bool {
-        let out = Command::new("curl")
-            .args(["-fsS", "--max-time", "8", &self.url()])
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    /// Starts a request to open-meteo in a background thread, unless one
+    /// is already running. `curl -fsS` fails on an HTTP error and only
+    /// prints errors; `--max-time 8` caps the wait. The request time is
+    /// recorded even if it fails, so the next automatic attempt happens
+    /// thirty minutes later.
+    pub fn request(&mut self) {
+        if self.rx.is_some() {
+            return;
+        }
+        let url = self.url();
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let out = Command::new("curl")
+                .args(["-fsS", "--max-time", "8", &url])
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+            // The receiver may be gone if the app quit: nothing to do then.
+            let _ = tx.send(out.as_deref().and_then(parse_report));
+        });
+        self.rx = Some(rx);
         self.fetched = Some(Instant::now());
-        let report = out.as_deref().and_then(parse_report);
-        match report {
-            // A failed report (network down…) keeps the last weather shown:
-            // it will be refreshed at the next success.
-            Some(report) => {
-                let changed = Some(report) != self.report;
-                self.report = Some(report);
-                changed
+    }
+
+    /// Takes the answer of the request in progress, if it has arrived;
+    /// returns `true` if the display changes. A failed request (network
+    /// down…) keeps the last weather shown.
+    pub fn collect(&mut self) -> bool {
+        let Some(rx) = &self.rx else {
+            return false;
+        };
+        match rx.try_recv() {
+            Ok(answer) => {
+                self.rx = None;
+                match answer {
+                    Some(report) => {
+                        let changed = Some(report) != self.report;
+                        self.report = Some(report);
+                        changed
+                    }
+                    None => false,
+                }
             }
-            None => false,
+            Err(mpsc::TryRecvError::Empty) => false,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.rx = None;
+                false
+            }
         }
     }
 
@@ -302,20 +341,23 @@ impl DockApp for Weather {
         "waystep-weather".into()
     }
 
+    /// Short, to show an answer soon after it arrives; the network is
+    /// only used every thirty minutes.
     fn interval(&self) -> Option<Duration> {
-        Some(Duration::from_secs(60))
+        Some(Duration::from_secs(2))
     }
 
     fn tick(&mut self) -> bool {
+        let changed = self.collect();
         if self.due() {
-            self.fetch()
-        } else {
-            false
+            self.request();
         }
+        changed
     }
 
     fn on_click(&mut self, _x: f64, _y: f64, _button: u32) -> bool {
-        self.fetch()
+        self.request();
+        false
     }
 
     /// Draws the city name, then the icon, the current temperature and
@@ -373,27 +415,53 @@ impl DockApp for Weather {
     }
 }
 
+/// Where the weather is asked for by default: the reference city of the
+/// local time zone (place and name, such as Noumea for Pacific/Noumea),
+/// otherwise Paris with no name.
+pub fn local_place() -> (f64, f64, Option<String>) {
+    let coords = crate::globe::local_zone_coords();
+    let name = crate::globe::local_zone().map(|z| crate::tz::city_label(&z));
+    match coords {
+        Some((lat, lon)) => (lat as f64, lon as f64, name),
+        None => (48.8566, 2.3522, None),
+    }
+}
+
 /// Location and city name from `--lat <v> --lon <v> [--city <name>]`.
 ///
 /// Same principle as `place_from_args` in the `sun` module: a missing or
-/// unreadable value is replaced by Paris, latitude bounded away from the
-/// poles. The city name is copied (`cloned`) because `value` returns a
-/// borrow into `args`.
+/// unreadable value is replaced by the local place ([`local_place`]),
+/// latitude bounded away from the poles. The name of that place is only
+/// used when neither coordinate is given: a place of one's own has no
+/// name to borrow.
 pub fn config_from_args(args: &[String]) -> (f64, f64, Option<String>) {
+    config_with(args, local_place())
+}
+
+/// [`config_from_args`] with the default place supplied (tests).
+fn config_with(
+    args: &[String],
+    fallback: (f64, f64, Option<String>),
+) -> (f64, f64, Option<String>) {
     let value = |key: &str| {
         args.iter()
             .position(|a| a == key)
             .and_then(|i| args.get(i + 1))
     };
-    let lat = value("--lat")
-        .and_then(|v| v.parse::<f64>().ok())
-        .unwrap_or(48.8566)
-        .clamp(-89.9, 89.9);
-    let lon = value("--lon")
-        .and_then(|v| v.parse::<f64>().ok())
-        .unwrap_or(2.3522)
-        .clamp(-180.0, 180.0);
-    (lat, lon, value("--city").cloned())
+    let number = |key: &str| value(key).and_then(|v| v.parse::<f64>().ok());
+    let (lat, lon) = (number("--lat"), number("--lon"));
+    let city = value("--city")
+        .cloned()
+        .or(if lat.is_none() && lon.is_none() {
+            fallback.2
+        } else {
+            None
+        });
+    (
+        lat.unwrap_or(fallback.0).clamp(-89.9, 89.9),
+        lon.unwrap_or(fallback.1).clamp(-180.0, 180.0),
+        city,
+    )
 }
 
 /// Tests: extraction of values from an open-meteo response (including the
@@ -445,12 +513,43 @@ mod tests {
     }
 
     #[test]
+    fn the_answer_is_collected_without_waiting() {
+        // A request in flight: nothing yet, then the report once the
+        // answer is sent; a failed answer keeps the last report.
+        let mut app = Weather::new(0.0, 0.0, Some("Here".into()));
+        let (tx, rx) = mpsc::channel();
+        app.rx = Some(rx);
+        assert!(!app.collect(), "no answer yet");
+        let report = parse_report(SAMPLE).unwrap();
+        tx.send(Some(report)).unwrap();
+        assert!(app.collect());
+        assert_eq!(app.report, Some(report));
+        assert!(app.rx.is_none(), "a new request may start");
+        let (tx, rx) = mpsc::channel();
+        app.rx = Some(rx);
+        tx.send(None).unwrap();
+        assert!(!app.collect());
+        assert_eq!(app.report, Some(report), "kept after a failure");
+    }
+
+    #[test]
     fn arguments_are_read() {
         let args: Vec<String> = ["--lat", "45.7", "--lon", "4.8", "--city", "Lyon"]
             .iter()
             .map(|s| s.to_string())
             .collect();
-        assert_eq!(config_from_args(&args), (45.7, 4.8, Some("Lyon".into())));
-        assert_eq!(config_from_args(&[]).0, 48.8566);
+        assert_eq!(
+            config_with(&args, (0.0, 0.0, None)),
+            (45.7, 4.8, Some("Lyon".into()))
+        );
+        // Without arguments: the local place and its name.
+        let noumea = || (-22.27, 166.45, Some("Noumea".to_owned()));
+        assert_eq!(config_with(&[], noumea()), noumea());
+        // Coordinates of one's own: no borrowed name.
+        let lima: Vec<String> = ["--lat", "-12", "--lon", "-77"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(config_with(&lima, noumea()), (-12.0, -77.0, None));
     }
 }

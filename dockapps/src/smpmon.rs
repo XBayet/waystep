@@ -31,19 +31,41 @@ use std::time::Duration;
 use waystep_dockapp::{
     tiny_skia::Pixmap,
     widgets::{color, level_color, Painter, INNER},
-    DockApp, TextRenderer,
+    Align, DockApp, TextRenderer,
 };
 
 use crate::sources::{self, CpuTimes, Sys};
 
-/// Gauges: width and step, in pt.
-const BAR_W: f32 = 4.0;
-/// Horizontal distance from one core gauge to the next, in pt.
-const STEP: f32 = 6.0;
+/// Most core gauges side by side: beyond, cores are shown in groups.
+const GAUGES_MAX: usize = 16;
 /// Height of the core gauges, from the top of the usable area.
 const CORE_H: f32 = 38.0;
 /// Height of the memory and swap gauges at the bottom.
 const MEM_H: f32 = 5.0;
+
+/// Width of a core gauge and distance to the next one, in pt: roomy up to
+/// eight gauges, narrow up to sixteen.
+fn gauge_geometry(n: usize) -> (f32, f32) {
+    if n <= 8 {
+        (4.0, 6.0)
+    } else {
+        (2.0, 3.0)
+    }
+}
+
+/// The values to draw for `cores`: one per core up to [`GAUGES_MAX`],
+/// otherwise the average of consecutive groups (two cores per gauge for
+/// 32, and so on), so every core counts.
+pub fn gauges(cores: &[f32]) -> Vec<f32> {
+    if cores.len() <= GAUGES_MAX {
+        return cores.to_vec();
+    }
+    let group = cores.len().div_ceil(GAUGES_MAX);
+    cores
+        .chunks(group)
+        .map(|c| c.iter().sum::<f32>() / c.len() as f32)
+        .collect()
+}
 
 /// Multiprocessor monitor.
 pub struct SmpMon {
@@ -119,32 +141,45 @@ impl SmpMon {
     pub fn draw_at(&mut self, canvas: &mut Pixmap, scale: f64, cores: &[f32], mem: f32, swap: f32) {
         let mut g = Painter::new(canvas, scale, &mut self.text);
         g.screen();
-        // Core gauges, centred, one per core (eight at most), coloured by
-        // load.
-        let n = cores.len().min(8);
-        let total = n as f32 * BAR_W + n.saturating_sub(1) as f32 * (STEP - BAR_W);
+        // Core gauges, centred, coloured by load: every core, grouped
+        // beyond sixteen.
+        let values = gauges(cores);
+        let n = values.len();
+        let (bar_w, step) = gauge_geometry(n);
+        let total = n as f32 * bar_w + n.saturating_sub(1) as f32 * (step - bar_w);
         let x0 = INNER.x + (INNER.w - total) / 2.0;
-        for (i, &usage) in cores.iter().take(8).enumerate() {
+        for (i, &usage) in values.iter().enumerate() {
             g.vbar(
-                x0 + i as f32 * STEP,
+                x0 + i as f32 * step,
                 INNER.y + 1.0,
-                BAR_W,
+                bar_w,
                 CORE_H,
                 usage,
                 level_color(usage),
             );
         }
-        // Memory and swap at the bottom, as two horizontal-width bars.
+        // Memory and swap at the bottom: labelled bars filled from the
+        // left, like the gauges of waystep-mem.
         let y = INNER.y + INNER.h - 2.0 * MEM_H - 2.0;
-        g.vbar(INNER.x + 8.0, y, INNER.w - 16.0, MEM_H, mem, color::INK);
-        g.vbar(
-            INNER.x + 8.0,
-            y + MEM_H + 2.0,
-            INNER.w - 16.0,
-            MEM_H,
-            swap,
-            color::DIM,
-        );
+        let (label_w, x) = (13.0, INNER.x + 14.0);
+        let w = INNER.x + INNER.w - x - 1.0;
+        for (row, (label, value, ink)) in [("MEM", mem, color::INK), ("SWP", swap, color::DIM)]
+            .into_iter()
+            .enumerate()
+        {
+            let y = y + row as f32 * (MEM_H + 2.0);
+            g.text(
+                label,
+                5.0,
+                true,
+                ink,
+                INNER.x,
+                label_w,
+                y + MEM_H / 2.0,
+                Align::Left,
+            );
+            g.bar(x, y, w, MEM_H, value, ink);
+        }
     }
 }
 
@@ -181,6 +216,40 @@ mod tests {
     const STAT1: &str = "cpu  200 0 0 1800 0 0 0 0 0 0\ncpu0 200 0 0 1800 0 0 0 0 0 0\ncpu1 400 0 0 1600 0 0 0 0 0 0\ncpu2 0 0 0 2000 0 0 0 0 0 0\ncpu3 600 0 0 1400 0 0 0 0 0 0\n";
     const MEMINFO: &str =
         "MemTotal: 32000000 kB\nMemAvailable: 11800000 kB\nSwapTotal: 8000000 kB\nSwapFree: 7040000 kB\n";
+
+    #[test]
+    fn every_core_has_a_gauge() {
+        // Sixteen cores: sixteen narrow gauges side by side, all inside.
+        let cores: Vec<f32> = (0..16).map(|i| if i == 15 { 1.0 } else { 0.0 }).collect();
+        assert_eq!(gauges(&cores), cores);
+        let mut app = SmpMon::new(fixture("smpmon16", &[]));
+        let mut p = Pixmap::new(64, 64).unwrap();
+        app.draw_at(&mut p, 1.0, &cores, 0.0, 0.0);
+        // The last core, fully loaded, is drawn red near the right edge.
+        let (bar_w, step) = gauge_geometry(16);
+        let total = 16.0 * bar_w + 15.0 * (step - bar_w);
+        let x = INNER.x + (INNER.w + total) / 2.0 - 1.0;
+        let red = (color::RED.0, color::RED.1, color::RED.2);
+        assert_eq!(rgb(&p, x as u32, (INNER.y + 20.0) as u32), red);
+        // Thirty-two cores: two per gauge, averaged.
+        let many: Vec<f32> = (0..32).map(|i| (i % 2) as f32).collect();
+        assert_eq!(gauges(&many), vec![0.5; 16]);
+    }
+
+    #[test]
+    fn memory_fills_from_the_left() {
+        let mut app = SmpMon::new(fixture("smpmonmem", &[]));
+        let mut p = Pixmap::new(64, 64).unwrap();
+        app.draw_at(&mut p, 1.0, &[], 0.25, 0.0);
+        let y = (INNER.y + INNER.h - 2.0 * MEM_H - 2.0 + MEM_H / 2.0) as u32;
+        let ink = (color::INK.0, color::INK.1, color::INK.2);
+        assert_eq!(rgb(&p, (INNER.x + 16.0) as u32, y), ink, "left part filled");
+        assert_ne!(
+            rgb(&p, (INNER.x + INNER.w - 3.0) as u32, y),
+            ink,
+            "right part empty"
+        );
+    }
 
     #[test]
     fn cores_are_sampled_from_the_delta() {

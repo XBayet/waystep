@@ -152,6 +152,16 @@ pub struct Mail {
     seen: Option<(u64, std::time::SystemTime)>,
 }
 
+/// Layout of the tile, in points from the top: the envelope, then the
+/// unread count and the total, centred on their `_Y` line. Everything
+/// stays inside the screen (`INNER`, 6 to 58).
+const ENVELOPE_Y: f32 = 8.0;
+const ENVELOPE_H: f32 = 15.0;
+const UNREAD_PT: f32 = 13.0;
+const UNREAD_Y: f32 = 35.0;
+const TOTAL_PT: f32 = 7.0;
+const TOTAL_Y: f32 = 49.0;
+
 impl Mail {
     /// Creates the dock-app for `source`, or for the default source if
     /// `source` is `None`. `or_else` only calls `default_source` in that
@@ -239,29 +249,29 @@ impl Mail {
             );
             return;
         };
-        let (x, y, w, h) = (INNER.x + 10.0, 10.0, 30.0, 17.0);
+        let (x, y, w, h) = (INNER.x + 10.0, ENVELOPE_Y, 30.0, ENVELOPE_H);
         g.rect(x, y, w, h, TRAY);
         g.line(x, y, x + w / 2.0, y + h * 0.65, 1.0, FLAP);
         g.line(x + w, y, x + w / 2.0, y + h * 0.65, 1.0, FLAP);
         let ink = if c.unread > 0 { color::INK } else { color::DIM };
         g.text(
             &format!("{}", c.unread),
-            13.0,
+            UNREAD_PT,
             true,
             ink,
             INNER.x,
             INNER.w,
-            45.0,
+            UNREAD_Y,
             Align::Center,
         );
         g.text(
             &format!("/ {}", c.total),
-            7.0,
+            TOTAL_PT,
             false,
             color::DIM,
             INNER.x,
             INNER.w,
-            57.0,
+            TOTAL_Y,
             Align::Center,
         );
     }
@@ -309,6 +319,33 @@ mod tests {
     /// Ensures that a "Status: RO" placed in the body of the second message
     /// does not make it count as read: only the first one, marked in its
     /// headers, is read.
+    #[test]
+    fn the_counts_fit_in_the_screen() {
+        // Three-digit counts, drawn: the last rows of the screen stay
+        // empty, so no text is cut at the bottom.
+        let mut app = Mail::new(None);
+        for scale in SCALES {
+            let px = (64.0 * scale).round() as u32;
+            let mut p = Pixmap::new(px, px).unwrap();
+            app.draw_at(
+                &mut p,
+                scale,
+                Some(MailCounts {
+                    unread: 888,
+                    total: 888,
+                }),
+            );
+            let s = scale as f32;
+            let screen = (color::SCREEN.0, color::SCREEN.1, color::SCREEN.2);
+            let bottom = ((INNER.y + INNER.h) * s) as u32;
+            for y in bottom - (2.0 * s) as u32..bottom {
+                for x in (INNER.x * s) as u32..((INNER.x + INNER.w) * s) as u32 {
+                    assert_eq!(rgb(&p, x, y), screen, "ink at {x},{y}, scale {scale}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn status_in_a_body_is_not_a_header() {
         let mbox = "From a@b Mon Jan 1 00:00:00 2026\nSubject: x\nStatus: RO\n\nStatus: rien\n\nFrom c@d Mon Jan 1 00:00:00 2026\nSubject: y\n\ncorps\nStatus: RO\n";

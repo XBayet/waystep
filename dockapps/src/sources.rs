@@ -342,7 +342,7 @@ pub fn read_battery(sys: &Sys) -> Option<Battery> {
         }
         let ratio = |now: &str, full: &str| -> Option<f64> {
             let (now, full): (f64, f64) = (read(now)?.parse().ok()?, read(full)?.parse().ok()?);
-            (full > 0.0).then(|| now / full * 100.0)
+            (full > 0.0).then_some(now / full * 100.0)
         };
         // Three possible sources, tried in order through `or_else`.
         let percent = read("capacity")
@@ -520,6 +520,28 @@ pub fn disk_usage(path: &Path) -> Option<DiskUsage> {
 }
 
 // --- Formatting --------------------------------------------------------------
+
+/// A network rate given in bytes per second, written in bits per second
+/// as network speeds are (decimal prefixes: 1 Mb/s = 1,000,000 bits/s):
+/// "0 b/s", "16 kb/s", "2.5 Mb/s", "940 Mb/s".
+pub fn bit_rate(bytes_per_sec: f64) -> String {
+    const UNITS: [&str; 4] = ["b/s", "kb/s", "Mb/s", "Gb/s"];
+    let mut v = if bytes_per_sec.is_finite() {
+        (bytes_per_sec * 8.0).max(0.0)
+    } else {
+        0.0
+    };
+    let mut unit = 0;
+    while v >= 999.5 && unit < UNITS.len() - 1 {
+        v /= 1000.0;
+        unit += 1;
+    }
+    if unit > 0 && v < 9.95 {
+        format!("{v:.1} {}", UNITS[unit])
+    } else {
+        format!("{v:.0} {}", UNITS[unit])
+    }
+}
 
 /// Quantity in base 1024, at most four characters: `850`, `1.5K`, `33K`, `128G`.
 ///
@@ -743,6 +765,23 @@ mod tests {
         for (n, want) in cases {
             assert_eq!(human(n), want, "{n}");
             assert!(human(n).chars().count() <= 4);
+        }
+    }
+
+    #[test]
+    fn network_rates_are_in_bits_per_second() {
+        let cases = [
+            (0.0, "0 b/s"),
+            (100.0, "800 b/s"),
+            (2048.0, "16 kb/s"),
+            (312_500.0, "2.5 Mb/s"),
+            (117_500_000.0, "940 Mb/s"),
+            (125_000_000.0, "1.0 Gb/s"),
+            (f64::NAN, "0 b/s"),
+            (-5.0, "0 b/s"),
+        ];
+        for (n, want) in cases {
+            assert_eq!(bit_rate(n), want, "{n}");
         }
     }
 }

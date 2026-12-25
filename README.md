@@ -62,6 +62,7 @@ waystep-prefs set keyboard.layout fr,us
 waystep-prefs set locale.lang fr_FR.UTF-8
 waystep msg reload                      # reload waystep.kdl after manual edits
 waystep msg toggle-lock caps            # switch Caps Lock (also num, scroll)
+waystep msg dock-image /tmp/dock.png    # the dock tiles as a PNG file, one column (thumbnails of waystep-prefs)
 ```
 
 ## Run
@@ -232,7 +233,7 @@ Without a `keyboard` block, the layout comes from `XKB_DEFAULT_LAYOUT` and `XKB_
 
 Original Rust rewrites with vector rendering, inspired by useful dockapps from [dockapps.net](https://www.dockapps.net/). Each occupies one tile, in the order of the `dockapp` entries in the configuration. Labels are localized in French, English, German, Italian, Spanish, or Portuguese.
 
-The root menu's **Settings → Dock-apps** submenu (`dockapps` menu item) lists the installed dockapps — Waystep's, then the Window Maker X11 dockapps recognized by name (`wmclock`, `wmcpuload`…) — with the ones in the dock checked: choosing one adds it to the dock and starts it, choosing it again removes and stops it, without restarting the session. In **waystep-prefs** (Dock page, *Installed dock-apps*), the same list shows each dockapp's description with an *in the dock* switch. A dock edited in `state.kdl` applies on `waystep msg reload`.
+The root menu's **Settings → Dock-apps** submenu (`dockapps` menu item) lists the installed dockapps — Waystep's, then the Window Maker X11 dockapps recognized by name (`wmclock`, `wmcpuload`…) — with the ones in the dock checked: choosing one adds it to the dock and starts it, choosing it again removes and stops it, without restarting the session. In **waystep-prefs** (Dock page, *Installed dock-apps*), the same list shows each dockapp's description with an *in the dock* switch. To reorder the dockapps, **Alt + drag** one in the dock (a plain click stays the dockapp's), or use the Dock page of waystep-prefs: arrows, dragged rows, or a tile dragged in its live preview of the dock. A dock edited in `state.kdl` applies on `waystep msg reload`.
 
 | Dockapp | Display | Click | Inspired by |
 | --- | --- | --- | --- |
@@ -242,39 +243,39 @@ The root menu's **Settings → Dock-apps** submenu (`dockapps` menu item) lists 
 | `waystep-cpu` | CPU usage and history | History ↔ one gauge per core | wmcpuload, wmcore |
 | `waystep-mem` | Memory and swap | | wmmemload |
 | `waystep-load` | 1, 5, and 15-minute load averages | | wmmon |
-| `waystep-disk [mounts…]` | Disk usage and free space | Next mount point | wmfsm |
-| `waystep-net [interface]` | Download and upload rates | Next interface | wmnet, wmnd |
+| `waystep-disk [mounts…]` | Disk usage and free space (every mounted partition by default) | Next mount point | wmfsm |
+| `waystep-net [interface]` | Download and upload rates, in bits per second | Next interface | wmnet, wmnd |
 | `waystep-battery` | Battery level and status | | wmbattery |
 | `waystep-temp` | CPU temperature | | wmgtemp |
 | `waystep-moon` | Moon phase (illumination, age) | Illumination ↔ lunar age | wmMoonClock |
-| `waystep-sun [--lat D] [--lon D]` | Sunrise and sunset on a sky arc | | wmsun |
+| `waystep-sun [--lat D] [--lon D]` | Sunrise and sunset on a sky arc (local time zone's city by default) | | wmsun |
 | `waystep-mixer` | Audio volume | Mute; +5% (right), −5% (middle) | wmix |
-| `waystep-weather [--lat D] [--lon D] [--city N]` | Today's weather (open-meteo) | Refresh | wmforecast |
+| `waystep-weather [--lat D] [--lon D] [--city N]` | Today's weather (open-meteo; local time zone's city by default) | Refresh | wmforecast |
 | `waystep-sysmon` | Uptime, memory, swap, interrupts, load | | wmsysmon |
-| `waystep-top` | Three most resource-intensive processes | Sort by CPU ↔ memory | wmtop |
+| `waystep-top` | Three most resource-intensive processes | Sort by CPU ↔ memory, at once | wmtop |
 | `waystep-timer [--minutes N] [--seconds N]` | Stopwatch or countdown | Start/pause (left), reset (right) | wmtimer |
 | `waystep-mail [--mbox F] [--maildir D]` | Unread messages (mbox or Maildir) | Check mailbox | wmbiff |
 | `waystep-cpufreq` | CPU frequency (current, min, max) | | wmcpufreq |
-| `waystep-tz [--zone "Name=offset"]…` | Multiple time zones (UTC, New York, Tokyo by default) | | wmtz |
-| `waystep-puzzle` | Shuffled 4×4 sliding puzzle; counter turns green when solved | Slide clicked tile | wmpuzzle |
+| `waystep-tz [--zone "Name=Area/City"]… [--city ZONE]` | Up to four tzdata time zones, summer time included (UTC, New York, Tokyo and the local zone by default; `--city` replaces the fourth) | | wmtz |
+| `waystep-puzzle` | Shuffled 4×4 sliding puzzle; move counter in the hole, green when solved | Slide clicked tile (left), new game (right) | wmpuzzle |
 | `waystep-calc` | Four-function calculator | Keypad; display resets | wmcalc |
 | `waystep-fire` | Animated fire | | wmfire |
 | `waystep-fishtime` | Analog clock surrounded by fish | | wmfishtime |
-| `waystep-fortune [--file F]` | Fortune from a traditional fortune file | Next fortune | wmfortune |
+| `waystep-fortune [--file F]` | Fortune from a traditional fortune file, in random order; long ones scroll | Next fortune | wmfortune |
 | `waystep-bubble` | Memory and swap bottle, activity bubbles, duck on the surface | | bubblemon |
-| `waystep-wave [interface]` | Wi-Fi signal quality (graph and gauge) | Next interface | wmWave |
-| `waystep-life` | Animated Game of Life | Random soup (left), pause (right) | wmlife |
+| `waystep-wave [interface]` | Wi-Fi signal quality (name, percentage, graph and gauge) | Next interface | wmWave |
+| `waystep-life` | Animated Game of Life, new soup once it settles | Random soup (left), pause (right) | wmlife |
 | `waystep-matrix` | Falling digital glyphs | Restart columns | wmMatrix |
-| `waystep-gauge [--file F] [--min N] [--max N]` | Needle gauge reading a value from a file | | wmGauge |
-| `waystep-netmon [--host H:P]…` | Host availability (green/red lights) | Retry check | wmnetmon |
+| `waystep-gauge [--file F] [--label L] [--min N] [--max N]` | Needle gauge reading a value from a file, with its value and label | | wmGauge |
+| `waystep-netmon [--host H:P]…` | Host availability: one row per host, its name beside a green/red light | Retry check | wmnetmon |
 | `waystep-calclock` | Large bordered analog clock, date below | | wmCalClock |
-| `waystep-smpmon` | Per-core gauges, memory and swap | | wmSMPmon |
-| `waystep-globe` | Stylized globe with animated day/night boundary | | wmglobe |
-| `waystep-mounts` | Mounted volumes and unmounted partitions, expandable dock | Expand/collapse and select (left), mount/unmount (right) | wmmount |
-| `waystep-volumes [--volume name=path]…` | Volume manager with usage and custom network volumes (`--add`, `--remove`, `--list`) | Double-click to expand/collapse; right-click to mount/unmount | wmmount |
-| `waystep-docker` | SNI system tray: application icons in a horizontal row, registration order | | docker |
-| `waystep-wmsystemtray [--columns N]` | SNI system tray: icons in a vertical grid (two columns by default) | | wmsystemtray |
-| `waystep-wmsystray` | Compact SNI system tray: icons shrink so they all fit | | wmsystray |
+| `waystep-smpmon` | Per-core gauges (all cores, grouped beyond 16), memory and swap | | wmSMPmon |
+| `waystep-globe` | The Earth seen above the local time zone, day and night | | wmglobe |
+| `waystep-mounts` | Mounted volumes and unmounted file systems, expandable list with pages | Expand/collapse and select (left), mount/unmount (right) | wmmount |
+| `waystep-volumes [--volume name=path]…` | Volume manager with usage and custom network volumes (`--add`, `--remove`, `--list`), list with pages | Double-click to expand/collapse; right-click to mount/unmount | wmmount |
+| `waystep-docker` | SNI system tray: application icons in a horizontal row, registration order | Activate the item (left) | docker |
+| `waystep-wmsystemtray [--columns N]` | SNI system tray: icons in a vertical grid (two columns by default) | Activate the item (left) | wmsystemtray |
+| `waystep-wmsystray` | Compact SNI system tray: icons shrink so they all fit | Activate the item (left) | wmsystray |
 | `waystep-cnslock` | Keyboard lock LEDs (Num, Caps, Scroll), followed through the compositor's event stream (`event locks …`, no privilege needed) | Toggle the clicked lock (`waystep msg toggle-lock caps`) | cnslock |
 
 The month grid in `waystep-date` is designed for HiDPI; at 1× it remains legible but is small. `waystep-battery` and `waystep-temp` have only been checked with test data (the development machine has no battery or sensor).

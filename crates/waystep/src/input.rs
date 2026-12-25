@@ -613,6 +613,17 @@ impl Waystep {
                                 self.start_resize(window, edges, pos, button, serial);
                             }
                         }
+                        // Alt + left drag on a dock-app: move it among the
+                        // dock-apps. The click does not reach it (the grab
+                        // clears the pointer focus).
+                        Target::DockApp(j) if button == BTN_LEFT && alt => {
+                            let slot = self.dockapps.get(j).map(|d| d.slot);
+                            let rect = self.dock_tile_rect(self.dock.len() + j);
+                            if let (Some(slot), Some(rect)) = (slot, rect) {
+                                let source = crate::dock::DragSource::DockApp(slot);
+                                self.start_dock_drag(source, rect, pos, button, serial);
+                            }
+                        }
                         _ if button == BTN_LEFT => {
                             self.handle_left_press(pos, button, serial);
                         }

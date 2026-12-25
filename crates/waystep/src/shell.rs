@@ -454,6 +454,15 @@ impl Waystep {
         ))
     }
 
+    /// Rectangle around every dock tile (logo, Clip, launchers,
+    /// dock-apps), over several columns if the dock has some.
+    pub fn dock_region(&self) -> Option<Rectangle<i32, Logical>> {
+        let count = self.dock.len() + self.dockapps.len();
+        (0..count)
+            .filter_map(|i| self.dock_tile_rect(i))
+            .reduce(|a, b| a.merge(b))
+    }
+
     /// Displayed window whose main surface is `surface`.
     pub fn window_for(&self, surface: &WlSurface) -> Option<Window> {
         self.space

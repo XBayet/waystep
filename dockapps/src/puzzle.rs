@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! 4 × 4 sliding puzzle (the "15 puzzle"), after wmpuzzle: fifteen
-//! numbered tiles and a hole; a click on a tile next to the hole slides it,
-//! and the move counter shows in green once the puzzle is solved.
+//! numbered tiles and a hole; a click on a tile next to the hole slides it.
+//! The move counter shows in the hole, and turns green with the numbers
+//! once the puzzle is solved; a right click shuffles a new game.
 //!
 //! ## Place in the whole
 //!
@@ -101,14 +102,20 @@ impl Puzzle {
             grid: SOLVED,
             moves: 0,
         };
+        p.new_game();
+        p
+    }
+
+    /// Starts a new game: the board shuffled by two hundred random moves
+    /// from the solved position, seeded from the clock, and no move played.
+    pub fn new_game(&mut self) {
         let seed = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0x9e37_79b9_7f4a_7c15, |d| {
                 d.as_nanos() as u64 | 0x9e37_79b9_7f4a_7c15
             });
-        p.grid = shuffle(p.grid, seed, 200);
-        p.moves = 0;
-        p
+        self.grid = shuffle(SOLVED, seed, 200);
+        self.moves = 0;
     }
 
     /// Puzzle from a given grid; `None` unless it is a permutation of 0 to
@@ -167,18 +174,23 @@ impl Puzzle {
     }
 
     /// Draws a given grid (tests, gallery): one dark square with a centred
-    /// number per tile, numbers green when solved; the hole stays empty.
-    pub fn draw_at(&mut self, canvas: &mut Pixmap, scale: f64, grid: [u8; 16]) {
+    /// number per tile, numbers green when solved; the hole shows the move
+    /// count, smaller and in the same colour.
+    pub fn draw_at(&mut self, canvas: &mut Pixmap, scale: f64, grid: [u8; 16], moves: u32) {
         let done = grid == SOLVED;
         let mut g = Painter::new(canvas, scale, &mut self.text);
         g.screen();
         let (cw, ch) = (INNER.w / 4.0, INNER.h / 4.0);
         for (cell, &tile) in grid.iter().enumerate() {
-            if tile == 0 {
-                continue;
-            }
             let (col, row) = ((cell % 4) as f32, (cell / 4) as f32);
             let (x, y) = (INNER.x + col * cw, INNER.y + row * ch);
+            if tile == 0 {
+                let count = moves.min(9999).to_string();
+                let size = g.fitting_size(&count, &[6.0, 5.0, 4.5], false, cw - 1.0);
+                let ink = if done { DONE } else { NUMBER };
+                g.text(&count, size, false, ink, x, cw, y + ch / 2.0, Align::Center);
+                continue;
+            }
             g.rect(x + 0.5, y + 0.5, cw - 1.0, ch - 1.0, TILE);
             g.text(
                 &tile.to_string(),
@@ -208,7 +220,13 @@ impl DockApp for Puzzle {
         "waystep-puzzle".into()
     }
 
-    fn on_click(&mut self, x: f64, y: f64, _button: u32) -> bool {
+    /// Left click slides a tile; right click (Linux `BTN_RIGHT` = 0x111)
+    /// shuffles a new game.
+    fn on_click(&mut self, x: f64, y: f64, button: u32) -> bool {
+        if button == 0x111 {
+            self.new_game();
+            return true;
+        }
         match Self::cell_at(x, y) {
             Some(cell) => self.slide(cell),
             None => false,
@@ -216,8 +234,8 @@ impl DockApp for Puzzle {
     }
 
     fn draw(&mut self, canvas: &mut Pixmap, scale: f64) {
-        let grid = self.grid;
-        self.draw_at(canvas, scale, grid);
+        let (grid, moves) = (self.grid, self.moves);
+        self.draw_at(canvas, scale, grid, moves);
     }
 }
 
@@ -226,6 +244,38 @@ impl DockApp for Puzzle {
 mod tests {
     use super::*;
     use crate::testutil::{rgb, SCALES};
+
+    #[test]
+    fn the_hole_counts_the_moves() {
+        // Solved board, hole in the bottom-right cell: empty with no move,
+        // green figures once moves are counted.
+        let mut p = Puzzle::from_grid(SOLVED).unwrap();
+        let cell = |p: &Pixmap| {
+            let (cw, ch) = (INNER.w / 4.0, INNER.h / 4.0);
+            let (x0, y0) = ((INNER.x + 3.0 * cw) as u32, (INNER.y + 3.0 * ch) as u32);
+            (x0..x0 + cw as u32)
+                .flat_map(|x| (y0..y0 + ch as u32).map(move |y| (x, y)))
+                .filter(|&(x, y)| rgb(p, x, y).1 > 80)
+                .count()
+        };
+        let mut pixmap = Pixmap::new(64, 64).unwrap();
+        p.draw_at(&mut pixmap, 1.0, SOLVED, 0);
+        let zero = cell(&pixmap);
+        p.draw_at(&mut pixmap, 1.0, SOLVED, 128);
+        assert!(cell(&pixmap) > zero, "three figures ink more than one");
+        assert!(zero > 0, "0 is written too");
+    }
+
+    #[test]
+    fn a_right_click_starts_a_new_game() {
+        let mut p = Puzzle::from_grid(SOLVED).unwrap();
+        assert!(p.slide(14));
+        assert_eq!(p.moves(), 1);
+        assert!(p.on_click(30.0, 30.0, 0x111));
+        assert_eq!(p.moves(), 0);
+        assert!(!p.solved(), "shuffled again");
+        assert!(Puzzle::from_grid(p.grid).is_some(), "still a permutation");
+    }
 
     #[test]
     fn neighbors_stay_inside_the_grid() {
@@ -311,7 +361,7 @@ mod tests {
             let px = (64.0 * scale).round() as u32;
             let mut p = Puzzle::from_grid(SOLVED).unwrap();
             let mut pixmap = waystep_dockapp::tiny_skia::Pixmap::new(px, px).unwrap();
-            p.draw_at(&mut pixmap, scale, SOLVED);
+            p.draw_at(&mut pixmap, scale, SOLVED, 0);
         }
     }
 
@@ -319,7 +369,7 @@ mod tests {
     fn the_solved_board_shows_green_numbers() {
         let mut p = Puzzle::from_grid(SOLVED).unwrap();
         let mut pixmap = waystep_dockapp::tiny_skia::Pixmap::new(64, 64).unwrap();
-        p.draw_at(&mut pixmap, 1.0, SOLVED);
+        p.draw_at(&mut pixmap, 1.0, SOLVED, 0);
         // Background of the first tile, number centred: the corner of the
         // tile stays dark.
         assert_eq!(rgb(&pixmap, 9, 9), rgb_of(TILE));

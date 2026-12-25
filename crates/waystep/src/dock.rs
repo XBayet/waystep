@@ -13,7 +13,8 @@
 //!
 //! - reading and writing `state.kdl` (dock, dock-apps, Clip, current
 //!   workspace), through `waystep_config::State`;
-//! - docking, removing and reordering launchers;
+//! - docking, removing and reordering launchers; reordering dock-apps
+//!   (Alt + drag, their own clicks staying theirs);
 //! - drag-and-drop of tiles, appicons and row icons (Clip, drawers, see
 //!   `rows.rs`), through a pointer grab ([`DockDragGrab`]).
 //!
@@ -70,6 +71,9 @@ pub enum DragSource {
     Row(crate::rows::Row, usize),
     /// Persistent desktop icon `i` of the displayed workspace.
     Desktop(usize),
+    /// Dock-app of rank `i` in the dock-app list (`dockapp_commands`),
+    /// moved with Alt + drag.
+    DockApp(usize),
 }
 
 /// Drag in progress, for display.
@@ -101,6 +105,14 @@ pub fn move_index(from: usize, slot: usize) -> usize {
 /// empty if the application does not declare one.
 pub fn window_id(window: &Window) -> String {
     title_and_app_id(window).1
+}
+
+/// Where an unreadable `state.kdl` is set aside before a new one is
+/// written: `state.kdl.unreadable`, next to it.
+fn unreadable_copy(path: &std::path::Path) -> std::path::PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_owned();
+    name.push(".unreadable");
+    path.with_file_name(name)
 }
 
 /// Dock content and drag-and-drop. One type (`Waystep`) may have several
@@ -175,7 +187,20 @@ impl Waystep {
         let Some(path) = &self.state_path else {
             return;
         };
-        let previous = State::load(path).unwrap_or_default();
+        let previous = match State::load(path) {
+            Ok(state) => state,
+            // An unreadable file (a hand edit gone wrong) is set aside
+            // rather than overwritten, so the edit is not lost.
+            Err(err) => {
+                let aside = unreadable_copy(path);
+                tracing::warn!(%err, aside = %aside.display(), "unreadable state.kdl set aside");
+                if let Err(err) = std::fs::rename(path, &aside) {
+                    tracing::warn!(%err, "setting state.kdl aside");
+                    return;
+                }
+                State::default()
+            }
+        };
         let launchers = self.launchers();
         let edited = previous.dock.is_some() || launchers != self.config.dock;
         // `edited.then_some(x)` is `Some(x)` if `edited` is true, `None`
@@ -370,6 +395,38 @@ impl Waystep {
         let l = dock.remove(from);
         dock.insert(to, l);
         self.dock_changed(dock);
+    }
+
+    /// Insertion rank in the dock-app list for a drop at `pos`: before the
+    /// dock-app under the pointer (upper half of its tile) or after it
+    /// (lower half), counted in `dockapp_commands`; one tile past the last
+    /// one drops at the end. `None` away from the dock-apps.
+    pub fn dockapp_rank_at(&self, pos: Point<f64, Logical>) -> Option<usize> {
+        let shown = self.dockapps.len();
+        // The tiles show the connected dock-apps, sorted by rank; their
+        // `slot` is their rank in the command list.
+        let rank_of = |k: usize| match self.dockapps.get(k) {
+            Some(d) => d.slot.min(self.dockapp_commands.len()),
+            None => self.dockapp_commands.len(),
+        };
+        (0..=shown).find_map(|k| {
+            let rect = self.dock_tile_rect(self.dock.len() + k)?;
+            if !rect.to_f64().contains(pos) {
+                return None;
+            }
+            let after = k < shown && pos.y >= rect.loc.y as f64 + rect.size.h as f64 / 2.0;
+            Some(rank_of(k + after as usize))
+        })
+    }
+
+    /// Moves the dock-app of rank `from` to insertion rank `slot` (same
+    /// counting as [`move_index`]); the running dock-apps keep running,
+    /// only their tiles change places, and the new order is saved.
+    pub fn move_dockapp(&mut self, from: usize, slot: usize) {
+        if let Some(apps) = waystep_config::state::moved(&self.dockapp_commands, from, slot) {
+            self.sync_dockapps(apps);
+            self.persist_state();
+        }
     }
 
     /// Launches the application of tile `i`.
@@ -582,6 +639,7 @@ impl Waystep {
             DragSource::Row(_, k) => format!("row icon {k}"),
             DragSource::AppIcon(w) => format!("appicon {}", window_id(w)),
             DragSource::Desktop(i) => format!("desktop icon {i}"),
+            DragSource::DockApp(i) => format!("dock-app {i}"),
         };
         tracing::debug!(source = %kind, ?pos, "dock drag started");
         let grab = DockDragGrab {
@@ -615,6 +673,14 @@ impl Waystep {
         use crate::rows::Row;
         let row_slot = self.row_slot_at(pos);
         let slot = self.dock_slot_at(pos);
+        if let DragSource::DockApp(from) = source {
+            // A dock-app only moves among the dock-apps; dropped anywhere
+            // else, it stays where it was (removing goes through its menu).
+            if let Some(rank) = self.dockapp_rank_at(pos) {
+                self.move_dockapp(from, rank);
+            }
+            return;
+        }
         match (source, row_slot, slot) {
             // Onto a row (Clip, open drawer).
             (DragSource::Row(from, k), Some((to, s)), _) if from == to => {
@@ -706,6 +772,8 @@ impl Waystep {
             // created by dragging a running application's icon around,
             // which would pin a launcher at every drop by accident.
             (DragSource::AppIcon(_), None, None) => {}
+            // Handled before the `match`.
+            (DragSource::DockApp(_), _, _) => {}
         }
     }
 
@@ -909,6 +977,14 @@ impl PointerGrab<Waystep> for DockDragGrab {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unreadable_state_is_set_aside_next_to_it() {
+        assert_eq!(
+            unreadable_copy(std::path::Path::new("/home/u/.config/waystep/state.kdl")),
+            std::path::Path::new("/home/u/.config/waystep/state.kdl.unreadable")
+        );
+    }
 
     /// Ensures the final rank accounts for removing the moved tile (see
     /// [`move_index`]).

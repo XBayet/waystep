@@ -81,6 +81,12 @@ pub fn reload() -> Result<(), String> {
     send("reload").map(|_| ())
 }
 
+/// Asks the session to write the image of the dock to `path` (a PNG file,
+/// written at its next frame).
+pub fn dock_image(path: &std::path::Path) -> Result<(), String> {
+    send(&format!("dock-image {}", path.display())).map(|_| ())
+}
+
 /// Configuration file used by the session (otherwise the default one).
 ///
 /// If the session does not answer, we fall back to the standard user path

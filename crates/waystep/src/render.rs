@@ -768,6 +768,35 @@ where
                 .and_then(|w| w.icons.get(*i))
                 .and_then(|d| d.cache.as_ref())
                 .and_then(|c| element(renderer, c, drag.at, output_loc, (tile, tile), scale)),
+            // A dock-app: its live surface over an empty tile, as in the
+            // dock (front to back: the surface first).
+            crate::dock::DragSource::DockApp(slot) => {
+                let loc: Point<i32, Physical> =
+                    (drag.at - output_loc).to_physical_precise_round(scale);
+                if let Some(surface) = state
+                    .dockapps
+                    .iter()
+                    .find(|d| d.slot == *slot)
+                    .and_then(|d| d.surface())
+                {
+                    elements.extend(
+                        render_elements_from_surface_tree(
+                            renderer,
+                            &surface,
+                            loc,
+                            Scale::from(scale),
+                            1.0,
+                            Kind::Unspecified,
+                        )
+                        .into_iter()
+                        .map(WaystepElement::Surface),
+                    );
+                }
+                state
+                    .empty_tile
+                    .as_ref()
+                    .and_then(|c| element(renderer, c, drag.at, output_loc, (tile, tile), scale))
+            }
         };
         elements.extend(dragged);
     }

@@ -51,8 +51,7 @@ const SYNODIC: f64 = 29.530_588_853;
 /// Julian day of the reference new moon: 6 January 2000, 18:14 UTC.
 const NEW_MOON_JD: f64 = 2_451_550.1;
 
-/// Julian day of an instant (local time treated as UTC, good enough for a
-/// phase accurate to half a day).
+/// Julian day of an instant given in UTC.
 ///
 /// The Julian day counts the days since 1 January 4713 BC at noon. We start
 /// from the number of seconds since the Unix epoch (1 January 1970, 00:00
@@ -189,7 +188,9 @@ impl DockApp for MoonApp {
     }
 
     fn draw(&mut self, canvas: &mut Pixmap, scale: f64) {
-        let now = chrono::Local::now().naive_local();
+        // UTC: local time read as UTC would shift the phase by the offset
+        // (11 hours in Nouméa, a third of a day).
+        let now = chrono::Utc::now().naive_utc();
         self.draw_at(canvas, scale, now);
     }
 }

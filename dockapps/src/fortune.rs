@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Fortunes, after wmfortune: a saying taken from a classic fortune file
-//! (entries separated by a "%" line); a click shows another one.
+//! Fortunes, after wmfortune: a saying drawn at random from a classic
+//! fortune file (entries separated by a "%" line); a click draws another
+//! one. A saying longer than the tile scrolls up line by line
+//! ([`scroll_top`]).
 //!
 //! ## Place in the whole
 //!
@@ -29,7 +31,7 @@ use std::time::Duration;
 
 use waystep_dockapp::{
     tiny_skia::Pixmap,
-    widgets::{color, Painter},
+    widgets::{color, Painter, INNER},
     Align, DockApp, TextRenderer,
 };
 
@@ -86,6 +88,54 @@ pub struct Fortune {
     entries: Vec<String>,
     /// Index of the entry shown.
     index: usize,
+    /// State of the pseudo-random generator that picks the entries.
+    seed: u64,
+    /// Scrolling ticks since the saying appeared ([`scroll_top`]).
+    ticks: u32,
+}
+
+/// Next pseudo-random number from a linear congruential generator
+/// (Knuth's MMIX constants), updating `seed` in place; the high bits are
+/// returned.
+fn lcg(seed: &mut u64) -> u64 {
+    *seed = seed
+        .wrapping_mul(6_364_136_223_846_793_005)
+        .wrapping_add(1_442_695_040_888_963_407);
+    *seed >> 33
+}
+
+/// Characters across the tile at the text size.
+const WIDTH: usize = 13;
+/// Text size, in points.
+const SIZE: f32 = 7.0;
+/// Space between two lines, in points.
+const STEP: f32 = 8.0;
+/// Lines that fit in the tile's screen.
+pub const VISIBLE: usize = 6;
+/// Period of the scrolling clock.
+const TICK: Duration = Duration::from_millis(500);
+/// Ticks spent on the first and on the last lines before moving on.
+const HOLD: u32 = 6;
+/// Ticks between two one-line steps.
+const STEP_TICKS: u32 = 3;
+
+/// First line shown, `ticks` ticks after a saying of `lines` lines
+/// appeared: a saying that fits stays put; a longer one stays on its
+/// first lines for [`HOLD`] ticks, moves up one line every
+/// [`STEP_TICKS`], stays on its last lines for [`HOLD`] ticks, then starts
+/// over. Whole lines only: the kit cannot clip a half-shown line.
+pub fn scroll_top(lines: usize, ticks: u32) -> usize {
+    let extra = lines.saturating_sub(VISIBLE) as u32;
+    if extra == 0 {
+        return 0;
+    }
+    let cycle = 2 * HOLD + extra * STEP_TICKS;
+    let t = ticks % cycle;
+    if t < HOLD {
+        0
+    } else {
+        (((t - HOLD) / STEP_TICKS) + 1).min(extra) as usize
+    }
 }
 
 impl Fortune {
@@ -103,31 +153,48 @@ impl Fortune {
             .find_map(|p| std::fs::read_to_string(p).ok())
             .map(|t| parse_fortunes(&t))
             .unwrap_or_default();
-        Fortune {
-            text: TextRenderer::new(),
-            lang,
-            entries,
-            index: 0,
-        }
+        // Seeded by the clock, so each session starts on another entry.
+        let seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(1, |d| d.as_nanos() as u64);
+        let mut f = Fortune::seeded(entries, lang, seed);
+        f.index = f.random_index();
+        f
     }
 
-    /// Test or embedded version: entries supplied directly, no file read.
+    /// Test or embedded version: entries supplied directly, no file read,
+    /// the first one shown.
     pub fn preset(entries: Vec<String>, lang: Lang) -> Self {
+        Fortune::seeded(entries, lang, 1)
+    }
+
+    fn seeded(entries: Vec<String>, lang: Lang, seed: u64) -> Self {
         Fortune {
             text: TextRenderer::new(),
             lang,
             entries,
             index: 0,
+            seed,
+            ticks: 0,
         }
     }
 
-    /// Moves to the next fortune, wrapping around; returns `false` (no
-    /// redraw) when there is nothing to show.
+    /// A random index into the entries (0 when there are none).
+    fn random_index(&mut self) -> usize {
+        (lcg(&mut self.seed) % self.entries.len().max(1) as u64) as usize
+    }
+
+    /// Draws another fortune at random, never the one shown; returns
+    /// `false` (no redraw) when there is nothing else to show.
     pub fn advance(&mut self) -> bool {
-        if self.entries.is_empty() {
+        let n = self.entries.len();
+        if n < 2 {
             return false;
         }
-        self.index = (self.index + 1) % self.entries.len();
+        // A random step of 1 to n − 1 entries: always another one.
+        let step = 1 + (lcg(&mut self.seed) % (n as u64 - 1)) as usize;
+        self.index = (self.index + step) % n;
+        self.ticks = 0;
         true
     }
 
@@ -136,13 +203,20 @@ impl Fortune {
         self.entries.get(self.index).map(String::as_str)
     }
 
-    /// Lines to draw for the current fortune, wrapped at 13 characters
-    /// (what fits across the tile at this font size).
+    /// All the lines of the current fortune, wrapped at [`WIDTH`]
+    /// characters.
     pub fn lines(&self) -> Vec<String> {
         match self.current() {
-            Some(e) => wrap(e, 13),
+            Some(e) => wrap(e, WIDTH),
             None => vec![self.lang.no_fortune().to_owned()],
         }
+    }
+
+    /// The lines on screen now: at most [`VISIBLE`], from [`scroll_top`].
+    pub fn shown(&self) -> Vec<String> {
+        let lines = self.lines();
+        let top = scroll_top(lines.len(), self.ticks);
+        lines.into_iter().skip(top).take(VISIBLE).collect()
     }
 
     /// Draws the given lines, centred, 8 pt apart from the top (tests,
@@ -153,12 +227,12 @@ impl Fortune {
         for (i, line) in lines.iter().enumerate() {
             g.text(
                 line,
-                7.0,
+                SIZE,
                 false,
                 color::INK,
-                7.0,
-                50.0,
-                12.0 + i as f32 * 8.0,
+                INNER.x,
+                INNER.w,
+                INNER.y + 6.0 + i as f32 * STEP,
                 Align::Center,
             );
         }
@@ -171,11 +245,19 @@ impl DockApp for Fortune {
         "waystep-fortune".into()
     }
 
+    /// The scrolling clock; a saying that fits is never redrawn by it.
     fn interval(&self) -> Option<Duration> {
-        None
+        Some(TICK)
     }
 
-    /// Left click (Linux button code `BTN_LEFT` = 0x110) shows the next
+    fn tick(&mut self) -> bool {
+        let lines = self.lines().len();
+        let before = scroll_top(lines, self.ticks);
+        self.ticks = self.ticks.wrapping_add(1);
+        scroll_top(lines, self.ticks) != before
+    }
+
+    /// Left click (Linux button code `BTN_LEFT` = 0x110) draws another
     /// fortune. Parameters starting with `_` are deliberately unused.
     fn on_click(&mut self, _x: f64, _y: f64, button: u32) -> bool {
         if button == 0x110 {
@@ -186,7 +268,7 @@ impl DockApp for Fortune {
     }
 
     fn draw(&mut self, canvas: &mut Pixmap, scale: f64) {
-        let lines = self.lines();
+        let lines = self.shown();
         self.draw_at(canvas, scale, &lines);
     }
 }
@@ -220,14 +302,57 @@ mod tests {
     }
 
     #[test]
-    fn next_loops_through_the_entries() {
-        let mut f = Fortune::preset(vec!["a".into(), "b".into(), "c".into()], Lang::Fr);
+    fn a_click_draws_another_entry_at_random() {
+        let entries: Vec<String> = ["a", "b", "c", "d"].map(String::from).to_vec();
+        let mut f = Fortune::preset(entries, Lang::Fr);
         assert_eq!(f.current(), Some("a"));
-        assert!(f.advance());
-        assert_eq!(f.current(), Some("b"));
-        assert!(f.advance());
-        assert!(f.advance());
-        assert_eq!(f.current(), Some("a"));
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..200 {
+            let before = f.index;
+            assert!(f.advance());
+            assert_ne!(f.index, before, "never the same twice in a row");
+            seen.insert(f.index);
+        }
+        assert_eq!(seen.len(), 4, "every entry comes up");
+        // A single entry: nothing else to show.
+        let mut one = Fortune::preset(vec!["seul".into()], Lang::Fr);
+        assert!(!one.advance());
+    }
+
+    #[test]
+    fn long_sayings_scroll_line_by_line() {
+        // A saying that fits never moves.
+        assert!((0..100).all(|t| scroll_top(4, t) == 0));
+        // Ten lines: four steps, each line shown at some point.
+        let tops: Vec<usize> = (0..60).map(|t| scroll_top(10, t)).collect();
+        assert_eq!(tops[0], 0);
+        assert_eq!(
+            *tops.iter().max().unwrap(),
+            4,
+            "the last line comes into view"
+        );
+        assert!(
+            tops.windows(2).all(|w| w[1] <= w[0] + 1),
+            "one line at a time"
+        );
+        assert!(tops.contains(&0) && tops[30..].contains(&0), "starts over");
+
+        let long = "Deux : il ne faut pas remettre à demain ce que l'on peut faire \
+                    après-demain, disait un sage paresseux en regardant passer les nuages.";
+        let mut f = Fortune::preset(vec![long.into()], Lang::Fr);
+        let all = f.lines();
+        assert!(all.len() > VISIBLE);
+        assert_eq!(all.join(" "), long, "nothing lost");
+        assert_eq!(f.shown(), all[..VISIBLE]);
+        let mut moved = 0;
+        // The first step comes after HOLD ticks, the second STEP_TICKS later.
+        for _ in 0..HOLD + STEP_TICKS - 1 {
+            if f.tick() {
+                moved += 1;
+            }
+        }
+        assert_eq!(moved, 1, "a redraw only when a line moves");
+        assert_eq!(f.shown()[0], all[1]);
     }
 
     #[test]

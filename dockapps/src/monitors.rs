@@ -81,7 +81,7 @@ const GRAPH: Area = Area {
 /// `g: &mut Painter`: the function borrows the painter mutably for the
 /// duration of the call; the caller gets it back afterwards. The value's
 /// color acts as an alert (green, amber, red depending on the level).
-fn header(g: &mut Painter, label: &str, value: &str, value_color: Rgba) {
+pub(crate) fn header(g: &mut Painter, label: &str, value: &str, value_color: Rgba) {
     g.text(
         label,
         7.5,
@@ -447,7 +447,7 @@ pub struct Disk {
 
 impl Disk {
     /// `mounts`: mount points to display (click to move to the next).
-    /// Empty list: `/`, plus `/home` if it is on another file system.
+    /// Empty list: every mounted disk partition ([`disk_mounts`]).
     pub fn new(mounts: Vec<PathBuf>, lang: Lang) -> Self {
         let mounts = if mounts.is_empty() {
             default_mounts()
@@ -479,21 +479,35 @@ impl Disk {
     }
 }
 
-/// Default mount points: `/`, and `/home` if it is on another
-/// partition.
-///
-/// Two paths are on the same file system if they have the same device
-/// number (`dev`, a field of `stat`). `MetadataExt` is a Unix-specific trait
-/// that adds the `dev()` method to metadata; it must be imported (`use`) to
-/// be callable, hence the local `use`.
+/// Default mount points: every mounted disk partition ([`disk_mounts`]
+/// on the real root).
 fn default_mounts() -> Vec<PathBuf> {
-    use std::os::unix::fs::MetadataExt;
-    let dev = |p: &str| std::fs::metadata(p).ok().map(|m| m.dev());
+    disk_mounts(&Sys::default())
+}
+
+/// Mount points watched without arguments: `/` first, then every other
+/// mounted disk partition of `/proc/mounts` (`/boot`, `/home`, a Windows
+/// partition…), in table order. Only devices under `/dev/` are kept: a
+/// network share could block the tile when its server is gone. A device
+/// mounted at several places (bind mounts, btrfs subvolumes) is listed
+/// once, at its first mount point, since they all show the same usage.
+pub fn disk_mounts(sys: &Sys) -> Vec<PathBuf> {
     let mut mounts = vec![PathBuf::from("/")];
-    if let (Some(root), Some(home)) = (dev("/"), dev("/home")) {
-        if root != home {
-            mounts.push(PathBuf::from("/home"));
+    let Some(table) = sys.read("proc/mounts") else {
+        return mounts;
+    };
+    let volumes = crate::mounts::parse_mounts(&table);
+    let mut devices: Vec<&str> = volumes
+        .iter()
+        .filter(|v| v.target == "/")
+        .map(|v| v.device.as_str())
+        .collect();
+    for v in &volumes {
+        if !v.device.starts_with("/dev/") || devices.contains(&v.device.as_str()) {
+            continue;
         }
+        devices.push(&v.device);
+        mounts.push(PathBuf::from(&v.target));
     }
     mounts
 }
@@ -661,6 +675,9 @@ impl Net {
     }
 }
 
+/// Text sizes tried for the network rates, largest first.
+const RATE_SIZES: [f32; 4] = [9.5, 8.0, 7.0, 6.0];
+
 /// Network dock-app with its sampling clock.
 ///
 /// `Instant` is a monotonic clock (it does not go back if the system time
@@ -742,9 +759,19 @@ impl Net {
         // Receive (down arrow) then transmit (up arrow).
         let x = INNER.x + 1.0;
         g.polygon(&[(x, 20.0), (x + 6.0, 20.0), (x + 3.0, 25.0)], color::INK);
+        // In bits per second, the unit of network speeds; the size shrinks
+        // for the longest values ("940 Mb/s").
+        let (rx, tx) = (
+            sources::bit_rate(self.rx_rate),
+            sources::bit_rate(self.tx_rate),
+        );
+        let w = INNER.w - 9.0;
+        let size = |g: &mut Painter, s: &str| g.fitting_size(s, &RATE_SIZES, true, w);
+        let rx_size = size(&mut g, &rx);
+        let tx_size = size(&mut g, &tx);
         g.text(
-            &sources::human(self.rx_rate),
-            9.5,
+            &rx,
+            rx_size,
             true,
             color::INK,
             x + 8.0,
@@ -754,8 +781,8 @@ impl Net {
         );
         g.polygon(&[(x, 36.0), (x + 6.0, 36.0), (x + 3.0, 31.0)], color::AMBER);
         g.text(
-            &sources::human(self.tx_rate),
-            9.5,
+            &tx,
+            tx_size,
             true,
             color::AMBER,
             x + 8.0,
@@ -1144,6 +1171,37 @@ mod tests {
         let mut none = Temperature::new(fixture("notempapp", &[]), Lang::Fr);
         assert!(none.temp.is_none());
         render(&mut none, 1.0);
+    }
+
+    #[test]
+    fn disk_watches_every_mounted_partition_by_default() {
+        // `/` is not first in the table, `/boot` and an NTFS partition
+        // (fuseblk) are separate disks, `/home` a btrfs subvolume of the
+        // root device, the NFS share and the tmpfs are left out.
+        let sys = fixture(
+            "diskmounts",
+            &[(
+                "proc/mounts",
+                concat!(
+                    "/dev/sda1 /boot vfat rw 0 0\n",
+                    "/dev/sda3 / btrfs rw 0 0\n",
+                    "tmpfs /tmp tmpfs rw 0 0\n",
+                    "/dev/sda3 /home btrfs rw 0 0\n",
+                    "/dev/nvme0n1p3 /mnt/Windows10Games fuseblk rw 0 0\n",
+                    "server:/export /mnt/nfs nfs4 rw 0 0\n",
+                ),
+            )],
+        );
+        let paths: Vec<PathBuf> = ["/", "/boot", "/mnt/Windows10Games"]
+            .iter()
+            .map(PathBuf::from)
+            .collect();
+        assert_eq!(disk_mounts(&sys), paths);
+        // No mount table: `/` alone.
+        assert_eq!(
+            disk_mounts(&fixture("nodiskmounts", &[])),
+            [PathBuf::from("/")]
+        );
     }
 
     #[test]

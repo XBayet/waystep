@@ -53,7 +53,7 @@ use waystep_dockapp::{
     Align, DockApp, Rgba, TextRenderer,
 };
 
-use crate::mounts::{self, Volume};
+use crate::mounts::{self, Hit, Volume};
 use crate::sources::{self, Sys};
 
 /// Two left clicks closer than this unfold or fold the tile.
@@ -191,7 +191,10 @@ pub struct Row {
 /// Merges the system volumes and the custom volumes: mounted first, then
 /// unmounted partitions (in the order given by `vols`), then unmounted
 /// custom ones. A custom volume whose mount point is already mounted is not
-/// listed twice. `fraction` supplies the fill ratio of a mount point.
+/// listed twice: the mounted row takes its name. A mount that is not a
+/// block device (a network share) is unmounted with `umount`, as a custom
+/// volume: `udisksctl` only handles block devices. `fraction` supplies the fill ratio of a
+/// mount point.
 pub fn rows(
     vols: &[Volume],
     custom: &[CustomVol],
@@ -204,11 +207,17 @@ pub fn rows(
         } else {
             None
         };
+        let own = custom.iter().find(|c| v.mounted() && c.target == v.target);
+        let block = v.device.starts_with("/dev/");
         out.push(Row {
-            name: v.label().to_owned(),
+            name: own.map_or_else(|| v.label().to_owned(), |c| c.name.clone()),
             target: v.target.clone(),
-            device: v.device.clone(),
-            kind: Kind::Block,
+            device: if block {
+                v.device.clone()
+            } else {
+                String::new()
+            },
+            kind: if block { Kind::Block } else { Kind::Custom },
             mounted: v.mounted(),
             fraction: f,
         });
@@ -261,6 +270,9 @@ pub struct Vmgr {
     expanded: bool,
     /// Time of the last lone left click, to detect a double click.
     last_click: Option<Instant>,
+    /// First row of the page shown when unfolded (see
+    /// [`mounts::page_rows`]: the same pages as `waystep-mounts`).
+    page: usize,
     /// Last known usage reading (target → ratio), measured in the
     /// background.
     measures: Vec<(String, f32)>,
@@ -281,6 +293,7 @@ impl Vmgr {
             fixed: None,
             items: Vec::new(),
             selected: 0,
+            page: 0,
             expanded: false,
             last_click: None,
             measures: Vec::new(),
@@ -304,6 +317,7 @@ impl Vmgr {
             fixed: Some(items.clone()),
             items,
             selected: 0,
+            page: 0,
             expanded: true,
             last_click: None,
             measures: Vec::new(),
@@ -316,6 +330,15 @@ impl Vmgr {
     /// reading is started for the next refresh.
     pub fn refresh(&mut self) {
         self.collect();
+        // Device of a block volume, source of a custom one: what stays the
+        // same when the volume is (un)mounted.
+        let selected = self.items.get(self.selected).map(|r| {
+            if r.device.is_empty() {
+                r.target.clone()
+            } else {
+                r.device.clone()
+            }
+        });
         if let Some(fixed) = &self.fixed {
             self.items = fixed.clone();
         } else {
@@ -333,9 +356,17 @@ impl Vmgr {
             });
             self.spawn_measure(&vols);
         }
-        // Keep the selection valid if volumes disappeared.
-        if self.selected >= self.items.len() {
-            self.selected = 0;
+        // The selection follows its volume (mounting moves it in the
+        // list), and falls back to the first one if it disappeared.
+        self.selected = selected
+            .and_then(|t| {
+                self.items
+                    .iter()
+                    .position(|r| r.target == t || r.device == t)
+            })
+            .unwrap_or(0);
+        if self.page >= self.items.len() {
+            self.page = 0;
         }
     }
 
@@ -383,15 +414,24 @@ impl Vmgr {
 
     /// Row under the pointer when the tile is unfolded (`None` when folded
     /// or outside the rows).
-    pub fn row_at(&self, y: f64) -> Option<usize> {
+    pub fn row_at(&self, y: f64) -> Option<Hit> {
         if !self.expanded {
             return None;
         }
-        let i = ((y - ROWS_Y as f64) / ROW_H as f64).floor();
-        if !(0.0..self.items.len().min(ROWS_MAX) as f64).contains(&i) {
+        let row = ((y - ROWS_Y as f64) / ROW_H as f64).floor();
+        if row < 0.0 {
             return None;
         }
-        Some(i as usize)
+        let row = row as usize;
+        let (range, more) = mounts::page_rows(self.items.len(), self.page);
+        if row < range.len() {
+            Some(Hit::Volume(range.start + row))
+        } else if more && row == ROWS_MAX - 1 {
+            // Always the bottom row, also on a short last page.
+            Some(Hit::NextPage)
+        } else {
+            None
+        }
     }
 
     /// Mounts or unmounts volume `i` — `udisksctl` for a block volume,
@@ -446,7 +486,14 @@ impl Vmgr {
     }
 
     /// Draws a given state (tests, gallery).
-    pub fn draw_at(&mut self, canvas: &mut Pixmap, scale: f64, expanded: bool, rows: &[Row]) {
+    pub fn draw_at(
+        &mut self,
+        canvas: &mut Pixmap,
+        scale: f64,
+        expanded: bool,
+        rows: &[Row],
+        page: usize,
+    ) {
         let mut g = Painter::new(canvas, scale, &mut self.text);
         g.screen();
         // Folded: the selected volume only, with its name, a large fill bar
@@ -472,7 +519,8 @@ impl Vmgr {
         }
         // Unfolded: one row per volume — light, name, small fill bar (an
         // empty track when the ratio is unknown).
-        for (i, row) in rows.iter().take(ROWS_MAX).enumerate() {
+        let (range, more) = mounts::page_rows(rows.len(), page);
+        for (i, row) in rows[range].iter().enumerate() {
             let y = ROWS_Y + i as f32 * ROW_H + ROW_H / 2.0;
             g.disc(11.0, y, 2.5, Self::dot_color(row));
             g.text(
@@ -489,6 +537,13 @@ impl Vmgr {
                 Some(f) => g.bar(38.0, y - 2.5, 19.0, 5.0, f, level_color(f)),
                 None => g.bar(38.0, y - 2.5, 19.0, 5.0, 0.0, color::TRACK),
             }
+        }
+        if more {
+            // Last row: where we are, and the way to the next page.
+            let y = ROWS_Y + (ROWS_MAX - 1) as f32 * ROW_H + ROW_H / 2.0;
+            let pages = rows.len().div_ceil(mounts::PAGE);
+            let label = format!("▼ {}/{pages}", page / mounts::PAGE + 1);
+            g.text(&label, 6.0, true, color::INK, 7.0, 50.0, y, Align::Center);
         }
     }
 }
@@ -522,9 +577,25 @@ impl DockApp for Vmgr {
                 self.last_click = if double { None } else { Some(now) };
                 if double {
                     self.expanded = !self.expanded;
+                    if self.expanded {
+                        // Open on the page of the selected volume.
+                        self.page = if self.items.len() > ROWS_MAX {
+                            self.selected / mounts::PAGE * mounts::PAGE
+                        } else {
+                            0
+                        };
+                    }
                 } else if self.expanded {
-                    if let Some(i) = self.row_at(y) {
-                        self.selected = i;
+                    match self.row_at(y) {
+                        Some(Hit::Volume(i)) => self.selected = i,
+                        Some(Hit::NextPage) => {
+                            // Next page, back to the first after the last.
+                            self.page += mounts::PAGE;
+                            if self.page >= self.items.len() {
+                                self.page = 0;
+                            }
+                        }
+                        None => {}
                     }
                 }
                 true
@@ -533,7 +604,10 @@ impl DockApp for Vmgr {
             // volume when folded.
             0x111 => {
                 let i = if self.expanded {
-                    self.row_at(y)
+                    match self.row_at(y) {
+                        Some(Hit::Volume(i)) => Some(i),
+                        _ => None,
+                    }
                 } else {
                     Some(self.selected)
                 };
@@ -544,8 +618,8 @@ impl DockApp for Vmgr {
     }
 
     fn draw(&mut self, canvas: &mut Pixmap, scale: f64) {
-        let (expanded, rows) = (self.expanded, self.snapshot());
-        self.draw_at(canvas, scale, expanded, &rows);
+        let (expanded, rows, page) = (self.expanded, self.snapshot(), self.page);
+        self.draw_at(canvas, scale, expanded, &rows, page);
     }
 }
 
@@ -631,7 +705,8 @@ mod tests {
         assert_eq!(rows[0].kind, Kind::Block);
         assert_eq!(rows[0].fraction, Some(0.62));
         assert!(rows[0].mounted);
-        assert_eq!(rows[1].name, "/home");
+        assert_eq!(rows[1].name, "home", "the name given in the list");
+        assert_eq!(rows[1].kind, Kind::Block, "a partition: still udisksctl");
         assert_eq!(rows[1].fraction, None, "no gauge without real usage");
         assert_eq!(rows[2].name, "/dev/sdb1");
         assert!(!rows[2].mounted);
@@ -686,7 +761,83 @@ mod tests {
         app.last_click = Some(Instant::now());
         app.on_click(0.0, 12.0, 0x110);
         assert!(app.expanded(), "double click: unfolded");
-        assert_eq!(app.row_at(22.0), Some(1), "the custom volume is listed");
+        assert_eq!(
+            app.row_at(22.0),
+            Some(Hit::Volume(1)),
+            "the custom volume is listed"
+        );
+    }
+
+    #[test]
+    fn mounted_shares_are_unmounted_with_umount() {
+        // A share of the list, mounted: one row, with its own name, which a
+        // right click unmounts with `umount` (not `udisksctl`). An NFS
+        // mount from elsewhere is handled the same way.
+        let vols = vec![
+            volume("/dev/sda1", "/", "ext4"),
+            volume("//nas/Xavier", "/mnt/nas/Xavier", "cifs"),
+            volume("nas:/backup", "/mnt/backup", "nfs4"),
+        ];
+        let custom = vec![CustomVol {
+            name: "Xavier".into(),
+            target: "/mnt/nas/Xavier".into(),
+        }];
+        let rows = rows(&vols, &custom, |_| None);
+        assert_eq!(rows.len(), 3, "the mounted share is not listed twice");
+        assert_eq!(
+            (rows[0].kind, rows[0].device.as_str()),
+            (Kind::Block, "/dev/sda1")
+        );
+        assert_eq!(
+            (rows[1].name.as_str(), rows[1].kind),
+            ("Xavier", Kind::Custom)
+        );
+        assert!(rows[1].mounted);
+        assert_eq!(rows[2].kind, Kind::Custom);
+        assert_eq!(
+            custom_args(&rows[1].target, rows[1].mounted),
+            ["umount", "--", "/mnt/nas/Xavier"]
+        );
+    }
+
+    #[test]
+    fn long_lists_are_paged() {
+        // Six partitions and three shares: pages of four, the fifth row
+        // leads on; a lone click there turns the page.
+        let vols: Vec<Volume> = (0..6)
+            .map(|i| volume(&format!("/dev/sd{i}"), "", ""))
+            .collect();
+        let custom: Vec<CustomVol> = (0..3)
+            .map(|i| CustomVol {
+                name: format!("share{i}"),
+                target: format!("//nas/share{i}"),
+            })
+            .collect();
+        let mut app = Vmgr::preset(vols, custom, Vec::new());
+        assert_eq!(app.row_at(12.0), Some(Hit::Volume(0)));
+        assert_eq!(app.row_at(52.0), Some(Hit::NextPage));
+        app.last_click = None;
+        app.on_click(0.0, 52.0, 0x110);
+        assert!(app.expanded(), "turning the page keeps the list open");
+        assert_eq!(app.row_at(12.0), Some(Hit::Volume(4)));
+        app.last_click = None;
+        app.on_click(0.0, 52.0, 0x110);
+        assert_eq!(
+            app.row_at(12.0),
+            Some(Hit::Volume(8)),
+            "last page: the last share"
+        );
+        assert_eq!(app.row_at(22.0), None);
+        app.last_click = None;
+        app.on_click(0.0, 12.0, 0x110);
+        assert_eq!(app.selected(), 8);
+        app.last_click = None;
+        app.on_click(0.0, 52.0, 0x110);
+        assert_eq!(
+            app.row_at(12.0),
+            Some(Hit::Volume(0)),
+            "back to the first page"
+        );
     }
 
     #[test]
@@ -727,8 +878,8 @@ mod tests {
         for scale in SCALES {
             let px = (64.0 * scale).round() as u32;
             let mut p = Pixmap::new(px, px).unwrap();
-            app.draw_at(&mut p, scale, true, &rows);
-            app.draw_at(&mut p, scale, false, &rows);
+            app.draw_at(&mut p, scale, true, &rows, 0);
+            app.draw_at(&mut p, scale, false, &rows, 0);
             assert_eq!(p.width(), px);
         }
     }

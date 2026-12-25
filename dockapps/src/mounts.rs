@@ -111,11 +111,14 @@ pub fn unescape(s: &str) -> String {
 }
 
 /// Whether a file system type or device denotes an internal mount to
-/// exclude (cgroup and fuse variants are matched by prefix).
+/// exclude (cgroup and fuse variants are matched by prefix). `fuseblk` is
+/// kept: it is a real disk partition mounted through FUSE (NTFS with
+/// ntfs-3g, exFAT), unlike the virtual `fuse.*` file systems (gvfs,
+/// portals, sshfs…).
 fn internal(fstype: &str, device: &str) -> bool {
     PSEUDO.contains(&fstype)
         || fstype.starts_with("cgroup")
-        || fstype.starts_with("fuse")
+        || (fstype.starts_with("fuse") && fstype != "fuseblk")
         || device.starts_with("/dev/loop")
 }
 
@@ -180,7 +183,11 @@ pub fn parse_mounts(text: &str) -> Vec<Volume> {
 /// Block partitions (`/dev/…`) from `/sys/block`: an entry of a disk that
 /// contains a `dev` file is a partition. Loop, RAM and device-mapper (dm)
 /// disks are excluded: they are internal mounts or volumes already shown
-/// another way. The result is sorted for a stable order.
+/// another way. So are partitions that udev knows hold no file system to
+/// mount (swap, Windows reserved and metadata partitions, RAID or LVM
+/// members): its database (`/run/udev/data/b<major>:<minor>`) says
+/// `ID_FS_USAGE=filesystem` for the others. Without udev data, the
+/// partition is kept. The result is sorted for a stable order.
 pub fn partitions(sys: &Sys) -> Vec<String> {
     let mut out = Vec::new();
     for disk in sys.list("sys/block") {
@@ -192,7 +199,13 @@ pub fn partitions(sys: &Sys) -> Vec<String> {
             continue;
         }
         for entry in sys.list(&format!("sys/block/{disk}")) {
-            if sys.read(&format!("sys/block/{disk}/{entry}/dev")).is_some() {
+            let Some(dev) = sys.read(&format!("sys/block/{disk}/{entry}/dev")) else {
+                continue;
+            };
+            let mountable = sys
+                .read(&format!("run/udev/data/b{}", dev.trim()))
+                .is_none_or(|data| data.lines().any(|l| l == "E:ID_FS_USAGE=filesystem"));
+            if mountable {
                 out.push(format!("/dev/{entry}"));
             }
         }
@@ -279,6 +292,33 @@ pub struct Mounts {
     /// sends the measured targets back with the ratios, to realign them
     /// even if the list of volumes changed meanwhile.
     rx: Option<Receiver<Measure>>,
+    /// First volume of the page shown when unrolled (a multiple of
+    /// [`PAGE`] when the volumes need several pages).
+    page: usize,
+}
+
+/// What a click on the unrolled list hits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hit {
+    /// The volume of this index.
+    Volume(usize),
+    /// The last row, "▼": the next page.
+    NextPage,
+}
+
+/// Volumes per page when they do not all fit: the last row of the list
+/// then leads to the next page.
+pub const PAGE: usize = ROWS_MAX - 1;
+
+/// Rows of the unrolled list for `count` volumes from `page`: the volumes
+/// of the page, and whether a "next page" row ends the list.
+pub fn page_rows(count: usize, page: usize) -> (std::ops::Range<usize>, bool) {
+    if count <= ROWS_MAX {
+        (0..count, false)
+    } else {
+        let start = page.min(count - 1);
+        (start..(start + PAGE).min(count), true)
+    }
 }
 
 impl Mounts {
@@ -293,6 +333,7 @@ impl Mounts {
             selected: 0,
             expanded: false,
             rx: None,
+            page: 0,
         };
         app.refresh();
         app
@@ -302,6 +343,9 @@ impl Mounts {
     /// thread.
     pub fn refresh(&mut self) {
         let vols = volumes(&self.sys);
+        // The selection follows its device: mounting moves a volume from
+        // the end of the list to the mounted ones.
+        let device = self.volumes.get(self.selected).map(|v| v.device.clone());
         // Keep the last known measures while the reading runs, matching
         // old and new volumes by mount point.
         self.fractions = vols
@@ -315,8 +359,11 @@ impl Mounts {
             .collect();
         self.volumes = vols;
         self.spawn_measure();
-        if self.selected >= self.volumes.len() {
-            self.selected = 0;
+        self.selected = device
+            .and_then(|d| self.volumes.iter().position(|v| v.device == d))
+            .unwrap_or(0);
+        if self.page >= self.volumes.len() {
+            self.page = 0;
         }
     }
 
@@ -388,20 +435,30 @@ impl Mounts {
             selected: 0,
             expanded: true,
             rx: None,
+            page: 0,
         }
     }
 
     /// Row under the pointer when the tile is unrolled (`None` when rolled
     /// up or outside the rows).
-    pub fn row_at(&self, y: f64) -> Option<usize> {
+    pub fn row_at(&self, y: f64) -> Option<Hit> {
         if !self.expanded {
             return None;
         }
-        let i = ((y - ROWS_Y as f64) / ROW_H as f64).floor();
-        if !(0.0..self.volumes.len().min(ROWS_MAX) as f64).contains(&i) {
+        let row = ((y - ROWS_Y as f64) / ROW_H as f64).floor();
+        if row < 0.0 {
             return None;
         }
-        Some(i as usize)
+        let row = row as usize;
+        let (range, more) = page_rows(self.volumes.len(), self.page);
+        if row < range.len() {
+            Some(Hit::Volume(range.start + row))
+        } else if more && row == ROWS_MAX - 1 {
+            // Always the bottom row, also on a short last page.
+            Some(Hit::NextPage)
+        } else {
+            None
+        }
     }
 
     /// Mounts or unmounts volume `i` via `udisksctl`, run in a background
@@ -442,13 +499,22 @@ impl Mounts {
     }
 
     /// Draws a given state (tests, gallery).
-    pub fn draw_at(&mut self, canvas: &mut Pixmap, scale: f64, expanded: bool, rows: &[Row]) {
+    pub fn draw_at(
+        &mut self,
+        canvas: &mut Pixmap,
+        scale: f64,
+        expanded: bool,
+        rows: &[Row],
+        selected: usize,
+        page: usize,
+    ) {
         let mut g = Painter::new(canvas, scale, &mut self.text);
         g.screen();
-        // Rolled up: one volume with its name, a large usage bar and a
-        // status light (green = mounted).
+        // Rolled up: the selected volume with its name, a large usage bar
+        // and a status light (green = mounted). A right click acts on it,
+        // so it must be the one shown.
         if !expanded {
-            let Some(row) = rows.first() else {
+            let Some(row) = rows.get(selected).or(rows.first()) else {
                 return;
             };
             g.text(
@@ -477,7 +543,8 @@ impl Mounts {
         }
         // Unrolled: one row per volume — light, name, small usage bar (an
         // empty track when the ratio is unknown).
-        for (i, row) in rows.iter().take(ROWS_MAX).enumerate() {
+        let (range, more) = page_rows(rows.len(), page);
+        for (i, row) in rows[range].iter().enumerate() {
             let y = ROWS_Y + i as f32 * ROW_H + ROW_H / 2.0;
             g.disc(
                 11.0,
@@ -504,6 +571,13 @@ impl Mounts {
                 None => g.bar(38.0, y - 2.5, 19.0, 5.0, 0.0, color::TRACK),
             }
         }
+        if more {
+            // Last row: where we are, and the way to the next page.
+            let y = ROWS_Y + (ROWS_MAX - 1) as f32 * ROW_H + ROW_H / 2.0;
+            let pages = rows.len().div_ceil(PAGE);
+            let label = format!("▼ {}/{pages}", page / PAGE + 1);
+            g.text(&label, 6.0, true, color::INK, 7.0, 50.0, y, Align::Center);
+        }
     }
 }
 
@@ -529,13 +603,30 @@ impl DockApp for Mounts {
             // Left: unroll; when unrolled, select the row clicked and roll
             // up again.
             0x110 => {
-                if self.expanded {
-                    if let Some(i) = self.row_at(y) {
-                        self.selected = i;
+                match (self.expanded, self.row_at(y)) {
+                    (true, Some(Hit::NextPage)) => {
+                        // Stays unrolled, on the next page (back to the
+                        // first after the last).
+                        self.page += PAGE;
+                        if self.page >= self.volumes.len() {
+                            self.page = 0;
+                        }
                     }
-                    self.expanded = false;
-                } else {
-                    self.expanded = true;
+                    (true, hit) => {
+                        if let Some(Hit::Volume(i)) = hit {
+                            self.selected = i;
+                        }
+                        self.expanded = false;
+                    }
+                    (false, _) => {
+                        self.expanded = true;
+                        // Open on the page of the selected volume.
+                        self.page = if self.volumes.len() > ROWS_MAX {
+                            self.selected / PAGE * PAGE
+                        } else {
+                            0
+                        };
+                    }
                 }
                 true
             }
@@ -543,7 +634,10 @@ impl DockApp for Mounts {
             // volume when rolled up.
             0x111 => {
                 let i = if self.expanded {
-                    self.row_at(y)
+                    match self.row_at(y) {
+                        Some(Hit::Volume(i)) => Some(i),
+                        _ => None,
+                    }
                 } else {
                     Some(self.selected)
                 };
@@ -555,7 +649,8 @@ impl DockApp for Mounts {
 
     fn draw(&mut self, canvas: &mut Pixmap, scale: f64) {
         let (expanded, rows) = (self.expanded, self.snapshot());
-        self.draw_at(canvas, scale, expanded, &rows);
+        let (selected, page) = (self.selected, self.page);
+        self.draw_at(canvas, scale, expanded, &rows, selected, page);
     }
 }
 
@@ -564,7 +659,7 @@ impl DockApp for Mounts {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testutil::SCALES;
+    use crate::testutil::{rgb, SCALES};
 
     const MOUNTS: &str = concat!(
         "/dev/sda1 / ext4 rw 0 0\n",
@@ -606,6 +701,18 @@ mod tests {
         assert_eq!(v[0].device, "/dev/sda1");
         assert_eq!(v[2].fstype, "nfs4");
         assert!(parse_mounts("").is_empty());
+    }
+
+    #[test]
+    fn fuseblk_partitions_are_real_volumes() {
+        let v = parse_mounts(concat!(
+            "/dev/nvme0n1p3 /mnt/Windows fuseblk rw 0 0\n",
+            "gvfsd-fuse /run/user/1000/gvfs fuse.gvfsd-fuse rw 0 0\n",
+            "portal /run/user/1000/doc fuse.portal rw 0 0\n",
+            "fusectl /sys/fs/fuse/connections fusectl rw 0 0\n",
+        ));
+        let targets: Vec<&str> = v.iter().map(|x| x.target.as_str()).collect();
+        assert_eq!(targets, ["/mnt/Windows"], "NTFS through ntfs-3g is a disk");
     }
 
     #[test]
@@ -697,8 +804,8 @@ mod tests {
             vec![Some(0.4), None],
         );
         assert!(app.expanded());
-        assert_eq!(app.row_at(12.0), Some(0));
-        assert_eq!(app.row_at(22.0), Some(1));
+        assert_eq!(app.row_at(12.0), Some(Hit::Volume(0)));
+        assert_eq!(app.row_at(22.0), Some(Hit::Volume(1)));
         assert_eq!(app.row_at(60.0), None, "beyond the lines");
         assert_eq!(app.row_at(3.0), None, "above the lines");
         app.on_click(0.0, 22.0, 0x110);
@@ -706,6 +813,92 @@ mod tests {
         assert_eq!(app.selected(), 1);
         app.on_click(0.0, 0.0, 0x110);
         assert!(app.expanded(), "unfolded at the next click");
+    }
+
+    fn volume(device: &str, target: &str) -> Volume {
+        Volume {
+            device: device.into(),
+            target: target.into(),
+            fstype: if target.is_empty() { "" } else { "ext4" }.into(),
+        }
+    }
+
+    #[test]
+    fn folded_shows_the_selected_volume() {
+        // "/" (40 % used) then an unmounted volume. After selecting the
+        // second, the folded tile shows it, not "/": its big bar is empty.
+        let mut app = Mounts::preset(
+            vec![volume("/dev/sda1", "/"), volume("/dev/sdb1", "")],
+            vec![Some(0.4), None],
+        );
+        app.on_click(0.0, 22.0, 0x110);
+        assert_eq!(app.selected(), 1);
+        let rows = app.snapshot();
+        let mut p = Pixmap::new(64, 64).unwrap();
+        app.draw_at(&mut p, 1.0, false, &rows, app.selected(), 0);
+        let track = (color::TRACK.0, color::TRACK.1, color::TRACK.2);
+        // Left part of the big bar: empty for /dev/sdb1, filled for "/".
+        assert_eq!(rgb(&p, 12, 29), track, "empty bar of the unmounted volume");
+        app.draw_at(&mut p, 1.0, false, &rows, 0, 0);
+        assert_ne!(rgb(&p, 12, 29), track, "filled bar of /");
+    }
+
+    #[test]
+    fn long_lists_are_paged() {
+        // Nine volumes: pages of four, the fifth row leads on.
+        let vols: Vec<Volume> = (0..9).map(|i| volume(&format!("/dev/sd{i}"), "")).collect();
+        let mut app = Mounts::preset(vols, vec![None; 9]);
+        assert_eq!(page_rows(9, 0), (0..4, true));
+        assert_eq!(page_rows(9, 8), (8..9, true));
+        assert_eq!(page_rows(3, 0), (0..3, false));
+        assert_eq!(app.row_at(12.0), Some(Hit::Volume(0)));
+        assert_eq!(app.row_at(52.0), Some(Hit::NextPage));
+        app.on_click(0.0, 52.0, 0x110);
+        assert!(app.expanded(), "the next page stays unrolled");
+        assert_eq!(app.row_at(12.0), Some(Hit::Volume(4)));
+        app.on_click(0.0, 52.0, 0x110);
+        assert_eq!(app.row_at(12.0), Some(Hit::Volume(8)));
+        assert_eq!(app.row_at(22.0), None, "last page: one volume");
+        assert_eq!(app.row_at(52.0), Some(Hit::NextPage));
+        app.on_click(0.0, 52.0, 0x110);
+        assert_eq!(
+            app.row_at(12.0),
+            Some(Hit::Volume(0)),
+            "back to the first page"
+        );
+        // Select the 7th volume, fold, unfold: its page comes back.
+        app.on_click(0.0, 52.0, 0x110);
+        app.on_click(0.0, 32.0, 0x110);
+        assert_eq!(app.selected(), 6);
+        app.on_click(0.0, 0.0, 0x110);
+        assert_eq!(app.row_at(12.0), Some(Hit::Volume(4)));
+    }
+
+    #[test]
+    fn partitions_without_a_file_system_are_left_out() {
+        let sys = crate::testutil::fixture(
+            "mountsudev",
+            &[
+                ("sys/block/sda/sda2/dev", "8:2\n"),
+                (
+                    "run/udev/data/b8:2",
+                    "E:ID_FS_TYPE=swap\nE:ID_FS_USAGE=other\n",
+                ),
+                ("sys/block/nvme0n1/nvme0n1p2/dev", "259:3\n"),
+                (
+                    "run/udev/data/b259:3",
+                    "E:ID_PART_ENTRY_NAME=Microsoft reserved\n",
+                ),
+                ("sys/block/nvme0n1/nvme0n1p3/dev", "259:4\n"),
+                (
+                    "run/udev/data/b259:4",
+                    "E:ID_FS_TYPE=ntfs\nE:ID_FS_USAGE=filesystem\n",
+                ),
+                // No udev data: kept.
+                ("sys/block/sdb/sdb1/dev", "8:17\n"),
+            ],
+        );
+        assert_eq!(partitions(&sys), ["/dev/nvme0n1p3", "/dev/sdb1"]);
     }
 
     #[test]
@@ -772,6 +965,7 @@ mod tests {
             selected: 0,
             expanded: true,
             rx: Some(rx),
+            page: 0,
         };
         app.collect();
         let rows = app.snapshot();
@@ -801,8 +995,8 @@ mod tests {
         for scale in SCALES {
             let px = (64.0 * scale).round() as u32;
             let mut p = Pixmap::new(px, px).unwrap();
-            app.draw_at(&mut p, scale, true, &rows);
-            app.draw_at(&mut p, scale, false, &rows);
+            app.draw_at(&mut p, scale, true, &rows, 0, 0);
+            app.draw_at(&mut p, scale, false, &rows, 1, 0);
             assert_eq!(p.width(), px);
         }
     }

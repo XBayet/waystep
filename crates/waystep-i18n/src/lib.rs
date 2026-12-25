@@ -214,6 +214,26 @@ type Row = (&'static str, [&'static str; 5]);
 /// unlike an array `[Row; N]`. Being a `const`, the table is fully built at
 /// compile time.
 const TABLE: &[Row] = &[
+    (
+        "Move up",
+        [
+            "Monter",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Move down",
+        [
+            "Descendre",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
     // Compositor menus
     (
         "Terminal",
@@ -2098,9 +2118,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Small applications in the dock tiles; additions and removals apply at once.",
+        "Small applications in the dock tiles; additions, removals and moves apply at once. In the dock itself: Alt + drag a dock-app to move it.",
         [
-            "Petites applications dans les tuiles du dock ; ajouts et retraits s'appliquent aussitôt.",
+            "Petites applications dans les tuiles du dock ; ajouts, retraits et déplacements s'appliquent aussitôt. Dans le dock même : Alt + glisser une dock-app pour la déplacer.",
             "",
             "",
             "",
@@ -2758,9 +2778,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Double-click a tile to launch it. In the dock itself: drag a tile to move it, out of the dock to remove it, an appicon onto it to dock it.",
+        "Double-click a tile to launch it. In the dock itself: drag a tile to move it, out of the dock to remove it, an appicon onto it to dock it. Here: drag a row, or use the arrows, to reorder.",
         [
-            "Double-clic sur une tuile pour lancer. Dans le dock même : glisser une tuile pour la déplacer, hors du dock pour la retirer, une appicon dessus pour l'ancrer.",
+            "Double-clic sur une tuile pour lancer. Dans le dock même : glisser une tuile pour la déplacer, hors du dock pour la retirer, une appicon dessus pour l'ancrer. Ici : glisser une ligne, ou utiliser les flèches, pour changer l'ordre.",
             "",
             "",
             "",
@@ -3080,9 +3100,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "stylized globe whose day/night line turns with the time and tilts with the seasons.",
+        "the Earth seen above the local time zone, continents lit by the Sun where it is day.",
         [
-            "globe stylisé dont la ligne jour/nuit tourne avec l'heure et s'incline avec les saisons.",
+            "la Terre vue au-dessus du fuseau horaire local, continents éclairés par le Soleil là où il fait jour.",
             "",
             "",
             "",
@@ -3180,9 +3200,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "a green light per reachable host, red otherwise (TCP connection); a click checks again.",
+        "one row per host, its name beside a light: green when reachable, red otherwise (TCP connection); a click checks again.",
         [
-            "un voyant vert par hôte joignable, rouge sinon (connexion TCP) ; un clic vérifie à nouveau.",
+            "une ligne par hôte, son nom à côté d'un voyant : vert s'il est joignable, rouge sinon (connexion TCP) ; un clic vérifie à nouveau.",
             "",
             "",
             "",
@@ -3190,9 +3210,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "shuffled 4×4 sliding puzzle; a click on a tile next to the hole slides it.",
+        "shuffled 4×4 sliding puzzle, move count in the hole; a click on a tile next to the hole slides it, a right click starts a new game.",
         [
-            "taquin 4×4 mélangé ; un clic sur une case voisine du trou la fait glisser.",
+            "taquin 4×4 mélangé, nombre de coups dans le trou ; un clic sur une case voisine du trou la fait glisser, un clic droit lance une nouvelle partie.",
             "",
             "",
             "",
@@ -3260,9 +3280,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "time in several fixed-offset zones (UTC, New York, Tokyo by default).",
+        "time in up to four time zones, summer time included (UTC, New York, Tokyo and the local zone by default).",
         [
-            "heure dans plusieurs fuseaux à décalage fixe (UTC, New York, Tokyo par défaut).",
+            "heure dans quatre fuseaux au plus, heure d'été comprise (UTC, New York, Tokyo et le fuseau local par défaut).",
             "",
             "",
             "",

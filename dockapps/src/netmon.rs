@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Host monitoring, after wmnetmon: a green light per reachable host, red
-//! otherwise — reachability is tested by opening a TCP connection; a click
-//! runs the check again.
+//! Host monitoring, after wmnetmon: one row per host, its name beside a
+//! light, green when the host is reachable, red otherwise — reachability
+//! is tested by opening a TCP connection; a click runs the check again.
 //!
 //! ## Place in the whole
 //!
@@ -36,7 +36,7 @@ use std::time::Duration;
 use waystep_dockapp::{
     tiny_skia::Pixmap,
     widgets::{color, Painter, INNER},
-    DockApp, Rgba, TextRenderer,
+    Align, DockApp, Rgba, TextRenderer,
 };
 
 /// Connection timeout.
@@ -74,6 +74,13 @@ pub fn hosts_from_args(args: &[String]) -> Vec<String> {
     }
     hosts.truncate(6);
     hosts
+}
+
+/// Name shown for a host: without the default port 53, and without the
+/// brackets of an IPv6 address ("[::1]:22" → "::1:22").
+pub fn host_label(host: &str) -> String {
+    let host = host.strip_suffix(":53").unwrap_or(host);
+    host.replace(['[', ']'], "")
 }
 
 /// State of a host: never checked, reachable or unreachable.
@@ -198,18 +205,25 @@ impl NetMon {
         &self.states
     }
 
-    /// Lights laid out in two columns of three rows: a dark ring with the
-    /// state colour inside.
+    /// One row per host, from the top: a light (a dark ring with the state
+    /// colour inside) and the host's name. Rows are roomier with up to
+    /// four hosts.
     pub fn draw_at(&mut self, canvas: &mut Pixmap, scale: f64, states: &[State]) {
+        let labels: Vec<String> = self.hosts.iter().map(|h| host_label(h)).collect();
         let mut g = Painter::new(canvas, scale, &mut self.text);
         g.screen();
+        let n = states.len().min(6);
+        let row = if n <= 4 { 12.0 } else { INNER.h / 6.0 };
         for (i, &s) in states.iter().take(6).enumerate() {
-            let (x, y) = (
-                INNER.x + 12.0 + (i % 2) as f32 * 26.0,
-                INNER.y + 9.0 + (i / 2) as f32 * 16.0,
-            );
-            g.disc(x, y, 5.0, color::TRACK);
-            g.disc(x, y, 3.5, s.color());
+            let y = INNER.y + row * (i as f32 + 0.5) + 1.0;
+            let x = INNER.x + 5.0;
+            g.disc(x, y, 4.0, color::TRACK);
+            g.disc(x, y, 2.8, s.color());
+            if let Some(label) = labels.get(i) {
+                let w = INNER.w - 12.0;
+                let size = g.fitting_size(label, &[6.5, 6.0, 5.5], false, w);
+                g.text(label, size, false, color::INK, x + 7.0, w, y, Align::Left);
+            }
         }
     }
 }
@@ -261,6 +275,29 @@ mod tests {
     use crate::testutil::{render, rgb, SCALES};
 
     #[test]
+    fn each_light_has_its_name() {
+        // Two hosts: two rows, each with a light on the left and a name
+        // on its right; nothing on the third row.
+        let mut app = NetMon::new(vec!["1.1.1.1:53".into(), "8.8.8.8:53".into()]);
+        let states = vec![State::Up, State::Down];
+        let mut p = Pixmap::new(64, 64).unwrap();
+        app.draw_at(&mut p, 1.0, &states);
+        let inked = |y: f32| {
+            (INNER.x as u32 + 12..(INNER.x + INNER.w) as u32).any(|x| {
+                // Anti-aliased small text: any clearly brighter pixel.
+                (y as u32 - 2..y as u32 + 2).any(|y| p.pixel(x, y).unwrap().blue() > 100)
+            })
+        };
+        let row = |i: f32| INNER.y + 12.0 * (i + 0.5) + 1.0;
+        assert!(inked(row(0.0)) && inked(row(1.0)), "names written");
+        assert!(!inked(row(2.0)), "no third row");
+        assert_eq!(
+            crate::testutil::rgb(&p, (INNER.x + 5.0) as u32, row(1.0) as u32),
+            (color::RED.0, color::RED.1, color::RED.2)
+        );
+    }
+
+    #[test]
     fn hosts_are_parsed_from_the_arguments() {
         let args: Vec<String> = ["--host", "localhost:22", "--host", "example.org"]
             .iter()
@@ -281,6 +318,9 @@ mod tests {
 
     #[test]
     fn lights_are_green_red_or_dim() {
+        assert_eq!(host_label("1.1.1.1:53"), "1.1.1.1");
+        assert_eq!(host_label("nas.local:445"), "nas.local:445");
+        assert_eq!(host_label("[::1]:22"), "::1:22");
         assert_eq!(State::Up.color(), color::GREEN);
         assert_eq!(State::Down.color(), color::RED);
         assert_eq!(State::Unknown.color(), color::DIM);
@@ -312,8 +352,10 @@ mod tests {
             let mut p = Pixmap::new(px, px).unwrap();
             app.draw_at(&mut p, scale, &states);
             let s = scale as f32;
-            let up = rgb(&p, (19.0 * s) as u32, (15.0 * s) as u32);
-            let down = rgb(&p, (45.0 * s) as u32, (15.0 * s) as u32);
+            // One row per host: lights down the left side.
+            let x = ((INNER.x + 5.0) * s) as u32;
+            let up = rgb(&p, x, ((INNER.y + 7.0) * s) as u32);
+            let down = rgb(&p, x, ((INNER.y + 19.0) * s) as u32);
             assert_eq!(
                 up,
                 (color::GREEN.0, color::GREEN.1, color::GREEN.2),

@@ -150,7 +150,8 @@ Options:
       --check-config     Check the configuration and exit
 
   waystep msg <command>  Send a command to the running session
-                         (reload, config-path, version, toggle-lock num|caps|scroll)
+                         (reload, config-path, version, toggle-lock num|caps|scroll,
+                         dock-image FILE: the dock as a PNG file)
   waystep import-wmaker  Import Window Maker settings (see --help there)
   waystep export-wmaker  Export the settings as Window Maker files
   -h, --help             Show this help
@@ -488,7 +489,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.first().map(String::as_str) == Some("msg") {
         let command = args[1..].join(" ");
         if command.is_empty() {
-            eprintln!("usage: waystep msg reload|config-path|version|toggle-lock LOCK");
+            eprintln!(
+                "usage: waystep msg reload|config-path|version|toggle-lock LOCK|dock-image FILE"
+            );
             std::process::exit(2);
         }
         match ipc::send(&command) {

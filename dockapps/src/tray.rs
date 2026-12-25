@@ -38,7 +38,7 @@
 //!   `split_service`, the layout functions, `draw_icon`) do all the fiddly
 //!   work without any DBus involved, so they can be unit-tested offline.
 //!
-//! # Notions Rust met en jeu (explained for a newcomer)
+//! # Rust notions met here (explained for a newcomer)
 //!
 //! - `std::sync::mpsc`: a *channel*, a one-way pipe between two threads.
 //!   `Sender` pushes values, `Receiver` pulls them with `try_recv()` (never
@@ -167,6 +167,17 @@ pub fn split_service(service: &str) -> (String, String) {
     match service.split_once('/') {
         Some((bus, path)) => (bus.to_owned(), format!("/{path}")),
         None => (service.to_owned(), "/StatusNotifierItem".to_owned()),
+    }
+}
+
+/// Like [`split_service`], for the argument of a registration sent by
+/// `sender` (its unique bus name, `:1.42`). libappindicator, Ayatana and
+/// Qt often pass the object path alone (`/org/ayatana/NotificationItem/x`):
+/// the item then lives on the sender's connection, as KDE's watcher does it.
+pub fn resolve_service(service: &str, sender: Option<&str>) -> (String, String) {
+    match (service.starts_with('/'), sender) {
+        (true, Some(sender)) => (sender.to_owned(), service.to_owned()),
+        _ => split_service(service),
     }
 }
 
@@ -417,7 +428,12 @@ impl Shared {
 // The watcher (host) side, on the DBus thread
 // ---------------------------------------------------------------------------
 
-/// The `org.freedesktop.StatusNotifierWatcher` interface, served by zbus.
+/// The `org.kde.StatusNotifierWatcher` interface, served by zbus.
+///
+/// The specification was drafted at freedesktop.org, but every program
+/// (KDE, Qt, libappindicator and Ayatana, Electron) calls the interface by
+/// its KDE name, the same as the bus name: serving it under the
+/// freedesktop name made every registration fail.
 ///
 /// zbus turns the snake_case Rust method names into the PascalCase DBus
 /// names automatically (`registered_status_notifier_items` becomes the
@@ -430,7 +446,7 @@ struct Watcher {
     shared: Arc<Mutex<Shared>>,
 }
 
-#[zbus::interface(name = "org.freedesktop.StatusNotifierWatcher")]
+#[zbus::interface(name = "org.kde.StatusNotifierWatcher")]
 impl Watcher {
     /// Names of all registered items, `busname/objectpath`.
     #[zbus(property)]
@@ -460,8 +476,16 @@ impl Watcher {
     /// A program announces its tray icon. We reserve a slot immediately
     /// (so the icon appears even if reading its properties takes a while),
     /// then spawn a thread to track the item.
-    fn register_status_notifier_item(&self, service: String) {
-        let (bus, path) = split_service(&service);
+    fn register_status_notifier_item(
+        &self,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        service: String,
+    ) {
+        let sender = header.sender().map(|s| s.to_string());
+        let (bus, path) = resolve_service(&service, sender.as_deref());
+        if bus.is_empty() {
+            return;
+        }
         let id = format!("{bus}{path}");
         {
             let mut st = self.shared.lock().unwrap();
@@ -585,7 +609,60 @@ fn read_item(proxy: &zbus::blocking::Proxy<'_>, id: &str) -> TrayIcon {
     if let Ok(v) = proxy.get_property::<OwnedValue>("IconPixmap") {
         icon.icon = parse_icon_pixmap(&v);
     }
+    // Most GTK and Ayatana applets (nm-applet, blueman…) send no pixels,
+    // only the name of an icon of the theme, sometimes with a folder of
+    // their own (`IconThemePath`).
+    if icon.icon.is_none() {
+        let text = |name: &str| match proxy.get_property::<OwnedValue>(name).as_deref() {
+            Ok(Value::Str(s)) => s.as_str().to_owned(),
+            _ => String::new(),
+        };
+        let name = text("IconName");
+        if !name.is_empty() {
+            icon.icon = icon_from_name(&name, &text("IconThemePath"), NAMED_ICON_PX);
+        }
+    }
     icon
+}
+
+/// Size at which named icons are loaded, in pixels: the cells are at most
+/// about 30 points, drawn at scale 2 on a HiDPI screen.
+const NAMED_ICON_PX: u32 = 64;
+
+/// Loads the icon `name` of the theme, looked up first in `theme_path` (a
+/// folder given by the item, empty if none), then in the icon themes.
+pub fn icon_from_name(name: &str, theme_path: &str, size_px: u32) -> Option<IconPix> {
+    use std::sync::OnceLock;
+    static FINDER: OnceLock<waystep_render::icon::IconFinder> = OnceLock::new();
+    let finder = FINDER.get_or_init(waystep_render::icon::IconFinder::default);
+    let own = (!theme_path.is_empty() && !name.contains('/'))
+        .then(|| {
+            ["svg", "png", "xpm"]
+                .iter()
+                .map(|ext| std::path::Path::new(theme_path).join(format!("{name}.{ext}")))
+                .find(|p| p.is_file())
+        })
+        .flatten();
+    let pixmap = match own {
+        Some(path) => finder.load(&path.to_string_lossy(), size_px),
+        None => finder.load(name, size_px),
+    }?;
+    Some(pixmap_to_argb(&pixmap))
+}
+
+/// Converts a `tiny-skia` pixmap (premultiplied RGBA) into the SNI pixel
+/// layout of [`IconPix`] (ARGB in network order, not premultiplied).
+pub fn pixmap_to_argb(p: &Pixmap) -> IconPix {
+    let mut argb = Vec::with_capacity(p.pixels().len() * 4);
+    for px in p.pixels() {
+        let c = px.demultiply();
+        argb.extend_from_slice(&[c.alpha(), c.red(), c.green(), c.blue()]);
+    }
+    IconPix {
+        w: p.width() as i32,
+        h: p.height() as i32,
+        argb,
+    }
 }
 
 /// Thread body: watches `NameOwnerChanged` on the DBus bus itself and drops
@@ -680,12 +757,9 @@ pub fn spawn_tray() -> Receiver<Vec<TrayIcon>> {
 /// poll its item list and mirror the icons, so several tray dockapps can
 /// coexist on one session.
 fn client_mode(conn: Connection, tx: Sender<Vec<TrayIcon>>) {
-    let Ok(watcher) = zbus::blocking::Proxy::new_owned(
-        conn.clone(),
-        WATCHER_NAME,
-        WATCHER_PATH,
-        "org.freedesktop.StatusNotifierWatcher",
-    ) else {
+    let Ok(watcher) =
+        zbus::blocking::Proxy::new_owned(conn.clone(), WATCHER_NAME, WATCHER_PATH, WATCHER_NAME)
+    else {
         return;
     };
     loop {
@@ -841,6 +915,56 @@ impl TrayHost {
     pub fn empty_label(&self) -> &'static str {
         self.lang.no_tray()
     }
+
+    /// A click at `(x, y)` (logical points) on a tile laid out in `cells`:
+    /// the left button asks the item under the pointer to show itself
+    /// (`Activate`, usually its main window). The call runs on a short
+    /// thread, so a program that does not answer never blocks the tile.
+    /// Items without `Activate` (Ayatana applets such as nm-applet, which
+    /// only offer a menu) ignore it. Returns the id of the item clicked.
+    pub fn click(&self, cells: &[Cell], x: f64, y: f64, button: u32) -> Option<String> {
+        const BTN_LEFT: u32 = 0x110;
+        if button != BTN_LEFT {
+            return None;
+        }
+        let id = icon_at(&self.icons, cells, x as f32, y as f32)?.id.clone();
+        // Preset mode (tests, gallery): no bus to talk to.
+        if self.rx.is_some() {
+            let target = id.clone();
+            thread::spawn(move || activate(&target));
+        }
+        Some(id)
+    }
+}
+
+/// The visible item drawn in the cell under `(x, y)`, cells and visible
+/// items being matched in order as in [`draw_tray`].
+pub fn icon_at<'a>(icons: &'a [TrayIcon], cells: &[Cell], x: f32, y: f32) -> Option<&'a TrayIcon> {
+    cells
+        .iter()
+        .zip(icons.iter().filter(|i| i.visible()))
+        .find(|(c, _)| x >= c.x && x < c.x + c.size && y >= c.y && y < c.y + c.size)
+        .map(|(_, icon)| icon)
+}
+
+/// Calls `Activate(0, 0)` on the item `id` (`busname/objectpath`). The
+/// position is the pointer's on screen, which a Wayland client does not
+/// know; programs use it at most to place a popup.
+fn activate(id: &str) {
+    let (bus, path) = split_service(id);
+    let Ok(conn) = Connection::session() else {
+        return;
+    };
+    let result = conn.call_method(
+        Some(bus.as_str()),
+        path.as_str(),
+        Some(ITEM_INTERFACE),
+        "Activate",
+        &(0i32, 0i32),
+    );
+    if let Err(err) = result {
+        eprintln!("tray: Activate on {id} failed: {err}");
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -889,6 +1013,84 @@ mod tests {
             split_service("org.example.Applet/org/example/Path"),
             ("org.example.Applet".into(), "/org/example/Path".into())
         );
+    }
+
+    #[test]
+    fn named_icons_are_loaded_from_the_item_folder() {
+        let dir = std::env::temp_dir().join(format!("waystep-trayicon-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("waystep-test-net.svg"),
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4" fill="#ff0000"/></svg>"##,
+        )
+        .unwrap();
+        let icon = icon_from_name("waystep-test-net", dir.to_str().unwrap(), 8).unwrap();
+        assert_eq!((icon.w, icon.h), (8, 8));
+        assert_eq!(&icon.argb[..4], &[255, 255, 0, 0], "opaque red, ARGB");
+        assert!(icon_from_name("waystep-no-such-icon", dir.to_str().unwrap(), 8).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn premultiplied_pixels_become_straight_argb() {
+        let mut p = Pixmap::new(1, 1).unwrap();
+        p.pixels_mut()[0] = PremultipliedColorU8::from_rgba(64, 0, 0, 128).unwrap();
+        let icon = pixmap_to_argb(&p);
+        assert_eq!(icon.argb[0], 128);
+        assert!((126..=128).contains(&icon.argb[1]), "{}", icon.argb[1]);
+    }
+
+    #[test]
+    fn a_left_click_finds_the_item_under_the_pointer() {
+        let item = |id: &str, status| TrayIcon {
+            id: id.into(),
+            title: String::new(),
+            status,
+            tooltip: None,
+            icon: None,
+        };
+        // The passive item takes no cell: "b" is drawn in the second one.
+        let icons = vec![
+            item("a", TrayStatus::Active),
+            item("hidden", TrayStatus::Passive),
+            item("b", TrayStatus::NeedsAttention),
+        ];
+        let cells = [
+            Cell {
+                x: 10.0,
+                y: 20.0,
+                size: 18.0,
+            },
+            Cell {
+                x: 30.0,
+                y: 20.0,
+                size: 18.0,
+            },
+        ];
+        let host = TrayHost::preset(icons, Lang::Fr);
+        assert_eq!(host.click(&cells, 12.0, 25.0, 0x110).as_deref(), Some("a"));
+        assert_eq!(host.click(&cells, 47.5, 37.0, 0x110).as_deref(), Some("b"));
+        assert_eq!(host.click(&cells, 29.0, 25.0, 0x110), None, "between cells");
+        assert_eq!(host.click(&cells, 12.0, 25.0, 0x111), None, "right button");
+    }
+
+    #[test]
+    fn a_bare_object_path_lives_on_the_sender() {
+        // libappindicator / Ayatana (nm-applet --indicator) register this way.
+        assert_eq!(
+            resolve_service("/org/ayatana/NotificationItem/nm_applet", Some(":1.115")),
+            (
+                ":1.115".into(),
+                "/org/ayatana/NotificationItem/nm_applet".into()
+            )
+        );
+        assert_eq!(
+            resolve_service("org.example.Applet", Some(":1.7")),
+            ("org.example.Applet".into(), "/StatusNotifierItem".into())
+        );
+        // No sender known: the path cannot be resolved, the bus stays empty
+        // and the registration is ignored.
+        assert_eq!(resolve_service("/StatusNotifierItem", None).0, "");
     }
 
     #[test]

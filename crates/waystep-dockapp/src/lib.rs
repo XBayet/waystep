@@ -297,6 +297,30 @@ impl<A: DockApp> State<A> {
     }
 }
 
+/// Side of the tile drawn by [`preview`], in logical pixels.
+pub const PREVIEW_SIZE: u32 = 64;
+
+/// Scale of the tile drawn by [`preview`]: sharp on a HiDPI screen and
+/// when shrunk.
+pub const PREVIEW_SCALE: f64 = 2.0;
+
+/// Draws one tile of the dock-app into the PNG file `path`, without any
+/// compositor: what the dock would show shortly after its start (the
+/// thumbnails of `waystep-prefs` for dock-apps out of the dock). A
+/// dock-app with a timer takes two measurements first, so that rates
+/// (CPU, network…) have something to compare.
+pub fn preview<A: DockApp>(mut app: A, path: &std::path::Path) -> Result<(), String> {
+    if let Some(interval) = app.interval() {
+        app.tick();
+        std::thread::sleep(interval.min(Duration::from_millis(500)));
+        app.tick();
+    }
+    let px = (PREVIEW_SIZE as f64 * PREVIEW_SCALE).round() as u32;
+    let mut canvas = Pixmap::new(px, px).ok_or("empty tile")?;
+    app.draw(&mut canvas, PREVIEW_SCALE);
+    canvas.save_png(path).map_err(|e| e.to_string())
+}
+
 /// Runs the dock-app until the compositor removes it.
 ///
 /// Takes ownership of `app` (passed by value) and only returns on close or
@@ -642,3 +666,41 @@ impl<A: DockApp + 'static> ProvidesRegistryState for State<A> {
 // `Dispatch2` implementations above. `@<A: …>` passes the generic parameter.
 delegate_registry!(@<A: DockApp + 'static> State<A>);
 smithay_client_toolkit::delegate_dispatch2!(@<A: DockApp + 'static> State<A>);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A tile painted in one color, with a timer counting its ticks.
+    struct Flat {
+        ticks: u32,
+    }
+
+    impl DockApp for Flat {
+        fn app_id(&self) -> String {
+            "flat".into()
+        }
+        fn draw(&mut self, canvas: &mut Pixmap, _scale: f64) {
+            canvas.fill(tiny_skia::Color::from_rgba8(200, 0, 0, 255));
+        }
+        fn interval(&self) -> Option<Duration> {
+            Some(Duration::from_millis(1))
+        }
+        fn tick(&mut self) -> bool {
+            self.ticks += 1;
+            true
+        }
+    }
+
+    /// The preview is a PNG of the tile at `PREVIEW_SCALE`.
+    #[test]
+    fn preview_writes_the_tile_as_png() {
+        let path = std::env::temp_dir().join(format!("waystep-preview-{}.png", std::process::id()));
+        preview(Flat { ticks: 0 }, &path).unwrap();
+        let image = Pixmap::load_png(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(image.width(), 128);
+        assert_eq!(image.height(), 128);
+        assert_eq!(image.pixel(64, 64).unwrap().red(), 200);
+    }
+}

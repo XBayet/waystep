@@ -404,6 +404,21 @@ impl Waystep {
                     None => "error unknown lock (num, caps, scroll)".to_owned(),
                 }
             }
+            // `dock-image FILE`: the dock tiles as a PNG file, one column
+            // in dock order, written at the next frame (the dock-app
+            // thumbnails of waystep-prefs). An absolute path
+            // only: the compositor's working directory means nothing to
+            // the caller.
+            cmd if cmd.starts_with("dock-image ") => {
+                let path = PathBuf::from(cmd["dock-image ".len()..].trim());
+                if path.is_absolute() {
+                    self.dock_images.push(path);
+                    self.full_redraw = self.full_redraw.max(1);
+                    "ok".to_owned()
+                } else {
+                    "error an absolute path is needed".to_owned()
+                }
+            }
             other => format!("error unknown command \"{other}\""),
         };
         let _ = writeln!(stream, "{reply}");
@@ -600,17 +615,25 @@ impl Waystep {
 
         // Dock: launchers from state.kdl (which takes precedence), otherwise
         // from the configuration; dock-apps added there start now, removed
-        // ones stop (`sync_dockapps`).
-        let state = self
-            .state_path
-            .as_deref()
-            .and_then(|p| waystep_config::State::load(p).ok())
-            .unwrap_or_default();
-        let launchers = state.launchers(&config).to_vec();
-        if launchers != self.launchers() {
-            self.dock = Waystep::build_dock(&launchers);
+        // ones stop (`sync_dockapps`). A state.kdl that cannot be read (a
+        // hand edit gone wrong) leaves the dock as it is, with a warning:
+        // falling back to the configuration's dock would stop the running
+        // dock-apps for a typo.
+        let state = match self.state_path.as_deref().map(waystep_config::State::load) {
+            None => Some(waystep_config::State::default()),
+            Some(Ok(state)) => Some(state),
+            Some(Err(err)) => {
+                tracing::warn!(%err, "unreadable state.kdl: dock left as it is");
+                None
+            }
+        };
+        if let Some(state) = state {
+            let launchers = state.launchers(&config).to_vec();
+            if launchers != self.launchers() {
+                self.dock = Waystep::build_dock(&launchers);
+            }
+            self.sync_dockapps(state.dockapps(&config).to_vec());
         }
-        self.sync_dockapps(state.dockapps(&config).to_vec());
         // New icon theme: new icon lookup and tiles to redraw.
         if config.icon_theme != self.config.icon_theme {
             self.icons = waystep_render::icon::IconFinder::new(config.icon_theme.as_deref());

@@ -94,7 +94,9 @@ pub struct Proc {
 /// Process top; a click toggles the sort CPU ↔ memory.
 ///
 /// The `prev*` fields keep the previous sample: counters per PID, machine
-/// tick total and number of cores. `rows` holds the three displayed rows.
+/// tick total and number of cores. `all` holds every process of the last
+/// sample, so a click can sort them again at once; `rows` holds the three
+/// displayed rows.
 /// `by_cpu` and `rows` are public (`pub`): code outside the module can read
 /// them or set the sort order; the other fields stay private.
 pub struct Top {
@@ -105,6 +107,7 @@ pub struct Top {
     prev_cores: usize,
     pub by_cpu: bool,
     pub rows: Vec<Proc>,
+    all: Vec<Proc>,
 }
 
 impl Top {
@@ -119,6 +122,7 @@ impl Top {
             prev_cores: 1,
             by_cpu: true,
             rows: Vec::new(),
+            all: Vec::new(),
         }
     }
 
@@ -187,7 +191,7 @@ impl Top {
         } else {
             0.0
         };
-        let mut procs: Vec<Proc> = infos
+        let procs: Vec<Proc> = infos
             .into_iter()
             .map(|(pid, name, utime, stime, rss_kb)| {
                 let cpu = match self.prev.get(&pid) {
@@ -205,19 +209,26 @@ impl Top {
             })
             .collect();
         // Step 4: the current sample becomes the reference, then sort in
-        // decreasing order by the chosen criterion and keep the first three.
+        // decreasing order by the chosen criterion (see `rank`).
         // `self.prev = now` *moves* the table: `now` can no longer be used
         // afterwards, with no copy at all.
         self.prev_total = total;
         self.prev_cores = cores;
         self.prev = now;
-        procs.sort_by(|a, b| {
-            let key = |p: &Proc| if self.by_cpu { p.cpu } else { p.mem };
-            key(b).total_cmp(&key(a))
-        });
-        procs.truncate(3);
-        let changed = procs != self.rows;
-        self.rows = procs;
+        self.all = procs;
+        self.rank()
+    }
+
+    /// Sorts the processes of the last sample in decreasing order by the
+    /// chosen criterion and keeps the first three as the displayed rows;
+    /// true if they changed.
+    fn rank(&mut self) -> bool {
+        let by_cpu = self.by_cpu;
+        let key = |p: &Proc| if by_cpu { p.cpu } else { p.mem };
+        self.all.sort_by(|a, b| key(b).total_cmp(&key(a)));
+        let rows: Vec<Proc> = self.all.iter().take(3).cloned().collect();
+        let changed = rows != self.rows;
+        self.rows = rows;
         changed
     }
 }
@@ -237,10 +248,11 @@ impl DockApp for Top {
         self.sample()
     }
 
-    // The click only changes the criterion; the new sort order applies at
-    // the next sample.
+    // The click changes the criterion and sorts the last sample again at
+    // once: the title and the list change together.
     fn on_click(&mut self, _x: f64, _y: f64, _button: u32) -> bool {
         self.by_cpu = !self.by_cpu;
+        self.rank();
         true
     }
 
@@ -377,5 +389,24 @@ mod tests {
         assert!(!t.by_cpu);
         t.sample();
         assert_eq!(t.rows[0].name, "mon app");
+    }
+
+    #[test]
+    fn a_click_sorts_again_at_once() {
+        // "busy" leads by CPU, "big" by memory: the click swaps them
+        // without waiting for the next sample.
+        let mut t = Top::new(fixture("topclick", &[]));
+        let proc = |name: &str, cpu, mem| Proc {
+            name: name.into(),
+            cpu,
+            mem,
+        };
+        t.all = vec![proc("big", 1.0, 0.5), proc("busy", 90.0, 0.01)];
+        t.rank();
+        assert_eq!(t.rows[0].name, "busy");
+        t.on_click(0.0, 0.0, 0x110);
+        assert_eq!(t.rows[0].name, "big");
+        t.on_click(0.0, 0.0, 0x110);
+        assert_eq!(t.rows[0].name, "busy");
     }
 }

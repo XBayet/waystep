@@ -23,7 +23,7 @@
 //! The fonts (`TitlebarFont`, `MenuTitleFont`, `MenuTextFont`) are read
 //! by [`parse_font`] and loaded by the text engine on first use.
 //!
-//! # Notions Rust met en jeu (explained for a newcomer)
+//! # Rust notions met here (explained for a newcomer)
 //!
 //! - `Path`/`PathBuf`: a path in the filesystem. `&Path` is the borrowed
 //!   form (like `&str` for strings), `PathBuf` the owned one (like

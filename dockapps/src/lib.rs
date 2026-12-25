@@ -107,7 +107,7 @@ pub fn launch<A: waystep_dockapp::DockApp + 'static>(
     // Step 1: get the arguments, without the program name (`skip(1)`).
     // `std::env::args()` is an iterator; `collect()` materializes it into a
     // vector (`Vec<String>`, a growable array of owned strings).
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
     // Step 2: `--help`/`-h` anywhere prints the help and exits without
     // connecting to the compositor. `{name}` inside `println!` inserts the
     // variable of the same name (formatting macro).
@@ -115,7 +115,22 @@ pub fn launch<A: waystep_dockapp::DockApp + 'static>(
         // The description comes from the catalog shared with the
         // compositor and the preferences (`waystep_config::dockapps`).
         let about = waystep_config::dockapps::about(name).unwrap_or("dock-app.");
-        println!("{name}: {about}\nUsage: {usage}");
+        println!("{name}: {about}\nUsage: {usage}\n       {name} --preview FILE  (one tile as a PNG file)");
+        return;
+    }
+    // `--preview FILE`: one tile drawn into a PNG file, without the
+    // compositor (`waystep_dockapp::preview`); the other arguments still
+    // build the dock-app.
+    if let Some(at) = args.iter().position(|a| a == "--preview") {
+        let Some(path) = args.get(at + 1).map(std::path::PathBuf::from) else {
+            eprintln!("{name}: --preview needs a file");
+            std::process::exit(2);
+        };
+        args.drain(at..at + 2);
+        if let Err(err) = waystep_dockapp::preview(build(&args, Lang::from_env()), &path) {
+            eprintln!("{name}: {err}");
+            std::process::exit(1);
+        }
         return;
     }
     // Step 3: build the application then hand it to the SDK, which only
