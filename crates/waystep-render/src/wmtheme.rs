@@ -12,13 +12,16 @@
 //! thing without images. Both are accepted here.
 //!
 //! A texture value is an array like `(solid, black)`, `(dgradient, "#505050",
-//! "#232337")` or `(tpixmap, "tile.xpm", "#808080")`. Waystep draws its
-//! decorations as flat colors (plus the optional brushed-metal texture), so
-//! a rich texture is *reduced to a representative color*: the average of
-//! its colors for gradients, the average of its pixels for pixmaps. This
-//! keeps every Window Maker theme loadable (no crash, no unreadable text)
-//! while staying honest about fidelity: a textured title bar becomes its
-//! dominant color.
+//! "#232337")` or `(tpixmap, "tile.xpm", "#808080")`. The title bars,
+//! the menu titles and the desktop (`WorkspaceBack`) draw the texture
+//! itself: gradient, image (tiled, scaled, centered…) or image over a
+//! gradient. Everything else (menu entries, resize bars, dock tiles) is
+//! drawn flat, so a rich texture is also *reduced to a representative
+//! color*: the average of its colors for gradients, of its pixels for
+//! pixmaps. That color is also the one text contrast is checked against.
+//!
+//! The fonts (`TitlebarFont`, `MenuTitleFont`, `MenuTextFont`) are read
+//! by [`parse_font`] and loaded by the text engine on first use.
 //!
 //! # Notions Rust met en jeu (explained for a newcomer)
 //!
@@ -35,13 +38,20 @@ use std::path::Path;
 
 use waystep_config::plist::{self, Plist};
 
-use crate::theme::{Gradient, GradientDirection, Rgba, Theme};
+use std::sync::Arc;
+
+use resvg::tiny_skia::Pixmap;
+
+use crate::{
+    text::Face,
+    theme::{Gradient, GradientDirection, PixmapMode, Rgba, Texture as DrawnTexture, Theme},
+};
 
 /// Loads a Window Maker theme and maps it onto Waystep's [`Theme`].
 ///
 /// `path` is either a theme pack directory (it must contain a `style`
 /// file), or a style file directly. Keys that Waystep has no equivalent
-/// for (fonts, root background…) are ignored; unknown color names fall
+/// for are ignored; unknown color names fall
 /// back to the built-in theme value for that key. `None` means "this path
 /// is not a usable theme": the caller keeps its current theme.
 pub fn load(path: &Path) -> Option<Theme> {
@@ -109,22 +119,32 @@ pub fn from_style(style: &Plist, dir: &Path, base: &Theme) -> Theme {
     }
     // Textures (arrays). `MenuTextBack` feeds both the menu body and the
     // raised widgets (they share `theme.widget` in Waystep).
-    // Title bars and menu titles: gradients are drawn as such (the
-    // representative color stays for the text contrast); other textures
-    // are reduced to their representative color.
+    // Title bars and menu titles: gradients and images are drawn as such
+    // (the representative color stays for the text contrast); flat colors
+    // stay flat.
     if let Some(t) = style.get("FTitleBack").and_then(|t| texture(t, dir)) {
         theme.title_focused = t.representative();
-        theme.title_focused_texture = t.gradient();
+        theme.title_focused_texture = t.drawn();
     }
     if let Some(t) = style.get("UTitleBack").and_then(|t| texture(t, dir)) {
         theme.title_unfocused = t.representative();
-        theme.title_unfocused_texture = t.gradient();
+        theme.title_unfocused_texture = t.drawn();
     }
+    // A flat menu title is still a texture: otherwise the menu would fall
+    // back to the focused title bar's.
     if let Some(t) = style.get("MenuTitleBack").and_then(|t| texture(t, dir)) {
-        theme.menu_title_texture = Some(t.gradient().unwrap_or(Gradient {
+        theme.menu_title_texture = Some(t.drawn().unwrap_or(DrawnTexture::Gradient(Gradient {
             colors: vec![t.representative(); 2],
             direction: GradientDirection::Horizontal,
-        }));
+        })));
+    }
+    // Desktop background (drawn by the compositor in place of the
+    // distribution gradient).
+    if let Some(t) = style.get("WorkspaceBack").and_then(|t| texture(t, dir)) {
+        theme.workspace_back = Some(t.drawn().unwrap_or(DrawnTexture::Gradient(Gradient {
+            colors: vec![t.representative(); 2],
+            direction: GradientDirection::Horizontal,
+        })));
     }
     if let Some(t) = style.get("MenuTextBack").and_then(|t| texture(t, dir)) {
         theme.widget = t.representative();
@@ -137,7 +157,7 @@ pub fn from_style(style: &Plist, dir: &Path, base: &Theme) -> Theme {
     // uses its representative color twice.
     if let Some(t) = style.get("IconBack").and_then(|t| texture(t, dir)) {
         match t {
-            Texture::Gradient(colors, _) if colors.len() >= 2 => {
+            Parsed::Gradient(colors, _) if colors.len() >= 2 => {
                 theme.tile_top = colors[0];
                 theme.tile_bottom = colors[colors.len() - 1];
             }
@@ -146,6 +166,29 @@ pub fn from_style(style: &Plist, dir: &Path, base: &Theme) -> Theme {
                 theme.tile_top = c;
                 theme.tile_bottom = c;
             }
+        }
+    }
+    // Fonts. A title or menu row grows with its font so that the text
+    // is never clipped; it never shrinks below the built-in size (the
+    // buttons are drawn from the title height).
+    if let Some(f) = style.str_of("TitlebarFont").and_then(parse_font) {
+        theme.title_face = f.face;
+        if let Some(size) = f.size {
+            theme.title_font_size = size;
+            theme.title_height = theme.title_height.max(row_height(size));
+        }
+    }
+    if let Some(f) = style.str_of("MenuTitleFont").and_then(parse_font) {
+        theme.menu_title_face = f.face;
+        if let Some(size) = f.size {
+            theme.menu_title_font_size = size;
+        }
+    }
+    if let Some(f) = style.str_of("MenuTextFont").and_then(parse_font) {
+        theme.menu_face = f.face;
+        if let Some(size) = f.size {
+            theme.menu_font_size = size;
+            theme.menu_item_height = theme.menu_item_height.max(row_height(size));
         }
     }
     // Readability: the style's authors had their own fonts and rendering;
@@ -169,37 +212,160 @@ pub fn from_style(style: &Plist, dir: &Path, base: &Theme) -> Theme {
     theme
 }
 
-/// A Window Maker texture, reduced to what Waystep can draw.
+/// A font named by a theme: its face, and its size in logical pixels
+/// when the name gives one.
 #[derive(Debug, Clone, PartialEq)]
-enum Texture {
+pub struct FontSpec {
+    pub face: Face,
+    pub size: Option<f64>,
+}
+
+/// Height of a title bar or menu row that holds text of `size` pixels:
+/// the line height Waystep draws with (1.3 × the size) plus a 2-pixel
+/// margin above and below, rounded up.
+fn row_height(size: f64) -> f64 {
+    (size * 1.3 + 4.0).ceil()
+}
+
+/// Parses a Window Maker font name.
+///
+/// Window Maker 0.80 and later take fontconfig names: a family, an
+/// optional point size after a dash, then `:`-separated properties —
+/// `DejaVu Sans:bold:pixelsize=12`, `Lucida Sans-10:italic`,
+/// `Sans:weight=200:slant=0:pixelsize=11`. Older themes use X11 names
+/// (XLFD): `-adobe-helvetica-bold-r-normal--12-*-*-*-*-*-*-*`, sometimes
+/// several separated by commas (a font set), of which the first counts.
+///
+/// Sizes are converted to logical pixels: `pixelsize` as is, points at
+/// 96 dpi (× 4/3), the usual X11 resolution. They are bounded to 6–48
+/// pixels: a theme with a 200-pixel title font would make the windows
+/// unusable. `None` for an empty name.
+pub fn parse_font(name: &str) -> Option<FontSpec> {
+    let name = name.split(',').next()?.trim();
+    if name.is_empty() {
+        return None;
+    }
+    let bound = |v: f64| v.clamp(6.0, 48.0);
+    let points = |pt: f64| bound(pt * 4.0 / 3.0);
+    if name.starts_with('-') {
+        return Some(parse_xlfd(name, bound, points));
+    }
+    // fontconfig name. A dash escaped with a backslash (`Foo\-Bar`)
+    // belongs to the family, not to a size; the backslashes are dropped
+    // afterwards. (An escaped `:` is not handled: no theme seen uses one.)
+    let mut parts = name.split(':');
+    let head = parts.next().unwrap_or_default();
+    let (family, mut size) = match head.rsplit_once('-') {
+        Some((f, sz)) if !f.ends_with('\\') && sz.trim().parse::<f64>().is_ok() => {
+            (f, sz.trim().parse::<f64>().ok().map(points))
+        }
+        _ => (head, None),
+    };
+    let family = family.replace('\\', "").trim().to_owned();
+    let mut face = Face {
+        family: (!family.is_empty()).then_some(family),
+        ..Face::REGULAR
+    };
+    for prop in parts.map(str::trim) {
+        let (key, value) = prop.split_once('=').unwrap_or((prop, ""));
+        let number = value.trim().parse::<f64>().ok();
+        match (key.trim().to_ascii_lowercase().as_str(), number) {
+            ("bold" | "demibold" | "black" | "heavy" | "extrabold", _) => face.bold = true,
+            ("italic" | "oblique", _) => face.italic = true,
+            ("medium" | "regular" | "normal" | "roman", _) => {}
+            ("pixelsize", Some(px)) => size = Some(bound(px)),
+            ("size", Some(pt)) => size = Some(points(pt)),
+            // fontconfig weights: 80 regular, 100 medium, 180 demibold,
+            // 200 bold, 210 black.
+            ("weight", Some(w)) => face.bold = w >= 180.0,
+            ("weight", None) => {
+                let w = value.trim().to_ascii_lowercase();
+                face.bold = ["bold", "demibold", "black", "heavy"]
+                    .iter()
+                    .any(|b| w.contains(b));
+            }
+            // fontconfig slants: 0 roman, 100 italic, 110 oblique.
+            ("slant", Some(sl)) => face.italic = sl > 0.0,
+            ("slant", None) => {
+                let sl = value.trim().to_ascii_lowercase();
+                face.italic = sl == "italic" || sl == "oblique";
+            }
+            _ => {}
+        }
+    }
+    Some(FontSpec { face, size })
+}
+
+/// An X11 font name: `-foundry-family-weight-slant-setwidth-style-
+/// pixels-decipoints-…`. `*` is a wildcard: no family, or no size.
+fn parse_xlfd(name: &str, bound: impl Fn(f64) -> f64, points: impl Fn(f64) -> f64) -> FontSpec {
+    let fields: Vec<&str> = name.split('-').collect();
+    let field = |i: usize| {
+        fields
+            .get(i)
+            .map(|f| f.trim())
+            .filter(|f| !f.is_empty() && *f != "*")
+    };
+    let weight = field(3).unwrap_or_default().to_ascii_lowercase();
+    let slant = field(4).unwrap_or_default().to_ascii_lowercase();
+    let pixels = field(7)
+        .and_then(|p| p.parse::<f64>().ok())
+        .filter(|p| *p > 0.0);
+    let decipoints = field(8)
+        .and_then(|p| p.parse::<f64>().ok())
+        .filter(|p| *p > 0.0);
+    FontSpec {
+        face: Face {
+            family: field(2).map(str::to_owned),
+            bold: ["bold", "demibold", "black", "heavy"]
+                .iter()
+                .any(|b| weight.contains(b)),
+            italic: slant == "i" || slant == "o",
+        },
+        size: pixels
+            .map(&bound)
+            .or_else(|| decipoints.map(|d| points(d / 10.0))),
+    }
+}
+
+/// A Window Maker texture as read from a style.
+#[derive(Debug, Clone, PartialEq)]
+enum Parsed {
     /// `(solid, color)`.
     Solid(Rgba),
     /// Any multi-color texture (h/v/dgradient…): colors in file order,
     /// and the direction.
     Gradient(Vec<Rgba>, GradientDirection),
-    /// A pixmap texture: representative color of the image, or the
-    /// fallback color when the image is missing or unreadable.
-    Pixmap(Rgba),
+    /// A pixmap texture: its representative color (average of the image,
+    /// or the fallback color when the image is missing or unreadable),
+    /// and what to draw when the image could be read.
+    Pixmap(Rgba, Option<DrawnTexture>),
 }
 
-impl Texture {
-    /// The gradient to draw, for a gradient texture.
-    fn gradient(&self) -> Option<Gradient> {
+impl Parsed {
+    /// The texture to draw where Waystep draws textures (title bars, menu
+    /// titles, desktop): a gradient or a readable image; `None` for a
+    /// flat color, drawn as such.
+    fn drawn(&self) -> Option<DrawnTexture> {
         match self {
-            Texture::Gradient(colors, direction) if colors.len() >= 2 => Some(Gradient {
-                colors: colors.clone(),
-                direction: *direction,
-            }),
+            Parsed::Gradient(colors, direction) if colors.len() >= 2 => {
+                Some(DrawnTexture::Gradient(Gradient {
+                    colors: colors.clone(),
+                    direction: *direction,
+                }))
+            }
+            Parsed::Pixmap(_, drawn) => drawn.clone(),
             _ => None,
         }
     }
 
-    /// The one color that best stands for this texture.
+    /// The one color that best stands for this texture: what reads text
+    /// against (contrast), and what the elements drawn flat use.
     fn representative(&self) -> Rgba {
         match self {
-            Texture::Solid(c) => *c,
-            Texture::Gradient(colors, _) => average(colors.iter().copied()),
-            Texture::Pixmap(c) => *c,
+            Parsed::Solid(c) => *c,
+            Parsed::Gradient(colors, _) => average(colors.iter().copied()),
+            Parsed::Pixmap(c, _) => *c,
         }
     }
 }
@@ -207,11 +373,11 @@ impl Texture {
 /// Interprets a texture value `(type, parameters…)`.
 ///
 /// `dir` resolves relative pixmap paths (theme packs carry their images).
-fn texture(value: &Plist, dir: &Path) -> Option<Texture> {
+fn texture(value: &Plist, dir: &Path) -> Option<Parsed> {
     let args = value.as_array()?;
     let kind = args.first()?.as_str()?;
     match kind {
-        "solid" => Some(Texture::Solid(parse_color(args.get(1)?.as_str()?)?)),
+        "solid" => Some(Parsed::Solid(parse_color(args.get(1)?.as_str()?)?)),
         "hgradient" | "vgradient" | "dgradient" | "hlinear" | "vlinear" | "tgradient"
         | "mgradient" => {
             let colors: Vec<Rgba> = args
@@ -229,7 +395,7 @@ fn texture(value: &Plist, dir: &Path) -> Option<Texture> {
             if colors.is_empty() {
                 None
             } else {
-                Some(Texture::Gradient(colors, direction))
+                Some(Parsed::Gradient(colors, direction))
             }
         }
         // Pixmap textures: (tpixmap, file, fallback) / (spixmap, file,
@@ -253,25 +419,62 @@ fn texture(value: &Plist, dir: &Path) -> Option<Texture> {
                 .filter_map(parse_color)
                 .collect();
             let gradient = (!colors.is_empty()).then(|| average(colors.iter().copied()));
-            Some(Texture::Pixmap(
-                match (image_average(dir, file), gradient) {
-                    (Some(img), Some(grad)) => blend(img, grad, opacity),
-                    (Some(img), None) => img,
-                    (None, Some(grad)) => grad,
-                    (None, None) => Rgba::rgb(170, 170, 170),
+            let image = load_image(dir, file);
+            let avg = image.as_ref().map(image_average);
+            let representative = match (avg, gradient) {
+                (Some(img), Some(grad)) => blend(img, grad, opacity),
+                (Some(img), None) => img,
+                (None, Some(grad)) => grad,
+                (None, None) => Rgba::rgb(170, 170, 170),
+            };
+            let direction = match kind.as_bytes()[1] {
+                b'v' => GradientDirection::Vertical,
+                b'd' => GradientDirection::Diagonal,
+                _ => GradientDirection::Horizontal,
+            };
+            // Gradient of at least two colors under the image (one color
+            // given: a flat one).
+            let under = Gradient {
+                colors: match colors.len() {
+                    0 => vec![representative; 2],
+                    1 => vec![colors[0]; 2],
+                    _ => colors,
                 },
-            ))
+                direction,
+            };
+            let drawn = image.map(|image| DrawnTexture::Image {
+                image: Arc::new(image),
+                mode: PixmapMode::Tile,
+                fallback: representative,
+                under: Some((under, opacity)),
+            });
+            Some(Parsed::Pixmap(representative, drawn))
         }
-        "tpixmap" | "spixmap" | "cpixmap" => {
+        // `mpixmap` (maximized) and `fpixmap` (filled) only make sense on
+        // the desktop (`WorkspaceBack`), where Window Maker accepts them.
+        "tpixmap" | "spixmap" | "cpixmap" | "mpixmap" | "fpixmap" => {
             let file = args.get(1)?.as_str()?;
             let fallback = args
                 .get(2)
                 .and_then(Plist::as_str)
                 .and_then(parse_color)
                 .unwrap_or(Rgba::rgb(170, 170, 170));
-            Some(Texture::Pixmap(
-                image_average(dir, file).unwrap_or(fallback),
-            ))
+            let mode = match kind.as_bytes()[0] {
+                b't' => PixmapMode::Tile,
+                b's' => PixmapMode::Scale,
+                b'c' => PixmapMode::Center,
+                b'm' => PixmapMode::Maximize,
+                _ => PixmapMode::Fill,
+            };
+            let image = load_image(dir, file);
+            let representative = image.as_ref().map(image_average).unwrap_or(fallback);
+            let drawn = image.map(|image| DrawnTexture::Image {
+                image: Arc::new(image),
+                mode,
+                fallback,
+                under: None,
+            });
+            Some(Parsed::Pixmap(representative, drawn))
         }
         _ => None,
     }
@@ -388,27 +591,73 @@ fn named_color(name: &str) -> Option<Rgba> {
     }
 }
 
-/// Average of the *opaque* pixels of an image referenced by a texture.
+/// Reads an image referenced by a texture.
 ///
 /// Window Maker themes mostly reference XPM images (a text format, read
-/// by [`crate::icon::parse_xpm`]), but older theme packs use TIFF and recent ones
-/// PNG: the `image` crate decodes those two formats. The average is the
-/// same as for gradients (per channel, opaque pixels only), since
-/// Waystep draws a texture as one representative color.
-fn image_average(dir: &Path, file: &str) -> Option<Rgba> {
-    // `open_image` reads every format (XPM, SVG, PNG, TIFF…) within the
-    // bounds of a third-party image (`Bounds::IMAGE`): a theme pack is
-    // downloaded, its pictures may be hostile.
-    let p = crate::icon::open_image(&dir.join(file))?;
+/// by [`crate::icon::parse_xpm`]), but older theme packs use TIFF and
+/// recent ones PNG: `open_image` reads them all, within the bounds of a
+/// third-party image (`Bounds::IMAGE`) — a theme pack is downloaded, its
+/// pictures may be hostile.
+///
+/// The name is looked up where Window Maker would find it: relative to
+/// the theme (a theme pack carries its images), as an absolute or `~/`
+/// path, then in Window Maker's `PixmapPath` and `Backgrounds`
+/// directories (themes written for an installed Window Maker name
+/// `"metal.xpm"` and rely on that search path).
+fn load_image(dir: &Path, file: &str) -> Option<Pixmap> {
+    find_image(dir, file, &pixmap_path())
+}
+
+/// Window Maker's image directories: the user's, then the system's.
+fn pixmap_path() -> Vec<std::path::PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) {
+        dirs.push(home.join("GNUstep/Library/WindowMaker/Pixmaps"));
+        dirs.push(home.join("GNUstep/Library/WindowMaker/Backgrounds"));
+    }
+    for system in [
+        "/usr/share/WindowMaker/Pixmaps",
+        "/usr/share/WindowMaker/Backgrounds",
+        "/usr/local/share/WindowMaker/Pixmaps",
+        "/usr/local/share/WindowMaker/Backgrounds",
+        "/usr/share/pixmaps",
+    ] {
+        dirs.push(system.into());
+    }
+    dirs
+}
+
+/// [`load_image`] over an explicit `search` path (the tests give their
+/// own instead of the user's directories).
+fn find_image(dir: &Path, file: &str, search: &[std::path::PathBuf]) -> Option<Pixmap> {
+    let file = file.trim();
+    if file.is_empty() {
+        return None;
+    }
+    let mut candidates = vec![dir.join(file)];
+    if let (Some(rest), Some(home)) = (file.strip_prefix("~/"), std::env::var_os("HOME")) {
+        candidates.push(Path::new(&home).join(rest));
+    }
+    let name = Path::new(file);
+    if name.is_relative() {
+        candidates.extend(search.iter().map(|d| d.join(name)));
+    }
+    candidates
+        .iter()
+        .filter(|c| c.is_file())
+        .find_map(|c| crate::icon::open_image(c))
+}
+
+/// Average of the *opaque* pixels of an image: the same average as for
+/// gradients (per channel, opaque pixels only), the color that stands for
+/// the image where Waystep draws flat colors.
+fn image_average(p: &Pixmap) -> Rgba {
     // `demultiply()` undoes the premultiplication tiny-skia stores, giving
-    // the true RGB; its accessors return f32 values in 0..1, scaled back
-    // to 0..255 here.
-    Some(average(p.pixels().iter().filter(|c| c.alpha() > 0).map(
-        |c| {
-            let c = c.demultiply();
-            Rgba(c.red(), c.green(), c.blue(), 255)
-        },
-    )))
+    // the true RGB.
+    average(p.pixels().iter().filter(|c| c.alpha() > 0).map(|c| {
+        let c = c.demultiply();
+        Rgba(c.red(), c.green(), c.blue(), 255)
+    }))
 }
 
 /// Relative luminance of a color (Rec. 709 weights, sRGB gamma undone).
@@ -528,6 +777,81 @@ static char * tile_xpm[] = {
 
     fn style(text: &str) -> Plist {
         plist::parse(text).expect("style parses")
+    }
+
+    /// Window Maker font names, in fontconfig and X11 forms.
+    #[test]
+    fn fonts_are_parsed_in_both_forms() {
+        let f = parse_font("DejaVu Sans:bold:pixelsize=12").unwrap();
+        assert_eq!(f.face.family.as_deref(), Some("DejaVu Sans"));
+        assert!(f.face.bold && !f.face.italic);
+        assert_eq!(f.size, Some(12.0));
+        // Size in points after a dash: 9 pt at 96 dpi = 12 px.
+        let f = parse_font("Lucida Sans-9:italic").unwrap();
+        assert_eq!(f.face.family.as_deref(), Some("Lucida Sans"));
+        assert!(!f.face.bold && f.face.italic);
+        assert_eq!(f.size, Some(12.0));
+        // Numeric weight and slant (fontconfig's scale).
+        let f = parse_font("Sans:slant=0:weight=200:pixelsize=11").unwrap();
+        assert!(f.face.bold && !f.face.italic);
+        assert_eq!(f.size, Some(11.0));
+        let f = parse_font("Sans:weight=80:slant=100").unwrap();
+        assert!(!f.face.bold && f.face.italic);
+        assert_eq!(f.size, None);
+        // An escaped dash belongs to the family.
+        let f = parse_font("Foo\\-Bar:size=6").unwrap();
+        assert_eq!(f.face.family.as_deref(), Some("Foo-Bar"));
+        assert_eq!(f.size, Some(8.0));
+        // X11 name, pixel size; the first font of a set counts.
+        let f =
+            parse_font("-adobe-helvetica-bold-r-normal--12-*-*-*-*-*-*-*,-*-*-medium-r-*").unwrap();
+        assert_eq!(f.face.family.as_deref(), Some("helvetica"));
+        assert!(f.face.bold && !f.face.italic);
+        assert_eq!(f.size, Some(12.0));
+        // X11 name, size in decipoints (120 = 12 pt = 16 px), oblique.
+        let f = parse_font("-*-lucida-medium-o-normal-*-*-120-*-*-*-*-*-*").unwrap();
+        assert_eq!(f.face.family.as_deref(), Some("lucida"));
+        assert!(!f.face.bold && f.face.italic);
+        assert_eq!(f.size, Some(16.0));
+        // Wildcard family: the default sans-serif.
+        assert_eq!(
+            parse_font("-*-*-*-*-*-*-*-*-*-*-*-*-*-*").unwrap().face,
+            Face::REGULAR
+        );
+        // Sizes are bounded; an empty name is no font.
+        assert_eq!(parse_font("Sans:pixelsize=300").unwrap().size, Some(48.0));
+        assert_eq!(parse_font("Sans:pixelsize=1").unwrap().size, Some(6.0));
+        assert_eq!(parse_font("  "), None);
+    }
+
+    /// A theme's fonts reach the theme, and a large title font makes the
+    /// title bar taller (never shorter than the built-in one).
+    #[test]
+    fn theme_fonts_set_faces_and_heights() {
+        let st = style(
+            r#"{
+                TitlebarFont = "Serif:bold:pixelsize=20";
+                MenuTitleFont = "Mono:pixelsize=14";
+                MenuTextFont = "Sans:italic:pixelsize=8";
+            }"#,
+        );
+        let t = from_style(&st, &PathBuf::new(), &Theme::default());
+        assert_eq!(t.title_face.family.as_deref(), Some("Serif"));
+        assert!(t.title_face.bold);
+        assert_eq!(t.title_font_size, 20.0);
+        // 20 × 1.3 + 4 = 30.
+        assert_eq!(t.title_height, 30.0);
+        assert_eq!(t.menu_title_face.family.as_deref(), Some("Mono"));
+        assert!(!t.menu_title_face.bold);
+        assert_eq!(t.menu_title_font_size, 14.0);
+        assert!(t.menu_face.italic);
+        assert_eq!(t.menu_font_size, 8.0);
+        // Small font: the built-in row height stays.
+        assert_eq!(t.menu_item_height, Theme::default().menu_item_height);
+        // No font keys: the built-in faces stay.
+        let t = from_style(&style("{}"), &PathBuf::new(), &Theme::default());
+        assert_eq!(t.title_face, Face::BOLD);
+        assert_eq!(t.menu_face, Face::REGULAR);
     }
 
     #[test]
@@ -657,12 +981,99 @@ static char * tile_xpm[] = {
                MenuTitleBack = (dgradient, red, blue); }",
         );
         let t = from_style(&s, Path::new(""), &Theme::default());
-        let g = t.title_focused_texture.expect("focused gradient");
+        let Some(DrawnTexture::Gradient(g)) = t.title_focused_texture else {
+            panic!("focused gradient");
+        };
         assert_eq!(g.direction, GradientDirection::Vertical);
         assert_eq!(g.colors.len(), 2);
         assert!(t.title_unfocused_texture.is_none());
-        let m = t.menu_title_texture.expect("menu title gradient");
+        let Some(DrawnTexture::Gradient(m)) = t.menu_title_texture else {
+            panic!("menu title gradient");
+        };
         assert_eq!(m.direction, GradientDirection::Diagonal);
+    }
+
+    /// Pixmap textures of a theme pack are kept as images (title bars,
+    /// menu titles, desktop), with their mode and fallback color; a
+    /// missing image falls back to a flat color, and the desktop to the
+    /// fallback color.
+    #[test]
+    fn pixmap_textures_are_drawn_as_images() {
+        let dir = std::env::temp_dir().join(format!("waystep-wmtheme-px-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("tile.xpm"), XPM).unwrap();
+        std::fs::write(
+            dir.join("style"),
+            "{ FTitleBack = (tpixmap, tile.xpm, black); \
+               UTitleBack = (tvgradient, tile.xpm, 64, red, blue); \
+               MenuTitleBack = (cpixmap, missing.xpm, \"#102030\"); \
+               WorkspaceBack = (mpixmap, tile.xpm, \"#405060\"); }",
+        )
+        .unwrap();
+        let t = load(&dir).expect("the theme pack loads");
+        let Some(DrawnTexture::Image {
+            image, mode, under, ..
+        }) = &t.title_focused_texture
+        else {
+            panic!("focused title: an image");
+        };
+        assert_eq!(
+            (image.width(), image.height(), *mode),
+            (2, 1, PixmapMode::Tile)
+        );
+        assert!(under.is_none());
+        // The representative color is still the image's average.
+        assert_eq!(t.title_focused, Rgba::rgb(0x60, 0x60, 0x60));
+        let Some(DrawnTexture::Image {
+            under: Some((g, opacity)),
+            ..
+        }) = &t.title_unfocused_texture
+        else {
+            panic!("unfocused title: an image over a gradient");
+        };
+        assert_eq!((g.direction, *opacity), (GradientDirection::Vertical, 64));
+        assert_eq!(g.colors, [Rgba::rgb(255, 0, 0), Rgba::rgb(0, 0, 255)]);
+        // Missing image: the flat fallback color.
+        let Some(DrawnTexture::Gradient(m)) = &t.menu_title_texture else {
+            panic!("menu title: flat");
+        };
+        assert_eq!(m.colors, [Rgba::rgb(0x10, 0x20, 0x30); 2]);
+        let Some(DrawnTexture::Image { mode, fallback, .. }) = &t.workspace_back else {
+            panic!("desktop: an image");
+        };
+        assert_eq!(
+            (*mode, *fallback),
+            (PixmapMode::Maximize, Rgba::rgb(0x40, 0x50, 0x60))
+        );
+        // A solid desktop is a flat texture; none in the built-in themes.
+        let s = style("{ WorkspaceBack = (solid, \"#123456\"); }");
+        let t = from_style(&s, Path::new(""), &Theme::default());
+        let Some(DrawnTexture::Gradient(w)) = &t.workspace_back else {
+            panic!("desktop: flat");
+        };
+        assert_eq!(w.colors[0], Rgba::rgb(0x12, 0x34, 0x56));
+        assert!(Theme::default().workspace_back.is_none());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// An image named without a path is found in Window Maker's search
+    /// path when the theme does not carry it; the first directory that
+    /// has it wins.
+    #[test]
+    fn images_are_found_in_the_pixmap_path() {
+        let root =
+            std::env::temp_dir().join(format!("waystep-wmtheme-path-{}", std::process::id()));
+        let (first, second) = (root.join("Pixmaps"), root.join("Backgrounds"));
+        std::fs::create_dir_all(&first).unwrap();
+        std::fs::create_dir_all(&second).unwrap();
+        std::fs::write(second.join("bg.xpm"), XPM).unwrap();
+        let search = [first, second];
+        let theme_dir = root.join("Theme.themed");
+        let found = find_image(&theme_dir, "bg.xpm", &search);
+        assert_eq!(found.map(|p| (p.width(), p.height())), Some((2, 1)));
+        assert!(find_image(&theme_dir, "no-such-image.xpm", &search).is_none());
+        assert!(find_image(&theme_dir, "  ", &search).is_none());
+        std::fs::remove_dir_all(&root).ok();
     }
 
     /// Dark dock tiles: the glyph (Clip number) turns white, since black

@@ -1,0 +1,88 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Maintainer: Xavier Bayet
+#
+# AUR package of Waystep built from the latest commit of `main`. Publish
+# this file and the `.SRCINFO` next to it (regenerate that one with
+# `makepkg --printsrcinfo > .SRCINFO` after every change here).
+
+pkgname=waystep-git
+_pkgname=waystep
+pkgver=0.1.0.r0.g0000000
+pkgrel=1
+pkgdesc='Wayland compositor in the spirit of Window Maker: dock, Clip, appicons, menus, native HiDPI dock-apps'
+arch=('x86_64' 'aarch64')
+url='https://github.com/XBayet/waystep'
+license=('GPL-3.0-or-later' 'MIT')
+depends=(
+  'gcc-libs'
+  'glibc'
+  'libinput'
+  'libxkbcommon'
+  'mesa'          # libgbm, EGL/GLES drivers
+  'libglvnd'      # libEGL, libGLESv2 (loaded at run time)
+  'seatd'         # libseat
+  'systemd-libs'  # libudev
+  'gtk4'          # waystep-prefs
+  'libadwaita'    # waystep-prefs
+)
+makedepends=('git' 'cargo')
+optdepends=(
+  'xorg-xwayland: X11 applications and Window Maker dock-apps'
+  'fontconfig: load only the fonts Waystep draws with (faster startup)'
+  'foot: default terminal (any terminal works, see `terminal` in waystep.kdl)'
+  'cups: printers page of waystep-prefs'
+  'pipewire-audio: event sounds through pw-play (paplay or aplay also work)'
+  'libpulse: pactl, for the mixer dock-app (alsa-utils: amixer also works)'
+  'curl: weather dock-app'
+  'udisks2: disk dock-app (mount and eject)'
+  'xdg-desktop-portal-wlr: screenshots and screen sharing through the portal'
+)
+provides=("$_pkgname")
+conflicts=("$_pkgname")
+source=("$_pkgname::git+$url.git")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd "$_pkgname"
+  local version
+  version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+  printf '%s.r%s.g%s' "$version" "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+}
+
+prepare() {
+  cd "$_pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$_pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  # Source paths written into the binaries (panic messages): the build
+  # and cargo directories, not the packager's.
+  export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$srcdir=/usr/src/$_pkgname --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/usr/src/cargo"
+  # Every program of the workspace except the test client of the
+  # end-to-end scripts.
+  cargo build --frozen --release --workspace --exclude waystep-testclient
+}
+
+check() {
+  cd "$_pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo test --frozen --release --workspace --exclude waystep-testclient
+}
+
+package() {
+  cd "$_pkgname"
+  # The compositor, waystep-prefs, waystep-wssound and the dock-apps.
+  find target/release -maxdepth 1 -type f -executable -name 'waystep*' \
+    -exec install -Dm755 -t "$pkgdir/usr/bin" {} +
+  install -Dm755 -t "$pkgdir/usr/bin" dist/waystep-session
+  install -Dm644 -t "$pkgdir/usr/share/wayland-sessions" dist/waystep.desktop
+  # Dock-app protocol, for those who write their own dock-apps.
+  install -Dm644 -t "$pkgdir/usr/share/$_pkgname/protocols" protocols/*.xml
+  install -Dm644 -t "$pkgdir/usr/share/doc/$_pkgname" README.md docs/ROADMAP.md
+  install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE NOTICE
+}

@@ -75,6 +75,10 @@ impl XdgShellHandler for Waystep {
     /// with their positions) and wait for its first commit.
     fn new_toplevel(&mut self, surface: ToplevelSurface) {
         let wl_surface = surface.wl_surface().clone();
+        // Largest size that keeps the frame on screen, announced in the
+        // first configure (`configure_bounds`, xdg-shell v4).
+        let bounds = self.new_window_bounds();
+        surface.with_pending_state(|state| state.bounds = bounds);
         let window = Window::new_wayland_window(surface);
         // Provisional position: the real place is chosen when it is first
         // displayed, once the window's size is known.

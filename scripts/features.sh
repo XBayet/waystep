@@ -237,6 +237,25 @@ client d window --fullscreen --color d04040
 expect_line "fullscreen from the start" d "^configure 1280 800 maximized=false fullscreen=true"
 stop
 
+# A window larger than the usable area stays on screen. The first
+# configure advises the largest size (`configure_bounds`: 1216 × 770, the
+# usable area minus the frame); the test client ignores it and draws at
+# 1400 × 900, as Firefox did in the live run. Waystep then shrinks it to
+# the same 1216 × 770 and puts its frame in the top-left corner, with the
+# bottom-right corner within reach of the pointer.
+echo "== Oversized window kept on screen"
+start "$OUT/layout.kdl" -c true
+client e window --size 1400x900 --color 3060c8
+expect_line "configure_bounds: usable area minus the frame" e "^bounds 1216 770"
+expect_line "oversized window shrunk to the usable area" e "^configure 1216 770 maximized=false"
+sleep 1
+shot 49-oversized
+check "… its title bar is on screen" other "$(not_blue 49-oversized 10 10)"
+check "… its content starts below the title bar" "$BLUE" "$(pixel 49-oversized 10 30)"
+check "… and reaches the bottom right of the area" "$BLUE" "$(pixel 49-oversized 1210 785)"
+check "… without covering the dock" other "$(not_blue 49-oversized 1248 32)"
+stop
+
 # --- wlr-layer-shell ---------------------------------------------------------
 # Desktop surfaces provided by clients (panels, wallpapers, launchers),
 # stacked by layer (background, bottom, then the windows, top, overlay) and
@@ -1159,6 +1178,33 @@ xdotool mousemove 1248 180 mouseup 1; sleep 1.5
 check "… dropped on the dock: docked in state.kdl" 1 "$(grep -c 'launcher .*waystep-testclient' "$OUT/state.kdl" 2>/dev/null)"
 stop
 
+# --- Launcher matched to a reverse-DNS app_id --------------------------------
+# A launcher without `app-id=` is known by its program name, while many
+# applications announce a reverse-DNS app_id (Konsole: org.kde.konsole).
+# The window must still light the launcher's "running" indicator, take no
+# appicon of its own, and a double click on the tile must raise it rather
+# than start a second instance (live run, 2026-12-20).
+echo "== Launcher matched to a reverse-DNS app_id"
+cat >"$OUT/revdns.kdl" <<'EOF'
+terminal "foot"
+binds {
+    "Ctrl+Alt+Q" { quit; }
+}
+dock {
+    launcher "waystep-testclient" "window" "--app-id" "org.example.waystep-testclient"
+}
+EOF
+start "$OUT/revdns.kdl" -c true
+# Dock tiles (x 1216–1280): logo 0–64, Clip 64–128, launcher 128–192.
+client rd window --app-id org.example.waystep-testclient --color 3060c8
+wait_line rd "^configure" 5 >/dev/null; sleep 1
+shot 129-reverse-dns
+check "reverse-DNS app_id: the launcher shows 'running'" "srgb(20,20,20)" "$(pixel 129-reverse-dns 1222 186)"
+expect_bg "… and the window has no appicon of its own" 129-reverse-dns 32 768
+dclick 1248 160
+check "… double click raises it, no second instance" 1 "$(pgrep -fc 'waystep-testclient window --app-id org.example' || true)"
+stop
+
 # --- Settings panel of a dock icon (waystep-prefs --launcher N) --------------------
 # The panel of the first launcher ("foot") opens in its own window; the
 # "Command" field is replaced, then Return ("Save"): the
@@ -1846,6 +1892,61 @@ sleep 1
 shot 214-slid
 check "… and reaches its place" "$GREEN" "$(pixel 214-slid 295 100)"
 stop
+
+# --- Window Maker theme: pixmap title bars, fonts, WorkspaceBack (G3) -------
+# A theme pack whose title bars tile a 2×1 image (a red column, a blue
+# column), with a 20-pixel title font (title bar 20 × 1.3 + 4 = 30
+# points tall instead of 22) and a flat desktop color. Checked at 1×,
+# then at 2×, where each image pixel covers 2×2 screen pixels.
+echo "== Window Maker theme: pixmap title bars, fonts, desktop"
+mkdir -p "$OUT/pix.themed"
+cat >"$OUT/pix.themed/stripes.xpm" <<'XPM'
+/* XPM */
+static char * stripes_xpm[] = {
+"2 1 2 1",
+"r c #ff0000",
+"b c #0000ff",
+"rb"};
+XPM
+cat >"$OUT/pix.themed/style" <<'STYLE'
+{
+    FTitleBack = (tpixmap, "stripes.xpm", black);
+    UTitleBack = (tpixmap, "stripes.xpm", black);
+    TitlebarFont = "Sans:bold:pixelsize=20";
+    WorkspaceBack = (solid, "#203040");
+}
+STYLE
+DESK="srgb(32,48,64)"
+for scale in 1 2; do
+    cat >"$OUT/pixtheme.kdl" <<KDL
+terminal "foot"
+balloons #false
+background "gradient"
+wm-theme "$OUT/pix.themed"
+output "winit" { scale $scale; }
+binds {
+    "Ctrl+Alt+Q" { quit; }
+}
+KDL
+    start "$OUT/pixtheme.kdl" -c true
+    # A one-character title: no text over the sampled points.
+    client px$scale window --title . --color 3a7d44
+    wait_line px$scale "^configure" 5 >/dev/null; sleep 1
+    shot 215-pixmap-$scale
+    # Red or blue dominant in a pixel.
+    rb() { pixel "$1" "$2" "$3" | tr -d 'srgb()' | awk -F, '{ print ($1 > $3) ? "red" : "blue" }'; }
+    # The window's frame is at the top-left corner; the tiles start at its
+    # left edge. Logical x 40 (past the 30-point miniaturize button) is
+    # the start of a red column, screen x 40 × scale.
+    x=$((40 * scale))
+    check "${scale}×: tiled pixmap title bar, red column" red "$(rb 215-pixmap-$scale $x $((10 * scale)))"
+    check "${scale}×: … then blue, one image pixel = $scale screen pixel(s)" blue "$(rb 215-pixmap-$scale $((x + scale)) $((10 * scale)))"
+    check "${scale}×: … repeated" red "$(rb 215-pixmap-$scale $((x + 2 * scale)) $((10 * scale)))"
+    check "${scale}×: theme font: the title bar is 30 points tall" other "$( [ "$(pixel 215-pixmap-$scale 100 $((26 * scale)))" = "$GREEN" ] && echo window || echo other)"
+    check "${scale}×: … and the window starts below it" "$GREEN" "$(pixel 215-pixmap-$scale 100 $((34 * scale)))"
+    check "${scale}×: WorkspaceBack: the theme's desktop color" "$DESK" "$(pixel 215-pixmap-$scale 900 600)"
+    stop
+done
 
 # --- Pipe menus (OPEN_PLMENU) ------------------------------------------------
 # A `pipe` item runs its program when the root menu opens; the submenu

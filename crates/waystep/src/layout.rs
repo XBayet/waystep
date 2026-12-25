@@ -53,6 +53,7 @@ use smithay::{
         shell::server::xdg_toplevel,
     },
     utils::{Logical, Point, Rectangle, Size},
+    wayland::{compositor, shell::xdg::SurfaceCachedState},
 };
 use waystep_config::{Placement, SnapZone};
 
@@ -110,6 +111,31 @@ pub fn smart_place(
         }
     }
     None
+}
+
+/// Content size that keeps a new window's frame inside a usable area of
+/// size `area`: the content `size` shrunk to the area (minus the `deco`
+/// height of the titlebar and resizebar), but never below the
+/// application's `min` size (zero: no minimum).
+///
+/// Window Maker does the same when a window opens larger than the screen.
+/// A window whose minimum size is still too large keeps that minimum: the
+/// placement then sticks it to the top-left corner so that its titlebar
+/// stays in reach.
+pub fn fit_in_area(
+    area: Size<i32, Logical>,
+    size: Size<i32, Logical>,
+    deco: i32,
+    min: Size<i32, Logical>,
+) -> Size<i32, Logical> {
+    // The cap is the area, raised to the minimum; the size only ever
+    // goes down to it (a window already smaller is left alone, even
+    // below its own minimum).
+    (
+        size.w.min(area.w.max(min.w)).max(1),
+        size.h.min((area.h - deco).max(min.h)).max(1),
+    )
+        .into()
 }
 
 /// xdg states removed all at once when a window gets its free size back.
@@ -281,6 +307,24 @@ fn cascade(area: Rectangle<i32, Logical>, n: i32, size: Size<i32, Logical>) -> P
     (x, y).into()
 }
 
+/// Minimum and maximum content sizes declared by an application (zero: no
+/// limit). A Wayland window declares them in its surface state
+/// (`set_min_size`, `set_max_size`), an X11 window in its size hints.
+pub fn size_limits(window: &Window) -> (Size<i32, Logical>, Size<i32, Logical>) {
+    match (window.toplevel(), window.x11_surface()) {
+        (Some(t), _) => compositor::with_states(t.wl_surface(), |states| {
+            let mut guard = states.cached_state.get::<SurfaceCachedState>();
+            let data = guard.current();
+            (data.min_size, data.max_size)
+        }),
+        (None, Some(x)) => (
+            x.min_size().unwrap_or_default(),
+            x.max_size().unwrap_or_default(),
+        ),
+        (None, None) => (Size::default(), Size::default()),
+    }
+}
+
 // `Waystep` methods related to window geometry.
 impl Waystep {
     /// Heights of a window's titlebar and resizebar (zero without
@@ -387,9 +431,20 @@ impl Waystep {
         let Some(area) = self.output_of(window).and_then(|o| self.usable_area(&o)) else {
             return;
         };
-        // Step 2: frame size and rectangles of the other windows.
+        // Step 2: frame size, shrunk if the window opens larger than the
+        // usable area, and rectangles of the other windows.
         let (th, rh) = self.decoration_heights(window);
-        let size = window.geometry().size;
+        let mut size = window.geometry().size;
+        let fitted = fit_in_area(area.size, size, th + rh, size_limits(window).0);
+        if fitted != size {
+            tracing::debug!(
+                ?size,
+                ?fitted,
+                "new window larger than the usable area: shrunk"
+            );
+            self.propose_size(window, fitted);
+            size = fitted;
+        }
         let framed: Size<i32, Logical> = (size.w, size.h + th + rh).into();
         let others: Vec<_> = self
             .space
@@ -412,6 +467,32 @@ impl Waystep {
         }
         .unwrap_or_else(|| cascade(area, others.len() as i32, framed));
         self.relocate(window, (corner.x, corner.y + th).into());
+    }
+
+    /// Proposes a new content size to a window: a configure for a Wayland
+    /// window (the client redraws at that size), the geometry itself for
+    /// an X11 window.
+    fn propose_size(&self, window: &Window, size: Size<i32, Logical>) {
+        if let Some(t) = window.toplevel() {
+            t.with_pending_state(|state| state.size = Some(size));
+            if t.is_initial_configure_sent() {
+                t.send_pending_configure();
+            }
+        } else if let Some(x) = window.x11_surface() {
+            let _ = x.configure(Rectangle::new(x.geometry().loc, size));
+        }
+    }
+
+    /// Largest content size a new window should take: the usable area of
+    /// the primary output (where `new_toplevel` maps windows first) minus
+    /// the titlebar and the resizebar. Sent as `configure_bounds` in the
+    /// first configure, so that applications that honour it (GTK, Qt,
+    /// Firefox) choose a size that fits before they draw.
+    pub fn new_window_bounds(&self) -> Option<Size<i32, Logical>> {
+        let output = self.space.outputs().next()?.clone();
+        let area = self.usable_area(&output)?;
+        let deco = (self.theme.title_height + self.theme.resizebar_height).round() as i32;
+        Some((area.size.w.max(1), (area.size.h - deco).max(1)).into())
     }
 
     /// Moves a window without changing the stacking order.
@@ -1085,6 +1166,39 @@ mod tests {
         assert_eq!(
             drop_zone(right, at(2559.0, 400.0), dual),
             Some(DropZone::Snap(SnapZone::Right))
+        );
+    }
+
+    /// A window that opens larger than the usable area is shrunk to it.
+    #[test]
+    fn fit_in_area_shrinks_oversized_windows() {
+        let area: Size<i32, Logical> = (1216, 800).into();
+        let none = Size::default();
+        // The live-run case: Firefox at 1264 x 812 in a 1216 x 800 output,
+        // with a 22 + 8 point frame.
+        assert_eq!(
+            fit_in_area(area, (1264, 812).into(), 30, none),
+            (1216, 770).into()
+        );
+        // A window that fits is left alone.
+        assert_eq!(
+            fit_in_area(area, (640, 480).into(), 30, none),
+            (640, 480).into()
+        );
+        // The application's minimum wins over the area.
+        assert_eq!(
+            fit_in_area(area, (1400, 900).into(), 30, (1300, 780).into()),
+            (1300, 780).into()
+        );
+        // Never enlarged, not even up to the minimum.
+        assert_eq!(
+            fit_in_area(area, (100, 100).into(), 30, (200, 200).into()),
+            (100, 100).into()
+        );
+        // Degenerate area: never a zero size.
+        assert_eq!(
+            fit_in_area((0, 10).into(), (100, 100).into(), 30, none),
+            (1, 1).into()
         );
     }
 

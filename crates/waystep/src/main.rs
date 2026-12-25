@@ -243,7 +243,9 @@ pub fn spawn_dockapp(cmd: &[String]) -> Option<u32> {
         .then(|| std::env::current_exe().ok())
         .flatten()
         .and_then(|exe| exe.parent().map(|d| d.join(prog)))
-        .filter(|p| p.is_file())
+        // An executable file only: a build folder also holds
+        // `waystep-clock.d` dependency lists.
+        .filter(|p| waystep_config::dockapps::runnable_in(&p.to_string_lossy(), &[]))
         // The folder next to the executable is only trusted when the
         // user owns it and nobody else can write to it (same rule as for
         // the `PATH` promotion, see `environment::safe_for_path`).
@@ -599,6 +601,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut event_loop: EventLoop<'static, CalloopData> = EventLoop::try_new()?;
 
     let display: Display<Waystep> = Display::new()?;
+    // Room for the events of a client that does not read its socket for a
+    // while (see `CLIENT_BUFFER_SIZE`).
+    display
+        .handle()
+        .set_default_max_buffer_size(state::CLIENT_BUFFER_SIZE);
     let mut data = Waystep::new(&mut event_loop, display, config);
 
     // Step 5: choose and initialize the backend. Without `--backend`, the

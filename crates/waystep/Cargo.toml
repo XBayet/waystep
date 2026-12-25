@@ -22,6 +22,10 @@ x11rb = { version = "0.13", default-features = false }
 # Tightening the umask around the bind of the command socket (`umask` is
 # not in the standard library).
 libc = "0.2"
+# The same wayland-server as Smithay's, with the API to raise the per-client
+# event buffer (`DisplayHandle::set_default_max_buffer_size`). Despite its name,
+# the feature links nothing: Waystep keeps the pure-Rust server backend.
+wayland-server = { version = "0.31.14", default-features = false, features = ["libwayland_1_23"] }
 
 [dependencies.smithay]
 workspace = true

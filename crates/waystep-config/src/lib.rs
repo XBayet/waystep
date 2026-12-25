@@ -740,6 +740,37 @@ pub struct Drawer {
     pub items: Vec<Launcher>,
 }
 
+/// Do two application identifiers name the same application?
+///
+/// One is usually a launcher's identifier ([`Launcher::window_id`], the
+/// program name unless `app-id` is set) and the other a window's (Wayland
+/// app_id, X11 class). Case is ignored. Many applications announce a
+/// reverse-DNS app_id (`org.kde.konsole`) while their program is
+/// `konsole`: an identifier that ends with `.` followed by the other one
+/// matches too, in either order. An empty identifier never matches.
+///
+/// Every comparison between a launcher and a window goes through here
+/// (dock, Clip, drawers, appicons, menus), so that they all agree.
+pub fn app_ids_match(a: &str, b: &str) -> bool {
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    if a.eq_ignore_ascii_case(b) {
+        return true;
+    }
+    // `long` ends with "." + `short`, case ignored. Byte slicing is safe:
+    // the split point is just after an ASCII dot.
+    let suffix = |long: &str, short: &str| {
+        long.len() > short.len() + 1 && {
+            let at = long.len() - short.len();
+            long.is_char_boundary(at)
+                && long.as_bytes()[at - 1] == b'.'
+                && long[at..].eq_ignore_ascii_case(short)
+        }
+    };
+    suffix(a, b) || suffix(b, a)
+}
+
 impl Launcher {
     /// Window identifier expected for this launcher.
     ///
@@ -2210,6 +2241,45 @@ pub fn parse_combo(combo: &str) -> Result<(Modifiers, String), ConfigError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A launcher named after its program matches the reverse-DNS app_id
+    /// of its windows, in either order and whatever the case; a mere
+    /// common ending does not.
+    #[test]
+    fn app_ids_match_reverse_dns() {
+        assert!(app_ids_match("foot", "foot"));
+        assert!(app_ids_match("Firefox", "firefox"));
+        assert!(app_ids_match("konsole", "org.kde.konsole"));
+        assert!(app_ids_match("org.kde.konsole", "konsole"));
+        assert!(app_ids_match("nautilus", "org.gnome.Nautilus"));
+        assert!(app_ids_match("org.kde.konsole", "ORG.KDE.KONSOLE"));
+        // Not after a dot: another application.
+        assert!(!app_ids_match("sole", "org.kde.konsole"));
+        assert!(!app_ids_match("konsole", "org.kde.yakonsole"));
+        // A different prefix is not enough either.
+        assert!(!app_ids_match("org.kde.konsole", "org.kde.dolphin"));
+        // Empty identifiers never match, not even each other.
+        assert!(!app_ids_match("", ""));
+        assert!(!app_ids_match("", "org.kde.konsole"));
+        assert!(!app_ids_match(".konsole", ""));
+        // A lone dot before the name is not a reverse-DNS id.
+        assert!(!app_ids_match(".konsole", "konsole"));
+        // Non-ASCII characters do not panic.
+        assert!(app_ids_match("org.exemple.éditeur", "éditeur"));
+        assert!(!app_ids_match("é", "aé"));
+    }
+
+    /// The launcher of `konsole` (no `app-id`) is linked to the window
+    /// announced as `org.kde.konsole`.
+    #[test]
+    fn launcher_matches_reverse_dns_window() {
+        let l = Launcher {
+            command: vec!["/usr/bin/konsole".into()],
+            ..Default::default()
+        };
+        assert_eq!(l.window_id(), "konsole");
+        assert!(app_ids_match(&l.window_id(), "org.kde.konsole"));
+    }
 
     #[test]
     fn startup_terminal_setting() {

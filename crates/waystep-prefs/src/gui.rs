@@ -1851,8 +1851,19 @@ fn dock_page(p: &Rc<Prefs>) -> gtk::Widget {
             "Small applications in the dock tiles; additions and removals apply at once.",
         )),
     );
+    let own = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
     for (i, d) in dockapps.iter().enumerate() {
         let row = adw::ActionRow::builder().title(d.join(" ")).build();
+        // An entry the compositor cannot start (typo, program removed,
+        // `waystep-clock.d` build file) stays an empty slot: say so, so
+        // that it gets removed.
+        let program = d.first().map(String::as_str).unwrap_or_default();
+        if !waystep_config::dockapps::runnable(program, own.as_deref()) {
+            row.set_subtitle(tr("Not installed: this dock-app cannot start"));
+            row.add_css_class("error");
+        }
         let remove = gtk::Button::from_icon_name("user-trash-symbolic");
         remove.set_valign(gtk::Align::Center);
         remove.set_tooltip_text(Some(tr("Remove")));
@@ -1888,9 +1899,18 @@ fn dock_page(p: &Rc<Prefs>) -> gtk::Widget {
     let pc = p.clone();
     other.connect_apply(move |row| {
         let command = split_command(&row.text());
-        if command.is_empty() {
+        let Some(program) = command.first() else {
+            return;
+        };
+        let own = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
+        if !waystep_config::dockapps::runnable(program, own.as_deref()) {
+            pc.toast(&tr("\"{}\" is not an installed program").replacen("{}", program, 1));
+            row.add_css_class("error");
             return;
         }
+        row.remove_css_class("error");
         let (launchers, mut apps) = pc.dock();
         apps.push(command);
         pc.commit_dock(launchers, apps);

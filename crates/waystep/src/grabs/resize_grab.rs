@@ -50,7 +50,7 @@ use smithay::{
         wayland_server::protocol::wl_surface::WlSurface,
     },
     utils::{Logical, Point, Rectangle, Size},
-    wayland::{compositor, shell::xdg::SurfaceCachedState},
+    wayland::compositor,
 };
 use std::cell::RefCell;
 
@@ -181,18 +181,7 @@ impl PointerGrab<Waystep> for ResizeSurfaceGrab {
         // declares them in its surface state (`set_min_size`,
         // `set_max_size`), an X11 window in its size hints. A zero value
         // means "no limit".
-        let (min_size, max_size) = match (self.window.toplevel(), self.window.x11_surface()) {
-            (Some(t), _) => compositor::with_states(t.wl_surface(), |states| {
-                let mut guard = states.cached_state.get::<SurfaceCachedState>();
-                let data = guard.current();
-                (data.min_size, data.max_size)
-            }),
-            (None, Some(x)) => (
-                x.min_size().unwrap_or_default(),
-                x.max_size().unwrap_or_default(),
-            ),
-            (None, None) => (Size::default(), Size::default()),
-        };
+        let (min_size, max_size) = crate::layout::size_limits(&self.window);
 
         let min_width = min_size.w.max(1);
         let min_height = min_size.h.max(1);

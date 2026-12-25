@@ -33,7 +33,7 @@
 //!   null pointer; the absence of a value is explicit and the compiler
 //!   forces both cases to be handled.
 
-use crate::Rect;
+use crate::{text::Face, Rect};
 
 /// Non-premultiplied RGBA color.
 ///
@@ -76,6 +76,45 @@ pub enum GradientDirection {
 pub struct Gradient {
     pub colors: Vec<Rgba>,
     pub direction: GradientDirection,
+}
+
+/// How an image texture covers its area (Window Maker's `tpixmap`,
+/// `spixmap`, `cpixmap`, and for the desktop `mpixmap`, `fpixmap`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PixmapMode {
+    /// Repeated from the top-left corner (`tpixmap`).
+    Tile,
+    /// Stretched to the area, proportions lost (`spixmap`).
+    Scale,
+    /// Centered at its own size over the fallback color (`cpixmap`).
+    Center,
+    /// Scaled to fit whole, proportions kept, centered over the fallback
+    /// color (`mpixmap`).
+    Maximize,
+    /// Scaled to cover the whole area, proportions kept, cropped
+    /// (`fpixmap`).
+    Fill,
+}
+
+/// A texture drawn instead of a flat color: a gradient, or an image.
+///
+/// The image is decoded once, when the theme is loaded; `Arc` shares it
+/// between the copies of the theme (the compositor clones the theme for
+/// its renderers) without copying the pixels.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Texture {
+    Gradient(Gradient),
+    Image {
+        image: std::sync::Arc<resvg::tiny_skia::Pixmap>,
+        mode: PixmapMode,
+        /// Color of the areas the image leaves uncovered (centered or
+        /// maximized image), and of the whole area if the image cannot be
+        /// drawn.
+        fallback: Rgba,
+        /// Gradient under a tiled image, and the image's opacity (0–255):
+        /// Window Maker's `thgradient`, `tvgradient`, `tdgradient`.
+        under: Option<(Gradient, u8)>,
+    },
 }
 
 /// Set of sizes and colors used to draw window decorations, the dock, the
@@ -128,14 +167,26 @@ pub struct Theme {
     /// `ID` from `/etc/os-release` of the theme's distribution: on it, the
     /// os-release `LOGO=` and `distributor-logo` are used as well.
     pub distro_id: Option<&'static str>,
-    /// Gradient textures drawn instead of the flat colors (Window Maker
-    /// themes, `FTitleBack`, `UTitleBack`, `MenuTitleBack`): focused and
-    /// unfocused title bars, menu titles. `None`: the flat color
+    /// Textures (gradients, images) drawn instead of the flat colors
+    /// (Window Maker themes, `FTitleBack`, `UTitleBack`, `MenuTitleBack`):
+    /// focused and unfocused title bars, menu titles. `None`: the flat color
     /// (`title_focused`…), which stays the representative color used for
     /// the text contrast.
-    pub title_focused_texture: Option<Gradient>,
-    pub title_unfocused_texture: Option<Gradient>,
-    pub menu_title_texture: Option<Gradient>,
+    pub title_focused_texture: Option<Texture>,
+    pub title_unfocused_texture: Option<Texture>,
+    pub menu_title_texture: Option<Texture>,
+    /// Fonts of the window titles, menu titles and menu entries (Window
+    /// Maker: `TitlebarFont`, `MenuTitleFont`, `MenuTextFont`). Bold,
+    /// bold and regular default sans-serif in the built-in themes.
+    pub title_face: Face,
+    pub menu_title_face: Face,
+    pub menu_face: Face,
+    /// Size of the menu titles (pt).
+    pub menu_title_font_size: f64,
+    /// Desktop background of a Window Maker theme (`WorkspaceBack`),
+    /// drawn in place of the distribution gradient; `None` in the
+    /// built-in themes.
+    pub workspace_back: Option<Texture>,
 }
 
 /// The "next" theme, the reference: the other themes start from it and only
@@ -178,6 +229,11 @@ impl Default for Theme {
             title_focused_texture: None,
             title_unfocused_texture: None,
             menu_title_texture: None,
+            title_face: Face::BOLD,
+            menu_title_face: Face::BOLD,
+            menu_face: Face::REGULAR,
+            menu_title_font_size: 12.0,
+            workspace_back: None,
         }
     }
 }

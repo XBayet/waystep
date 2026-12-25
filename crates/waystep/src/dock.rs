@@ -43,7 +43,7 @@ use smithay::{
     },
     utils::{Logical, Point, Rectangle},
 };
-use waystep_config::{Launcher, State};
+use waystep_config::{app_ids_match, Launcher, State};
 
 use crate::{
     shell::{title_and_app_id, window_data},
@@ -303,15 +303,14 @@ impl Waystep {
 
     /// Does this window's application already have a tile?
     ///
-    /// Case-insensitive comparison; a window without an identifier is never
+    /// Compared with [`app_ids_match`] (case ignored, `org.kde.konsole`
+    /// matches `konsole`); a window without an identifier is never
     /// considered docked.
     pub fn is_docked(&self, window: &Window) -> bool {
-        let id = window_id(window).to_lowercase();
-        !id.is_empty()
-            && self
-                .launchers()
-                .iter()
-                .any(|l| l.window_id().to_lowercase() == id)
+        let id = window_id(window);
+        self.launchers()
+            .iter()
+            .any(|l| app_ids_match(&l.window_id(), &id))
     }
 
     /// Docks the application of `window` in the dock, at rank `slot` (at

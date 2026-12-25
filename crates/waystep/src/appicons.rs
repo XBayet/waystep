@@ -49,6 +49,7 @@ use crate::{
     shell::{close_window, set_activated, window_data, Cached},
     Waystep,
 };
+use waystep_config::app_ids_match;
 
 /// Icon of a running application.
 ///
@@ -104,7 +105,7 @@ impl Waystep {
             .chain(self.miniaturized.iter().map(|m| &m.window))
             .chain(self.hidden.iter().map(|h| &h.window))
             .filter(|w| w.alive() && !window_data(w).borrow().unmanaged)
-            .filter(|w| window_id(w).eq_ignore_ascii_case(id))
+            .filter(|w| app_ids_match(id, &window_id(w)))
             .cloned()
             .collect()
     }
@@ -113,7 +114,7 @@ impl Waystep {
     pub fn is_hidden(&self, id: &str) -> bool {
         self.hidden
             .iter()
-            .any(|h| window_id(&h.window).eq_ignore_ascii_case(id))
+            .any(|h| app_ids_match(id, &window_id(&h.window)))
     }
 
     /// Updates the row of appicons: one per application running without a
@@ -140,7 +141,7 @@ impl Waystep {
         // the stable order of `running_ids_ordered`.
         let mut running: Vec<String> = Vec::new();
         for id in self.running_ids_ordered() {
-            if !docked.contains(&id) && !running.contains(&id) {
+            if !docked.iter().any(|d| app_ids_match(d, &id)) && !running.contains(&id) {
                 running.push(id);
             }
         }
@@ -152,7 +153,7 @@ impl Waystep {
                 .filter(|id| {
                     self.space
                         .elements()
-                        .any(|w| crate::dock::window_id(w).eq_ignore_ascii_case(id))
+                        .any(|w| app_ids_match(id, &window_id(w)))
                 })
                 .cloned()
                 .collect()
@@ -220,7 +221,7 @@ impl Waystep {
         let shown: Vec<Window> = self
             .space
             .elements()
-            .filter(|w| window_id(w).eq_ignore_ascii_case(id))
+            .filter(|w| app_ids_match(id, &window_id(w)))
             .cloned()
             .collect();
         for w in shown {
@@ -239,7 +240,7 @@ impl Waystep {
         for (i, ws) in self.workspaces.iter_mut().enumerate() {
             let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut ws.windows)
                 .into_iter()
-                .partition(|(w, _)| window_id(w).eq_ignore_ascii_case(id));
+                .partition(|(w, _)| app_ids_match(id, &window_id(w)));
             ws.windows = kept;
             self.hidden
                 .extend(gone.into_iter().map(|(window, location)| HiddenWindow {
@@ -264,7 +265,7 @@ impl Waystep {
     pub fn show_app(&mut self, id: &str) {
         let (back, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.hidden)
             .into_iter()
-            .partition(|h| window_id(&h.window).eq_ignore_ascii_case(id));
+            .partition(|h| app_ids_match(id, &window_id(&h.window)));
         self.hidden = kept;
         for h in back {
             if h.workspace == self.current_workspace || h.workspace >= self.workspaces.len() {
@@ -294,7 +295,7 @@ impl Waystep {
             .space
             .elements()
             .rev()
-            .find(|w| window_id(w).eq_ignore_ascii_case(id))
+            .find(|w| app_ids_match(id, &window_id(w)))
             .cloned();
         if let Some(w) = shown.or_else(|| self.app_windows(id).into_iter().next()) {
             self.show_window(&w);
@@ -341,7 +342,7 @@ impl Waystep {
                     .space
                     .elements()
                     .map(|w| window_id(w).to_lowercase())
-                    .filter(|w| !w.is_empty() && !w.eq_ignore_ascii_case(id))
+                    .filter(|w| !w.is_empty() && !app_ids_match(id, w))
                     .collect();
                 for other in others {
                     self.hide_app(&other);

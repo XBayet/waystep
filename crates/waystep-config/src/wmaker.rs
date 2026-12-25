@@ -329,8 +329,10 @@ fn import_defaults(d: &Plist, im: &mut Import) {
             }
         };
     }
-    // Step 2: simple settings (focus, edges, linked workspaces, hot corners).
+    // Step 2: simple settings (focus, edges, linked workspaces, hot corners),
+    // and the desktop backgrounds set in WPrefs.
     import_settings(d, im);
+    import_workspace_back(d, im, &background_path());
     // Step 3: shortcuts. `let Plist::Dict(pairs) = d else { … }` requires
     // the file to be a dictionary; otherwise we stop here.
     // `ModifierKey` has a `…Key` name but designates the modifier for
@@ -647,6 +649,93 @@ fn is_dockapp(name: &str) -> bool {
         || (instance.starts_with("wm") && class.to_ascii_lowercase().starts_with("wm"))
 }
 
+/// Translates the desktop backgrounds of the preferences: `WorkspaceBack`
+/// (every workspace) and `WorkspaceSpecificBack` (one texture per
+/// workspace, in workspace order; an empty one keeps the common
+/// background).
+///
+/// A Waystep wallpaper is an image: the image textures (`tpixmap`,
+/// `spixmap`, `cpixmap`, `mpixmap`, `fpixmap`) become `backdrop` nodes,
+/// with their file found where Window Maker looks for it (`search`).
+/// Colors and gradients have no `backdrop` equivalent: they are reported
+/// (a Window Maker theme, `wm-theme`, draws them). The `Backdrops` domain
+/// is read afterwards and wins for the workspaces it sets, as `wmsetbg`'s
+/// choice does in Window Maker.
+fn import_workspace_back(d: &Plist, im: &mut Import, search: &[PathBuf]) {
+    let mut one = |texture: &Plist, workspace: Option<usize>, key: &str| {
+        let Some(args) = texture.as_array().filter(|a| !a.is_empty()) else {
+            return;
+        };
+        let kind = args[0].as_str().unwrap_or_default().to_ascii_lowercase();
+        let image = matches!(
+            kind.as_str(),
+            "tpixmap" | "spixmap" | "cpixmap" | "mpixmap" | "fpixmap"
+        );
+        let file = args
+            .get(1)
+            .and_then(Plist::as_str)
+            .map(str::trim)
+            .unwrap_or_default();
+        match (image, find_background(file, search)) {
+            (true, Some(path)) => im.backdrops.push(crate::Backdrop {
+                workspace,
+                path: path.to_string_lossy().into_owned(),
+            }),
+            (true, None) => im
+                .skipped
+                .push(format!("{key} = {kind} {file}: image not found")),
+            (false, _) => im.skipped.push(format!(
+                "{key} = {kind}: only images become wallpapers (a Window Maker theme draws colors and gradients)"
+            )),
+        }
+    };
+    if let Some(t) = d.get("WorkspaceBack") {
+        one(t, None, "WorkspaceBack");
+    }
+    if let Some(list) = d.get("WorkspaceSpecificBack").and_then(Plist::as_array) {
+        for (i, t) in list.iter().enumerate() {
+            one(t, Some(i), &format!("WorkspaceSpecificBack[{}]", i + 1));
+        }
+    }
+}
+
+/// Window Maker's background directories: the user's, then the system's.
+fn background_path() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+        dirs.push(home.join("GNUstep/Library/WindowMaker/Backgrounds"));
+        dirs.push(home.join("GNUstep/Library/WindowMaker/Pixmaps"));
+    }
+    for system in [
+        "/usr/share/WindowMaker/Backgrounds",
+        "/usr/share/WindowMaker/Pixmaps",
+        "/usr/local/share/WindowMaker/Backgrounds",
+        "/usr/local/share/WindowMaker/Pixmaps",
+    ] {
+        dirs.push(system.into());
+    }
+    dirs
+}
+
+/// The file of a background image: an absolute or `~/` path as is when it
+/// exists, a bare name looked up in `search`. `None` if nothing is found.
+fn find_background(file: &str, search: &[PathBuf]) -> Option<PathBuf> {
+    if file.is_empty() {
+        return None;
+    }
+    let expanded = match (file.strip_prefix("~/"), std::env::var_os("HOME")) {
+        (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
+        _ => PathBuf::from(file),
+    };
+    if expanded.is_absolute() {
+        return expanded.is_file().then_some(expanded);
+    }
+    search
+        .iter()
+        .map(|d| d.join(&expanded))
+        .find(|p| p.is_file())
+}
+
 /// Translates the `Backdrops` domain (the file `wmsetbg` maintains): a
 /// `Pixmap` per workspace, in the order of the `Workspaces` array. The
 /// workspace is identified by its position (Window Maker itself
@@ -951,6 +1040,49 @@ mod tests {
             std::fs::write(dir.join(name), text).unwrap();
         }
         dir
+    }
+
+    /// `WorkspaceBack` and `WorkspaceSpecificBack`: images become
+    /// wallpapers (found in the search path, or by absolute path), colors
+    /// and gradients and missing images are reported.
+    #[test]
+    fn workspace_backgrounds() {
+        let dir = std::env::temp_dir().join(format!("waystep-wmaker-back-{}", std::process::id()));
+        let backgrounds = dir.join("Backgrounds");
+        std::fs::create_dir_all(&backgrounds).unwrap();
+        std::fs::write(backgrounds.join("sky.png"), b"png").unwrap();
+        std::fs::write(dir.join("abs.jpg"), b"jpg").unwrap();
+        let d = plist::parse(&format!(
+            r##"{{
+                WorkspaceBack = (spixmap, "sky.png", black);
+                WorkspaceSpecificBack = (
+                    (),
+                    (tpixmap, "{}", "#000000"),
+                    (solid, "#203040"),
+                    (cpixmap, "missing.png", black)
+                );
+            }}"##,
+            dir.join("abs.jpg").display()
+        ))
+        .unwrap();
+        let mut im = Import::default();
+        import_workspace_back(&d, &mut im, &[dir.join("Pixmaps"), backgrounds.clone()]);
+        let got: Vec<(Option<usize>, String)> = im
+            .backdrops
+            .iter()
+            .map(|b| (b.workspace, b.path.clone()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (None, backgrounds.join("sky.png").display().to_string()),
+                (Some(1), dir.join("abs.jpg").display().to_string()),
+            ]
+        );
+        assert_eq!(im.skipped.len(), 2, "{:?}", im.skipped);
+        assert!(im.skipped[0].starts_with("WorkspaceSpecificBack[3] = solid"));
+        assert!(im.skipped[1].contains("missing.png: image not found"));
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// Conversion of combinations (modifier without an equivalent

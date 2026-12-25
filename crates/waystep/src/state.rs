@@ -631,10 +631,104 @@ pub fn trusted(client: &smithay::reexports::wayland_server::Client) -> bool {
         .is_none_or(|d| d.security_context.is_none())
 }
 
+/// Largest amount of events (bytes) kept for a client that does not read
+/// its socket, beyond what the kernel's socket buffer holds.
+///
+/// wayland-server's default is 4 KiB: past that, the client is
+/// disconnected ("Lost connection to Wayland compositor"). A client
+/// blocked for a few seconds — LibreOffice reading its profile from a
+/// slow disk, an application stopped in a debugger — misses pointer
+/// motion and frame events and was cut off that way in the live run
+/// (Calc, Snapshot, Electron). The buffer grows on demand up to this
+/// size, so a client that keeps up costs nothing more. libwayland
+/// compositors raise the same limit (`wl_display_set_default_max_buffer_size`).
+pub const CLIENT_BUFFER_SIZE: usize = 1 << 20;
+
 /// `impl Trait for Type`: `ClientState` fulfils the `ClientData` contract of
 /// wayland-server, which notifies it of the client's connection and
-/// disconnection. Waystep does nothing with it: both methods are empty.
+/// disconnection.
 impl ClientData for ClientState {
     fn initialized(&self, _client_id: ClientId) {}
-    fn disconnected(&self, _client_id: ClientId, _reason: DisconnectReason) {}
+
+    /// Logs why a client went away. A protocol error (the client broke
+    /// the protocol, Waystep cut it off) is a warning; a closed connection
+    /// is either the client quitting or, when its event buffer overflowed
+    /// (see [`CLIENT_BUFFER_SIZE`]), the server dropping it — wayland-server
+    /// gives the same reason for both.
+    fn disconnected(&self, client_id: ClientId, reason: DisconnectReason) {
+        match reason {
+            DisconnectReason::ProtocolError(err) => tracing::warn!(
+                ?client_id,
+                object = %format!("{}@{}", err.object_interface, err.object_id),
+                code = err.code,
+                message = %err.message,
+                "client disconnected: protocol error"
+            ),
+            DisconnectReason::ConnectionClosed => {
+                tracing::debug!(?client_id, "client disconnected")
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use smithay::reexports::wayland_server::Display;
+    use std::io::Write;
+    use std::os::unix::net::UnixStream;
+
+    /// Sends `syncs` `wl_display.sync` requests from a raw client that
+    /// never reads its socket, and returns whether the server still knows
+    /// the client afterwards. Each request makes the server queue two
+    /// events (`wl_callback.done`, `wl_display.delete_id`, 24 bytes).
+    fn survives_flood(max_buffer: Option<usize>, syncs: u32) -> bool {
+        let mut display: Display<()> = Display::new().unwrap();
+        if let Some(size) = max_buffer {
+            display.handle().set_default_max_buffer_size(size);
+        }
+        let (server_side, mut client) = UnixStream::pair().unwrap();
+        let id = display
+            .handle()
+            .insert_client(server_side, Arc::new(ClientState::default()))
+            .unwrap()
+            .id();
+        client.set_nonblocking(true).unwrap();
+        // Wire format of `wl_display@1.sync(new_id)`: object id, then
+        // (size << 16 | opcode), then the argument; native byte order.
+        let mut sent = 0;
+        while sent < syncs {
+            let mut chunk = Vec::new();
+            for i in sent..(sent + 256).min(syncs) {
+                // Opcode 0 (`sync`) in the low 16 bits.
+                for word in [1u32, 12 << 16, 2 + i] {
+                    chunk.extend_from_slice(&word.to_ne_bytes());
+                }
+            }
+            if client.write_all(&chunk).is_err() {
+                // The server closed the connection.
+                break;
+            }
+            sent += (chunk.len() / 12) as u32;
+            display.dispatch_clients(&mut ()).ok();
+            display.flush_clients().ok();
+        }
+        display.dispatch_clients(&mut ()).ok();
+        display.flush_clients().ok();
+        display
+            .handle()
+            .backend_handle()
+            .get_client_data(id)
+            .is_ok()
+    }
+
+    /// A client that stops reading its socket while ~480 KB of events pile
+    /// up (more than the kernel's socket buffer) is cut off with
+    /// wayland-server's default 4 KiB buffer, and kept with
+    /// `CLIENT_BUFFER_SIZE` — the disconnections of the live run.
+    #[test]
+    fn a_stalled_client_is_kept() {
+        assert!(!survives_flood(None, 20_000), "the default buffer drops it");
+        assert!(survives_flood(Some(CLIENT_BUFFER_SIZE), 20_000));
+    }
 }

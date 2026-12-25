@@ -843,7 +843,12 @@ where
             let shown = match &state.dock[i].launcher {
                 _ if state.dock[i].clip => state.current_workspace,
                 // "Running" indicator: a window of the application exists.
-                Some(l) => running.contains(&l.window_id().to_lowercase()) as usize,
+                Some(l) => {
+                    let id = l.window_id();
+                    running
+                        .iter()
+                        .any(|r| waystep_config::app_ids_match(&id, r)) as usize
+                }
                 None => 0,
             };
             let key = (scale, shown);
@@ -1124,10 +1129,11 @@ where
 /// `invalidate_backdrops` in `ipc.rs`).
 ///
 /// Without an image, or while it is being decoded, or when it cannot be
-/// read, the desktop gradient shows (`background "gradient"`, the
-/// default: [`desktop_gradient_theme`]); with `background "plain"`,
-/// nothing is added and the plain background color shows (the backends
-/// clear with it).
+/// read, the desktop of the Window Maker theme shows (`WorkspaceBack`,
+/// when the theme has one), else the desktop gradient
+/// (`background "gradient"`, the default: [`desktop_gradient_theme`]);
+/// with `background "plain"`, nothing is added and the plain background
+/// color shows (the backends clear with it).
 #[allow(clippy::too_many_arguments)]
 fn backdrop_element<R>(
     state: &mut Waystep,
@@ -1144,7 +1150,14 @@ fn backdrop_element<R>(
         .config
         .backdrop_of(state.current_workspace)
         .map(|p| BackdropSource::Image(expand_home(p)));
-    let gradient = desktop_gradient_theme(state).map(BackdropSource::Gradient);
+    // Without an image: the theme's own desktop (Window Maker's
+    // `WorkspaceBack`), else the distribution gradient; neither with
+    // `background "plain"`.
+    let plain = state.config.background == waystep_config::Background::Plain;
+    let gradient = match &state.theme.workspace_back {
+        Some(t) if !plain => Some(BackdropSource::Theme(t.clone())),
+        _ => desktop_gradient_theme(state).map(BackdropSource::Gradient),
+    };
     // Target size in physical pixels: the pixmap is drawn 1 for 1.
     let phys = out_geo
         .size
@@ -1159,7 +1172,7 @@ fn backdrop_element<R>(
         let key = (source.key(), phys.w, phys.h, scale.to_bits());
         if let Entry::Vacant(slot) = state.backdrops.entry(key.clone()) {
             slot.insert(None);
-            decode_backdrop(state, key.clone(), source, pw, ph);
+            decode_backdrop(state, key.clone(), source, pw, ph, scale);
         }
         if let Some(Some(cache)) = state.backdrops.get(&key) {
             elements.extend(element(
@@ -1183,6 +1196,9 @@ enum BackdropSource {
     /// The desktop gradient of a built-in theme
     /// ([`waystep_render::Theme::desktop_gradient`]).
     Gradient(&'static str),
+    /// The desktop of a Window Maker theme (`WorkspaceBack`): a flat
+    /// color, a gradient or an image. Drawn at the output's scale.
+    Theme(waystep_render::Texture),
 }
 
 impl BackdropSource {
@@ -1193,11 +1209,14 @@ impl BackdropSource {
         match self {
             BackdropSource::Image(path) => path.clone(),
             BackdropSource::Gradient(name) => format!("\0gradient:{name}"),
+            // One theme at a time: `set_theme` empties the cache.
+            BackdropSource::Theme(_) => "\0theme".to_owned(),
         }
     }
 
-    /// Pixmap of `w`×`h` physical pixels; runs on the decoding thread.
-    fn render(&self, w: u32, h: u32) -> Option<Pixmap> {
+    /// Pixmap of `w`×`h` physical pixels at output scale `scale`; runs on
+    /// the decoding thread.
+    fn render(&self, w: u32, h: u32, scale: f64) -> Option<Pixmap> {
         match self {
             BackdropSource::Image(path) => {
                 let p = waystep_render::icon::open_image(std::path::Path::new(path))
@@ -1212,6 +1231,7 @@ impl BackdropSource {
                 w,
                 h,
             ),
+            BackdropSource::Theme(texture) => waystep_render::texture_pixmap(texture, w, h, scale),
         }
     }
 }
@@ -1262,7 +1282,14 @@ pub type BackdropKey = (String, i32, i32, u64);
 /// drawing a gradient); the result comes back to the event loop through a
 /// calloop channel, created on first use, which stores it and asks for a
 /// redraw.
-fn decode_backdrop(state: &mut Waystep, key: BackdropKey, source: BackdropSource, w: u32, h: u32) {
+fn decode_backdrop(
+    state: &mut Waystep,
+    key: BackdropKey,
+    source: BackdropSource,
+    w: u32,
+    h: u32,
+    scale: f64,
+) {
     use smithay::reexports::calloop::channel::{channel, Event};
     if state.backdrop_tx.is_none() {
         let (tx, rx) = channel::<(BackdropKey, Option<Pixmap>)>();
@@ -1286,7 +1313,7 @@ fn decode_backdrop(state: &mut Waystep, key: BackdropKey, source: BackdropSource
         return;
     };
     std::thread::spawn(move || {
-        let _ = tx.send((key, source.render(w, h)));
+        let _ = tx.send((key, source.render(w, h, scale)));
     });
 }
 

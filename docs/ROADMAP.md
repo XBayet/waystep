@@ -4,8 +4,8 @@ Where Waystep stands against the milestones of its specification (v0.1,
 5 November 2026). Each milestone closes with a **gate**: a check done on
 the target machine, not in the test suite.
 
-*State on 9 December 2026: `main`, with every pull request up to #28 merged;
-gates G1 and G2 passed on real hardware.*
+*State on 24 December 2026: `main`, with every pull request up to #29 merged;
+gates G1, G2 and G3 passed on real hardware.*
 
 ## Summary
 
@@ -14,14 +14,14 @@ gates G1 and G2 passed on real hardware.*
 | **M0** Skeleton | Nested compositor, xdg-shell, move/resize, KDL, CI | ✅ Done | ✅ G0 passed |
 | **M1** MVP | Window Maker decorations, dock, native clock, focus, shortcuts, integer and fractional scale, TTY backend | ✅ Done | ✅ G1 passed |
 | **M2** X11 and menus | XWayland, appicons, root and window menus, workspaces, legacy dock-app bridge | ✅ Done | ✅ G2 passed |
-| **M3** Fidelity | Clip, Window Maker themes and plist import, mixed multi-output, native dock-apps | 🟡 Mostly done | ❌ G3 not passed |
+| **M3** Fidelity | Clip, Window Maker themes and plist import, mixed multi-output, native dock-apps | 🟡 Mostly done | ✅ G3 passed |
 | **M4** Daily use | Preferences, lock, idle, hot corners, screenshots, package | 🟡 Mostly done | — |
 
 **In one sentence:** the features of all five milestones are largely
-there, and the first three gates have been passed: Waystep runs as a
+there, and the first four gates have been passed: Waystep runs as a
 session of its own on real hardware (TTY backend, started from SDDM or a
-text console), X11 applications and dock-apps included. Gate G3 (themes)
-is still open.
+text console), X11 applications and dock-apps included, and draws
+Window Maker themes (pixmap title bars, theme fonts, `WorkspaceBack`).
 
 ## Milestones
 
@@ -81,13 +81,18 @@ smoke test under Xvfb, CI.
 | --- | --- |
 | Clip (per-workspace icons, attraction, collapse), drawers | ✅ Integrated into the dock rather than a separate tile |
 | Window Maker settings import (`import-wmaker`) and export | ✅ |
-| Window Maker theme packs (`.themed`, `.style`) | 🟡 Colors and gradients; pixmap textures reduced to their average color; theme fonts and root background ignored |
+| Window Maker theme packs (`.themed`, `.style`) | ✅ Colors, gradients and pixmap textures of title bars and menu titles, theme fonts, `WorkspaceBack`; other textures reduced to their average color (item 12 below) |
 | Mixed multi-output (per-output scale, `wlr-output-management`) | 🟡 Implemented, never tested with two real screens |
 | Native dock-apps (CPU, memory, network, battery…) | ✅ 40 dock-apps |
 
 - **G3** — *an imported Window Maker theme renders correctly at 1× and
-  2×*: **not passed** while pixmap textures, theme fonts and the
-  workspace background (`WorkspaceBack`) are not drawn.
+  2×*: **passed** on 24 December 2026, in the real TTY session on the
+  Arch machine, with a theme pack written for the check: title bars
+  tiled from an `.xpm` image (`tpixmap`, focused and unfocused), title
+  bar and menu fonts (`TitlebarFont`, `MenuTitleFont`, `MenuTextFont`;
+  the title bar grows with its font) and a solid `WorkspaceBack` as the
+  desktop, at 1× and 2× (image pixels stay sharp). Real theme packs
+  from the `windowmaker` package were not tried.
 
 ### M4 · Daily use — mostly done
 
@@ -97,7 +102,7 @@ smoke test under Xvfb, CI.
 | Session lock (`ext-session-lock`), idle (`ext-idle-notify`), hot corners | ✅ |
 | Screenshots (`wlr-screencopy`, grim) | ✅ Portal (xdg-desktop-portal-wlr) not tested |
 | Display-manager session entry | ✅ `dist/waystep-session`, `dist/waystep.desktop` |
-| AUR package (PKGBUILD) | ❌ |
+| AUR package (PKGBUILD) | 🟡 `dist/aur/waystep-git` (built from `main`); not published on the AUR yet |
 
 ## Delivered beyond the specification
 
@@ -105,61 +110,49 @@ Pipe menus (`OPEN_PLMENU`), session save and restore, per-application
 attributes, wallpapers and the desktop gradient, event sounds
 (`WMSound`), edge snapping, persistent desktop icons, sandboxed
 applications filtered (`wp-security-context-v1`), interface in six
-languages, dock-app launcher (root menu and preferences).
+languages, dock-app launcher (root menu and preferences), new windows
+kept inside the usable area (`configure_bounds`, then shrunk if the
+application ignores it), launchers matched to reverse-DNS app_ids
+(`konsole` ↔ `org.kde.konsole`).
 
 ## Missing Window Maker features
 
-Not planned in any pull request yet. Items 1 to 3 are needed for gate G3.
+Not planned in any pull request yet.
 
-1. **Theme pixmap textures** (`tpixmap`, `spixmap`, `cpixmap`,
-   `th*gradient`) — parsed, but drawn as their average color.
-2. **Theme fonts** (`TitlebarFont`, `MenuTextFont`…) — ignored; Waystep
-   uses fontconfig's default sans-serif.
-3. **`WorkspaceBack`** — the per-workspace background of the Window Maker
-   preferences is not imported (only `wmsetbg`'s `Backdrops` domain is).
-4. **Tear-off menus** — listed in the specification (M2), absent.
-5. **Legacy `OPEN_MENU`** — pipes in the cpp format (`OPEN_MENU "| cmd"`)
+1. **Tear-off menus** — listed in the specification (M2), absent.
+2. **Legacy `OPEN_MENU`** — pipes in the cpp format (`OPEN_MENU "| cmd"`)
    and directory listings (folder → submenu of its files) are not
    imported; only `OPEN_PLMENU` is (PR #22).
-6. **Interactive menu entries** (`%a` question, `%s` input) — skipped on
+3. **Interactive menu entries** (`%a` question, `%s` input) — skipped on
    import.
-7. **cpp preprocessor of legacy menus** (`#include`, directives) — not
+4. **cpp preprocessor of legacy menus** (`#include`, directives) — not
    supported.
-8. **Window Maker hot-corner commands** — not imported (Waystep's own hot
+5. **Window Maker hot-corner commands** — not imported (Waystep's own hot
    corners have no import path).
-9. **Iconification animations** (zoom, twist, flip, random in WPrefs) —
+6. **Iconification animations** (zoom, twist, flip, random in WPrefs) —
    absent; PR #21 only adds the workspace slide.
-10. **Persistent appicon positions** — Window Maker remembers where each
-    icon was dropped (`WMState`); Waystep lines appicons up in its row.
-11. **Mouse button bindings** (`MouseButtons`, `MouseWheel`: which button
-    opens the root menu, wheel on the desktop) — not configurable.
-12. **Dock tile and menu item textures** — PR #21 draws title bars and
-    menu titles. Dock tiles (`IconBack`) draw two-color gradients
-    vertically; other gradients and pixmaps fall back to one color. Menu
-    items (`MenuTextBack`) are always one color.
-13. **Crash dialog** — Window Maker offers "Restart / Exit" when it
+7. **Persistent appicon positions** — Window Maker remembers where each
+   icon was dropped (`WMState`); Waystep lines appicons up in its row.
+8. **Mouse button bindings** (`MouseButtons`, `MouseWheel`: which button
+   opens the root menu, wheel on the desktop) — not configurable.
+9. **Dock tile, menu item and resize bar textures** — title bars, menu
+   titles and the desktop draw every texture. Dock tiles (`IconBack`)
+   draw two-color gradients vertically; other gradients and pixmaps fall
+   back to one color. Menu items (`MenuTextBack`) and resize bars
+   (`ResizebarBack`) are always one color. Other theme fonts
+   (`IconTitleFont`, `ClipTitleFont`, `LargeDisplayFont`) are ignored.
+10. **Crash dialog** — Window Maker offers "Restart / Exit" when it
     crashes; Waystep does not (minor).
-14. **Keep new windows on screen** — Window Maker keeps a new window
-    inside the screen; Waystep lets one open larger than the usable area
-    or overflow it (seen in the live run: Firefox opened at 1264 × 812 in a
-    1216 × 800 nested output, its bottom-right corner out of reach).
-15. **Launcher ↔ window matching by reverse-DNS app_id** — without
-    `app-id=`, a launcher's identifier is its program name (`konsole`),
-    while many applications announce a reverse-DNS app_id
-    (`org.kde.konsole`): no "running" indicator, and a double click
-    launches a new instance instead of raising the running one. Also
-    match an app_id ending in `.` + program name, in one shared function
-    (the comparison is spread over the dock, Clip, drawers, appicons and
-    menus), with unit tests. Workaround: `app-id="org.kde.konsole"`.
 
 ## Next steps, in order
 
 1. **X11 dock-apps** — an e2e check of `wmclock` at scale 2 (verified by
    hand for G2 only); SHAPE support.
 2. **Multi-output** — two real screens with different scales.
-3. **G3** — items 1 to 3 of the missing features (pixmap textures, theme
-   fonts, `WorkspaceBack`).
-4. **Packaging** — PKGBUILD for the AUR.
+3. **Themes** — try a few real theme packs (`windowmaker` package,
+   `/usr/share/WindowMaker/Themes`) beyond the G3 test pack.
+4. **Packaging** — publish `dist/aur/waystep-git` on the AUR; a
+   versioned `waystep` package once there is a release tag.
 5. **Open items** — sharp X11 applications on HiDPI
    (`_XWAYLAND_GLOBAL_OUTPUT_SCALE`, still to evaluate), input settings
    (tap-to-click, natural scrolling, per-device acceleration), dock-app
