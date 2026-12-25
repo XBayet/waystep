@@ -384,10 +384,12 @@ impl Waystep {
         let mut entries = Vec::new();
         if let RowItem::Launcher(_) = &item {
             entries.push(Entry {
+                icon: None,
                 label: tr("Launch").into(),
                 kind: EntryKind::Command(Command::RowLaunch(row, k)),
             });
             entries.push(Entry {
+                icon: None,
                 label: tr("Pin to desktop").into(),
                 kind: EntryKind::Command(Command::DesktopFromRow(row, k)),
             });
@@ -397,14 +399,17 @@ impl Waystep {
         }
         match (&item, row) {
             (RowItem::Launcher(_), Row::Clip) => entries.push(Entry {
+                icon: None,
                 label: tr("Remove from Clip").into(),
                 kind: EntryKind::Command(Command::RowRemove(row, k)),
             }),
             (RowItem::Launcher(_), Row::Drawer(_)) => entries.push(Entry {
+                icon: None,
                 label: tr("Remove from drawer").into(),
                 kind: EntryKind::Command(Command::RowRemove(row, k)),
             }),
             (RowItem::Attracted(_), _) => entries.push(Entry {
+                icon: None,
                 label: tr("Keep in Clip").into(),
                 kind: EntryKind::Command(Command::RowKeep(k)),
             }),

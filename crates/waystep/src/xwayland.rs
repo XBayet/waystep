@@ -353,6 +353,9 @@ impl Waystep {
         let Some(icon) = net_wm_icon(conn, x.window_id()) else {
             return;
         };
+        // A menu may have looked this application up already, in vain.
+        self.menu_icons
+            .retain(|(icon, _), _| *icon != waystep_render::MenuIcon::App(id.clone()));
         self.emulated_icons.insert(id, icon);
     }
 

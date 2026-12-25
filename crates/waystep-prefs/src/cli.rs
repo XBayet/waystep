@@ -44,7 +44,7 @@ Settings:
   focus-mode click|sloppy   raise-delay <ms>     balloons true|false
   double-click-delay <ms>   workspace-animation none|slide
   background gradient|plain
-  side-resize true|false
+  side-resize true|false    menu-icons true|false
   edge-resistance <pt>      edge-workspace-delay <ms>   clip-attract true|false
   hot-corner.top-left|top-right|bottom-left|bottom-right <action KDL>|none
   hot-corner.delay <ms>";
@@ -331,7 +331,8 @@ pub fn set(key: &str, values: &[String]) -> Result<(), String> {
                 .map_err(err)?;
         }
         // Boolean settings: `true` or `false`, parsed through `FromStr`.
-        "xwayland" | "edge-snapping" | "balloons" | "clip-attract" | "side-resize" => editor
+        "xwayland" | "edge-snapping" | "balloons" | "clip-attract" | "side-resize"
+        | "menu-icons" => editor
             .set_bool(key, number::<bool>(one(values, key)?, key)?)
             .map_err(err)?,
         _ => return Err(format!("unknown setting: {key}\n\n{USAGE}")),

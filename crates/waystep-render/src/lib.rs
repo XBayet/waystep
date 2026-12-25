@@ -59,7 +59,7 @@ pub use draw::{
     clip_part, dim, gradient_pixmap, resizebar, running_mark, texture_pixmap, tile, titlebar,
     ClipPart, TileContent, TitlebarState,
 };
-pub use menu::{menu, menu_size, MenuEntryView, MenuView, ScrollArrow};
+pub use menu::{menu, menu_icon_size, menu_size, MenuEntryView, MenuIcon, MenuView, ScrollArrow};
 pub use panel::{
     balloon, balloon_width, switch_panel, switch_panel_capacity, switch_panel_size, BALLOON_HEIGHT,
 };

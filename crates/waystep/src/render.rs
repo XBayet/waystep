@@ -380,6 +380,39 @@ fn tile_pixmap(state: &mut Waystep, content: TileSource, scale: f64) -> Pixmap {
 ///
 /// Returns `None` if the theme is not tied to a distribution or if no
 /// candidate icon is installed.
+/// Icons of the entries of `view` at `scale`, loaded once into the
+/// `menu_icons` cache: an icon name or file through the icon theme, an
+/// application the way its dock tile finds its icon (`.desktop` file, name
+/// variants, then the icon an X11 application gives itself).
+fn menu_icons(
+    state: &mut Waystep,
+    view: &waystep_render::MenuView,
+    scale: f64,
+) -> std::collections::HashMap<waystep_render::MenuIcon, Pixmap> {
+    use waystep_render::MenuIcon;
+    let px = (waystep_render::menu_icon_size(&state.theme) * scale).round() as u32;
+    let mut icons = std::collections::HashMap::new();
+    for icon in view.entries.iter().filter_map(|e| e.icon.as_ref()) {
+        let loaded = state
+            .menu_icons
+            .entry((icon.clone(), px))
+            .or_insert_with(|| match icon {
+                MenuIcon::Name(name) => state
+                    .icons
+                    .load(name, px)
+                    .or_else(|| state.icons.load_for_app(name, px)),
+                MenuIcon::App(id) => state
+                    .icons
+                    .load_for_app(id, px)
+                    .or_else(|| state.emulated_icons.get(id).map(|p| icon::scaled(p, px))),
+            });
+        if let Some(p) = loaded {
+            icons.insert(icon.clone(), p.clone());
+        }
+    }
+    icons
+}
+
 fn distro_logo(theme: &waystep_render::Theme, icons: &icon::IconFinder, px: u32) -> Option<Pixmap> {
     // The `?` operator applied to an `Option` immediately returns `None`
     // from the function if the value is absent; otherwise it extracts the
@@ -702,12 +735,14 @@ where
         let key = (state.menus[i].highlighted, state.menus[i].scroll, scale);
         if state.menus[i].cache.as_ref().is_none_or(|c| c.key != key) {
             let view = state.menus[i].view();
+            let icons = menu_icons(state, &view, scale);
             let p = waystep_render::menu(
                 &state.theme,
                 &mut state.text,
                 scale,
                 rect.size.w as f64,
                 &view,
+                &icons,
             );
             state.menus[i].cache = Some(cached(key, &p));
         }

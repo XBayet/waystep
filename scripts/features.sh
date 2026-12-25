@@ -2110,4 +2110,68 @@ WAYLAND_DISPLAY=$(socket) "$BIN" msg reload >/dev/null; sleep 2
 check "reload: dock-app removed from state.kdl stops" 0 "$(pgrep -fc 'waystep-mem$' || true)"
 stop
 
+# --- Menu icons and the Power menu --------------------------------------------
+# An application icon in front of a launch entry (`menu-icons`, on by
+# default), none in front of an entry that launches nothing, none at all
+# with `menu-icons #false`. The icon is a plain blue PNG named by the
+# `.desktop` file of the launched program, so it is found whatever the
+# icon theme. The Power submenu is walked with the keyboard and never
+# activated: its entries would suspend or stop the machine.
+echo "== Menu icons and Power menu"
+ICONS="$OUT/menu-icons"
+mkdir -p "$ICONS/applications"
+convert -size 48x48 xc:'#3060c8' "$ICONS/blue.png"
+cat > "$ICONS/applications/waystep-bluetest.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Blue test
+Exec=waystep-bluetest
+Icon=$ICONS/blue.png
+DESKTOP
+menu_icons_kdl() { # menu-icons value
+    cat > "$OUT/menuicons.kdl" <<KDL
+terminal "foot"
+menu-icons $1
+binds {
+    "Ctrl+Alt+Q" { quit; }
+}
+menu "Waystep" {
+    item "Blue test" { spawn "waystep-bluetest"; }
+    item "Plain" { close; }
+    power
+}
+KDL
+}
+# Blue pixels in the left part of a root menu row (menu opened at
+# (600,400): title y 389–411, entries 20 high from y 411).
+blue_in_row() { # shot, row
+    convert "$OUT/$1.png" -crop 220x16+380+$((413 + 20 * $2)) +repage \
+        -fill white -opaque '#3060c8' -fill black +opaque white \
+        -format '%[fx:round(mean*w*h)]' info:
+}
+menu_icons_kdl '#true'
+XDG_DATA_HOME="$ICONS" XDG_DATA_DIRS="$ICONS" start "$OUT/menuicons.kdl" -c true
+xdotool mousemove 600 400 click 3; sleep 1
+shot 250-menu-icons
+n=$(blue_in_row 250-menu-icons 0)
+if [ "$n" -ge 100 ]; then ok "launch entry: its application's icon ($n px)"; else ko "launch entry: no icon ($n blue px)"; fi
+check "entry launching nothing: no icon" 0 "$(blue_in_row 250-menu-icons 1)"
+# Power submenu, then the confirmation of Shut Down (third entry), by
+# keyboard; Escape closes everything without running anything.
+xdotool key Down Down Down Right; sleep 0.8
+xdotool key Down Down Down Right; sleep 0.8
+shot 251-power
+xdotool key Escape; sleep 0.5
+PLOG=$(sed 's/\x1b\[[0-9;]*m//g' "$OUT/waystep-menuicons.log")
+check "Power submenu opens" 1 "$(grep -c 'submenu open title=Power' <<<"$PLOG")"
+check "… Shut Down asks for confirmation" 1 "$(grep -c 'submenu open title=Shut down the computer?' <<<"$PLOG")"
+check "… nothing was run" 0 "$(grep -c 'power verb' <<<"$PLOG")"
+stop
+menu_icons_kdl '#false'
+XDG_DATA_HOME="$ICONS" XDG_DATA_DIRS="$ICONS" start "$OUT/menuicons.kdl" -c true
+xdotool mousemove 600 400 click 3; sleep 1
+shot 252-menu-text-only
+check "menu-icons #false: text only" 0 "$(blue_in_row 252-menu-text-only 0)"
+stop
+
 exit $fail

@@ -117,6 +117,7 @@ menu "Waystep" {
         restart
         exit
     }
+    power                       // suspend, hibernate, reboot, power off
 }
 
 // Dock: one launcher per line. icon= takes a freedesktop icon name or a path.
