@@ -369,7 +369,9 @@ check "right click on the desktop: root menu (title)" "srgb(0,0,0)" "$(pixel 60-
 check "… grey entries" "$WIDGET" "$(pixel 60-menu-root 630 421)"
 xdotool mousemove 630 441; sleep 1
 shot 61-sub-menu
-check "hover: entry highlighted" "$WHITE" "$(pixel 61-sub-menu 630 441)"
+# Read 2 pt under the row's top edge, above the label (which starts
+# further right when the menu has icons).
+check "hover: entry highlighted" "$WHITE" "$(pixel 61-sub-menu 630 433)"
 check "hover: Applications submenu opened on the right" "srgb(0,0,0)" "$(pixel 61-sub-menu 775 412)"
 # Applications → Accessories (Utility category of the .desktop) → "Test
 # app": the click launches the test client, which writes to client-app.log.
@@ -2156,10 +2158,12 @@ shot 250-menu-icons
 n=$(blue_in_row 250-menu-icons 0)
 if [ "$n" -ge 100 ]; then ok "launch entry: its application's icon ($n px)"; else ko "launch entry: no icon ($n blue px)"; fi
 check "entry launching nothing: no icon" 0 "$(blue_in_row 250-menu-icons 1)"
-# Power submenu, then the confirmation of Shut Down (third entry), by
-# keyboard; Escape closes everything without running anything.
+# Power submenu, then the confirmation of Shut Down, by keyboard; Escape
+# closes everything without running anything. A submenu opened by
+# keyboard starts on its first entry: Up wraps to the last one, Shut
+# Down, whether Hibernate is offered or not.
 xdotool key Down Down Down Right; sleep 0.8
-xdotool key Down Down Down Right; sleep 0.8
+xdotool key Up Right; sleep 0.8
 shot 251-power
 xdotool key Escape; sleep 0.5
 PLOG=$(sed 's/\x1b\[[0-9;]*m//g' "$OUT/waystep-menuicons.log")
@@ -2172,6 +2176,7 @@ XDG_DATA_HOME="$ICONS" XDG_DATA_DIRS="$ICONS" start "$OUT/menuicons.kdl" -c true
 xdotool mousemove 600 400 click 3; sleep 1
 shot 252-menu-text-only
 check "menu-icons #false: text only" 0 "$(blue_in_row 252-menu-text-only 0)"
+xdotool key Escape; sleep 0.5
 stop
 
 exit $fail
