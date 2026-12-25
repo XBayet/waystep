@@ -259,6 +259,26 @@ impl State {
 
 // Tests (compiled only by `cargo test`): writing and parsing back the
 // state, and the precedence rule between state and configuration.
+/// `list` with its item `from` dropped at insertion rank `slot` ("before
+/// item `slot`", counted with the item still in place, `list.len()` for
+/// the end); `None` if nothing moves. Shared by the dock (drag with the
+/// mouse) and `waystep-prefs` (buttons and drag).
+pub fn moved<T: Clone>(list: &[T], from: usize, slot: usize) -> Option<Vec<T>> {
+    if from >= list.len() {
+        return None;
+    }
+    let slot = slot.min(list.len());
+    // Once the item is removed, the ranks after it move back by one.
+    let to = if slot > from { slot - 1 } else { slot };
+    if to == from {
+        return None;
+    }
+    let mut out = list.to_vec();
+    let item = out.remove(from);
+    out.insert(to, item);
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -267,6 +287,19 @@ mod tests {
     /// including quotes in a command, a drawer in the Clip, an empty
     /// workspace at the head of the Clip and the completely empty state.
     /// `..Default::default()` fills in the fields of a struct not listed.
+    #[test]
+    fn a_moved_item_lands_at_its_drop_rank() {
+        let apps = ["clock", "mem", "net", "disk"];
+        // "disk" dropped before "mem" (rank 1).
+        assert_eq!(moved(&apps, 3, 1).unwrap(), ["clock", "disk", "mem", "net"]);
+        // "clock" dropped after the last one (rank 4, or beyond).
+        assert_eq!(moved(&apps, 0, 9).unwrap(), ["mem", "net", "disk", "clock"]);
+        // Dropped just before or after itself: nothing moves.
+        assert_eq!(moved(&apps, 1, 1), None);
+        assert_eq!(moved(&apps, 1, 2), None);
+        assert_eq!(moved(&apps, 7, 0), None);
+    }
+
     #[test]
     fn round_trip() {
         let state = State {

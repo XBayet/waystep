@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Screen captures: `wlr-screencopy-unstable-v1` (grim, wf-recorder…),
-//! shared-memory buffers (XRGB8888).
+//! shared-memory buffers (XRGB8888); and the image of the dock that
+//! `waystep msg dock-image FILE` asks for (the preview of `waystep-prefs`),
+//! written as a PNG file.
 //!
 //! A requested copy is made at the output's next frame: the scene is
 //! rendered separately into a texture, then read back into the client's
@@ -319,6 +321,7 @@ impl Dispatch<ZwlrScreencopyFrameV1, FrameData, Waystep> for Waystep {
 /// with the timestamp, or `failed` if its buffer cannot be filled. Session
 /// locked: they all fail.
 pub fn process(state: &mut Waystep, renderer: &mut GlesRenderer, output: &Output) {
+    dock_images(state, renderer, output);
     if !state.screencopies.iter().any(|c| c.output == *output) {
         return;
     }
@@ -371,6 +374,76 @@ pub fn process(state: &mut Waystep, renderer: &mut GlesRenderer, output: &Output
         copy.frame
             .ready((secs >> 32) as u32, secs as u32, now.subsec_nanos());
     }
+}
+
+/// Writes the requested dock images (`Waystep::dock_images`) if the dock is
+/// on `output`: the output is rendered offscreen without the cursor, the
+/// rectangle of the dock tiles is cut out and saved as a PNG file, written
+/// next to its destination then renamed, so a reader never sees half a
+/// file. Nothing is captured while the session is locked.
+fn dock_images(state: &mut Waystep, renderer: &mut GlesRenderer, output: &Output) {
+    if state.dock_images.is_empty() {
+        return;
+    }
+    let (Some(dock), Some(out_geo)) = (state.dock_region(), state.space.output_geometry(output))
+    else {
+        return;
+    };
+    if !out_geo.contains_rect(dock) {
+        return;
+    }
+    let paths = std::mem::take(&mut state.dock_images);
+    if state.is_locked() {
+        return;
+    }
+    let scale = output.current_scale().fractional_scale();
+    let region: Rectangle<i32, Physical> = Rectangle::new(
+        (dock.loc - out_geo.loc).to_physical_precise_round(scale),
+        dock.size.to_physical_precise_round(scale),
+    );
+    let pixels = match capture(state, renderer, output, false) {
+        Ok(p) => p,
+        Err(err) => {
+            tracing::warn!(%err, "dock image: capture failed");
+            return;
+        }
+    };
+    let Some(rgba) = crop(&pixels, region) else {
+        return;
+    };
+    let size =
+        waystep_render::tiny_skia::IntSize::from_wh(region.size.w as u32, region.size.h as u32);
+    let Some(image) = size.and_then(|s| waystep_render::Pixmap::from_vec(rgba, s)) else {
+        return;
+    };
+    for path in paths {
+        let partial = path.with_extension("png.part");
+        let saved = image
+            .save_png(&partial)
+            .map_err(|e| e.to_string())
+            .and_then(|()| std::fs::rename(&partial, &path).map_err(|e| e.to_string()));
+        if let Err(err) = saved {
+            tracing::warn!(%err, path = %path.display(), "dock image");
+        }
+    }
+}
+
+/// `region` of the image as opaque RGBA rows, `None` if it goes outside.
+fn crop(pixels: &Pixels, region: Rectangle<i32, Physical>) -> Option<Vec<u8>> {
+    let (x, y, w, h) = (region.loc.x, region.loc.y, region.size.w, region.size.h);
+    if x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > pixels.width || y + h > pixels.height {
+        return None;
+    }
+    let mut out = Vec::with_capacity(w as usize * h as usize * 4);
+    for row in y..y + h {
+        let start = (row as usize * pixels.width as usize + x as usize) * 4;
+        out.extend_from_slice(&pixels.rgba[start..start + w as usize * 4]);
+    }
+    // The scene is opaque; a renderer may still leave alpha at 0.
+    for px in out.chunks_exact_mut(4) {
+        px[3] = 255;
+    }
+    Some(out)
 }
 
 /// Image of a whole output: width, height, RGBA pixels (top row first).
@@ -523,6 +596,29 @@ mod tests {
     /// Ensures that the right region is copied (offset, stride), that the
     /// RGBA → BGRX order is respected, and that a region overflowing the
     /// image is rejected.
+    #[test]
+    fn the_dock_is_cut_out_of_the_screen() {
+        // A 4×3 image whose pixel (x, y) is [x, y, 0, 0]: the 2×2 region
+        // at (1, 1) keeps its pixels, made opaque.
+        let mut rgba = Vec::new();
+        for y in 0..3u8 {
+            for x in 0..4u8 {
+                rgba.extend_from_slice(&[x, y, 0, 0]);
+            }
+        }
+        let pixels = Pixels {
+            width: 4,
+            height: 3,
+            rgba,
+        };
+        let cut = crop(&pixels, Rectangle::new((1, 1).into(), (2, 2).into())).unwrap();
+        assert_eq!(
+            cut,
+            [1, 1, 0, 255, 2, 1, 0, 255, 1, 2, 0, 255, 2, 2, 0, 255]
+        );
+        assert!(crop(&pixels, Rectangle::new((3, 0).into(), (2, 1).into())).is_none());
+    }
+
     #[test]
     fn region_is_copied_as_bgrx() {
         // 3×2 image: pixel (x, y) = (R=x, G=y, B=9).

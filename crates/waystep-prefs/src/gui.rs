@@ -1777,14 +1777,216 @@ fn capitalized(text: &str) -> String {
 /// Each handler re-reads the dock at click time (`pc.dock()`), modifies
 /// it, saves it, then rebuilds the page. Removal buttons capture the index
 /// of their row (`i`).
+/// One of the two lists of the dock that can be reordered.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DockList {
+    Launchers,
+    DockApps,
+}
+
+impl DockList {
+    /// Tag carried by a dragged row, so a row only lands in its own list.
+    fn tag(self) -> &'static str {
+        match self {
+            DockList::Launchers => "launcher",
+            DockList::DockApps => "dockapp",
+        }
+    }
+}
+
+/// Moves entry `from` of `list` to insertion rank `slot`
+/// (`waystep_config::state::moved`), saves the dock and redraws the page.
+/// The page is rebuilt once the current event is over: the widget that
+/// received it is part of the page.
+fn move_dock_entry(p: &Rc<Prefs>, list: DockList, from: usize, slot: usize) {
+    let (mut launchers, mut apps) = p.dock();
+    let changed = match list {
+        DockList::Launchers => waystep_config::state::moved(&launchers, from, slot)
+            .map(|l| launchers = l)
+            .is_some(),
+        DockList::DockApps => waystep_config::state::moved(&apps, from, slot)
+            .map(|a| apps = a)
+            .is_some(),
+    };
+    if changed {
+        p.commit_dock(launchers, apps);
+        let pc = p.clone();
+        glib::idle_add_local_once(move || rebuild(&pc, "dock"));
+    }
+}
+
+/// ↑ and ↓ buttons on row `i` of a list of `len` entries, and dragging the
+/// row onto another row of the same list (dropped on the upper half of a
+/// row: before it; on the lower half: after it).
+fn reorder_controls(p: &Rc<Prefs>, row: &adw::ActionRow, list: DockList, i: usize, len: usize) {
+    for (icon, tip, slot, enabled) in [
+        ("go-up-symbolic", tr("Move up"), i.saturating_sub(1), i > 0),
+        ("go-down-symbolic", tr("Move down"), i + 2, i + 1 < len),
+    ] {
+        let button = gtk::Button::from_icon_name(icon);
+        button.set_valign(gtk::Align::Center);
+        button.set_tooltip_text(Some(tip));
+        button.add_css_class("flat");
+        button.set_sensitive(enabled);
+        row.add_suffix(&button);
+        let pc = p.clone();
+        button.connect_clicked(move |_| move_dock_entry(&pc, list, i, slot));
+    }
+    let source = gtk::DragSource::new();
+    source.set_actions(gtk::gdk::DragAction::MOVE);
+    let tag = format!("{}:{i}", list.tag());
+    source.connect_prepare(move |_, _, _| {
+        Some(gtk::gdk::ContentProvider::for_value(&tag.to_value()))
+    });
+    row.add_controller(source);
+    let target = gtk::DropTarget::new(glib::Type::STRING, gtk::gdk::DragAction::MOVE);
+    let pc = p.clone();
+    let r = row.downgrade();
+    target.connect_drop(move |_, value, _, y| {
+        let Ok(text) = value.get::<String>() else {
+            return false;
+        };
+        let Some(from) = text
+            .strip_prefix(list.tag())
+            .and_then(|t| t.strip_prefix(':'))
+            .and_then(|n| n.parse::<usize>().ok())
+        else {
+            return false;
+        };
+        let lower = r.upgrade().is_some_and(|r| y > r.height() as f64 / 2.0);
+        move_dock_entry(&pc, list, from, i + lower as usize);
+        true
+    });
+    row.add_controller(target);
+}
+
+/// Live image of the dock, asked of the session every second and a half
+/// (`waystep msg dock-image`) while the page is shown: the dock-apps
+/// move in it as on screen. A tile dragged in the image moves within its
+/// own kind (launchers, dock-apps). Without a session, a short note
+/// replaces it.
+fn dock_preview(p: &Rc<Prefs>) -> gtk::Widget {
+    let path =
+        glib::user_runtime_dir().join(format!("waystep-dock-preview-{}.png", std::process::id()));
+    if session::dock_image(&path).is_err() {
+        let note = gtk::Label::new(Some(tr("The preview needs a running Waystep session.")));
+        note.add_css_class("dim-label");
+        return note.upcast();
+    }
+    let picture = gtk::Picture::builder()
+        .content_fit(gtk::ContentFit::Contain)
+        .can_shrink(true)
+        .height_request(360)
+        .halign(gtk::Align::Center)
+        .build();
+    picture.set_tooltip_text(Some(tr(
+        "Drag a tile to move it among the launchers or among the dock-apps.",
+    )));
+    // Refresh: show the image written since the last tick, then ask for
+    // the next one. The loop ends with the page.
+    let weak = picture.downgrade();
+    let seen = std::cell::Cell::new(None::<std::time::SystemTime>);
+    let tick = {
+        let path = path.clone();
+        move || {
+            let Some(picture) = weak.upgrade() else {
+                let _ = std::fs::remove_file(&path);
+                return glib::ControlFlow::Break;
+            };
+            if !picture.is_mapped() {
+                return glib::ControlFlow::Continue;
+            }
+            let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+            if modified.is_some() && modified != seen.get() {
+                seen.set(modified);
+                if let Ok(texture) = gtk::gdk::Texture::from_filename(&path) {
+                    picture.set_paintable(Some(&texture));
+                }
+            }
+            let _ = session::dock_image(&path);
+            glib::ControlFlow::Continue
+        }
+    };
+    let first = tick.clone();
+    glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
+        first();
+    });
+    glib::timeout_add_local(std::time::Duration::from_millis(1500), tick);
+
+    // Dragging a tile of the image.
+    let drag = gtk::GestureDrag::new();
+    let pc = p.clone();
+    let pic = picture.downgrade();
+    drag.connect_drag_end(move |gesture, dx, dy| {
+        let (Some(picture), Some((_, y))) = (pic.upgrade(), gesture.start_point()) else {
+            return;
+        };
+        let Some(paintable) = picture.paintable() else {
+            return;
+        };
+        let (iw, ih) = (
+            paintable.intrinsic_width() as f64,
+            paintable.intrinsic_height() as f64,
+        );
+        let (w, h) = (picture.width() as f64, picture.height() as f64);
+        if iw <= 0.0 || ih <= 0.0 || w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        // Where the image is drawn inside the widget ("contain").
+        let scale = (w / iw).min(h / ih);
+        let top = (h - ih * scale) / 2.0;
+        let tile = iw * scale;
+        let (launchers, apps) = pc.dock();
+        let own = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
+        // The image shows the dock-apps that run: those that can start.
+        let shown: Vec<usize> = (0..apps.len())
+            .filter(|&k| {
+                let program = apps[k].first().map(String::as_str).unwrap_or_default();
+                waystep_config::dockapps::runnable(program, own.as_deref())
+            })
+            .collect();
+        let tiles = 2 + launchers.len() + shown.len();
+        // One column only: several columns would need the dock geometry.
+        if ((ih * scale) / tile - tiles as f64).abs() > 0.5 {
+            return;
+        }
+        let at = |y: f64| (y - top) / tile;
+        let (from, to) = (at(y), at(y + dy));
+        if from < 0.0 || dx.abs() > tile * 2.0 {
+            return;
+        }
+        let from = from as usize;
+        // Insertion rank: before the tile under the drop, or after it.
+        let slot = to.max(0.0).round() as usize;
+        let first_app = 2 + launchers.len();
+        if (2..first_app).contains(&from) {
+            let slot = slot.clamp(2, first_app) - 2;
+            move_dock_entry(&pc, DockList::Launchers, from - 2, slot);
+        } else if (first_app..tiles).contains(&from) {
+            let rank = |k: usize| shown.get(k).copied().unwrap_or(apps.len());
+            let slot = rank(slot.clamp(first_app, tiles) - first_app);
+            move_dock_entry(&pc, DockList::DockApps, rank(from - first_app), slot);
+        }
+    });
+    picture.add_controller(drag);
+    picture.upcast()
+}
+
 fn dock_page(p: &Rc<Prefs>) -> gtk::Widget {
     let page = adw::PreferencesPage::new();
     let (launchers, dockapps) = p.dock();
 
+    // Live preview of the dock.
+    let pg = group(tr("Preview"), None);
+    pg.add(&dock_preview(p));
+    page.add(&pg);
+
     // Launchers.
     let lg = group(
         tr("Launchers"),
-        Some(tr("Double-click a tile to launch it. In the dock itself: drag a tile to move it, out of the dock to remove it, an appicon onto it to dock it.")),
+        Some(tr("Double-click a tile to launch it. In the dock itself: drag a tile to move it, out of the dock to remove it, an appicon onto it to dock it. Here: drag a row, or use the arrows, to reorder.")),
     );
     for (i, l) in launchers.iter().enumerate() {
         let row = adw::ActionRow::builder()
@@ -1805,6 +2007,7 @@ fn dock_page(p: &Rc<Prefs>) -> gtk::Widget {
                     .spawn();
             }
         });
+        reorder_controls(p, &row, DockList::Launchers, i, launchers.len());
         let remove = gtk::Button::from_icon_name("user-trash-symbolic");
         remove.set_valign(gtk::Align::Center);
         remove.set_tooltip_text(Some(tr("Remove")));
@@ -1848,7 +2051,7 @@ fn dock_page(p: &Rc<Prefs>) -> gtk::Widget {
     let dg = group(
         tr("Dock-apps"),
         Some(tr(
-            "Small applications in the dock tiles; additions and removals apply at once.",
+            "Small applications in the dock tiles; additions, removals and moves apply at once. In the dock itself: Alt + drag a dock-app to move it.",
         )),
     );
     let own = std::env::current_exe()
@@ -1864,6 +2067,7 @@ fn dock_page(p: &Rc<Prefs>) -> gtk::Widget {
             row.set_subtitle(tr("Not installed: this dock-app cannot start"));
             row.add_css_class("error");
         }
+        reorder_controls(p, &row, DockList::DockApps, i, dockapps.len());
         let remove = gtk::Button::from_icon_name("user-trash-symbolic");
         remove.set_valign(gtk::Align::Center);
         remove.set_tooltip_text(Some(tr("Remove")));

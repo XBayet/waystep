@@ -404,6 +404,20 @@ impl Waystep {
                     None => "error unknown lock (num, caps, scroll)".to_owned(),
                 }
             }
+            // `dock-image FILE`: the dock as a PNG file, written at the
+            // next frame (the preview of waystep-prefs). An absolute path
+            // only: the compositor's working directory means nothing to
+            // the caller.
+            cmd if cmd.starts_with("dock-image ") => {
+                let path = PathBuf::from(cmd["dock-image ".len()..].trim());
+                if path.is_absolute() {
+                    self.dock_images.push(path);
+                    self.full_redraw = self.full_redraw.max(1);
+                    "ok".to_owned()
+                } else {
+                    "error an absolute path is needed".to_owned()
+                }
+            }
             other => format!("error unknown command \"{other}\""),
         };
         let _ = writeln!(stream, "{reply}");

@@ -279,6 +279,9 @@ pub struct Waystep {
     pub idle_inhibitors: Vec<WlSurface>,
     /// Screenshots to take at the next frame.
     pub screencopies: Vec<crate::screencopy::PendingCopy>,
+    /// Files to write the dock image to at the next frame
+    /// (`waystep msg dock-image`).
+    pub dock_images: Vec<std::path::PathBuf>,
     /// Windows advertised to taskbars.
     pub toplevels: crate::toplevels::Toplevels,
     /// Screen settings clients (wlr-randr, kanshi).
@@ -530,6 +533,7 @@ impl Waystep {
             idle_inhibit_state,
             idle_inhibitors: Vec::new(),
             screencopies: Vec::new(),
+            dock_images: Vec::new(),
             toplevels,
             output_management: Default::default(),
             xstate: Default::default(),

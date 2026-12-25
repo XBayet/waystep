@@ -214,6 +214,56 @@ type Row = (&'static str, [&'static str; 5]);
 /// unlike an array `[Row; N]`. Being a `const`, the table is fully built at
 /// compile time.
 const TABLE: &[Row] = &[
+    (
+        "Preview",
+        [
+            "Aperçu",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Move up",
+        [
+            "Monter",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Move down",
+        [
+            "Descendre",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "The preview needs a running Waystep session.",
+        [
+            "L'aperçu nécessite une session Waystep en cours.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
+    (
+        "Drag a tile to move it among the launchers or among the dock-apps.",
+        [
+            "Glisser une tuile pour la déplacer parmi les lanceurs ou parmi les dock-apps.",
+            "",
+            "",
+            "",
+            "",
+        ],
+    ),
     // Compositor menus
     (
         "Terminal",
@@ -2098,9 +2148,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Small applications in the dock tiles; additions and removals apply at once.",
+        "Small applications in the dock tiles; additions, removals and moves apply at once. In the dock itself: Alt + drag a dock-app to move it.",
         [
-            "Petites applications dans les tuiles du dock ; ajouts et retraits s'appliquent aussitôt.",
+            "Petites applications dans les tuiles du dock ; ajouts, retraits et déplacements s'appliquent aussitôt. Dans le dock même : Alt + glisser une dock-app pour la déplacer.",
             "",
             "",
             "",
@@ -2758,9 +2808,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "Double-click a tile to launch it. In the dock itself: drag a tile to move it, out of the dock to remove it, an appicon onto it to dock it.",
+        "Double-click a tile to launch it. In the dock itself: drag a tile to move it, out of the dock to remove it, an appicon onto it to dock it. Here: drag a row, or use the arrows, to reorder.",
         [
-            "Double-clic sur une tuile pour lancer. Dans le dock même : glisser une tuile pour la déplacer, hors du dock pour la retirer, une appicon dessus pour l'ancrer.",
+            "Double-clic sur une tuile pour lancer. Dans le dock même : glisser une tuile pour la déplacer, hors du dock pour la retirer, une appicon dessus pour l'ancrer. Ici : glisser une ligne, ou utiliser les flèches, pour changer l'ordre.",
             "",
             "",
             "",

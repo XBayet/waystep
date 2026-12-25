@@ -62,6 +62,7 @@ waystep-prefs set keyboard.layout fr,us
 waystep-prefs set locale.lang fr_FR.UTF-8
 waystep msg reload                      # reload waystep.kdl after manual edits
 waystep msg toggle-lock caps            # switch Caps Lock (also num, scroll)
+waystep msg dock-image /tmp/dock.png    # the dock as a PNG file (the preview of waystep-prefs)
 ```
 
 ## Run
@@ -232,7 +233,7 @@ Without a `keyboard` block, the layout comes from `XKB_DEFAULT_LAYOUT` and `XKB_
 
 Original Rust rewrites with vector rendering, inspired by useful dockapps from [dockapps.net](https://www.dockapps.net/). Each occupies one tile, in the order of the `dockapp` entries in the configuration. Labels are localized in French, English, German, Italian, Spanish, or Portuguese.
 
-The root menu's **Settings → Dock-apps** submenu (`dockapps` menu item) lists the installed dockapps — Waystep's, then the Window Maker X11 dockapps recognized by name (`wmclock`, `wmcpuload`…) — with the ones in the dock checked: choosing one adds it to the dock and starts it, choosing it again removes and stops it, without restarting the session. In **waystep-prefs** (Dock page, *Installed dock-apps*), the same list shows each dockapp's description with an *in the dock* switch. A dock edited in `state.kdl` applies on `waystep msg reload`.
+The root menu's **Settings → Dock-apps** submenu (`dockapps` menu item) lists the installed dockapps — Waystep's, then the Window Maker X11 dockapps recognized by name (`wmclock`, `wmcpuload`…) — with the ones in the dock checked: choosing one adds it to the dock and starts it, choosing it again removes and stops it, without restarting the session. In **waystep-prefs** (Dock page, *Installed dock-apps*), the same list shows each dockapp's description with an *in the dock* switch. To reorder the dockapps, **Alt + drag** one in the dock (a plain click stays the dockapp's), or use the Dock page of waystep-prefs: arrows, dragged rows, or a tile dragged in its live preview of the dock. A dock edited in `state.kdl` applies on `waystep msg reload`.
 
 | Dockapp | Display | Click | Inspired by |
 | --- | --- | --- | --- |
