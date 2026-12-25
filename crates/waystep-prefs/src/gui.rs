@@ -1973,6 +1973,29 @@ fn dock_previews(programs: Vec<String>) -> Previews {
     previews
 }
 
+/// Thumbnail for a launcher row, filled by [`dock_thumbnails`]: its icon
+/// (theme name or file, as the dock finds it) until the first image of the
+/// dock, empty if neither exists.
+fn launcher_thumbnail(launcher: &Launcher) -> gtk::Image {
+    let image = gtk::Image::builder()
+        .pixel_size(THUMBNAIL)
+        .valign(gtk::Align::Center)
+        .build();
+    let name = launcher
+        .icon
+        .clone()
+        .or_else(|| launcher.command.first().cloned())
+        .unwrap_or_default();
+    let in_theme = gtk::gdk::Display::default()
+        .is_some_and(|d| gtk::IconTheme::for_display(&d).has_icon(&name));
+    if name.contains('/') && std::path::Path::new(&name).is_file() {
+        image.set_from_file(Some(&name));
+    } else if in_theme {
+        image.set_icon_name(Some(&name));
+    }
+    image
+}
+
 /// Rank of each dock-app's tile in the dock image, `None` for those that
 /// cannot start (they have no tile), and the number of tiles of the
 /// image: the logo and the Clip, then the launchers, then the dock-apps
@@ -1994,6 +2017,8 @@ fn dock_tiles(launchers: usize, runnable: &[bool]) -> (Vec<Option<usize>>, usize
 /// Which dock-app a thumbnail shows.
 #[derive(Clone)]
 enum Shown {
+    /// Launcher `i` (rows of the Dock page, rebuilt after every change).
+    Launcher(usize),
     /// Entry `i` of the dock-app list (rows of the Dock page, rebuilt
     /// after every change).
     Entry(usize),
@@ -2002,9 +2027,9 @@ enum Shown {
     Program(String),
 }
 
-/// Keeps dock-app thumbnails live: every second and a half while one of
-/// them is shown, the session writes the dock as one column of tiles
-/// (`waystep msg dock-image`), and each thumbnail shows its dock-app's
+/// Keeps launcher and dock-app thumbnails live: every second and a half
+/// while one of them is shown, the session writes the dock as one column
+/// of tiles (`waystep msg dock-image`), and each thumbnail shows its
 /// tile, so a clock ticks in its row as in the dock. The dock is read
 /// again at each tick; an image of a different number of tiles (the dock
 /// changed in the meantime) is skipped. A dock-app out of the dock shows
@@ -2053,6 +2078,8 @@ fn dock_thumbnails(p: &Rc<Prefs>, pictures: Vec<(gtk::Image, Shown)>, previews: 
             .collect();
         let (ranks, tiles) = dock_tiles(launchers.len(), &runnable);
         let rank = |shown: &Shown| match shown {
+            // After the logo and the Clip.
+            Shown::Launcher(i) => (*i < launchers.len()).then_some(2 + i),
             Shown::Entry(i) => ranks.get(*i).copied().flatten(),
             Shown::Program(name) => programs
                 .iter()
@@ -2096,7 +2123,7 @@ fn dock_thumbnails(p: &Rc<Prefs>, pictures: Vec<(gtk::Image, Shown)>, previews: 
                 (None, _) => {
                     let preview = match shown {
                         Shown::Program(name) => previews.borrow().get(name).cloned(),
-                        Shown::Entry(_) => None,
+                        Shown::Launcher(_) | Shown::Entry(_) => None,
                     };
                     match preview {
                         Some(texture) => picture.set_paintable(Some(&texture)),
@@ -2118,6 +2145,8 @@ fn dock_thumbnails(p: &Rc<Prefs>, pictures: Vec<(gtk::Image, Shown)>, previews: 
 fn dock_page(p: &Rc<Prefs>) -> gtk::Widget {
     let page = adw::PreferencesPage::new();
     let (launchers, dockapps) = p.dock();
+    // Thumbnails of the launchers and dock-apps, kept live together.
+    let mut thumbnails = Vec::new();
 
     // Launchers.
     let lg = group(
@@ -2129,6 +2158,10 @@ fn dock_page(p: &Rc<Prefs>) -> gtk::Widget {
             .title(l.command.join(" "))
             .subtitle(l.icon.clone().unwrap_or_default())
             .build();
+        // Its live tile, as in the dock; its icon until the first image.
+        let thumbnail = launcher_thumbnail(l);
+        row.add_prefix(&thumbnail);
+        thumbnails.push((thumbnail, Shown::Launcher(i)));
         // tr("Settings…"): the icon's settings panel, in its own process
         // (`waystep-prefs --launcher i`, see `launcher.rs`).
         let settings = gtk::Button::from_icon_name("emblem-system-symbolic");
@@ -2200,7 +2233,6 @@ fn dock_page(p: &Rc<Prefs>) -> gtk::Widget {
             waystep_config::dockapps::runnable(program, own.as_deref())
         })
         .collect();
-    let mut thumbnails = Vec::new();
     for (i, d) in dockapps.iter().enumerate() {
         let row = adw::ActionRow::builder().title(d.join(" ")).build();
         // Its live tile, as in the dock (an icon if it cannot start).
