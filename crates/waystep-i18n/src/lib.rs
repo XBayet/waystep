@@ -215,16 +215,6 @@ type Row = (&'static str, [&'static str; 5]);
 /// compile time.
 const TABLE: &[Row] = &[
     (
-        "Preview",
-        [
-            "Aperçu",
-            "",
-            "",
-            "",
-            "",
-        ],
-    ),
-    (
         "Move up",
         [
             "Monter",
@@ -238,26 +228,6 @@ const TABLE: &[Row] = &[
         "Move down",
         [
             "Descendre",
-            "",
-            "",
-            "",
-            "",
-        ],
-    ),
-    (
-        "The preview needs a running Waystep session.",
-        [
-            "L'aperçu nécessite une session Waystep en cours.",
-            "",
-            "",
-            "",
-            "",
-        ],
-    ),
-    (
-        "Drag a tile to move it among the launchers or among the dock-apps.",
-        [
-            "Glisser une tuile pour la déplacer parmi les lanceurs ou parmi les dock-apps.",
             "",
             "",
             "",

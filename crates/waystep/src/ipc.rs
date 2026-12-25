@@ -404,8 +404,9 @@ impl Waystep {
                     None => "error unknown lock (num, caps, scroll)".to_owned(),
                 }
             }
-            // `dock-image FILE`: the dock as a PNG file, written at the
-            // next frame (the preview of waystep-prefs). An absolute path
+            // `dock-image FILE`: the dock tiles as a PNG file, one column
+            // in dock order, written at the next frame (the dock-app
+            // thumbnails of waystep-prefs). An absolute path
             // only: the compositor's working directory means nothing to
             // the caller.
             cmd if cmd.starts_with("dock-image ") => {

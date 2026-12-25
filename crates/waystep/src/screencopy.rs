@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Screen captures: `wlr-screencopy-unstable-v1` (grim, wf-recorder…),
-//! shared-memory buffers (XRGB8888); and the image of the dock that
-//! `waystep msg dock-image FILE` asks for (the preview of `waystep-prefs`),
-//! written as a PNG file.
+//! shared-memory buffers (XRGB8888); and the image of the dock tiles that
+//! `waystep msg dock-image FILE` asks for (the dock-app thumbnails of
+//! `waystep-prefs`), written as a PNG file.
 //!
 //! A requested copy is made at the output's next frame: the scene is
 //! rendered separately into a texture, then read back into the client's
@@ -377,10 +377,13 @@ pub fn process(state: &mut Waystep, renderer: &mut GlesRenderer, output: &Output
 }
 
 /// Writes the requested dock images (`Waystep::dock_images`) if the dock is
-/// on `output`: the output is rendered offscreen without the cursor, the
-/// rectangle of the dock tiles is cut out and saved as a PNG file, written
-/// next to its destination then renamed, so a reader never sees half a
-/// file. Nothing is captured while the session is locked.
+/// on `output`: the output is rendered offscreen without the cursor, each
+/// dock tile is cut out and the tiles are stacked into one column, in dock
+/// order (logo, Clip, launchers, dock-apps) whatever the number of dock
+/// columns on screen, so tile `i` is the square at `i × width`. The PNG
+/// file is written next to its destination then renamed, so a reader
+/// never sees half a file. Nothing is captured while the session is
+/// locked.
 fn dock_images(state: &mut Waystep, renderer: &mut GlesRenderer, output: &Output) {
     if state.dock_images.is_empty() {
         return;
@@ -397,10 +400,16 @@ fn dock_images(state: &mut Waystep, renderer: &mut GlesRenderer, output: &Output
         return;
     }
     let scale = output.current_scale().fractional_scale();
-    let region: Rectangle<i32, Physical> = Rectangle::new(
-        (dock.loc - out_geo.loc).to_physical_precise_round(scale),
-        dock.size.to_physical_precise_round(scale),
-    );
+    let count = state.dock.len() + state.dockapps.len();
+    let tiles: Vec<Rectangle<i32, Physical>> = (0..count)
+        .filter_map(|i| state.dock_tile_rect(i))
+        .map(|r| {
+            Rectangle::new(
+                (r.loc - out_geo.loc).to_physical_precise_round(scale),
+                r.size.to_physical_precise_round(scale),
+            )
+        })
+        .collect();
     let pixels = match capture(state, renderer, output, false) {
         Ok(p) => p,
         Err(err) => {
@@ -408,11 +417,10 @@ fn dock_images(state: &mut Waystep, renderer: &mut GlesRenderer, output: &Output
             return;
         }
     };
-    let Some(rgba) = crop(&pixels, region) else {
+    let Some((side, rgba)) = column(&pixels, &tiles) else {
         return;
     };
-    let size =
-        waystep_render::tiny_skia::IntSize::from_wh(region.size.w as u32, region.size.h as u32);
+    let size = waystep_render::tiny_skia::IntSize::from_wh(side, side * tiles.len() as u32);
     let Some(image) = size.and_then(|s| waystep_render::Pixmap::from_vec(rgba, s)) else {
         return;
     };
@@ -426,6 +434,19 @@ fn dock_images(state: &mut Waystep, renderer: &mut GlesRenderer, output: &Output
             tracing::warn!(%err, path = %path.display(), "dock image");
         }
     }
+}
+
+/// The `tiles` of the image stacked from top to bottom, all cut to the
+/// side of the first one (rounding may differ by a pixel between tiles):
+/// the side and the opaque RGBA rows. `None` without tiles or if one goes
+/// outside the image.
+fn column(pixels: &Pixels, tiles: &[Rectangle<i32, Physical>]) -> Option<(u32, Vec<u8>)> {
+    let side = tiles.first()?.size.w;
+    let mut out = Vec::new();
+    for tile in tiles {
+        out.extend(crop(pixels, Rectangle::new(tile.loc, (side, side).into()))?);
+    }
+    Some((side as u32, out))
 }
 
 /// `region` of the image as opaque RGBA rows, `None` if it goes outside.
@@ -617,6 +638,32 @@ mod tests {
             [1, 1, 0, 255, 2, 1, 0, 255, 1, 2, 0, 255, 2, 2, 0, 255]
         );
         assert!(crop(&pixels, Rectangle::new((3, 0).into(), (2, 1).into())).is_none());
+    }
+
+    /// Tiles laid out in two columns on screen come out as one column, in
+    /// dock order; a tile outside the image refuses the whole image.
+    #[test]
+    fn dock_tiles_are_stacked_into_one_column() {
+        // A 4×2 image whose pixel (x, y) is [x, y, 0, 0]; 2×2 tiles at
+        // (2, 0) then (0, 0), as a second column opening to the left.
+        let mut rgba = Vec::new();
+        for y in 0..2u8 {
+            for x in 0..4u8 {
+                rgba.extend_from_slice(&[x, y, 0, 0]);
+            }
+        }
+        let pixels = Pixels {
+            width: 4,
+            height: 2,
+            rgba,
+        };
+        let tile = |x: i32| Rectangle::new((x, 0).into(), (2, 2).into());
+        let (side, out) = column(&pixels, &[tile(2), tile(0)]).unwrap();
+        assert_eq!(side, 2);
+        let red: Vec<u8> = out.chunks_exact(4).map(|px| px[0]).collect();
+        assert_eq!(red, [2, 3, 2, 3, 0, 1, 0, 1]);
+        assert!(column(&pixels, &[tile(0), tile(3)]).is_none());
+        assert!(column(&pixels, &[]).is_none());
     }
 
     #[test]

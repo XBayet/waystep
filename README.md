@@ -62,7 +62,7 @@ waystep-prefs set keyboard.layout fr,us
 waystep-prefs set locale.lang fr_FR.UTF-8
 waystep msg reload                      # reload waystep.kdl after manual edits
 waystep msg toggle-lock caps            # switch Caps Lock (also num, scroll)
-waystep msg dock-image /tmp/dock.png    # the dock as a PNG file (the preview of waystep-prefs)
+waystep msg dock-image /tmp/dock.png    # the dock tiles as a PNG file, one column (thumbnails of waystep-prefs)
 ```
 
 ## Run

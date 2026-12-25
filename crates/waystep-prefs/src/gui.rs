@@ -1712,6 +1712,13 @@ fn dockapp_gallery(p: &Rc<Prefs>, anchor: &adw::ActionRow) {
         let page = adw::PreferencesPage::new();
         let g = adw::PreferencesGroup::new();
         let (_, in_dock) = p.dock();
+        let mut thumbnails = Vec::new();
+        // Waystep's own dock-apps can draw a preview tile; X11 ones cannot.
+        let natives: Vec<String> = installed
+            .iter()
+            .filter(|d| !d.x11)
+            .map(|d| d.command.clone())
+            .collect();
         for d in installed {
             let about = match (d.about, d.x11) {
                 (Some(a), _) => capitalized(tr(a)),
@@ -1722,14 +1729,17 @@ fn dockapp_gallery(p: &Rc<Prefs>, anchor: &adw::ActionRow) {
                 .title(&d.command)
                 .subtitle(&about)
                 .build();
+            let docked = in_dock
+                .iter()
+                .any(|c| c.first().map(String::as_str) == Some(d.command.as_str()));
+            // Its live tile while it is in the dock, otherwise an icon.
+            let thumbnail = dock_thumbnail(docked);
+            row.add_prefix(&thumbnail);
+            thumbnails.push((thumbnail, Shown::Program(d.command.clone())));
             let switch = gtk::Switch::builder()
                 .valign(gtk::Align::Center)
                 .tooltip_text(tr("In the dock"))
-                .active(
-                    in_dock
-                        .iter()
-                        .any(|c| c.first().map(String::as_str) == Some(d.command.as_str())),
-                )
+                .active(docked)
                 .build();
             row.add_suffix(&switch);
             row.set_activatable_widget(Some(&switch));
@@ -1753,6 +1763,7 @@ fn dockapp_gallery(p: &Rc<Prefs>, anchor: &adw::ActionRow) {
         }
         page.add(&g);
         view.set_content(Some(&page));
+        dock_thumbnails(p, thumbnails, dock_previews(natives));
     }
     dialog.set_child(Some(&view));
     let pc = p.clone();
@@ -1860,128 +1871,253 @@ fn reorder_controls(p: &Rc<Prefs>, row: &adw::ActionRow, list: DockList, i: usiz
     row.add_controller(target);
 }
 
-/// Live image of the dock, asked of the session every second and a half
-/// (`waystep msg dock-image`) while the page is shown: the dock-apps
-/// move in it as on screen. A tile dragged in the image moves within its
-/// own kind (launchers, dock-apps). Without a session, a short note
-/// replaces it.
-fn dock_preview(p: &Rc<Prefs>) -> gtk::Widget {
-    let path =
-        glib::user_runtime_dir().join(format!("waystep-dock-preview-{}.png", std::process::id()));
-    if session::dock_image(&path).is_err() {
-        let note = gtk::Label::new(Some(tr("The preview needs a running Waystep session.")));
-        note.add_css_class("dim-label");
-        return note.upcast();
-    }
-    let picture = gtk::Picture::builder()
-        .content_fit(gtk::ContentFit::Contain)
-        .can_shrink(true)
-        .height_request(360)
-        .halign(gtk::Align::Center)
+/// Side of a dock-app thumbnail on the Dock page, in logical pixels.
+const THUMBNAIL: i32 = 40;
+
+/// Icon of a dock-app with neither tile nor preview: the first of these
+/// names that the icon theme has (Breeze has no symbolic variant; GTK
+/// would show its "missing image" sign).
+fn no_tile_icon() -> &'static str {
+    const NAMES: [&str; 3] = [
+        "application-x-executable-symbolic",
+        "application-x-executable",
+        "system-run",
+    ];
+    gtk::gdk::Display::default()
+        .map(|d| gtk::IconTheme::for_display(&d))
+        .and_then(|theme| NAMES.into_iter().find(|n| theme.has_icon(n)))
+        .unwrap_or(NAMES[1])
+}
+
+/// Thumbnail for a dock-app row, filled by [`dock_thumbnails`]: the
+/// generic icon unless `in_dock` (then empty until its tile is known, so
+/// a dock-app in the dock does not flash the icon first).
+fn dock_thumbnail(in_dock: bool) -> gtk::Image {
+    let image = gtk::Image::builder()
+        .pixel_size(THUMBNAIL)
+        .valign(gtk::Align::Center)
         .build();
-    picture.set_tooltip_text(Some(tr(
-        "Drag a tile to move it among the launchers or among the dock-apps.",
-    )));
-    // Refresh: show the image written since the last tick, then ask for
-    // the next one. The loop ends with the page.
-    let weak = picture.downgrade();
-    let seen = std::cell::Cell::new(None::<std::time::SystemTime>);
-    let tick = {
-        let path = path.clone();
-        move || {
-            let Some(picture) = weak.upgrade() else {
-                let _ = std::fs::remove_file(&path);
-                return glib::ControlFlow::Break;
-            };
-            if !picture.is_mapped() {
-                return glib::ControlFlow::Continue;
-            }
-            let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
-            if modified.is_some() && modified != seen.get() {
-                seen.set(modified);
-                if let Ok(texture) = gtk::gdk::Texture::from_filename(&path) {
-                    picture.set_paintable(Some(&texture));
+    if !in_dock {
+        image.set_icon_name(Some(no_tile_icon()));
+    }
+    image
+}
+
+/// Previews of dock-apps, by program name: tiles drawn without the
+/// compositor (`--preview`), shown for those out of the dock.
+type Previews = Rc<RefCell<std::collections::HashMap<String, gtk::gdk::Texture>>>;
+
+/// Asks each of Waystep's dock-apps in `programs` for a preview tile
+/// (`PROGRAM --preview FILE`, all at once, in the background) and stores
+/// each one in the returned map as it is ready. A dock-app that fails, or
+/// takes more than ten seconds, gets none.
+fn dock_previews(programs: Vec<String>) -> Previews {
+    let previews = Previews::default();
+    let dir = glib::user_runtime_dir().join(format!(
+        "waystep-dockapp-previews-{}-{}",
+        std::process::id(),
+        glib::monotonic_time()
+    ));
+    if programs.is_empty() || std::fs::create_dir_all(&dir).is_err() {
+        return previews;
+    }
+    let own = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
+    let mut running: Vec<(String, std::path::PathBuf, std::process::Child)> = programs
+        .into_iter()
+        .filter_map(|program| {
+            // The copy next to this program first, as the compositor does.
+            let exe = own
+                .as_ref()
+                .map(|d| d.join(&program))
+                .filter(|p| p.is_file())
+                .unwrap_or_else(|| program.clone().into());
+            let file = dir.join(format!("{program}.png"));
+            std::process::Command::new(exe)
+                .arg("--preview")
+                .arg(&file)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .ok()
+                .map(|child| (program, file, child))
+        })
+        .collect();
+    let started = std::time::Instant::now();
+    let found = previews.clone();
+    glib::timeout_add_local(std::time::Duration::from_millis(150), move || {
+        let late = started.elapsed() > std::time::Duration::from_secs(10);
+        running.retain_mut(|(program, file, child)| match child.try_wait() {
+            Ok(None) if !late => true,
+            Ok(Some(status)) if status.success() => {
+                if let Ok(texture) = gtk::gdk::Texture::from_filename(&*file) {
+                    found.borrow_mut().insert(program.clone(), texture);
                 }
+                false
             }
-            let _ = session::dock_image(&path);
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                false
+            }
+        });
+        if running.is_empty() {
+            let _ = std::fs::remove_dir_all(&dir);
+            glib::ControlFlow::Break
+        } else {
             glib::ControlFlow::Continue
         }
+    });
+    previews
+}
+
+/// Rank of each dock-app's tile in the dock image, `None` for those that
+/// cannot start (they have no tile), and the number of tiles of the
+/// image: the logo and the Clip, then the launchers, then the dock-apps
+/// that run, in that order (`waystep msg dock-image`).
+fn dock_tiles(launchers: usize, runnable: &[bool]) -> (Vec<Option<usize>>, usize) {
+    let mut next = 2 + launchers;
+    let ranks = runnable
+        .iter()
+        .map(|&run| {
+            run.then(|| {
+                next += 1;
+                next - 1
+            })
+        })
+        .collect();
+    (ranks, next)
+}
+
+/// Which dock-app a thumbnail shows.
+#[derive(Clone)]
+enum Shown {
+    /// Entry `i` of the dock-app list (rows of the Dock page, rebuilt
+    /// after every change).
+    Entry(usize),
+    /// The first dock-app running this program (rows of the installed
+    /// dock-apps, whose switches add and remove it while they are shown).
+    Program(String),
+}
+
+/// Keeps dock-app thumbnails live: every second and a half while one of
+/// them is shown, the session writes the dock as one column of tiles
+/// (`waystep msg dock-image`), and each thumbnail shows its dock-app's
+/// tile, so a clock ticks in its row as in the dock. The dock is read
+/// again at each tick; an image of a different number of tiles (the dock
+/// changed in the meantime) is skipped. A dock-app out of the dock shows
+/// its preview (`previews`) once there is one, otherwise, like one that
+/// cannot start, the generic icon. The loop ends with the thumbnails.
+fn dock_thumbnails(p: &Rc<Prefs>, pictures: Vec<(gtk::Image, Shown)>, previews: Previews) {
+    if pictures.is_empty() {
+        return;
+    }
+    let path = glib::user_runtime_dir().join(format!(
+        "waystep-dock-thumbnails-{}-{}.png",
+        std::process::id(),
+        glib::monotonic_time()
+    ));
+    // Without a session the loop goes on: previews still come.
+    let _ = session::dock_image(&path);
+    let pictures: Vec<_> = pictures
+        .into_iter()
+        .map(|(picture, shown)| (picture.downgrade(), shown))
+        .collect();
+    let own = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
+    let pc = p.clone();
+    let icon = no_tile_icon();
+    let tick = move || {
+        let alive: Vec<_> = pictures
+            .iter()
+            .filter_map(|(weak, shown)| weak.upgrade().map(|p| (p, shown)))
+            .collect();
+        if alive.is_empty() {
+            let _ = std::fs::remove_file(&path);
+            return glib::ControlFlow::Break;
+        }
+        if !alive.iter().any(|(p, _)| p.is_mapped()) {
+            return glib::ControlFlow::Continue;
+        }
+        let (launchers, apps) = pc.dock();
+        let programs: Vec<&str> = apps
+            .iter()
+            .map(|d| d.first().map(String::as_str).unwrap_or_default())
+            .collect();
+        let runnable: Vec<bool> = programs
+            .iter()
+            .map(|program| waystep_config::dockapps::runnable(program, own.as_deref()))
+            .collect();
+        let (ranks, tiles) = dock_tiles(launchers.len(), &runnable);
+        let rank = |shown: &Shown| match shown {
+            Shown::Entry(i) => ranks.get(*i).copied().flatten(),
+            Shown::Program(name) => programs
+                .iter()
+                .position(|p| p == name)
+                .and_then(|i| ranks[i]),
+        };
+        // The dock tiles, cut from the image: side, stride, format, pixels.
+        let column = gtk::gdk_pixbuf::Pixbuf::from_file(&path)
+            .ok()
+            .filter(|i| i.width() > 0 && i.height() == i.width() * tiles as i32)
+            .map(|image| {
+                let format = if image.has_alpha() {
+                    gtk::gdk::MemoryFormat::R8g8b8a8
+                } else {
+                    gtk::gdk::MemoryFormat::R8g8b8
+                };
+                (
+                    image.width(),
+                    image.rowstride() as usize,
+                    format,
+                    image.read_pixel_bytes(),
+                )
+            });
+        for (picture, shown) in &alive {
+            match (rank(shown), &column) {
+                (Some(rank), Some((side, stride, format, bytes))) => {
+                    let tile_bytes = *side as usize * stride;
+                    let start = rank * tile_bytes;
+                    // The last row of a pixbuf may be shorter than the
+                    // stride.
+                    let end = (start + tile_bytes).min(bytes.len());
+                    if start < end {
+                        let tile = glib::Bytes::from_bytes(bytes, start..end);
+                        let texture =
+                            gtk::gdk::MemoryTexture::new(*side, *side, *format, &tile, *stride);
+                        picture.set_paintable(Some(&texture));
+                    }
+                }
+                // In the dock, its tile not in this image: kept as it is.
+                (Some(_), None) => {}
+                (None, _) => {
+                    let preview = match shown {
+                        Shown::Program(name) => previews.borrow().get(name).cloned(),
+                        Shown::Entry(_) => None,
+                    };
+                    match preview {
+                        Some(texture) => picture.set_paintable(Some(&texture)),
+                        None => picture.set_icon_name(Some(icon)),
+                    }
+                }
+            }
+        }
+        let _ = session::dock_image(&path);
+        glib::ControlFlow::Continue
     };
     let first = tick.clone();
     glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
         first();
     });
     glib::timeout_add_local(std::time::Duration::from_millis(1500), tick);
-
-    // Dragging a tile of the image.
-    let drag = gtk::GestureDrag::new();
-    let pc = p.clone();
-    let pic = picture.downgrade();
-    drag.connect_drag_end(move |gesture, dx, dy| {
-        let (Some(picture), Some((_, y))) = (pic.upgrade(), gesture.start_point()) else {
-            return;
-        };
-        let Some(paintable) = picture.paintable() else {
-            return;
-        };
-        let (iw, ih) = (
-            paintable.intrinsic_width() as f64,
-            paintable.intrinsic_height() as f64,
-        );
-        let (w, h) = (picture.width() as f64, picture.height() as f64);
-        if iw <= 0.0 || ih <= 0.0 || w <= 0.0 || h <= 0.0 {
-            return;
-        }
-        // Where the image is drawn inside the widget ("contain").
-        let scale = (w / iw).min(h / ih);
-        let top = (h - ih * scale) / 2.0;
-        let tile = iw * scale;
-        let (launchers, apps) = pc.dock();
-        let own = std::env::current_exe()
-            .ok()
-            .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
-        // The image shows the dock-apps that run: those that can start.
-        let shown: Vec<usize> = (0..apps.len())
-            .filter(|&k| {
-                let program = apps[k].first().map(String::as_str).unwrap_or_default();
-                waystep_config::dockapps::runnable(program, own.as_deref())
-            })
-            .collect();
-        let tiles = 2 + launchers.len() + shown.len();
-        // One column only: several columns would need the dock geometry.
-        if ((ih * scale) / tile - tiles as f64).abs() > 0.5 {
-            return;
-        }
-        let at = |y: f64| (y - top) / tile;
-        let (from, to) = (at(y), at(y + dy));
-        if from < 0.0 || dx.abs() > tile * 2.0 {
-            return;
-        }
-        let from = from as usize;
-        // Insertion rank: before the tile under the drop, or after it.
-        let slot = to.max(0.0).round() as usize;
-        let first_app = 2 + launchers.len();
-        if (2..first_app).contains(&from) {
-            let slot = slot.clamp(2, first_app) - 2;
-            move_dock_entry(&pc, DockList::Launchers, from - 2, slot);
-        } else if (first_app..tiles).contains(&from) {
-            let rank = |k: usize| shown.get(k).copied().unwrap_or(apps.len());
-            let slot = rank(slot.clamp(first_app, tiles) - first_app);
-            move_dock_entry(&pc, DockList::DockApps, rank(from - first_app), slot);
-        }
-    });
-    picture.add_controller(drag);
-    picture.upcast()
 }
 
 fn dock_page(p: &Rc<Prefs>) -> gtk::Widget {
     let page = adw::PreferencesPage::new();
     let (launchers, dockapps) = p.dock();
-
-    // Live preview of the dock.
-    let pg = group(tr("Preview"), None);
-    pg.add(&dock_preview(p));
-    page.add(&pg);
 
     // Launchers.
     let lg = group(
@@ -2057,13 +2193,24 @@ fn dock_page(p: &Rc<Prefs>) -> gtk::Widget {
     let own = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
+    let runnable: Vec<bool> = dockapps
+        .iter()
+        .map(|d| {
+            let program = d.first().map(String::as_str).unwrap_or_default();
+            waystep_config::dockapps::runnable(program, own.as_deref())
+        })
+        .collect();
+    let mut thumbnails = Vec::new();
     for (i, d) in dockapps.iter().enumerate() {
         let row = adw::ActionRow::builder().title(d.join(" ")).build();
+        // Its live tile, as in the dock (an icon if it cannot start).
+        let thumbnail = dock_thumbnail(runnable[i]);
+        row.add_prefix(&thumbnail);
         // An entry the compositor cannot start (typo, program removed,
         // `waystep-clock.d` build file) stays an empty slot: say so, so
         // that it gets removed.
-        let program = d.first().map(String::as_str).unwrap_or_default();
-        if !waystep_config::dockapps::runnable(program, own.as_deref()) {
+        thumbnails.push((thumbnail, Shown::Entry(i)));
+        if !runnable[i] {
             row.set_subtitle(tr("Not installed: this dock-app cannot start"));
             row.add_css_class("error");
         }
@@ -2084,6 +2231,7 @@ fn dock_page(p: &Rc<Prefs>) -> gtk::Widget {
             rebuild(&pc, "dock");
         });
     }
+    dock_thumbnails(p, thumbnails, Previews::default());
     // Installed dock-apps, with their description and an "in the dock"
     // switch, in a dialog of their own (`dockapp_gallery`).
     let gallery = adw::ActionRow::builder()
@@ -2332,6 +2480,16 @@ fn general_page(p: &Rc<Prefs>) -> gtk::Widget {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Dock-app tiles come after the logo, the Clip and the launchers;
+    /// a dock-app that cannot start has no tile and shifts none.
+    #[test]
+    fn dock_app_tiles_skip_those_that_cannot_start() {
+        let (ranks, tiles) = dock_tiles(3, &[true, false, true]);
+        assert_eq!(ranks, [Some(5), None, Some(6)]);
+        assert_eq!(tiles, 7);
+        assert_eq!(dock_tiles(0, &[]), (vec![], 2));
+    }
 
     /// Command splitting: simple words, double and single quotes keeping
     /// spaces, empty argument `""` kept, empty input.
