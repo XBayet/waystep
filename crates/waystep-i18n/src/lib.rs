@@ -3080,9 +3080,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "stylized globe whose day/night line turns with the time and tilts with the seasons.",
+        "the Earth seen above the local time zone, continents lit by the Sun where it is day.",
         [
-            "globe stylisé dont la ligne jour/nuit tourne avec l'heure et s'incline avec les saisons.",
+            "la Terre vue au-dessus du fuseau horaire local, continents éclairés par le Soleil là où il fait jour.",
             "",
             "",
             "",
@@ -3180,9 +3180,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "a green light per reachable host, red otherwise (TCP connection); a click checks again.",
+        "one row per host, its name beside a light: green when reachable, red otherwise (TCP connection); a click checks again.",
         [
-            "un voyant vert par hôte joignable, rouge sinon (connexion TCP) ; un clic vérifie à nouveau.",
+            "une ligne par hôte, son nom à côté d'un voyant : vert s'il est joignable, rouge sinon (connexion TCP) ; un clic vérifie à nouveau.",
             "",
             "",
             "",
@@ -3190,9 +3190,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "shuffled 4×4 sliding puzzle; a click on a tile next to the hole slides it.",
+        "shuffled 4×4 sliding puzzle, move count in the hole; a click on a tile next to the hole slides it, a right click starts a new game.",
         [
-            "taquin 4×4 mélangé ; un clic sur une case voisine du trou la fait glisser.",
+            "taquin 4×4 mélangé, nombre de coups dans le trou ; un clic sur une case voisine du trou la fait glisser, un clic droit lance une nouvelle partie.",
             "",
             "",
             "",
@@ -3260,9 +3260,9 @@ const TABLE: &[Row] = &[
         ],
     ),
     (
-        "time in several fixed-offset zones (UTC, New York, Tokyo by default).",
+        "time in up to four time zones, summer time included (UTC, New York, Tokyo and the local zone by default).",
         [
-            "heure dans plusieurs fuseaux à décalage fixe (UTC, New York, Tokyo par défaut).",
+            "heure dans quatre fuseaux au plus, heure d'été comprise (UTC, New York, Tokyo et le fuseau local par défaut).",
             "",
             "",
             "",

@@ -13,6 +13,8 @@ waystep-config = { path = "../crates/waystep-config" }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 rustix = { version = "1", features = ["fs"] }
 zbus = "5"
+# Icon theme lookup (tray items that give an `IconName` instead of pixels).
+waystep-render = { path = "../crates/waystep-render" }
+tz-rs = "0.7.3"
 
 [dev-dependencies]
-waystep-render = { path = "../crates/waystep-render" }

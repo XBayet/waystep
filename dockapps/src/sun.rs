@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Sun: sunrise and sunset, after wmsun. Simplified astronomical computation
 //! (equation of time + declination, refraction of -0.833°), position on a
-//! day arc. Default location: Paris.
+//! day arc. Default location: the reference city of the local time zone
+//! (from tzdata), or Paris if it is unknown.
 //!
 //! ## The computation, in simple terms
 //!
@@ -61,7 +62,8 @@ use waystep_dockapp::{
 
 /// Geographic position (degrees; north and east positive).
 ///
-/// `Default` (Paris) is used when `--lat` or `--lon` is missing.
+/// Without `--lat` and `--lon`, [`Place::local`] is used; `Default` (Paris)
+/// is the last resort.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Place {
     pub lat: f64,
@@ -74,6 +76,19 @@ impl Default for Place {
             lat: 48.8566,
             lon: 2.3522,
         }
+    }
+}
+
+impl Place {
+    /// The place of the local time zone (its reference city in tzdata,
+    /// such as Nouméa for Pacific/Noumea), Paris if it is unknown: sunrise
+    /// and sunset are shown in local time, so they must be computed where
+    /// that time is kept.
+    pub fn local() -> Self {
+        crate::globe::local_zone_coords().map_or_else(Place::default, |(lat, lon)| Place {
+            lat: lat as f64,
+            lon: lon as f64,
+        })
     }
 }
 
@@ -320,9 +335,10 @@ impl DockApp for SunApp {
 ///
 /// `value` is a closure that captures `args`: it looks for the option,
 /// takes the next argument and tries to read it as a number. A missing or
-/// unreadable value takes Paris's; the bounds avoid the exact poles, where
-/// the computation no longer makes sense.
-pub fn place_from_args(args: &[String]) -> Place {
+/// unreadable value takes the one of `fallback` (normally
+/// [`Place::local`]); the bounds avoid the exact poles, where the
+/// computation no longer makes sense.
+pub fn place_from_args(args: &[String], fallback: Place) -> Place {
     let value = |key: &str| {
         args.iter()
             .position(|a| a == key)
@@ -330,12 +346,8 @@ pub fn place_from_args(args: &[String]) -> Place {
             .and_then(|v| v.parse::<f64>().ok())
     };
     Place {
-        lat: value("--lat")
-            .unwrap_or(Place::default().lat)
-            .clamp(-89.9, 89.9),
-        lon: value("--lon")
-            .unwrap_or(Place::default().lon)
-            .clamp(-180.0, 180.0),
+        lat: value("--lat").unwrap_or(fallback.lat).clamp(-89.9, 89.9),
+        lon: value("--lon").unwrap_or(fallback.lon).clamp(-180.0, 180.0),
     }
 }
 
@@ -434,12 +446,26 @@ mod tests {
             .map(|s| s.to_string())
             .collect();
         assert_eq!(
-            place_from_args(&args),
+            place_from_args(&args, Place::default()),
             Place {
                 lat: 41.9,
                 lon: 12.5
             }
         );
-        assert_eq!(place_from_args(&[]), Place::default());
+        // Without arguments: the fallback place, here Nouméa's.
+        let noumea = Place {
+            lat: -22.2667,
+            lon: 166.45,
+        };
+        assert_eq!(place_from_args(&[], noumea), noumea);
+        // One coordinate given: the other comes from the fallback.
+        let lat_only: Vec<String> = vec!["--lat".into(), "10".into()];
+        assert_eq!(
+            place_from_args(&lat_only, noumea),
+            Place {
+                lat: 10.0,
+                lon: 166.45
+            }
+        );
     }
 }

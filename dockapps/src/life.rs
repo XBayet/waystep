@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Conway's Game of Life, after wmlife: a toroidal grid of cells that are
 //! born and die continuously; a left click starts a new random soup, a
-//! right click pauses.
+//! right click pauses (two amber bars in the corner say so). When the soup
+//! has settled (nothing left, or only still and blinking shapes), a new
+//! one starts by itself a few seconds later ([`Life::tick`]).
 //!
 //! ## Place in the whole
 //!
@@ -87,6 +89,25 @@ pub struct Life {
     paused: bool,
     /// State of the pseudo-random generator.
     seed: u64,
+    /// Fingerprints of the last [`PERIOD_MAX`] grids, newest last.
+    recent: std::collections::VecDeque<u64>,
+    /// Generations since the grid started repeating, 0 while it evolves.
+    settled: u32,
+}
+
+/// Longest cycle recognised as "settled": still lifes (1), blinkers and
+/// toads (2), pulsars (3), up to 6. Gliders, which travel round the torus
+/// in 100 generations, keep the soup alive.
+const PERIOD_MAX: usize = 6;
+/// Generations a settled soup stays on screen before a new one: 3 s.
+const SETTLED_GENERATIONS: u32 = 12;
+
+/// Fingerprint of a grid, to spot a repeating one cheaply.
+fn fingerprint(grid: &[bool]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    grid.hash(&mut h);
+    h.finish()
 }
 
 impl Life {
@@ -102,6 +123,8 @@ impl Life {
             grid: vec![false; CELLS * CELLS],
             paused: false,
             seed,
+            recent: std::collections::VecDeque::new(),
+            settled: 0,
         };
         app.reseed();
         app
@@ -122,6 +145,27 @@ impl Life {
     pub fn reseed(&mut self) {
         for i in 0..self.grid.len() {
             self.grid[i] = self.lcg() % 100 < DENSITY;
+        }
+        self.recent.clear();
+        self.settled = 0;
+    }
+
+    /// One generation; a soup that has settled for
+    /// [`SETTLED_GENERATIONS`] generations is replaced by a new one.
+    pub fn generation(&mut self) {
+        self.grid = step_grid(&self.grid);
+        let f = fingerprint(&self.grid);
+        if self.recent.contains(&f) {
+            self.settled += 1;
+        } else {
+            self.settled = 0;
+        }
+        self.recent.push_back(f);
+        if self.recent.len() > PERIOD_MAX {
+            self.recent.pop_front();
+        }
+        if self.settled >= SETTLED_GENERATIONS {
+            self.reseed();
         }
     }
 
@@ -155,6 +199,14 @@ impl Life {
                 color::GREEN,
             );
         }
+        if self.paused {
+            // Pause sign in the top-right corner, on a dark backing so it
+            // stays readable over live cells.
+            let (x, y) = (INNER.x + INNER.w - 11.0, INNER.y + 2.0);
+            g.rect(x - 1.0, y - 1.0, 10.0, 11.0, color::SCREEN);
+            g.rect(x + 1.0, y + 1.0, 2.5, 7.0, color::AMBER);
+            g.rect(x + 4.5, y + 1.0, 2.5, 7.0, color::AMBER);
+        }
     }
 }
 
@@ -178,7 +230,7 @@ impl DockApp for Life {
 
     fn tick(&mut self) -> bool {
         if !self.paused {
-            self.grid = step_grid(&self.grid);
+            self.generation();
         }
         true
     }
@@ -240,6 +292,73 @@ mod tests {
             grid[(cy + dy) * CELLS + cx + dx] = true;
         }
         assert_eq!(step_grid(&grid), grid);
+    }
+
+    #[test]
+    fn a_settled_soup_is_replaced_by_a_new_one() {
+        let alive = |app: &Life| app.grid.iter().filter(|&&c| c).count();
+        let mut app = Life::new();
+        // A lone blinker only blinks in place: it stays on screen for the
+        // settling delay (plus the two generations needed to see it
+        // repeat), then a new soup replaces it.
+        app.grid = blinker();
+        app.recent.clear();
+        app.settled = 0;
+        let mut generations = 0;
+        while alive(&app) == 3 {
+            app.generation();
+            generations += 1;
+            assert!(generations <= SETTLED_GENERATIONS + 3, "never replaced");
+        }
+        assert!(
+            generations >= SETTLED_GENERATIONS,
+            "replaced too soon: {generations}"
+        );
+        // An empty grid is settled too.
+        app.grid = vec![false; CELLS * CELLS];
+        app.recent.clear();
+        app.settled = 0;
+        for _ in 0..SETTLED_GENERATIONS + 3 {
+            app.generation();
+        }
+        assert!(app.grid.iter().any(|&c| c), "a dead grid starts again");
+    }
+
+    #[test]
+    fn a_glider_keeps_the_soup_alive() {
+        let mut app = Life::new();
+        app.grid = vec![false; CELLS * CELLS];
+        for (x, y) in [(1, 0), (2, 1), (0, 2), (1, 2), (2, 2)] {
+            app.grid[y * CELLS + x] = true;
+        }
+        app.recent.clear();
+        for _ in 0..90 {
+            app.generation();
+            assert_eq!(
+                app.grid.iter().filter(|&&c| c).count(),
+                5,
+                "the glider travels on"
+            );
+        }
+    }
+
+    #[test]
+    fn the_pause_is_shown() {
+        let mut app = Life::new();
+        let grid = vec![false; CELLS * CELLS];
+        let (x, y) = ((INNER.x + INNER.w - 9.0) as u32, (INNER.y + 5.0) as u32);
+        let mut p = Pixmap::new(64, 64).unwrap();
+        app.draw_at(&mut p, 1.0, &grid);
+        assert_ne!(
+            rgb(&p, x, y),
+            (color::AMBER.0, color::AMBER.1, color::AMBER.2)
+        );
+        assert!(app.on_click(0.0, 0.0, 0x111));
+        app.draw_at(&mut p, 1.0, &grid);
+        assert_eq!(
+            rgb(&p, x, y),
+            (color::AMBER.0, color::AMBER.1, color::AMBER.2)
+        );
     }
 
     #[test]

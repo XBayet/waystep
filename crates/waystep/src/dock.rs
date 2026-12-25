@@ -103,6 +103,14 @@ pub fn window_id(window: &Window) -> String {
     title_and_app_id(window).1
 }
 
+/// Where an unreadable `state.kdl` is set aside before a new one is
+/// written: `state.kdl.unreadable`, next to it.
+fn unreadable_copy(path: &std::path::Path) -> std::path::PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_owned();
+    name.push(".unreadable");
+    path.with_file_name(name)
+}
+
 /// Dock content and drag-and-drop. One type (`Waystep`) may have several
 /// `impl` blocks spread across several files: each module adds the methods
 /// of its own area.
@@ -175,7 +183,20 @@ impl Waystep {
         let Some(path) = &self.state_path else {
             return;
         };
-        let previous = State::load(path).unwrap_or_default();
+        let previous = match State::load(path) {
+            Ok(state) => state,
+            // An unreadable file (a hand edit gone wrong) is set aside
+            // rather than overwritten, so the edit is not lost.
+            Err(err) => {
+                let aside = unreadable_copy(path);
+                tracing::warn!(%err, aside = %aside.display(), "unreadable state.kdl set aside");
+                if let Err(err) = std::fs::rename(path, &aside) {
+                    tracing::warn!(%err, "setting state.kdl aside");
+                    return;
+                }
+                State::default()
+            }
+        };
         let launchers = self.launchers();
         let edited = previous.dock.is_some() || launchers != self.config.dock;
         // `edited.then_some(x)` is `Some(x)` if `edited` is true, `None`
@@ -909,6 +930,14 @@ impl PointerGrab<Waystep> for DockDragGrab {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unreadable_state_is_set_aside_next_to_it() {
+        assert_eq!(
+            unreadable_copy(std::path::Path::new("/home/u/.config/waystep/state.kdl")),
+            std::path::Path::new("/home/u/.config/waystep/state.kdl.unreadable")
+        );
+    }
 
     /// Ensures the final rank accounts for removing the moved tile (see
     /// [`move_index`]).

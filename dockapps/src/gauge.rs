@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Generic gauge, after wmGauge: a value read from a file (load average by
 //! default), between a minimum and a maximum, shown as a coloured arc with
-//! a needle.
+//! a needle, its label above and its value below.
 //!
 //! ## Place in the whole
 //!
@@ -29,8 +29,8 @@ use std::time::Duration;
 
 use waystep_dockapp::{
     tiny_skia::Pixmap,
-    widgets::{color, level_color, Painter},
-    DockApp, TextRenderer,
+    widgets::{color, level_color, Painter, INNER},
+    Align, DockApp, TextRenderer,
 };
 
 use crate::sources::Sys;
@@ -56,6 +56,29 @@ pub fn fraction(value: f64, min: f64, max: f64) -> f32 {
     ((value - min) / (max - min)).clamp(0.0, 1.0) as f32
 }
 
+/// The value as written under the needle: two decimals below 10 (a load
+/// average), one below 100, none above.
+pub fn format_value(v: f64) -> String {
+    let a = v.abs();
+    if a < 10.0 {
+        format!("{v:.2}")
+    } else if a < 100.0 {
+        format!("{v:.1}")
+    } else {
+        format!("{v:.0}")
+    }
+}
+
+/// Default label for `file`: "LOAD" for the load average, otherwise the
+/// file name in capitals, at most 8 characters (what fits above the arc).
+pub fn default_label(file: &str) -> String {
+    if file.trim_start_matches('/') == "proc/loadavg" {
+        return "LOAD".into();
+    }
+    let name = file.rsplit('/').next().unwrap_or(file);
+    name.to_uppercase().chars().take(8).collect()
+}
+
 /// Tip of the needle for a given share: 0 = left (angle π), 1 = right
 /// (angle 0), 0.5 = top. Screen y grows downwards, hence `CY - …`.
 pub fn needle(fraction: f32) -> (f32, f32) {
@@ -77,19 +100,25 @@ pub struct Gauge {
     max: f64,
     /// Last value read.
     value: f64,
+    /// What is measured, written above the arc.
+    label: String,
 }
 
 impl Gauge {
-    /// Gauge on `file` (or the load average when `None`), with a first
-    /// reading done immediately so the first frame is not empty.
-    pub fn new(sys: Sys, file: Option<String>, min: f64, max: f64) -> Self {
+    /// Gauge on `file` (or the load average when `None`), labelled
+    /// `label` (otherwise [`default_label`]), with a first reading done
+    /// immediately so the first frame is not empty.
+    pub fn new(sys: Sys, file: Option<String>, label: Option<String>, min: f64, max: f64) -> Self {
+        let file = file.unwrap_or_else(|| "proc/loadavg".into());
+        let label = label.unwrap_or_else(|| default_label(&file));
         let mut app = Gauge {
             text: TextRenderer::new(),
             sys,
-            file: file.unwrap_or_else(|| "proc/loadavg".into()),
+            file,
             min,
             max,
             value: min,
+            label,
         };
         app.sample();
         app
@@ -113,8 +142,30 @@ impl Gauge {
     /// Draws the gauge for a given share (tests, gallery), in logical
     /// points scaled by `scale`.
     pub fn draw_at(&mut self, canvas: &mut Pixmap, scale: f64, fraction: f32) {
+        let value = format_value(self.value);
         let mut g = Painter::new(canvas, scale, &mut self.text);
         g.screen();
+        // Label above the arc, value below its centre.
+        g.text(
+            &self.label,
+            6.0,
+            true,
+            color::DIM,
+            INNER.x,
+            INNER.w,
+            11.0,
+            Align::Center,
+        );
+        g.text(
+            &value,
+            8.0,
+            true,
+            color::INK,
+            INNER.x,
+            INNER.w,
+            51.0,
+            Align::Center,
+        );
         let polar = |turns: f32, radius: f32| {
             let a = std::f32::consts::PI * (1.0 - turns);
             (CX + radius * a.cos(), CY - radius * a.sin())
@@ -189,6 +240,36 @@ mod tests {
     }
 
     #[test]
+    fn values_and_labels_are_written() {
+        assert_eq!(format_value(0.02), "0.02");
+        assert_eq!(format_value(42.25), "42.2");
+        assert_eq!(format_value(1234.6), "1235");
+        assert_eq!(default_label("proc/loadavg"), "LOAD");
+        assert_eq!(default_label("/proc/loadavg"), "LOAD");
+        assert_eq!(
+            default_label("/sys/class/thermal/thermal_zone0/temp"),
+            "TEMP"
+        );
+        assert_eq!(default_label("/home/me/very_long_name"), "VERY_LON");
+        let sys = fixture("gaugelabel", &[("proc/loadavg", "0.02 0.9 0.7 2/345 1\n")]);
+        let mut app = Gauge::new(sys, None, Some("CHARGE".into()), 0.0, 4.0);
+        assert_eq!(app.label, "CHARGE");
+        // Some ink is drawn above the arc (the label) and below its centre
+        // (the value), where the gauge alone leaves the screen empty.
+        let p = render(&mut app, 1.0);
+        let inked = |y0: u32, y1: u32| {
+            (y0..y1).any(|y| {
+                (10..54).any(|x| {
+                    let c = p.pixel(x, y).unwrap();
+                    c.red() > 120 || c.green() > 120
+                })
+            })
+        };
+        assert!(inked(8, 14), "label");
+        assert!(inked(47, 55), "value");
+    }
+
+    #[test]
     fn the_needle_sweeps_left_to_right() {
         let (xl, _) = needle(0.0);
         let (xm, ym) = needle(0.5);
@@ -204,14 +285,14 @@ mod tests {
     #[test]
     fn the_value_is_read_from_the_file() {
         let sys = fixture("gauge", &[("proc/loadavg", "2.00 0.90 0.70 2/345 1\n")]);
-        let app = Gauge::new(sys, None, 0.0, 4.0);
+        let app = Gauge::new(sys, None, None, 0.0, 4.0);
         assert!((app.fraction() - 0.5).abs() < 0.001);
     }
 
     #[test]
     fn draws_at_every_scale() {
         let sys = fixture("gauge", &[("proc/loadavg", "1.00 0.90 0.70 2/345 1\n")]);
-        let mut app = Gauge::new(sys, None, 0.0, 4.0);
+        let mut app = Gauge::new(sys, None, None, 0.0, 4.0);
         for scale in SCALES {
             let p = render(&mut app, scale);
             assert_eq!(p.width(), (64.0 * scale).round() as u32);

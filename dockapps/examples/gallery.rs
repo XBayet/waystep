@@ -248,7 +248,19 @@ fn main() {
         min: 2_200_000,
         max: 4_600_000,
     });
-    let mut tz = Tz::new(waystep_dockapps::tz::default_zones());
+    // Fixed rows rather than the defaults, whose fourth row is the local
+    // time zone of the machine.
+    let mut tz = Tz::new(
+        [
+            "UTC=UTC",
+            "New York=America/New_York",
+            "Tokyo=Asia/Tokyo",
+            "Paris=Europe/Paris",
+        ]
+        .iter()
+        .filter_map(|z| waystep_dockapps::tz::parse_zone(z))
+        .collect(),
+    );
     let mut puzzle =
         Puzzle::from_grid([7, 4, 11, 2, 1, 9, 14, 8, 5, 13, 3, 6, 12, 10, 15, 0]).unwrap();
     let mut calc = Calc::new();
@@ -280,7 +292,7 @@ fn main() {
     for _ in 0..20 {
         matrix.tick();
     }
-    let mut gauge = Gauge::new(sys.clone(), None, 0.0, 4.0);
+    let mut gauge = Gauge::new(sys.clone(), None, None, 0.0, 4.0);
     let mut netmon = NetMon::preset(vec![
         State::Up,
         State::Up,
@@ -294,7 +306,7 @@ fn main() {
     for _ in 0..2 {
         smpmon.tick();
     }
-    let mut globe = Globe::new();
+    let mut globe = Globe::centred_on((48.85, 2.35));
     let mut mounts = Mounts::preset(
         vec![
             MountVolume {
@@ -442,7 +454,7 @@ fn main() {
         shot(&mut |p| timer.draw_at(p, scale, Duration::from_secs(205)));
         shot(&mut |p| mail.draw(p, scale));
         shot(&mut |p| cpufreq.draw(p, scale));
-        shot(&mut |p| tz.draw_at(p, scale, moment));
+        shot(&mut |p| tz.draw_at(p, scale, moment.and_utc()));
         shot(&mut |p| puzzle.draw(p, scale));
         shot(&mut |p| calc.draw(p, scale));
         shot(&mut |p| fire.draw(p, scale));
@@ -458,7 +470,7 @@ fn main() {
         shot(&mut |p| netmon.draw(p, scale));
         shot(&mut |p| calclock.draw_at(p, scale, moment));
         shot(&mut |p| smpmon.draw(p, scale));
-        shot(&mut |p| globe.draw_at(p, scale, moment));
+        shot(&mut |p| globe.draw_at(p, scale, moment.and_utc()));
         shot(&mut |p| mounts.draw(p, scale));
         shot(&mut |p| vmgr.draw(p, scale));
         shot(&mut |p| {

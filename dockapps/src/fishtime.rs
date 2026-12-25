@@ -6,7 +6,8 @@
 //!
 //! The binary `src/bin/waystep-fishtime.rs` calls [`crate::launch`] with a
 //! [`FishTime`]; the `waystep_dockapp` SDK handles the Wayland side and
-//! calls [`DockApp::draw`] every second.
+//! calls [`DockApp::draw`] ten times a second, so that the fish swim
+//! smoothly (once a second, they moved by jumps of about ten points).
 //!
 //! The fish animation is not stored anywhere: [`fish_position`] derives
 //! each fish's position from the current time in milliseconds, so the app
@@ -34,6 +35,9 @@ use waystep_dockapp::{
 
 /// Water and fish (the shared palette has no blue).
 const WATER: Rgba = Rgba::rgb(36, 72, 140);
+/// Time between two frames: ten a second, as for `waystep-fire`.
+const FRAME: Duration = Duration::from_millis(100);
+
 /// Fish colour.
 const FISH: Rgba = Rgba::rgb(255, 176, 48);
 
@@ -141,14 +145,14 @@ impl Default for FishTime {
     }
 }
 
-/// The SDK contract: identity, one-second refresh and drawing.
+/// The SDK contract: identity, refresh at ten frames a second and drawing.
 impl DockApp for FishTime {
     fn app_id(&self) -> String {
         "waystep-fishtime".into()
     }
 
     fn interval(&self) -> Option<Duration> {
-        Some(Duration::from_secs(1))
+        Some(FRAME)
     }
 
     fn draw(&mut self, canvas: &mut Pixmap, scale: f64) {
@@ -166,6 +170,23 @@ mod tests {
     /// Channels of a colour, for pixel comparisons.
     fn rgb_of(c: Rgba) -> (u8, u8, u8) {
         (c.0, c.1, c.2)
+    }
+
+    #[test]
+    fn fish_move_by_less_than_a_point_per_frame() {
+        // At the fastest lane (9 s for a round trip of about 2 × 48
+        // points), one frame moves a fish by about one point: smooth.
+        assert_eq!(FishTime::new().interval(), Some(FRAME));
+        let step = FRAME.as_millis() as i64;
+        for t in (0..20_000).step_by(step as usize) {
+            let (a, _) = fish_position(t, 0);
+            let (b, _) = fish_position(t + step, 0);
+            assert!(
+                (a - b).abs() <= 1.5,
+                "jump of {} pt at {t} ms",
+                (a - b).abs()
+            );
+        }
     }
 
     #[test]

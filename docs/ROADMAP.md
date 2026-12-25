@@ -164,6 +164,11 @@ Not planned in any pull request yet.
    next to XKB's description ("French (alt.) — oss": `oss` is hard to find
    among "alt.", "legacy, alt." and "alt., Latin-9 only"),
    then the other missing features above.
+6. **Dock-apps** — after the on-screen review of all forty (2026-12-24):
+   the context menu of tray items (`com.canonical.dbusmenu`, what
+   nm-applet offers on a right click), IMAP accounts in `waystep-mail`
+   (local mailboxes only), the mouse wheel in `waystep-mixer` (needs the
+   protocol v2 above).
 
 ## Deliberate equivalents
 

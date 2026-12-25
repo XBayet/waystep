@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Wi-Fi signal, after wmWave: link quality read from
-//! `/proc/net/wireless`, a history graph and a gauge of the current value;
-//! a click switches to the next interface.
+//! `/proc/net/wireless`, shown with the interface name and a percentage, a
+//! history graph and a gauge; a click switches to the next interface.
 //!
 //! ## Place in the whole
 //!
@@ -30,8 +30,8 @@ use std::time::Duration;
 
 use waystep_dockapp::{
     tiny_skia::Pixmap,
-    widgets::{level_color, Area, History, Painter, INNER},
-    DockApp, TextRenderer,
+    widgets::{color, Area, History, Painter, INNER},
+    DockApp, Rgba, TextRenderer,
 };
 
 use crate::sources::Sys;
@@ -39,21 +39,33 @@ use crate::sources::Sys;
 /// Maximum quality in `/proc/net/wireless` (the classic /70 scale).
 const LINK_MAX: f32 = 70.0;
 
-/// Area of the history graph (upper half of the tile).
+/// Area of the history graph, under the name and the percentage.
 const GRAPH: Area = Area {
     x: INNER.x,
-    y: INNER.y,
+    y: 19.0,
     w: INNER.w,
-    h: 28.0,
+    h: 25.0,
 };
 
-/// Vertical gauge of the current value (lower half).
+/// Horizontal gauge of the current value, at the bottom.
 const BAR: Area = Area {
-    x: 26.0,
-    y: 38.0,
-    w: 12.0,
-    h: 20.0,
+    x: INNER.x,
+    y: 49.0,
+    w: INNER.w,
+    h: 5.0,
 };
+
+/// Colour of a signal quality: the reverse of a load, a high value is
+/// good — green from 60 %, amber from 35 %, red below.
+pub fn signal_color(quality: f32) -> Rgba {
+    if quality >= 0.6 {
+        color::GREEN
+    } else if quality >= 0.35 {
+        color::AMBER
+    } else {
+        color::RED
+    }
+}
 
 /// Quality of each interface, taken from `/proc/net/wireless`:
 /// `(name, quality 0 to 1)`. The quality field reads "62." or "62/70".
@@ -98,6 +110,9 @@ pub struct Wave {
     iface: Option<String>,
     /// All wireless interfaces seen at the last sample, for cycling.
     ifaces: Vec<String>,
+    /// Name of the interface whose quality is shown, `None` before one is
+    /// found.
+    shown: Option<String>,
     /// Current quality, 0 to 1.
     quality: f32,
     /// Recent qualities, one per graph column (one per point of width).
@@ -113,6 +128,7 @@ impl Wave {
             sys,
             iface,
             ifaces: Vec::new(),
+            shown: None,
             quality: 0.0,
             history: History::new(GRAPH.w as usize),
         };
@@ -132,7 +148,8 @@ impl Wave {
             Some(name) => entries.iter().find(|(n, _)| n == name),
             None => entries.first(),
         };
-        if let Some((_, q)) = entry {
+        if let Some((name, q)) = entry {
+            self.shown = Some(name.clone());
             self.quality = *q;
             self.history.push(*q);
         }
@@ -155,14 +172,17 @@ impl Wave {
         true
     }
 
-    /// Draws the history graph and the gauge for `quality`, both coloured
-    /// by level (tests, gallery).
+    /// Draws the interface name and the percentage, the history graph and
+    /// the gauge for `quality`, coloured by signal level (tests, gallery).
     pub fn draw_at(&mut self, canvas: &mut Pixmap, scale: f64, quality: f32) {
+        let name = self.shown.clone().unwrap_or_else(|| "—".into());
         let mut g = Painter::new(canvas, scale, &mut self.text);
         g.screen();
-        let c = level_color(quality);
+        let c = signal_color(quality);
+        let percent = format!("{}%", (quality * 100.0).round() as u32);
+        crate::monitors::header(&mut g, &name, &percent, c);
         g.graph(GRAPH, self.history.iter(), c, true);
-        g.vbar(BAR.x, BAR.y, BAR.w, BAR.h, quality, c);
+        g.bar(BAR.x, BAR.y, BAR.w, BAR.h, quality, c);
     }
 }
 
@@ -214,6 +234,21 @@ mod tests {
         assert!((entries[0].1 - 62.0 / 70.0).abs() < 0.01);
         assert!((entries[1].1 - 0.5).abs() < 0.01);
         assert!(parse_wireless("Inter-| x\n face |0000\n").is_empty());
+    }
+
+    #[test]
+    fn a_strong_signal_is_green() {
+        assert_eq!(signal_color(60.0 / 70.0), color::GREEN);
+        assert_eq!(signal_color(0.5), color::AMBER);
+        assert_eq!(signal_color(0.2), color::RED);
+        // Drawn: the gauge of wlan0 (62/70) is green on its left part.
+        let sys = fixture("wavecolor", &[("proc/net/wireless", WIRELESS)]);
+        let mut app = Wave::new(sys, None);
+        assert_eq!(app.shown.as_deref(), Some("wlan0"));
+        let p = render(&mut app, 1.0);
+        let green = (color::GREEN.0, color::GREEN.1, color::GREEN.2);
+        let px = p.pixel(10, (BAR.y + 2.0) as u32).unwrap();
+        assert_eq!((px.red(), px.green(), px.blue()), green);
     }
 
     #[test]

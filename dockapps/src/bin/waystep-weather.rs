@@ -17,10 +17,10 @@ use waystep_dockapps::{
 fn main() {
     launch(
         "waystep-weather",
-        "waystep-weather [--lat DEGREES] [--lon DEGREES] [--city NAME]",
+        "waystep-weather [--lat DEGREES] [--lon DEGREES] [--city NAME]  (default: the local time zone)",
         |args, _| {
             let (lat, lon, city) = config_from_args(args);
-            Weather::new(lat, lon, city)
+            Weather::started(lat, lon, city)
         },
     );
 }

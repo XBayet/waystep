@@ -18,7 +18,7 @@ use std::time::Duration;
 use waystep_dockapp::{tiny_skia::Pixmap, widgets::INNER, DockApp, TextRenderer};
 use waystep_dockapps::{
     launch,
-    tray::{draw_tray, grid_layout, TrayHost},
+    tray::{draw_tray, grid_layout, Cell, TrayHost},
 };
 
 /// The wmsystemtray presentation: a grid, two columns by default.
@@ -51,6 +51,14 @@ fn columns_from_args(args: &[String]) -> usize {
     2
 }
 
+impl WmSystemTray {
+    /// Cells of the visible items, shared by drawing and clicks.
+    fn cells(&self) -> Vec<Cell> {
+        let shown = self.host.icons().iter().filter(|i| i.visible()).count();
+        grid_layout(shown, self.columns, INNER, 24.0)
+    }
+}
+
 impl DockApp for WmSystemTray {
     fn app_id(&self) -> String {
         "waystep-wmsystemtray".into()
@@ -66,10 +74,16 @@ impl DockApp for WmSystemTray {
         self.host.collect()
     }
 
+    /// Left click: the item under the pointer shows itself.
+    fn on_click(&mut self, x: f64, y: f64, button: u32) -> bool {
+        let cells = self.cells();
+        self.host.click(&cells, x, y, button);
+        false
+    }
+
     fn draw(&mut self, canvas: &mut Pixmap, scale: f64) {
         let icons = self.host.icons();
-        let shown = icons.iter().filter(|i| i.visible()).count();
-        let cells = grid_layout(shown, self.columns, INNER, 24.0);
+        let cells = self.cells();
         draw_tray(
             canvas,
             scale,

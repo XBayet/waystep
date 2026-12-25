@@ -20,7 +20,7 @@ use std::time::Duration;
 use waystep_dockapp::{tiny_skia::Pixmap, widgets::INNER, DockApp, TextRenderer};
 use waystep_dockapps::{
     launch,
-    tray::{draw_tray, row_layout, TrayHost},
+    tray::{draw_tray, row_layout, Cell, TrayHost},
 };
 
 /// The wmsystray presentation: one compact row, small icons, all visible.
@@ -29,6 +29,14 @@ struct WmSysTray {
     host: TrayHost,
     /// Text renderer, needed by the painter for the empty-tray label.
     text: TextRenderer,
+}
+
+impl WmSysTray {
+    /// Cells of the visible items, shared by drawing and clicks.
+    fn cells(&self) -> Vec<Cell> {
+        let shown = self.host.icons().iter().filter(|i| i.visible()).count();
+        row_layout(shown, INNER, 13.0)
+    }
 }
 
 impl DockApp for WmSysTray {
@@ -46,12 +54,18 @@ impl DockApp for WmSysTray {
         self.host.collect()
     }
 
+    /// Left click: the item under the pointer shows itself.
+    fn on_click(&mut self, x: f64, y: f64, button: u32) -> bool {
+        let cells = self.cells();
+        self.host.click(&cells, x, y, button);
+        false
+    }
+
     fn draw(&mut self, canvas: &mut Pixmap, scale: f64) {
         let icons = self.host.icons();
-        let shown = icons.iter().filter(|i| i.visible()).count();
         // The low 13-point cap is the "compact" part: with many icons the
         // row simply splits them smaller instead of overflowing.
-        let cells = row_layout(shown, INNER, 13.0);
+        let cells = self.cells();
         draw_tray(
             canvas,
             scale,

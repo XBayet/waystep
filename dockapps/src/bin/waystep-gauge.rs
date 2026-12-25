@@ -10,14 +10,14 @@
 //! find the flag, take the next argument, parse it; the type to parse into
 //! (`f64`) is inferred by the compiler from the use made of the result
 //! (`unwrap_or(0.0)`). `--file` is read the same way but kept as a string
-//! (`cloned()` copies the borrowed `&String`). The language is ignored.
+//! (`cloned()` copies the borrowed `&String`), as is `--label`. The language is ignored.
 
 use waystep_dockapps::{gauge::Gauge, launch, sources::Sys};
 
 fn main() {
     launch(
         "waystep-gauge",
-        "waystep-gauge [--file FILE] [--min N] [--max N]",
+        "waystep-gauge [--file FILE] [--label TEXT] [--min N] [--max N]",
         |args, _| {
             let opt = |flag: &str| {
                 args.iter()
@@ -29,6 +29,10 @@ fn main() {
                 Sys::default(),
                 args.iter()
                     .position(|a| a == "--file")
+                    .and_then(|i| args.get(i + 1))
+                    .cloned(),
+                args.iter()
+                    .position(|a| a == "--label")
                     .and_then(|i| args.get(i + 1))
                     .cloned(),
                 opt("--min").unwrap_or(0.0),
