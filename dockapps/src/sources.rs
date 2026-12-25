@@ -342,7 +342,7 @@ pub fn read_battery(sys: &Sys) -> Option<Battery> {
         }
         let ratio = |now: &str, full: &str| -> Option<f64> {
             let (now, full): (f64, f64) = (read(now)?.parse().ok()?, read(full)?.parse().ok()?);
-            (full > 0.0).then(|| now / full * 100.0)
+            (full > 0.0).then_some(now / full * 100.0)
         };
         // Three possible sources, tried in order through `or_else`.
         let percent = read("capacity")
