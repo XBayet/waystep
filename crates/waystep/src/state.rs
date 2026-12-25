@@ -167,6 +167,11 @@ pub struct Waystep {
     /// the window's class. Consulted by `render.rs` when an application
     /// has no icon elsewhere.
     pub emulated_icons: std::collections::HashMap<String, waystep_render::Pixmap>,
+    /// Icons of the menu entries (`menu-icons`), by icon and physical
+    /// side; `None` for an icon found nowhere, so that it is not looked up
+    /// again at every redraw. Emptied when the icon theme changes.
+    pub menu_icons:
+        std::collections::HashMap<(waystep_render::MenuIcon, u32), Option<waystep_render::Pixmap>>,
     /// Dock tiles, in order.
     pub dock: Vec<DockTile>,
     /// Wallpapers already decoded and scaled to an output's physical size
@@ -511,6 +516,7 @@ impl Waystep {
             backdrops: std::collections::HashMap::new(),
             backdrop_tx: None,
             emulated_icons: std::collections::HashMap::new(),
+            menu_icons: std::collections::HashMap::new(),
             cursor_status: smithay::input::pointer::CursorImageStatus::default_named(),
             cursors: crate::cursor::CursorCache::default(),
             full_redraw: 0,

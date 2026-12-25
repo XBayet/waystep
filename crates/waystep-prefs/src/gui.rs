@@ -1502,6 +1502,14 @@ fn focus_group(p: &Rc<Prefs>, page: &adw::PreferencesPage, config: &waystep_conf
         .active(config.balloons)
         .build();
     g.add(&balloons);
+    let menu_icons = adw::SwitchRow::builder()
+        .title(tr("Icons in menus"))
+        .subtitle(tr(
+            "Application icons in front of the Applications, Windows and launch entries.",
+        ))
+        .active(config.menu_icons)
+        .build();
+    g.add(&menu_icons);
     let side = adw::SwitchRow::builder()
         .title(tr("Resize from the window sides"))
         .subtitle(tr(
@@ -1548,6 +1556,7 @@ fn focus_group(p: &Rc<Prefs>, page: &adw::PreferencesPage, config: &waystep_conf
     });
     for (row, key) in [
         (balloons, "balloons"),
+        (menu_icons, "menu-icons"),
         (side, "side-resize"),
         (attract, "clip-attract"),
     ] {
@@ -2372,6 +2381,10 @@ fn describe_action(a: &waystep_config::Action) -> String {
         KeepAtBottom => tr("Window always at the bottom").into(),
         Omnipresent => tr("Window on all workspaces").into(),
         FocusPrevious => tr("Previous window (switcher)").into(),
+        Suspend => tr("Suspend the computer").into(),
+        Hibernate => tr("Hibernate the computer").into(),
+        Reboot => tr("Reboot the computer").into(),
+        PowerOff => tr("Shut down the computer").into(),
     }
 }
 

@@ -202,6 +202,10 @@ impl Waystep {
                     self.restore_window(&w);
                 }
             }
+            Action::Suspend => self.power(crate::session::PowerVerb::Suspend),
+            Action::Hibernate => self.power(crate::session::PowerVerb::Hibernate),
+            Action::Reboot => self.power(crate::session::PowerVerb::Reboot),
+            Action::PowerOff => self.power(crate::session::PowerVerb::PowerOff),
         }
     }
 

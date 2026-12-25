@@ -372,6 +372,7 @@ impl Waystep {
     pub fn app_entries(&self, id: &str, docked: bool) -> Vec<Entry> {
         let tr = crate::i18n::tr;
         let cmd = |label: &str, op: AppOp| Entry {
+            icon: None,
             label: tr(label).into(),
             kind: EntryKind::Command(Command::App(op, id.to_owned())),
         };

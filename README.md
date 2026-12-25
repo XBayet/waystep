@@ -140,6 +140,7 @@ binds {
     "Alt+Tab" { focus-next; }          // switcher while Alt is held
     "Alt+Shift+Tab" { focus-previous; }
     "Super+T" { keep-on-top; }         // also keep-at-bottom, omnipresent
+    "XF86Sleep" { suspend; }           // also hibernate, reboot, power-off (systemctl)
 }
 
 focus-mode "sloppy"        // "click" is the default
@@ -151,6 +152,7 @@ workspace-animation "slide" // windows of the new workspace slide in; "none" (de
 balloons #true
 side-resize #true          // resize strips along the window sides (#false: bottom bar only, like Window Maker)
 clip-attract #false
+menu-icons #true            // application icons in the menus (#false: text only, like Window Maker)
 hot-corners {
     delay 250
     top-left { focus-next; }
@@ -166,7 +168,9 @@ hot-corners {
 app "firefox" { workspace 2; }
 app "foot" { no-titlebar; icon "utilities-terminal"; }
 
-// Root menu: item, submenu, applications (.desktop files), windows.
+// Root menu: item, submenu, applications (.desktop files), windows;
+// power: suspend, hibernate (when the swap allows it), reboot and shut
+// down (the last two confirmed).
 menu "Waystep" {
     item "Terminal" { terminal; }
     item "Browser" { spawn "firefox"; }
@@ -176,6 +180,7 @@ menu "Waystep" {
     submenu "Session" {
         item "Quit Waystep" { quit; }
     }
+    power
 }
 
 dock {

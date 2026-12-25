@@ -215,6 +215,156 @@ type Row = (&'static str, [&'static str; 5]);
 /// compile time.
 const TABLE: &[Row] = &[
     (
+        "Hibernate",
+        [
+            "Mettre en hibernation",
+            "Ruhezustand",
+            "Iberna",
+            "Hibernar",
+            "Hibernar",
+        ],
+    ),
+    (
+        "Hibernate the computer",
+        [
+            "Mettre l'ordinateur en hibernation",
+            "Computer in den Ruhezustand versetzen",
+            "Ibernare il computer",
+            "Hibernar el equipo",
+            "Hibernar o computador",
+        ],
+    ),
+    (
+        "Suspend the computer",
+        [
+            "Mettre l'ordinateur en veille",
+            "Computer in Bereitschaft versetzen",
+            "Sospendere il computer",
+            "Suspender el equipo",
+            "Suspender o computador",
+        ],
+    ),
+    (
+        "Reboot the computer",
+        [
+            "Redémarrer l'ordinateur",
+            "Computer neu starten",
+            "Riavviare il computer",
+            "Reiniciar el equipo",
+            "Reiniciar o computador",
+        ],
+    ),
+    (
+        "Shut down the computer",
+        [
+            "Éteindre l'ordinateur",
+            "Computer ausschalten",
+            "Spegnere il computer",
+            "Apagar el equipo",
+            "Desligar o computador",
+        ],
+    ),
+    (
+        "Power",
+        [
+            "Alimentation",
+            "Energie",
+            "Alimentazione",
+            "Energía",
+            "Energia",
+        ],
+    ),
+    (
+        "Suspend",
+        [
+            "Mettre en veille",
+            "Bereitschaft",
+            "Sospendi",
+            "Suspender",
+            "Suspender",
+        ],
+    ),
+    (
+        "Reboot",
+        [
+            "Redémarrer",
+            "Neu starten",
+            "Riavvia",
+            "Reiniciar",
+            "Reiniciar",
+        ],
+    ),
+    (
+        "Shut Down",
+        [
+            "Éteindre",
+            "Ausschalten",
+            "Spegni",
+            "Apagar",
+            "Desligar",
+        ],
+    ),
+    (
+        "Reboot the computer?",
+        [
+            "Redémarrer l'ordinateur ?",
+            "Computer neu starten?",
+            "Riavviare il computer?",
+            "¿Reiniciar el equipo?",
+            "Reiniciar o computador?",
+        ],
+    ),
+    (
+        "Shut down the computer?",
+        [
+            "Éteindre l'ordinateur ?",
+            "Computer ausschalten?",
+            "Spegnere il computer?",
+            "¿Apagar el equipo?",
+            "Desligar o computador?",
+        ],
+    ),
+    (
+        "Reboot now",
+        [
+            "Redémarrer maintenant",
+            "Jetzt neu starten",
+            "Riavvia ora",
+            "Reiniciar ahora",
+            "Reiniciar agora",
+        ],
+    ),
+    (
+        "Shut down now",
+        [
+            "Éteindre maintenant",
+            "Jetzt ausschalten",
+            "Spegni ora",
+            "Apagar ahora",
+            "Desligar agora",
+        ],
+    ),
+    (
+        "Icons in menus",
+        [
+            "Icônes dans les menus",
+            "Symbole in Menüs",
+            "Icone nei menu",
+            "Iconos en los menús",
+            "Ícones nos menus",
+        ],
+    ),
+    (
+        "Application icons in front of the Applications, Windows and launch entries.",
+        [
+            "Icônes des applications devant les entrées Applications, Fenêtres et de lancement.",
+            "Programmsymbole vor den Einträgen von Anwendungen, Fenstern und Startbefehlen.",
+            "Icone delle applicazioni davanti alle voci Applicazioni, Finestre e di avvio.",
+            "Iconos de las aplicaciones delante de las entradas Aplicaciones, Ventanas y de inicio.",
+            "Ícones das aplicações à frente das entradas Aplicações, Janelas e de arranque.",
+        ],
+    ),
+    (
         "Move up",
         [
             "Monter",

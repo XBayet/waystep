@@ -45,7 +45,7 @@ use smithay::{
     utils::{IsAlive, Logical, Point, Rectangle, SERIAL_COUNTER},
 };
 use waystep_config::{Action, MenuItem, SnapZone};
-use waystep_render::{MenuEntryView, MenuView, ScrollArrow};
+use waystep_render::{MenuEntryView, MenuIcon, MenuView, ScrollArrow};
 
 use crate::{
     apps,
@@ -172,11 +172,28 @@ pub enum EntryKind {
     Disabled,
 }
 
-/// Menu entry: label (already translated) and kind.
+/// Menu entry: label (already translated), kind, and the application
+/// icon drawn in front of the label (`menu-icons`).
 #[derive(Debug, Clone)]
 pub struct Entry {
+    pub icon: Option<MenuIcon>,
     pub label: String,
     pub kind: EntryKind,
+}
+
+impl Entry {
+    /// The same entry with `icon` in front of its label.
+    fn with_icon(mut self, icon: Option<MenuIcon>) -> Self {
+        self.icon = icon;
+        self
+    }
+}
+
+/// Icon of a program started by a menu entry: its file name, matched to an
+/// application the way dock tiles are (`/usr/bin/foot` → `foot`).
+fn program_icon(program: &str) -> Option<MenuIcon> {
+    let name = std::path::Path::new(program).file_name()?.to_str()?;
+    (!name.is_empty()).then(|| MenuIcon::App(name.to_owned()))
 }
 
 /// Description of a menu: its title and its entries. It is pure data,
@@ -344,6 +361,7 @@ fn entry_view(e: &Entry) -> MenuEntryView {
         submenu: matches!(e.kind, EntryKind::Submenu(_)),
         disabled: matches!(e.kind, EntryKind::Disabled),
         scroll: None,
+        icon: e.icon.clone(),
     }
 }
 
@@ -372,6 +390,7 @@ pub struct MenuHit {
 /// converts into a `String` (`&str`, `String`…), which lightens the calls.
 fn command(label: impl Into<String>, command: Command) -> Entry {
     Entry {
+        icon: None,
         label: label.into(),
         kind: EntryKind::Command(command),
     }
@@ -426,6 +445,7 @@ fn snap_entries(
     })
     .collect();
     entries.extend(zones.into_iter().map(|(label, zone)| Entry {
+        icon: None,
         label: tr(label).into(),
         kind: if current == Some(zone) {
             EntryKind::Disabled
@@ -449,6 +469,43 @@ fn exit_menu() -> Menu {
             command(tr("Save session and exit"), Command::Exit { save: true }),
             command(tr("Exit without saving"), Command::Exit { save: false }),
         ],
+    }
+}
+
+/// "Power" submenu: suspend and, when the system can (`hibernate`),
+/// hibernate at once; reboot and power off each confirmed in a submenu of
+/// their own, as leaving Waystep is (a click outside closes the menus
+/// without doing anything).
+fn power_menu(hibernate: bool) -> Menu {
+    let confirm = |label: &str, title: &str, now: &str, action: Action| Entry {
+        icon: None,
+        label: tr(label).into(),
+        kind: EntryKind::Submenu(Menu {
+            title: tr(title).into(),
+            entries: vec![command(tr(now), Command::Action(action))],
+        }),
+    };
+    let mut entries = vec![command(tr("Suspend"), Command::Action(Action::Suspend))];
+    if hibernate {
+        entries.push(command(tr("Hibernate"), Command::Action(Action::Hibernate)));
+    }
+    entries.extend([
+        confirm(
+            "Reboot",
+            "Reboot the computer?",
+            "Reboot now",
+            Action::Reboot,
+        ),
+        confirm(
+            "Shut Down",
+            "Shut down the computer?",
+            "Shut down now",
+            Action::PowerOff,
+        ),
+    ]);
+    Menu {
+        title: tr("Power").into(),
+        entries,
     }
 }
 
@@ -488,10 +545,23 @@ impl Waystep {
         items
             .iter()
             .map(|item| match item {
+                // A launch entry shows the icon of its program.
                 MenuItem::Action { label, action } => {
+                    let icon = match action {
+                        Action::Spawn(cmd) => cmd.first().and_then(|p| program_icon(p)),
+                        Action::Terminal => self
+                            .config
+                            .terminal_command()
+                            .command
+                            .first()
+                            .and_then(|p| program_icon(p)),
+                        _ => None,
+                    };
                     command(tr(label), Command::Action(action.clone()))
+                        .with_icon(icon.filter(|_| self.config.menu_icons))
                 }
                 MenuItem::Submenu { label, items } => Entry {
+                    icon: None,
                     label: tr(label).into(),
                     kind: EntryKind::Submenu(Menu {
                         title: tr(label).into(),
@@ -499,22 +569,27 @@ impl Waystep {
                     }),
                 },
                 MenuItem::Applications => Entry {
+                    icon: None,
                     label: tr("Applications").into(),
-                    kind: EntryKind::Submenu(applications_menu()),
+                    kind: EntryKind::Submenu(applications_menu(self.config.menu_icons)),
                 },
                 MenuItem::Windows => Entry {
+                    icon: None,
                     label: tr("Windows").into(),
                     kind: EntryKind::Submenu(self.window_list_menu()),
                 },
                 MenuItem::Workspaces => Entry {
+                    icon: None,
                     label: tr("Workspaces").into(),
                     kind: EntryKind::Submenu(self.workspaces_menu()),
                 },
                 MenuItem::Themes => Entry {
+                    icon: None,
                     label: tr("Themes").into(),
                     kind: EntryKind::Submenu(self.themes_menu()),
                 },
                 MenuItem::DockApps => Entry {
+                    icon: None,
                     label: tr("Dock-apps").into(),
                     kind: EntryKind::Submenu(self.dockapps_menu()),
                 },
@@ -534,15 +609,18 @@ impl Waystep {
                     let entries = match self.pipes.results.get(&(command.clone(), *format)) {
                         Some(items) if !items.is_empty() => self.menu_entries(items),
                         Some(_) => vec![Entry {
+                            icon: None,
                             label: tr("Empty").into(),
                             kind: EntryKind::Disabled,
                         }],
                         None => vec![Entry {
+                            icon: None,
                             label: tr("Loading…").into(),
                             kind: EntryKind::Disabled,
                         }],
                     };
                     Entry {
+                        icon: None,
                         label: tr(label).into(),
                         kind: EntryKind::Submenu(Menu {
                             title: tr(label).into(),
@@ -550,7 +628,13 @@ impl Waystep {
                         }),
                     }
                 }
+                MenuItem::Power => Entry {
+                    icon: None,
+                    label: tr("Power").into(),
+                    kind: EntryKind::Submenu(power_menu(crate::session::can_hibernate())),
+                },
                 MenuItem::Exit => Entry {
+                    icon: None,
                     label: tr("Exit").into(),
                     kind: EntryKind::Submenu(exit_menu()),
                 },
@@ -619,6 +703,7 @@ impl Waystep {
             .collect();
         if entries.is_empty() {
             entries.push(Entry {
+                icon: None,
                 label: tr("No installed dock-app found").into(),
                 kind: EntryKind::Disabled,
             });
@@ -646,12 +731,18 @@ impl Waystep {
         // Windows of the current workspace, from the top of the stack down.
         // Windows marked "skip window list" (application attribute) are left out.
         let listed = |w: &Window| !window_data(w).borrow().skip_window_list;
+        // Icon of a window's application, as on its appicon.
+        let icons = self.config.menu_icons;
+        let icon = |w: &Window| {
+            let id = crate::dock::window_id(w);
+            (icons && !id.is_empty()).then_some(MenuIcon::App(id))
+        };
         let mut entries: Vec<Entry> = self
             .space
             .elements()
             .rev()
             .filter(|w| listed(w))
-            .map(|w| command(label(w), Command::Focus(w.clone())))
+            .map(|w| command(label(w), Command::Focus(w.clone())).with_icon(icon(w)))
             .collect();
         // Windows of the other workspaces.
         for (i, ws) in self.workspaces.iter().enumerate() {
@@ -668,6 +759,7 @@ impl Waystep {
                             format!("{} ({})", label(w), workspace_name(&ws.name)),
                             Command::Focus(w.clone()),
                         )
+                        .with_icon(icon(w))
                     }),
             );
         }
@@ -680,10 +772,12 @@ impl Waystep {
                         format!("{} {}", label(&m.window), tr("(miniaturized)")),
                         Command::Focus(m.window.clone()),
                     )
+                    .with_icon(icon(&m.window))
                 }),
         );
         if entries.is_empty() {
             entries.push(Entry {
+                icon: None,
                 label: tr("No windows").into(),
                 kind: EntryKind::Disabled,
             });
@@ -739,6 +833,7 @@ impl Waystep {
                 command(tr(label), cmd)
             } else {
                 Entry {
+                    icon: None,
                     label: tr(label).into(),
                     kind: EntryKind::Disabled,
                 }
@@ -801,6 +896,7 @@ impl Waystep {
                     WindowOp::Shade,
                 ),
                 Entry {
+                    icon: None,
                     label: tr("Move to").into(),
                     kind: EntryKind::Submenu(Menu {
                         title: tr("Move to").into(),
@@ -809,6 +905,7 @@ impl Waystep {
                             .iter()
                             .enumerate()
                             .map(|(i, ws)| Entry {
+                                icon: None,
                                 label: workspace_name(&ws.name),
                                 kind: if i == self.current_workspace {
                                     EntryKind::Disabled
@@ -820,6 +917,7 @@ impl Waystep {
                     }),
                 },
                 Entry {
+                    icon: None,
                     label: tr("Snap").into(),
                     kind: EntryKind::Submenu(Menu {
                         title: tr("Snap").into(),
@@ -827,6 +925,7 @@ impl Waystep {
                     }),
                 },
                 Entry {
+                    icon: None,
                     label: tr("Options").into(),
                     kind: EntryKind::Submenu(Menu {
                         title: tr("Options").into(),
@@ -867,6 +966,7 @@ impl Waystep {
                                 )
                             } else {
                                 Entry {
+                                    icon: None,
                                     label: tr("Forget application attributes").into(),
                                     kind: EntryKind::Disabled,
                                 }
@@ -876,6 +976,7 @@ impl Waystep {
                 },
                 if self.is_docked(window) {
                     Entry {
+                        icon: None,
                         label: tr("Keep in dock").into(),
                         kind: EntryKind::Disabled,
                     }
@@ -1253,6 +1354,7 @@ impl Waystep {
             x = parent.loc.x - w;
         }
         let rect = self.clamp_rect(Rectangle::new((x, y).into(), (w, h).into()), anchor);
+        tracing::debug!(title = %sub.title, x = rect.loc.x, y = rect.loc.y, "submenu open");
         self.menus.push(OpenMenu::new(sub, rect, rows));
     }
 
@@ -1578,18 +1680,25 @@ impl Waystep {
 /// The `.desktop` files of the application directories are reread every
 /// time the root menu is built, which reflects recent installations. An
 /// application's label is already translated by `apps` according to the
-/// locale.
-fn applications_menu() -> Menu {
+/// locale. With `icons`, each application shows its icon.
+fn applications_menu(icons: bool) -> Menu {
     let apps = apps::scan(&apps::application_dirs(), apps::locale().as_deref());
     let mut entries: Vec<Entry> = apps::by_category(apps)
         .into_iter()
         .map(|(category, apps)| Entry {
+            icon: None,
             label: tr(category).into(),
             kind: EntryKind::Submenu(Menu {
                 title: tr(category).into(),
                 entries: apps
                     .into_iter()
                     .map(|a| {
+                        // The `.desktop` file's icon, otherwise one found
+                        // from its identifier.
+                        let icon = match a.icon {
+                            Some(name) => MenuIcon::Name(name),
+                            None => MenuIcon::App(a.id),
+                        };
                         command(
                             a.name,
                             Command::Launch {
@@ -1597,6 +1706,7 @@ fn applications_menu() -> Menu {
                                 terminal: a.terminal,
                             },
                         )
+                        .with_icon(icons.then_some(icon))
                     })
                     .collect(),
             }),
@@ -1604,6 +1714,7 @@ fn applications_menu() -> Menu {
         .collect();
     if entries.is_empty() {
         entries.push(Entry {
+            icon: None,
             label: tr("No applications").into(),
             kind: EntryKind::Disabled,
         });
@@ -1621,9 +1732,56 @@ fn applications_menu() -> Menu {
 mod tests {
     use super::*;
 
+    /// Suspend runs at once; reboot and shut down open a confirmation
+    /// submenu whose only entry runs the action.
+    #[test]
+    fn power_menu_confirms_reboot_and_shut_down() {
+        let menu = power_menu(false);
+        assert!(matches!(
+            menu.entries[0].kind,
+            EntryKind::Command(Command::Action(Action::Suspend))
+        ));
+        assert_eq!(menu.entries.len(), 3);
+        // Hibernate, when allowed, comes second and runs at once.
+        let with = power_menu(true);
+        assert!(matches!(
+            with.entries[1].kind,
+            EntryKind::Command(Command::Action(Action::Hibernate))
+        ));
+        for (entry, action) in menu.entries[1..]
+            .iter()
+            .zip([Action::Reboot, Action::PowerOff])
+        {
+            let EntryKind::Submenu(confirm) = &entry.kind else {
+                panic!("{} is not confirmed", entry.label);
+            };
+            assert_eq!(confirm.entries.len(), 1);
+            assert!(matches!(
+                &confirm.entries[0].kind,
+                EntryKind::Command(Command::Action(a)) if *a == action
+            ));
+        }
+    }
+
+    /// A launch entry's icon comes from its program's file name.
+    #[test]
+    fn program_icons_from_file_names() {
+        assert_eq!(
+            program_icon("/usr/bin/foot"),
+            Some(MenuIcon::App("foot".into()))
+        );
+        assert_eq!(
+            program_icon("firefox"),
+            Some(MenuIcon::App("firefox".into()))
+        );
+        assert_eq!(program_icon(""), None);
+        assert_eq!(program_icon("/"), None);
+    }
+
     fn open(n: usize, rows: usize) -> OpenMenu {
         let entries = (0..n)
             .map(|i| Entry {
+                icon: None,
                 label: format!("{i}"),
                 kind: EntryKind::Disabled,
             })

@@ -637,6 +637,7 @@ impl Waystep {
         // New icon theme: new icon lookup and tiles to redraw.
         if config.icon_theme != self.config.icon_theme {
             self.icons = waystep_render::icon::IconFinder::new(config.icon_theme.as_deref());
+            self.menu_icons.clear();
             for tile in &mut self.dock {
                 tile.cache = None;
             }
