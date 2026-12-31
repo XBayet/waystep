@@ -80,22 +80,25 @@ impl App {
     }
 }
 
-/// Main freedesktop categories → menu labels.
+/// Main freedesktop categories → menu labels, in order of priority: an
+/// application that declares several goes under the first one here (the
+/// most specific: Games before Internet, Development before Accessories,
+/// Office before Graphics, Settings before Internet and System).
 ///
 /// Constant array of pairs (`&[(…)]`: a slice of tuples), walked in order;
 /// several categories may share a label.
 const CATEGORIES: &[(&str, &str)] = &[
+    ("Game", "Games"),
+    ("Development", "Development"),
+    ("Office", "Office"),
+    ("Graphics", "Graphics"),
     ("AudioVideo", "Multimedia"),
     ("Audio", "Multimedia"),
     ("Video", "Multimedia"),
-    ("Development", "Development"),
     ("Education", "Education"),
-    ("Game", "Games"),
-    ("Graphics", "Graphics"),
-    ("Network", "Internet"),
-    ("Office", "Office"),
     ("Science", "Science"),
     ("Settings", "Settings"),
+    ("Network", "Internet"),
     ("System", "System"),
     ("Utility", "Accessories"),
 ];
@@ -306,11 +309,14 @@ pub fn parse_desktop(text: &str, locale: Option<&str>) -> Option<App> {
     if exec.is_empty() {
         return None;
     }
-    // First category in the list that is a known main category.
-    let category = categories
-        .split(';')
-        .find_map(|c| CATEGORIES.iter().find(|(k, _)| *k == c).map(|(_, l)| *l))
-        .unwrap_or(OTHER);
+    // The known main category of the list that comes first in
+    // `CATEGORIES`, whatever its place in the file: Steam
+    // (`Network;FileTransfer;Game;`) goes to Games, not to Internet.
+    let listed: Vec<&str> = categories.split(';').collect();
+    let category = CATEGORIES
+        .iter()
+        .find(|(k, _)| listed.contains(k))
+        .map_or(OTHER, |(_, l)| *l);
     Some(App {
         name: localized.map(|(_, n)| n).or(name)?,
         exec,
@@ -477,6 +483,23 @@ Exec=gedit --new-window
         let htop = parse_desktop(term, None).unwrap();
         assert!(htop.terminal);
         assert_eq!(htop.category, "Other");
+    }
+
+    /// With several main categories, the most specific one wins, whatever
+    /// the order of the file: Steam goes to Games, a terminal to System,
+    /// a document viewer to Office.
+    #[test]
+    fn main_category_by_priority() {
+        let category = |cats: &str| {
+            let text =
+                format!("[Desktop Entry]\nType=Application\nName=X\nExec=x\nCategories={cats}\n");
+            parse_desktop(&text, None).unwrap().category
+        };
+        assert_eq!(category("Network;FileTransfer;Game;"), "Games");
+        assert_eq!(category("Utility;TerminalEmulator;System;"), "System");
+        assert_eq!(category("Graphics;Office;Viewer;"), "Office");
+        assert_eq!(category("Network;Settings;"), "Settings");
+        assert_eq!(category("Utility;Development;"), "Development");
     }
 
     /// Ensures that the higher-priority folder masks the same identifier in a
