@@ -710,6 +710,7 @@ fn monitor_removed(conn: Connection, shared: Arc<Mutex<Shared>>) {
 /// existing watcher and mirrors its items, without registering anything.
 pub fn spawn_tray() -> Receiver<Vec<TrayIcon>> {
     let (tx, rx) = mpsc::channel();
+    start_xembed_bridge();
     thread::Builder::new()
         .name("tray-watcher".into())
         .spawn(move || {
@@ -971,9 +972,107 @@ fn activate(id: &str) {
 // Tests (offline: they build DBus values by hand, no bus needed)
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// X11 tray icons (XEmbed), through a bridge
+// ---------------------------------------------------------------------------
+
+/// Program that plays the X11 system tray (`_NET_SYSTEM_TRAY_S0`, the
+/// XEmbed protocol) and republishes each icon as a StatusNotifierItem: KDE's
+/// `xembedsniproxy` (package plasma-workspace). Without it, a program that
+/// only knows the X11 tray — Wine and Proton games above all — finds no
+/// tray and shows its icon in a window of its own.
+const XEMBED_BRIDGE: &str = "xembedsniproxy";
+
+/// Delay before looking for the bridge: the session's own `autostart`
+/// programs start at the same time as the dock-apps, and one of them may
+/// be the bridge. The `--preview` mode exits well before.
+const XEMBED_BRIDGE_DELAY: Duration = Duration::from_secs(3);
+
+/// Starts [`XEMBED_BRIDGE`] in the background, once, if the session has an
+/// X server (`DISPLAY`), the bridge is installed and no copy of it runs
+/// for this user yet. Several tray dock-apps, or a bridge started by the
+/// configuration, thus never start a second one. The bridge outlives the
+/// dock-app: other trays may still show its icons.
+fn start_xembed_bridge() {
+    let spawned = thread::Builder::new()
+        .name("xembed-bridge".into())
+        .spawn(|| {
+            thread::sleep(XEMBED_BRIDGE_DELAY);
+            if std::env::var_os("DISPLAY").is_none() {
+                return;
+            }
+            let Some(uid) = own_uid() else {
+                return;
+            };
+            if process_running(std::path::Path::new("/proc"), XEMBED_BRIDGE, uid) {
+                return;
+            }
+            // Not installed: nothing to do, the tray still shows the
+            // StatusNotifierItem icons.
+            if let Ok(mut child) = std::process::Command::new(XEMBED_BRIDGE)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+            {
+                // Reaped when it ends, so that no zombie is left behind.
+                let _ = child.wait();
+            }
+        });
+    drop(spawned);
+}
+
+/// User id of this process (owner of `/proc/self`).
+fn own_uid() -> Option<u32> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata("/proc/self").ok().map(|m| m.uid())
+}
+
+/// Whether a process named `name` (its `comm`, the name the kernel keeps,
+/// cut to 15 bytes) runs for the user `uid`, according to the process
+/// folder `proc` (`/proc`, or a fake one in the tests).
+fn process_running(proc: &std::path::Path, name: &str, uid: u32) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let comm: String = name.chars().take(15).collect();
+    let Ok(entries) = std::fs::read_dir(proc) else {
+        return false;
+    };
+    entries.flatten().any(|e| {
+        let pid = e.file_name();
+        pid.to_str()
+            .is_some_and(|p| p.bytes().all(|b| b.is_ascii_digit()))
+            && e.metadata().is_ok_and(|m| m.uid() == uid)
+            && std::fs::read_to_string(e.path().join("comm")).is_ok_and(|c| c.trim_end() == comm)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The bridge is found by its process name, for this user only; other
+    /// names, non-numeric folders and other users' processes do not count.
+    #[test]
+    fn finds_the_bridge_process() {
+        let root = std::env::temp_dir().join(format!("waystep-proc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let comm = |dir: &str, name: &str| {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+            std::fs::write(root.join(dir).join("comm"), format!("{name}\n")).unwrap();
+        };
+        comm("12", "foot");
+        comm("self", XEMBED_BRIDGE);
+        let uid = own_uid().unwrap();
+        assert!(!process_running(&root, XEMBED_BRIDGE, uid));
+        comm("345", XEMBED_BRIDGE);
+        assert!(process_running(&root, XEMBED_BRIDGE, uid));
+        assert!(!process_running(&root, XEMBED_BRIDGE, uid + 1));
+        // The kernel cuts names to 15 bytes.
+        comm("678", "a-very-long-pro");
+        assert!(process_running(&root, "a-very-long-program", uid));
+        assert!(!process_running(&root.join("missing"), XEMBED_BRIDGE, uid));
+        let _ = std::fs::remove_dir_all(&root);
+    }
     use crate::testutil::{rgb, SCALES};
     use zbus::zvariant::{Array, Signature, StructureBuilder};
 
